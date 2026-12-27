@@ -120,6 +120,15 @@ class Stops(Race):
                 self.assertIn("the new stop", found["message"])
                 self.assertEqual(found["reported"], ack.stdout == f"acknowledged: {found['message']}\n", ack.stdout)
 
+    def test_ack_stop_does_not_mark_a_stop_the_agent_has_not_read(self):
+        self.save("stop", stop("the old stop"))
+        self.github_fails("the new stop")
+        self.assertEqual(self.precheck().returncode, 12)
+        self.script("state.py", "ack-stop")
+        found = self.read("stop")
+        self.assertIn("the new stop", found["message"])
+        self.assertIs(found["reported"], False)
+
     def stopped_and_not_told(self):
         self.github_fails("down")
         self.precheck()
@@ -181,6 +190,13 @@ class Events(Race):
         self.age("pending")
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual(self.keys("pending"), [missing(4)])
+
+    def test_a_claim_does_not_take_the_place_of_another(self):
+        self.age("pending")
+        self.precheck_while(lambda: self.script("state.py", "claim"))
+        self.assertEqual((self.keys("processing"), self.keys("pending")), ([missing(3)], [missing(4)]))
+        self.script("state.py", "claim")
+        self.assertEqual((self.keys("processing"), self.keys("pending")), ([missing(3)], [missing(4)]))
 
     def test_what_an_agent_finishes_while_a_precheck_reads_is_not_told_again(self):
         self.script("state.py", "claim")

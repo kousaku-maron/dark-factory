@@ -64,6 +64,15 @@ class Stops(Race):
                 self.assertIn("the new stop", found["message"])
                 self.assertEqual(found["reported"], ack.stdout == f"acknowledged: {found['message']}\n", ack.stdout)
 
+    def test_ack_stop_does_not_mark_a_stop_the_agent_has_not_read(self):
+        self.save("stop.json", stop("the old stop"))
+        self.github_fails("the new stop")
+        self.assertEqual(self.precheck().returncode, 12)
+        self.run_script("state.py", "ack-stop")
+        found = self.state_file("stop.json")
+        self.assertIn("the new stop", found["message"])
+        self.assertIs(found["reported"], False)
+
     def test_a_precheck_that_stops_again_does_not_undo_ack_stop(self):
         self.github_fails("down")
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
@@ -174,6 +183,21 @@ class Events(Race):
         self.assertEqual(self.precheck_while(start)[0], 1)
         self.assertIsNotNone(self.state_file("processing.json"))
         self.assertIsNone(self.state_file("pending.json"))
+
+    def test_an_agent_that_took_long_does_not_delete_the_events_of_the_next_one(self):
+        self.claim()
+        self.age("processing.json")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.claim()
+        self.run_script("state.py", "finish")  # the first agent
+        self.assertEqual(self.run_script("state.py", "route", self.event["key"]).returncode, 0)
+
+    def test_a_claim_does_not_take_the_place_of_another(self):
+        self.age("pending.json")
+        self.precheck_while(self.claim)
+        self.run_script("state.py", "claim")
+        self.assertEqual([e["kind"] for e in self.state_file("processing.json")["events"]], ["conflict"])
+        self.assertEqual(self.pending(), ["comment"])
 
     def test_a_precheck_keeps_what_an_agent_routes(self):
         self.run_script("state.py", "claim")
