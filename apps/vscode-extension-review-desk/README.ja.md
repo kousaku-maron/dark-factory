@@ -246,6 +246,8 @@ GitHub Pull Requests を入れていて、そのファイルにもあちらの�
 
 ## 開発
 
+開発には Node.js 24.5 以上が要る（`@vscode/test-electron` の条件）。
+
 ```sh
 cd apps/vscode-extension-review-desk  # dark-factory の根元から
 npm ci

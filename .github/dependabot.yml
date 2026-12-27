@@ -30,7 +30,8 @@ updates:
     ignore:
       # Must not be newer than engines.vscode in apps/vscode-extension-review-desk/package.json.
       - dependency-name: "@types/vscode"
-      # Updated by hand, together with node-version in review-desk.yml.
+      # The extension runs in VS Code's own Node (20 in engines.vscode's 1.90),
+      # not in CI's, so the types stay at the lowest major vitest accepts.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
       # typescript-eslint's peer range does not accept typescript 7 yet. Remove
