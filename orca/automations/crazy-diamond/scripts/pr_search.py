@@ -4,12 +4,12 @@ Python standard library only.
 from __future__ import annotations
 
 import github
+import pr_checks
 import reply_leftovers
 
 # What one GraphQL call reads. A new comment is always among the newest, so `last:` catches it
 # unless more than the cap arrive within one run.
 MAX_PRS = 20
-MAX_CONTEXTS = 100
 MAX_COMMENTS = 30
 MAX_REVIEWS = 30
 MAX_THREADS = 30
@@ -20,10 +20,7 @@ PR_FIELDS = f"""
       number url title isDraft isCrossRepository mergeable headRefName headRefOid baseRefName baseRef {{ target {{ oid }} }}
       repository {{ nameWithOwner }}
       labels(first: 20) {{ nodes {{ name }} }}
-      commits(last: 1) {{ nodes {{ commit {{ oid statusCheckRollup {{ state
-        contexts(first: {MAX_CONTEXTS}) {{ nodes {{ __typename
-          ... on CheckRun {{ name conclusion status detailsUrl }}
-          ... on StatusContext {{ context state targetUrl }} }} }} }} }} }} }}
+      commits(last: 1) {{ nodes {{ commit {{ oid {pr_checks.ROLLUP_FIELDS} }} }} }}
       comments(last: {MAX_COMMENTS}) {{ nodes {{ id {AUTHOR} body updatedAt url }} }}
       reviews(last: {MAX_REVIEWS}) {{ nodes {{ id {AUTHOR} state body updatedAt url }} }}
       reviewThreads(last: {MAX_THREADS}) {{ nodes {{ id isResolved path

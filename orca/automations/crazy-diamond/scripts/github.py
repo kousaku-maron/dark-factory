@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 
+import pr_checks
 from crazy_diamond import HUMAN, norm_login
 from model import nodes
 
@@ -57,6 +58,13 @@ def graphql(query, variables=None, repo_aliases=None, missing_ok=False):
     except (OSError, subprocess.TimeoutExpired) as e:
         raise GhError("api", f"cannot run gh: {e}") from None
     return classify(p.returncode, p.stdout, p.stderr, repo_aliases, missing_ok)
+
+
+def complete_contexts(pr_nodes):
+    try:
+        pr_checks.complete_contexts(pr_nodes, graphql)
+    except pr_checks.ChecksUnread as e:
+        raise GhError("api", str(e)) from None
 
 
 def reply_policies(replies, comments):

@@ -215,7 +215,7 @@ With `publish_commit_status: true`, the precheck writes a commit status on the h
 - **Who writes it, and when:** only the precheck, at the end of a run, and only where GitHub shows another state or sentence. The first run, which records the baseline, writes none. When several PRs have the same head, it gets the worst of their states.
 - **Permission:** the `gh` user needs push access to the repository. When GitHub refuses the status, or something else already writes one with that name, the precheck leaves it (exit code `13`), and the agent puts one Needs you item on `state/moody-blues/stop.json`. Verification goes on.
 - **A finding you declined:** the head stays `failure`, because the status says what the verification found and not what you decided.
-- **With crazy-diamond:** it does not leave these statuses out when it judges CI yet. Until it does, do not turn this on for PRs that crazy-diamond works on.
+- **With crazy-diamond:** these statuses are no CI to it, so it starts no worker for one that is `failure`.
 - **Another name:** when a ruleset requires the status, change the name in the ruleset first and then in `commit_status`.
 
 ## Verification artifacts

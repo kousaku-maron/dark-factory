@@ -215,7 +215,7 @@ worker を始めるたびに、別の `run` の id が付く。worker は最初�
 - **書く人と時期:** 書くのは precheck だけ。実行の最後に、GitHub に出ている状態か文が違うときだけ書く。baseline を記録する初回は書かない。複数の PR の head が同じコミットなら、いちばん悪い状態を書く。
 - **権限:** `gh` のユーザーに、リポジトリへの push 権限が要る。GitHub に断られたとき、またはほかの何かが同じ名前で書いているときは、書かずに終わり（終了コード `13`）、エージェントが `state/moody-blues/stop.json` に紐づく item を 1 回だけ Needs you にする。検証は止まらない。
 - **見送った指摘:** 見送っても、その head は `failure` のまま。ステータスは検証で見つかったことを示すもので、人の判断は示さない。
-- **crazy-diamond と使うとき:** crazy-diamond は、CI の判定でこのステータスをまだ除かない。除くようになるまで、crazy-diamond が扱う PR では有効にしない。
+- **crazy-diamond と使うとき:** crazy-diamond は、このステータスを CI として数えない。`failure` になっても、直す worker は動かない。
 - **名前を変えるとき:** ruleset でこの名前を必須にしているなら、先に ruleset を、次に `commit_status` を変える。
 
 ## 検証証跡（Artifacts）

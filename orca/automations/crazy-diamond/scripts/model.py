@@ -6,6 +6,10 @@ from __future__ import annotations
 import dataclasses
 import fnmatch
 
+import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
+from commit_status import without_marks
+from pr_checks import head_contexts
+
 FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"}
 FAILED_STATES = {"FAILURE", "ERROR"}
 RUNNING_STATES = {"PENDING", "EXPECTED"}
@@ -60,9 +64,8 @@ def nodes(value):
 
 
 def _checks(node):
-    commits = nodes(node.get("commits"))
-    rollup = (commits[-1].get("commit") or {}).get("statusCheckRollup") if commits else None
-    return nodes((rollup or {}).get("contexts"))
+    """The checks of the head without the statuses that Automations wrote, its own among them."""
+    return without_marks(head_contexts(node))
 
 
 def _ci_running(node):

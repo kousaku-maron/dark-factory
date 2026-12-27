@@ -2,7 +2,8 @@
 """A fake `gh` for the tests.
 
 Supports:
-  - `gh api graphql -f query=... [-f q=...]`
+  - `gh api graphql -f query=... [-f q=...]`, for the search, the next pages of the checks of a commit, and the rest
+  - `gh pr checks <number> --repo <owner>/<repo> --json name,bucket,link`
   - `gh api --method PUT /repos/<owner>/<repo>/pulls/<number>/artifacts/<identifier> --input -`
   - `gh api "/repos/<owner>/<repo>/pulls/<number>/artifacts?commit_oid=<sha>&per_page=100"`, which lists the artifacts
     the PUT calls in the log published and did not fail
@@ -10,7 +11,7 @@ Supports:
     FAKE_GH_FIXTURE=fixture.json FAKE_GH_LOG=calls.jsonl gh api graphql -f query=... -f q=...
 
 The fixture holds "viewer" (login), "repos" (the repositories that exist), "prs" (search nodes in GraphQL
-shape), "omit" (PR keys the search leaves out), "issue_count", "states" ({"o/r#N": "OPEN"|"MERGED"|"CLOSED"}),
+shape, each with all its checks; an answer has at most 100 of them), "gone" (heads GitHub no longer has), "omit" (PR keys the search leaves out), "issue_count", "states" ({"o/r#N": "OPEN"|"MERGED"|"CLOSED"}),
 "teams" ({"org/team": [member logins]}; a team not listed does not exist), and "fail" ({"exit", "stdout"?, "stderr"?}, returned for every call) or "fail_put" (the same, for PUT calls only). Each call is
 appended to the log. What replies.py reads and writes is in fake_reviews.py.
 """
@@ -20,6 +21,41 @@ import re
 import sys
 
 import fake_reviews
+
+PAGE_SIZE = 100
+
+
+def with_page(commit, start):
+    """The commit with the page of its checks that begins at start."""
+    rollup = commit.get("statusCheckRollup")
+    if not rollup:
+        return commit
+    contexts, end = rollup["contexts"]["nodes"], start + PAGE_SIZE
+    page = {"nodes": contexts[start:end], "pageInfo": {"hasNextPage": end < len(contexts), "endCursor": f"after-{end}"}}
+    return {**commit, "statusCheckRollup": {"contexts": page}}
+
+
+def first_page(node):
+    return {**node, "commits": {"nodes": [{"commit": with_page(n["commit"], 0)} for n in node["commits"]["nodes"]]}}
+
+
+def pr_checks(fx, argv):
+    """`gh pr checks <n> --repo <repo> --json name,bucket,link`"""
+    repo = argv[argv.index("--repo") + 1]
+    [node] = [n for n in fx["prs"] if (n["repository"]["nameWithOwner"], str(n["number"])) == (repo, argv[2])]
+    contexts = node["commits"]["nodes"][-1]["commit"]["statusCheckRollup"]["contexts"]["nodes"]
+    if not contexts:
+        print(f"no checks reported on the '{node['headRefName']}' branch", file=sys.stderr)
+        return 1
+
+    def bucket(c):
+        value = c["state"] if c["__typename"] == "StatusContext" else c["conclusion"] or c["status"]
+        return {"SUCCESS": "pass", "SKIPPED": "skipping", "NEUTRAL": "skipping", "CANCELLED": "cancel",
+                "IN_PROGRESS": "pending", "PENDING": "pending", "EXPECTED": "pending"}.get(value, "fail")
+
+    print(json.dumps([{"name": c.get("name") or c.get("context"), "bucket": bucket(c),
+                       "link": c.get("detailsUrl") or c.get("targetUrl") or ""} for c in contexts]))
+    return 0
 
 
 def main(argv):
@@ -78,6 +114,9 @@ def main(argv):
                           if oid == listed[2]]))
         return 0
 
+    if argv[:2] == ["pr", "checks"]:
+        return pr_checks(fx, argv)
+
     if argv[:2] != ["api", "graphql"]:
         print(f"fake gh: unsupported {argv}", file=sys.stderr)
         return 1
@@ -90,6 +129,11 @@ def main(argv):
             errors.append({"type": "NOT_FOUND", "path": [alias], "message": f"Could not resolve to a Repository {repo}"})
         elif rest == "nameWithOwner":
             data[alias] = {"nameWithOwner": repo}
+        elif rest == "object":
+            oid, start = re.search(rf'{alias}: repository\([^)]*\) {{ object\(oid: "(\w+)"\).* after: "after-(\d+)"',
+                                   query).groups()
+            commit = next(n["commits"]["nodes"][-1]["commit"] for n in fx["prs"] if n["headRefOid"] == oid)
+            data[alias] = {"object": None if oid in fx.get("gone", []) else with_page(commit, int(start))}
         else:
             number = re.search(rf"{alias}: repository\([^)]*\) {{ pullRequest\(number: (\d+)\)", query).group(1)
             state = fx.get("states", {}).get(f"{repo}#{number}")
@@ -110,7 +154,7 @@ def main(argv):
         data["viewer"] = {"login": fx.get("viewer", "alice")}
     if "search(" in query:
         repos = re.findall(r"repo:(\S+)", fields.get("q", ""))
-        nodes = [n for n in fx.get("prs", []) if n["repository"]["nameWithOwner"] in repos
+        nodes = [first_page(n) for n in fx.get("prs", []) if n["repository"]["nameWithOwner"] in repos
                  and f"{n['repository']['nameWithOwner']}#{n['number']}" not in fx.get("omit", [])]
         data["search"] = {"issueCount": fx.get("issue_count", len(nodes)), "nodes": nodes}
     print(json.dumps({"data": data, **({"errors": errors} if errors else {})}))

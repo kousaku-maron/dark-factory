@@ -66,6 +66,13 @@
                                                                   target is a PR number or a head branch glob;
                                                                   exit 3 when a worker already runs on one
     state.py [--home DIR] release <OWNER/REPO> <target>           deletes that hold
+    state.py [--home DIR] wait-checks --repo <OWNER/REPO> --pr <N>
+                                                                  waits up to 9 minutes for the PR's CI, without the
+                                                                  statuses Automations write, and prints {"result",
+                                                                  "checks"}: exit 0 passed, or none when the PR has
+                                                                  no check after a minute; 1 failed, with those
+                                                                  checks; 8 running, so run it again; 12 when gh
+                                                                  cannot tell
     state.py [--home DIR] finish                                  deletes processing.json
     state.py [--home DIR] ack-stop                                the owner has been told about stop.json
     state.py [--home DIR] unreported-stop                         exit 0 when stop.json is not reported yet
@@ -77,8 +84,10 @@ import os
 import re
 import sys
 
+import ci_wait
 import cli_args
 import crazy_diamond
+import github
 import outlook
 import pr_holds
 import reply_leftovers
@@ -316,6 +325,22 @@ def ack_stop(state, writer):
     return 0
 
 
+def wait_checks(args):
+    usage = "usage: state.py wait-checks --repo <OWNER/REPO> --pr <N>"
+    try:
+        opts = cli_args.parse_required_flags(args, ("--repo", "--pr"), (), usage)
+        repo, number = cli_args.parse_repo_flag(opts["--repo"]), cli_args.parse_number_flag(opts, "--pr")
+    except ValueError as e:
+        return cli_args.usage_exit(str(e))
+    try:
+        result, checks = ci_wait.wait(lambda: ci_wait.read_checks(repo, number))
+    except github.GhError as e:
+        print(e.message, file=sys.stderr)
+        return 12
+    cli_args.emit(ci_wait.report(result, checks))
+    return ci_wait.EXIT_CODES[result]
+
+
 def show(home, state):
     readers = {
         "verifier_triage": verifier_triage.read_log,
@@ -375,6 +400,8 @@ def run_command(argv):
         delta = datetime.timedelta(**{DURATION_UNITS[duration.group(2)]: int(duration.group(1))})
         with outlook.recording(home, state) as writer:
             return hold(state, writer, target[0], target[1], delta)
+    if cmd == "wait-checks":
+        return wait_checks(args)
     state = state_files.State(crazy_diamond.resolve_state_dir(home))
     if cmd == "claim" and not args:
         return claim(state)
