@@ -29,6 +29,7 @@ import artifact_store
 import cli_args
 import moody_blues
 import state_files
+import state_writer
 import verification_artifacts
 import worker_runs
 
@@ -40,7 +41,7 @@ def emit(data):
     return 0
 
 
-def next_worker(state, artifacts_dir):
+def next_worker(state, writer, artifacts_dir):
     """Marks the first PR of pending.json that still needs one running, and prints what its worker needs; exit 1 when
     there is none or no slot is free."""
     pending = state_files.read_json(state.pending)
@@ -69,16 +70,16 @@ def next_worker(state, artifacts_dir):
         workers[pr["key"]] = {
             "state": state_files.RUNNING, "run": run, "head_sha": pr["head_sha"], "base_sha": pr["base_sha"],
             "url": pr["url"], "item": None, "dispatch": None, "failures": failures, "started_at": state_files.now_iso()}
-        state_files.write_json(state.workers, workers)
-        state_files.write_json(state.pending, pending)
+        writer.write_workers(workers)
+        writer.write_pending(pending)
         return emit({**pr, "run": run, **{k: pending[k] for k in ("skills", "worker_model", "worker_start_args")
                                           if k in pending}})
-    state_files.remove(state.pending)
+    writer.write_pending(None)
     print(why, file=sys.stderr)
     return 1
 
 
-def started(state, key, run, dispatch, item):
+def started(state, writer, key, run, dispatch, item):
     workers = state_files.read_json(state.workers) or {}
     record = workers.get(key) or {}
     if record.get("run") != run:
@@ -88,11 +89,11 @@ def started(state, key, run, dispatch, item):
         print(f"run {run} of {key} is dispatch {record['dispatch']}; change nothing", file=sys.stderr)
         return 1
     record.update(dispatch=dispatch, item=item or record["item"])
-    state_files.write_json(state.workers, workers)
+    writer.write_workers(workers)
     return emit({"key": key, "item": record["item"], "dispatch": dispatch})
 
 
-def done(state, artifacts_dir, key, run):
+def done(state, writer, artifacts_dir, key, run):
     workers = state_files.read_json(state.workers) or {}
     record = workers.get(key) or {}
     if record.get("run") != run:
@@ -104,7 +105,7 @@ def done(state, artifacts_dir, key, run):
         del workers[key]
     else:
         workers[key] = state_files.failed_record(record, state_files.utcnow())
-    state_files.write_json(state.workers, workers)
+    writer.write_workers(workers)
     return emit({"key": key, "item": record["item"], "head_sha": record["head_sha"], "verified": verified})
 
 
@@ -118,33 +119,33 @@ def parse_flags(args, required, optional, usage):
     return pairs
 
 
-def ack_stop(state):
+def ack_stop(state, writer):
     stop = state_files.read_json(state.stop)
     if not stop:
         print("no stop to acknowledge")
         return 0
-    state_files.write_json(state.stop, dict(stop, reported=True))
+    writer.write_stop(dict(stop, reported=True))
     print(f"acknowledged: {stop.get('message')}")
     return 0
 
 
-def ack_missing_skills(state):
+def ack_missing_skills(state, writer):
     missing = state_files.read_json(state.missing_skills)
     if not missing:
         print("no missing skills to acknowledge")
         return 0
-    state_files.write_json(state.missing_skills, dict(missing, reported=True))
-    state_files.remove(state.pending)
+    writer.write_missing_skills(dict(missing, reported=True))
+    writer.write_pending(None)
     print(f"acknowledged missing skills for {missing.get('agent')}: {', '.join(missing.get('skills') or [])}")
     return 0
 
 
-def ack_outlook_unreadable(state):
+def ack_outlook_unreadable(state, writer):
     record, pending = state_files.read_json(state.outlook_unreadable), state_files.read_json(state.pending) or {}
     if record:
-        state_files.write_json(state.outlook_unreadable, dict(record, reported=True))
+        writer.write_outlook_unreadable(dict(record, reported=True))
     if pending.pop("outlook_unreadable", None):
-        state_files.write_json(state.pending, pending)
+        writer.write_pending(pending)
     print("acknowledged: outlook_unreadable.json" if record else "crazy-diamond's outlook.json can be read again")
     return 0
 
@@ -210,16 +211,17 @@ def write_artifact(state, artifacts_dir, args, publish_enabled=False):
             raw["previous_sha"] = previous_sha
 
     base_sha = None
-    if run is not None and isinstance(raw, dict):
-        record = record_of_run(state, raw, run)
-        if record is None:
-            print(f"run {run} is not the worker of this head; nothing was saved", file=sys.stderr)
-            return 1
-        base_sha = record["base_sha"]
     try:
-        return emit(artifact_store.save_artifact(artifacts_dir, raw, base_sha=base_sha,
-                                                 publish=publish_enabled))
-    except artifact_store.ArtifactExistsError as e:
+        with state_writer.locked(state) as writer:
+            if run is not None and isinstance(raw, dict):
+                record = record_of_run(state, raw, run)
+                if record is None:
+                    print(f"run {run} is not the worker of this head; nothing was saved", file=sys.stderr)
+                    return 1
+                base_sha = record["base_sha"]
+            artifact = artifact_store.save_artifact(writer, artifacts_dir, raw, base_sha=base_sha)
+        return emit(artifact_store.publish_artifact(artifacts_dir, artifact) if publish_enabled else artifact)
+    except artifact_fields.ArtifactExistsError as e:
         print(str(e), file=sys.stderr)
         return 3
     except (artifact_fields.ArtifactError, OSError) as e:
@@ -316,6 +318,14 @@ def show_artifact(artifacts_dir, args):
 
 
 def main(argv):
+    try:
+        return run_command(argv)
+    except state_writer.LockBusy as e:
+        print(f"nothing was changed: {e}", file=sys.stderr)
+        return 1
+
+
+def run_command(argv):
     home, rest = cli_args.home_arg(argv)
     if not rest:
         return cli_args.usage_exit(USAGE)
@@ -324,27 +334,29 @@ def main(argv):
     artifacts_dir = moody_blues.resolve_artifacts_dir(home)
 
     if cmd == "next" and not args:
-        with state_files.locked(state):
-            return next_worker(state, artifacts_dir)
+        with state_writer.locked(state) as writer:
+            return next_worker(state, writer, artifacts_dir)
     if cmd == "started" and args:
         opts = parse_flags(args[1:], ("--run", "--dispatch"), ("--item",),
                            "usage: state.py started <pr key> --run <run> --dispatch <id> [--item <N>]")
-        with state_files.locked(state):
-            return started(state, args[0], opts["--run"], opts["--dispatch"], int(opts.get("--item", 0)))
+        with state_writer.locked(state) as writer:
+            return started(state, writer, args[0], opts["--run"], opts["--dispatch"], int(opts.get("--item", 0)))
     if cmd == "done" and args:
         opts = parse_flags(args[1:], ("--run",), (), "usage: state.py done <pr key> --run <run>")
-        with state_files.locked(state):
-            return done(state, artifacts_dir, args[0], opts["--run"])
+        with state_writer.locked(state) as writer:
+            return done(state, writer, artifacts_dir, args[0], opts["--run"])
     if cmd == "ack-stop" and not args:
-        return ack_stop(state)
+        with state_writer.locked(state) as writer:
+            return ack_stop(state, writer)
     if cmd == "unreported-stop" and not args:
         stop = state_files.read_json(state.stop)
         return 0 if stop and not stop.get("reported") else 1
     if cmd == "ack-missing-skills" and not args:
-        return ack_missing_skills(state)
+        with state_writer.locked(state) as writer:
+            return ack_missing_skills(state, writer)
     if cmd == "ack-outlook-unreadable" and not args:
-        with state_files.locked(state):
-            return ack_outlook_unreadable(state)
+        with state_writer.locked(state) as writer:
+            return ack_outlook_unreadable(state, writer)
     if cmd == "show" and not args:
         return emit(
             {

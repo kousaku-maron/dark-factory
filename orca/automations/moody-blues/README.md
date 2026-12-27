@@ -323,7 +323,7 @@ When `state/moody-blues/seen.json` does not exist, the first run records the cur
 | Exit code | Meaning |
 |---|---|
 | 0 | Found PRs to verify and a free slot, or has to tell you about a missing skill or an unreadable `outlook.json`, and wrote `state/moody-blues/pending.json` (with `--dry-run`, it would be written) |
-| 1 | Nothing to do, no free slot, busy (`pending.json` is younger than 15 minutes), or baseline recorded |
+| 1 | Nothing to do, no free slot, busy (`pending.json` is younger than 15 minutes, or another command holds `state.lock` for over 10 seconds), or baseline recorded |
 | 2 | Usage error |
 | 10 | Config error, invalid `seen.json`, or repository not found / inaccessible |
 | 11 | `gh` is not logged in |

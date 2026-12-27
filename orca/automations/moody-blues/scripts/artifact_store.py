@@ -3,23 +3,16 @@ Python standard library only.
 """
 from __future__ import annotations
 
-import json
 import os
 import sys
-import tempfile
 
 from artifact_fields import ArtifactError, validate_pr_number, validate_repo, validate_sha
 from artifact_input import normalize_artifact
 from pr_artifact import PrArtifactError, publish_pr_artifact
-from state_files import fsync_dir, remove
 from verification_artifacts import list_pr_artifacts
 from verification_text import render_verification_report
 
 PR_ARTIFACT_IDENTIFIER = "verification-report"
-
-
-class ArtifactExistsError(ArtifactError):
-    pass
 
 
 def artifact_filename(repo, pr_number, target_sha):
@@ -57,46 +50,23 @@ def resolve_review_mode(artifacts_dir, repo, pr_number, current_head_sha):
     return ("incremental", prev["target_sha"].lower())
 
 
-def write_artifact_atomic(artifacts_dir, artifact):
-    """Writes an immutable artifact JSON atomically; raises ArtifactExistsError if already present."""
-    os.makedirs(artifacts_dir, exist_ok=True)
-    dest = artifact_path(artifacts_dir, artifact["repo"], artifact["pr_number"], artifact["target_sha"])
-    if os.path.lexists(dest):
-        raise ArtifactExistsError(f"artifact already exists: {os.path.basename(dest)}")
-    tmp = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=artifacts_dir,
-            prefix=".tmp-",
-            delete=False,
-        ) as f:
-            tmp = f.name
-            json.dump(artifact, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, dest)
-        tmp = None
-        fsync_dir(artifacts_dir)
-    finally:
-        if tmp is not None:
-            remove(tmp)
-    return dest
-
-
-def save_artifact(artifacts_dir, raw, *, base_sha, publish, publish_seconds=30):
-    """Normalizes, saves, and, with publish, publishes an artifact. Returns it with whether it was published."""
+def save_artifact(writer, artifacts_dir, raw, *, base_sha):
+    """Normalizes and saves an artifact, and returns it. Its finding numbers depend on the artifacts saved so far, so both
+    happen under the lock of the writer."""
     artifact = normalize_artifact(raw, artifacts_dir, base_sha)
-    write_artifact_atomic(artifacts_dir, artifact)
-    if not publish:
-        return artifact
+    writer.write_artifact(
+        artifact_path(artifacts_dir, artifact["repo"], artifact["pr_number"], artifact["target_sha"]), artifact)
+    return artifact
+
+
+def publish_artifact(artifacts_dir, artifact, *, seconds=30):
+    """Publishes a saved artifact on its PR, and returns it with whether that worked. It waits for GitHub, so call it
+    without the lock."""
     markdown = render_verification_report(
         artifact, history=list_pr_artifacts(artifacts_dir, artifact["repo"], artifact["pr_number"]))
     try:
         publish_pr_artifact(artifact["repo"], artifact["pr_number"], PR_ARTIFACT_IDENTIFIER, markdown,
-                            commit_oid=artifact["target_sha"], timeout=publish_seconds)
+                            commit_oid=artifact["target_sha"], timeout=seconds)
     except PrArtifactError as e:
         print(f"warning: failed to publish PR artifact: {e}", file=sys.stderr)
         return dict(artifact, pr_artifact_published=False, pr_artifact_error=str(e))
