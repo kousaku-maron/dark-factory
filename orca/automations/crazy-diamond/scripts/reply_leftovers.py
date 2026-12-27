@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 
 import crazy_diamond
+import model
 import reply_ledger
 from reply_ledger import DRAFT, POST, UNWRITTEN, WAITING
 
@@ -44,8 +45,8 @@ def check(ledger, notices, found, now):
     """Notes in notices what GitHub says. found is {pr key: its pullRequest node, or None when it cannot be read}."""
     for key, pull in found.items():
         state = pull["state"] if pull else UNREADABLE
-        bodies = [c["body"] for review in crazy_diamond.nodes((pull or {}).get("reviews"))
-                  for c in crazy_diamond.nodes(review["comments"])]
+        bodies = [c["body"] for review in model.nodes((pull or {}).get("reviews"))
+                  for c in model.nodes(review["comments"])]
         entry = notices.setdefault(key, {"checked": {}, "told": []})
         for note, record in candidates(ledger["prs"][key], state != OPEN_STATE, now).items():
             # A draft that is gone was sent or deleted by the owner. When it was to be posted, that is not known to be

@@ -1,7 +1,7 @@
 """The reply to each review comment: what it says, who decided it, and what of it is on GitHub.
 
 <state>/replies.json holds {"prs": {"o/r#1": {"url", "next", "comments": {<comment id>: record}}}}. Only replies.py writes
-it, under <state>/replies.lock. Everybody else reads it. A record is:
+it, with reply_settler.py, under <state>/replies.lock. Everybody else reads it. A record is:
 
     comment     {"id", "type", "url", "updated_at", "thread", "root", "author", "class"}; type is review_comment,
                 issue_comment, or review
@@ -16,7 +16,7 @@ it, under <state>/replies.lock. Everybody else reads it. A record is:
                 "asked" is true once replies.py printed a question about it for the owner, or they deleted its draft,
                 or they were asked about another comment of its thread when only a permission would have posted it.
                 A wont_fix_allowed one also has "allowed", what the worker gave for it: {"sorted", "why_not_act", "quote",
-                "read", "follow_up"}, any of which may be missing; "proof", what replies.py found when it checked that:
+                "read", "follow_up"}, any of which may be missing; "proof", what reply_settler.py found when it checked that:
                 {"at", "refused": None or {"code", "why"}, "quote_url"}, missing until then
     written     None, or {"as": ...}: post, draft, react, none, or text (a draft GitHub cannot hold, so the report has it);
                 leaving (its draft was deleted to post it, and the post is not confirmed); sent (GitHub took the post,
@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import crazy_diamond
 import pr_stack
+import state_files
 from crazy_diamond import ALLOWED, WONT_FIX
 
 POST, DRAFT, REACT, NONE = "post", "draft", "react", "none"
@@ -49,7 +50,7 @@ LEFT_AFTER = pr_stack.WAIT_LIMIT  # on an open PR, a worker may still be at it b
 
 
 def load(state):
-    return crazy_diamond.read_json(state.replies) or {"prs": {}}
+    return state_files.read_json(state.replies) or {"prs": {}}
 
 
 def marker(comment_id):
@@ -186,7 +187,7 @@ def is_left(record, closed, now):
     if closed:
         return ((record["written"] or {}).get("as") == DRAFT or here == ANSWERED
                 or (here == UNWRITTEN and goal(record) in (POST, DRAFT)))
-    return here in (ANSWERED, UNWRITTEN) and now >= crazy_diamond.parse_iso(record["changed_at"]) + LEFT_AFTER
+    return here in (ANSWERED, UNWRITTEN) and now >= state_files.parse_iso(record["changed_at"]) + LEFT_AFTER
 
 
 def summary(record):

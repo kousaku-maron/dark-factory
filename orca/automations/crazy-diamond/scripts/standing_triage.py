@@ -13,7 +13,9 @@ import sys
 import time
 import uuid
 
-import crazy_diamond
+import state_files
+import triage_report
+import verifier_findings
 import verifier_questions
 import verifier_triage
 from pr_artifact import PrArtifactError, publish_pr_artifact, read_pr_artifact
@@ -26,9 +28,9 @@ MAX_ROUNDS = 3  # a log that changes while the report is on its way is published
 def _why_nothing(artifacts_dir, repo, pr_number, sha, entries, trust_records):
     """Why the commit gets no report from here, or None when it does. entries are the triage records of the PR.
     trust_records leaves out a commit whose standing findings were all recorded there: the record commands published it."""
-    if not crazy_diamond.FULL_SHA_RE.fullmatch(sha):
+    if not triage_report.FULL_SHA_RE.fullmatch(sha):
         return f"target_sha is not a full commit SHA: {sha}"
-    found = crazy_diamond.load_verifier_artifact(artifacts_dir, repo, pr_number, sha)
+    found = verifier_findings.load_verifier_artifact(artifacts_dir, repo, pr_number, sha)
     if found is None:
         return f"no valid verifier artifact is saved for {sha}"
     data = found[1]
@@ -37,11 +39,11 @@ def _why_nothing(artifacts_dir, repo, pr_number, sha, entries, trust_records):
     artifacts = list_pr_artifacts(artifacts_dir, repo, pr_number)
     if not artifacts or artifacts[0]["target_sha"] != sha:
         return f"the verifier artifact of {sha} is not the newest of the PR"
-    _, _, blocking, suggestions = crazy_diamond.read_verifier_artifact(artifacts_dir, repo, pr_number, sha)
-    blocking, suggestions = crazy_diamond.left_to_handle(repo, pr_number, blocking, suggestions, entries)
+    _, _, blocking, suggestions = verifier_findings.read_verifier_artifact(artifacts_dir, repo, pr_number, sha)
+    blocking, suggestions = verifier_findings.left_to_handle(repo, pr_number, blocking, suggestions, entries)
     recorded = {e["fingerprint"] for e in entries}
     recorded_here = {e["fingerprint"] for e in entries
-                     if e["target_sha"] == sha and e["disposition"] != crazy_diamond.NOT_TRIAGED}
+                     if e["target_sha"] == sha and e["disposition"] != verifier_triage.NOT_TRIAGED}
     waiting = [f for f in blocking if f["fingerprint"] not in recorded_here] + [
         f for f in suggestions if f["fingerprint"] not in recorded]
     # Past findings do not wait for the worker: at a round limit none starts, and no other report says what became of them.
@@ -54,11 +56,11 @@ def _why_nothing(artifacts_dir, repo, pr_number, sha, entries, trust_records):
 
 
 def _published(state):
-    return (crazy_diamond.read_json(state.triage_reports) or {}).get("prs") or {}
+    return (state_files.read_json(state.triage_reports) or {}).get("prs") or {}
 
 
 def _remember(state, key, value):
-    crazy_diamond.write_json(state.triage_reports, {"prs": {**_published(state), key: value}})
+    state_files.write_json(state.triage_reports, {"prs": {**_published(state), key: value}})
 
 
 def publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github=False):
@@ -72,7 +74,7 @@ def publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github=Fals
     stop_at = time.monotonic() + seconds
     key, result = f"{repo}#{pr_number}", None
     for _ in range(MAX_ROUNDS):
-        with crazy_diamond.locked(state):
+        with state_files.locked(state):
             lines, entries = ([x for x in log if (x["repo"], x["pr_number"]) == (repo, pr_number)] for log in (
                 verifier_questions.read_log(state.verifier_questions),
                 verifier_triage.read_log(state.verifier_triage)))
@@ -86,20 +88,20 @@ def publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github=Fals
                                                trust_records=not ask_github and before is None)
         if why:
             return NOTHING, why
-        markdown = crazy_diamond.render_verification_triage(
+        markdown = triage_report.render_verification_triage(
             entries, verifier_questions.fold(lines, entries), artifacts_dir, repo, pr_number)
         try:
-            there = read_pr_artifact(repo, pr_number, crazy_diamond.PR_ARTIFACT_IDENTIFIER, sha,
+            there = read_pr_artifact(repo, pr_number, triage_report.PR_ARTIFACT_IDENTIFIER, sha,
                                      timeout=_left(stop_at))
             result = result or CURRENT
             if there is None or there.split() != markdown.split():
-                publish_pr_artifact(repo, pr_number, crazy_diamond.PR_ARTIFACT_IDENTIFIER, markdown, commit_oid=sha,
+                publish_pr_artifact(repo, pr_number, triage_report.PR_ARTIFACT_IDENTIFIER, markdown, commit_oid=sha,
                                     timeout=_left(stop_at))
                 result = PUBLISHED
         except PrArtifactError as e:
             print(f"warning: failed to publish PR artifact: {e}", file=sys.stderr)
             return FAILED, str(e)
-        with crazy_diamond.locked(state):
+        with state_files.locked(state):
             if _published(state).get(key) == before:  # else a record command published meanwhile: look again
                 _remember(state, key, made_from)
     return FAILED, f"the logs changed {MAX_ROUNDS} times meanwhile; run it again"
@@ -115,14 +117,14 @@ def _left(stop_at):
 def record_command_published(state, repo, pr_number):
     """Makes the next publish ask GitHub again. Call it after a record command's own publish: that one may have been
     slow and have landed over a newer report."""
-    with crazy_diamond.locked(state):
+    with state_files.locked(state):
         _remember(state, f"{repo}#{pr_number}", {"ask_again": uuid.uuid4().hex})
 
 
 def forget(state, open_prs):
     """Drops the PRs that are no longer open from triage-reports.json."""
-    with crazy_diamond.locked(state):
+    with state_files.locked(state):
         published = _published(state)
         kept = {key: value for key, value in published.items() if key in open_prs}
         if kept != published:
-            crazy_diamond.write_json(state.triage_reports, {"prs": kept})
+            state_files.write_json(state.triage_reports, {"prs": kept})

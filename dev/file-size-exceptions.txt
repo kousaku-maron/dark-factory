@@ -5,8 +5,6 @@
 # the file down. A file within the limit leaves the list.
 apps/pstack-out-of-tree/scripts/lib/gh-text.awk | 834
 orca/automations/aerosmith/scripts/aerosmith.py | 926
-orca/automations/crazy-diamond/scripts/crazy_diamond.py | 1488
-orca/automations/crazy-diamond/scripts/precheck.py | 808
 orca/automations/harvest/scripts/precheck.py | 1255
 orca/lib/bot_config_api.py | 1581
 orca/plugins/bot-config/src/core.ts | 877

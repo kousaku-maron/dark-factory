@@ -1,6 +1,6 @@
 ---
 name: crazy-diamond-dispatch
-description: crazy-diamond が PR に worker を起こすときに、人や別の worker の hold、ほかの人の push、重なった agent の実行、落ちた実行との順番で、同じ PR に2人が入ったり、ほかの人の push の上に worker が push したりしないか、head が動いて止まった仕事がやり直されるかを、また、積み重なった PR が下から順に進み、待っている PR がいつか始まるかを、TLA+ のモデルと TLC で確かめる。orca/automations/crazy-diamond/ の precheck.py、state.py、outlook.py、crazy_diamond.py の blocked と lock、SKILL.md の worker の手順、orca/lib/ の pr_stack.py と worker_runs.py を変えたときに使う。
+description: crazy-diamond が PR に worker を起こすときに、人や別の worker の hold、ほかの人の push、重なった agent の実行、落ちた実行との順番で、同じ PR に2人が入ったり、ほかの人の push の上に worker が push したりしないか、head が動いて止まった仕事がやり直されるかを、また、積み重なった PR が下から順に進み、待っている PR がいつか始まるかを、TLA+ のモデルと TLC で確かめる。orca/automations/crazy-diamond/ の precheck.py、state.py、outlook.py、pr_events.py、pr_heads.py、pr_holds.py、worker_queue.py、state_files.py の lock、SKILL.md の worker の手順、orca/lib/ の pr_stack.py と worker_runs.py を変えたときに使う。
 ---
 
 # crazy-diamond dispatch
@@ -75,7 +75,7 @@ The other configs each take one guard out of the code, and the rule the guard ke
 | Config | The guard taken out | Breaks |
 |---|---|---|
 | `NoLock` | `state.lock` in `state.py` (`next` and `hold` read and write in two steps), with two sessions | `OneWorker`, `NoOverlapWithHold` |
-| `NoHoldCheck` | The hold check in `crazy_diamond.blocked` | `NoOverlapWithHold` |
+| `NoHoldCheck` | The hold check in `pr_holds.blocked` | `NoOverlapWithHold` |
 | `NoRefuse` | `hold`'s exit 3 when a worker runs on a held PR | `NoOverlapWithHold` |
 | `NoStartCheck` | The worker's check that the branch is at `head_sha` | `NoPushAfterMove` |
 | `Retry` | The rule not to pull and push again after a rejected push | `NoPushAfterMove` |
@@ -129,9 +129,13 @@ Until `check_workers` and `unrouted_events` came, `LiveCrash` broke `ConflictNot
 
 The header of each `.tla` file maps each action to the code. Code that the models cover, in `orca/automations/crazy-diamond/`:
 
-- `scripts/precheck.py`: `run` (the order of `write_heads`, `workers.json`, `pending.json`, and `seen.json`; `startable`), `plan` (the deferral of a held PR's conflict), `track_heads`, `expired_holds`, `busy`, `check_workers`, `queue_again`, `still_stands`, `queue_moved`
+- `scripts/precheck.py`: `run` (the order of `write_heads`, `workers.json`, `pending.json`, and `seen.json`; `startable`), `busy`
+- `scripts/pr_events.py`: `plan` (the deferral of a held PR's conflict), `expired_holds`
+- `scripts/pr_heads.py`: `track_heads`
+- `scripts/worker_queue.py`: `check_workers`, `queue_again`, `still_stands`, `queue_moved`, `without_run`
 - `scripts/outlook.py`: `unrouted_events`, `given_up`, `Outlook.coming_work`, `start_blocker`, and `queue`
-- `scripts/crazy_diamond.py`: `blocked`, `hold_matches`, `locked`, `without_run`
+- `scripts/pr_holds.py`: `blocked`, `hold_matches`
+- `scripts/state_files.py`: `locked`
 - `scripts/state.py`: `claim`, `route` and `send` (the queue and `hold_expired`), `next_worker`, `started`, `done`, `hold`, `release`, and `main` (which commands take the lock, and `finish`)
 - `skills/crazy-diamond/SKILL.md`: step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.check` and `without_report`

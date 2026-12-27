@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 
-from crazy_diamond import TriageError
+from record_fields import TriageError
 
 REASON, QUOTE, CHANGED, ITEM = "reason", "quote", "changed", "item"
 WAIT = "wait"

@@ -9,9 +9,9 @@ from __future__ import annotations
 import os
 import re
 
+import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
 import verification_text
-from crazy_diamond import TriageError
-from record_fields import as_count, as_line, as_list, as_object, as_text, too_long
+from record_fields import TriageError, as_count, as_line, as_list, as_object, as_text, too_long
 
 NOT_WRONG, LEAVES_NO_TRACE = "not_wrong", "leaves_no_trace"
 SIDES = ("users", "operators", "other_code")
