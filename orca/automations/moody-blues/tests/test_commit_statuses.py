@@ -195,14 +195,16 @@ class WhatAHeadGets(StatusCase):
         left_out = "never verified at this head (exclude or path_globs)"
         self.assertEqual(waiting, {1: left_out, 2: left_out, 3: left_out, 9: "never verified at this head (baseline)"})
 
-    def test_a_pr_left_out_while_a_worker_runs_on_its_older_head_gets_none(self):
+    def test_a_pr_left_out_while_a_worker_runs_gets_none(self):
         self.write_config(ON + "exclude:\n  labels:\n    - skip\n")
         self.github(pr_node(1))
         self.precheck(code=0)
         self.assertEqual(self.run_script("state.py", "next").returncode, 0)
-        self.github(pr_node(1, sha=SHA2, labels=["skip"]))
-        self.precheck(code=1)
-        self.assertEqual(self.statuses(), {})
+        for sha in (SHA1, SHA2):
+            with self.subTest(sha=sha):
+                self.github(pr_node(1, sha=sha, labels=["skip"]))
+                self.precheck(code=1)
+                self.assertEqual(self.statuses(), {})
 
     def test_a_fork_of_a_listed_author_gets_none(self):
         self.write_config(ON + 'authors:\n  - "@me"\n  - "dependabot[bot]"\n')

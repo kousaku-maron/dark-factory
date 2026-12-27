@@ -46,7 +46,7 @@ def _verified(cfg, pr):
 
 def _wanted(cfg, pr, standing, record, can_start):
     """(state, description) of the status the PR's head should have, or None for no status."""
-    if standing == turns.OUT_OF_SCOPE:
+    if standing == turns.OUT_OF_SCOPE or model.is_excluded(cfg, pr):  # also one that was excluded while its worker runs
         return None
     if standing == turns.VERIFIED:
         return _verified(cfg, pr)
@@ -59,7 +59,7 @@ def _wanted(cfg, pr, standing, record, can_start):
             return "error", status_text.no_result(record["failures"])
         return "pending", status_text.WAITS
     # turns.standing has not looked at all files of these, so whether path_globs wants them may be open.
-    if model.is_excluded(cfg, pr) or not model.matches_path_globs(cfg, pr.files):
+    if not model.matches_path_globs(cfg, pr.files):
         return None
     return "pending", PENDING[standing]
 
