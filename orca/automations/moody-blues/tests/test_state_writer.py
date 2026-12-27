@@ -62,29 +62,33 @@ class Races(RaceCase):
     def test_ack_stop_does_not_overwrite_the_next_stop(self):
         self.save("stop.json", stop("the old stop"))
         self.github(fail={"exit": 1, "stderr": "the new stop"})
-        self.race(("state.py", "ack-stop"), "stop.json", ("precheck.py",))
+        self.race(("state.py", "ack-stop", LONG_AGO), "stop.json", ("precheck.py",))
         found = self.saved("stop.json")
         self.assertEqual((found["message"], found["reported"]), ("gh exited 1: the new stop", False))
 
     def test_a_precheck_that_stops_again_does_not_undo_ack_stop(self):
         self.github(fail={"exit": 1, "stderr": "down"})
         self.run_script("precheck.py")
-        self.assertEqual(self.race(("precheck.py",), "stop.json", ("state.py", "ack-stop")), (12, 0))
+        ack = ("state.py", "ack-stop", self.saved("stop.json")["since"])
+        self.assertEqual(self.race(("precheck.py",), "stop.json", ack), (12, 0))
         self.assertIs(self.saved("stop.json")["reported"], True)
 
     def test_ack_stop_does_not_bring_back_a_stop_that_is_over(self):
         self.save("stop.json", stop("over"))
-        self.race(("state.py", "ack-stop"), "stop.json", ("precheck.py",))
+        self.race(("state.py", "ack-stop", LONG_AGO), "stop.json", ("precheck.py",))
         self.assertIsNone(self.saved("stop.json"))
 
     def test_ack_stop_does_not_mark_a_stop_the_agent_has_not_read(self):
         self.save("stop.json", stop("the old stop"))
-        self.saved("stop.json")  # the agent reads it to tell the owner
         self.github(fail={"exit": 1, "stderr": "the new stop"})
         self.assertEqual(self.run_script("precheck.py").returncode, 12)
-        self.run_script("state.py", "ack-stop")
+        ack = self.run_script("state.py", "ack-stop", LONG_AGO)  # the agent read and told the old stop
         found = self.saved("stop.json")
         self.assertEqual((found["message"], found["reported"]), ("gh exited 1: the new stop", False))
+        self.assert_run(ack, 1, "", f"stop.json is about another stop, since {found['since']}: {found['message']}; "
+                                    "nothing was acknowledged\n")
+        self.assertEqual(self.run_script("state.py", "ack-stop", found["since"]).returncode, 0)
+        self.assertEqual(self.saved("stop.json"), dict(found, reported=True))
 
     def missing(self, *skills):
         self.save("missing_skills.json", {"agent": "claude", "skills": list(skills), "searched": [], "since": LONG_AGO,
@@ -166,7 +170,7 @@ class Waiting(RaceCase):
             fcntl.flock(held, fcntl.LOCK_EX)
             before = self.state_files()
             for run, args in (
-                    (state_command, ("next",)), (state_command, ("ack-stop",)),
+                    (state_command, ("next",)), (state_command, ("ack-stop", LONG_AGO)),
                     (state_command, ("ack-missing-skills",)), (state_command, ("ack-outlook-unreadable",)),
                     (state_command, ("started", KEY, "--run", "r", "--dispatch", "d")),
                     (state_command, ("done", KEY, "--run", "r")),

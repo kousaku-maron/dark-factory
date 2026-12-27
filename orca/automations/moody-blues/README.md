@@ -407,7 +407,7 @@ When `state/moody-blues/seen.json` does not exist, the first run records the cur
 | 12 | `gh` missing, failed, or returned a GitHub API error |
 | 13 | GitHub refuses the [commit status](#the-commit-status-on-a-pr), or something else writes one with that name. Verification goes on: a run with PRs to verify exits `0` |
 
-When `precheck.py` exits `10` or above, the reason is recorded in `state/moody-blues/stop.json`. `automation-precheck.sh` wakes the agent once for each new stop until `state.py ack-stop` marks it reported.
+When `precheck.py` exits `10` or above, the reason is recorded in `state/moody-blues/stop.json`. `automation-precheck.sh` wakes the agent once for each new stop until `state.py ack-stop <since>` marks it reported. `<since>` is the `since` of the stop the agent told you about: when `stop.json` is about another stop by then, the command changes nothing and exits `1`.
 
 ### `state.py`
 
@@ -416,7 +416,7 @@ cd ~/.orca/bots/<bot>
 python3 scripts/moody-blues/state.py --home . next
 python3 scripts/moody-blues/state.py --home . started <OWNER/REPO#N> --run <run> --dispatch <id> [--item <N>]
 python3 scripts/moody-blues/state.py --home . done <OWNER/REPO#N> --run <run>
-python3 scripts/moody-blues/state.py --home . ack-stop
+python3 scripts/moody-blues/state.py --home . ack-stop <since>
 python3 scripts/moody-blues/state.py --home . unreported-stop
 python3 scripts/moody-blues/state.py --home . ack-missing-skills
 python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable

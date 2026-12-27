@@ -7,7 +7,8 @@
                                                                    when run R is no longer the PR's worker, which must
                                                                    then change nothing
     state.py [--home DIR] done <pr key> --run R                    deletes the record of a worker that ended
-    state.py [--home DIR] ack-stop
+    state.py [--home DIR] ack-stop <since>                         the owner has been told about the stop.json with this
+                                                                   since; exit 1 when it is about another stop by now
     state.py [--home DIR] unreported-stop
     state.py [--home DIR] ack-missing-skills
     state.py [--home DIR] ack-outlook-unreadable                   the owner has been told about outlook_unreadable.json;
@@ -119,11 +120,15 @@ def parse_flags(args, required, optional, usage):
     return pairs
 
 
-def ack_stop(state, writer):
+def ack_stop(state, writer, since):
     stop = state_files.read_json(state.stop)
     if not stop:
         print("no stop to acknowledge")
         return 0
+    if stop.get("since") != since:
+        print(f"stop.json is about another stop, since {stop.get('since')}: {stop.get('message')}; nothing was "
+              "acknowledged", file=sys.stderr)
+        return 1
     writer.write_stop(dict(stop, reported=True))
     print(f"acknowledged: {stop.get('message')}")
     return 0
@@ -345,9 +350,9 @@ def run_command(argv):
         opts = parse_flags(args[1:], ("--run",), (), "usage: state.py done <pr key> --run <run>")
         with state_writer.locked(state) as writer:
             return done(state, writer, artifacts_dir, args[0], opts["--run"])
-    if cmd == "ack-stop" and not args:
+    if cmd == "ack-stop" and len(args) == 1:
         with state_writer.locked(state) as writer:
-            return ack_stop(state, writer)
+            return ack_stop(state, writer, args[0])
     if cmd == "unreported-stop" and not args:
         stop = state_files.read_json(state.stop)
         return 0 if stop and not stop.get("reported") else 1

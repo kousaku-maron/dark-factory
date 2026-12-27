@@ -139,6 +139,11 @@ class BotHome(unittest.TestCase):
     def precheck(self, *args):
         return self.script("precheck.py", *args)
 
+    def release(self):
+        """The agent that claimed processing.json ends."""
+        r = self.script("state.py", "release", self.read("processing")["generated_at"])
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+
     def precheck_dying_after(self, *names):
         """A live run that dies right after it writes the first of these state files."""
         self.extra_env = {"PYTHONPATH": os.path.join(HERE, "crash_hook"), "HARVEST_DIE_AFTER": ",".join(names)}
@@ -617,7 +622,7 @@ class RunTest(BotHome):
         self.assertEqual(claimed.returncode, 0)
         self.assertIn("ticket_missing", claimed.stdout)
         self.assertEqual(self.script("state.py", "claim").returncode, 1)
-        self.script("state.py", "release")
+        self.release()
         self.assertIsNone(self.read("processing"))
 
     def assertStop(self, code, kind, text):
@@ -1845,7 +1850,7 @@ class HookTest(HookHome):
         self.precheck_dying_after("pending.json")  # observed.json does not yet say the run was told
         self.assertEqual(self.script("state.py", "claim").returncode, 0)
         self.ledger("hook-start", run)
-        self.script("state.py", "release")
+        self.release()
         self.assertEqual(self.events(), {})
 
     def test_an_answer_counts_only_for_the_drift_it_was_given_to(self):
@@ -1874,7 +1879,7 @@ class HookTest(HookHome):
         due = self.claim()[f"hook_due:{run}"]
         self.run_hook(run, ok=True, draft="New ticket: Issue 3",
                       link={"item": f"{REPO}#3", "ticket": T1})
-        self.script("state.py", "release")
+        self.release()
         self.tracker["tickets"] = [ticket(T1, "Not started")]
         self.assertEqual(self.events(), {})
         then = self.answer(run, "announce")
@@ -1912,7 +1917,7 @@ class HookTest(HookHome):
         self.precheck_dying_after("pending.json")  # observed.json never records what the run was told
         due = self.claim()[f"hook_due:{run}"]
         self.run_hook(run, ok=True, draft="D", link={"item": f"{REPO}#3", "ticket": T1})
-        self.script("state.py", "release")
+        self.release()
         self.tracker["tickets"] = [ticket(T1, "Not started")]
         self.assertEqual(self.events(), {})
         then = self.answer(run, "announce")
@@ -2008,7 +2013,7 @@ class DetectTest(HookSteps, BotHome):
                          ("add-pr-link", self.key, ev["occurrence"], self.key))
         self.add_link()
         self.done(run, ok=True, summary="added PR 2 to the ticket")
-        self.script("state.py", "release")
+        self.release()
         before = self.bodies()
         self.assertEqual(self.events(), {})
         self.assertEqual(self.bodies(), before + 1)  # the body is read again though updated_at did not change
@@ -2029,7 +2034,7 @@ class DetectTest(HookSteps, BotHome):
     def test_a_hook_that_ends_ok_while_the_drift_stays_tells_the_drift_once(self):
         run = self.started()
         self.done(run, ok=True, summary="the link is there")
-        self.script("state.py", "release")
+        self.release()
         events = self.events()
         self.assertEqual(list(events), [self.key])
         ev = events[self.key]
@@ -2041,7 +2046,7 @@ class DetectTest(HookSteps, BotHome):
     def test_a_failed_hook_never_runs_again_and_the_drift_is_not_told(self):
         run = self.started()
         self.done(run, ok=False, error="the ticket is locked")  # the agent tells the owner on the Orca item
-        self.script("state.py", "release")
+        self.release()
         self.assertEqual(self.events(), {})
         self.assertEqual(self.events(), {})
         self.assertEqual(self.read("observed")["detect"], {run: "due"})
@@ -2050,7 +2055,7 @@ class DetectTest(HookSteps, BotHome):
         first = self.started()
         self.add_link()
         self.done(first, ok=True)
-        self.script("state.py", "release")
+        self.release()
         self.assertEqual(self.events(), {})
         self.assertEqual(self.read("observed")["detect"], {})
         self.tracker["tickets"][0].update(body_urls=[], updated_at="2")  # someone removes the link again
@@ -2098,7 +2103,7 @@ class DetectTest(HookSteps, BotHome):
         self.precheck_dying_after("pending.json")  # seen.json never records the drift
         [ev] = self.claim().values()
         self.run_hook(ev["run"], ok=False, error="the ticket is locked")
-        self.script("state.py", "release")
+        self.release()
         self.assertEqual(self.events(), {})
         self.assertEqual(self.read("seen")["drifts"][self.key]["occurrence"], ev["occurrence"])
         self.assertEqual(self.events(), {})
@@ -2107,7 +2112,7 @@ class DetectTest(HookSteps, BotHome):
         run = self.started()
         self.add_link()
         self.done(run, ok=True)
-        self.script("state.py", "release")
+        self.release()
         self.assertEqual(self.events(), {})  # seen.json drops the drift
         self.tracker["tickets"][0].update(body_urls=[], updated_at="2")
         again, _ = self.due()
@@ -2117,13 +2122,13 @@ class DetectTest(HookSteps, BotHome):
         run = self.started_by_a_dead_run()
         self.add_link()
         self.done(run, ok=True)
-        self.script("state.py", "release")
+        self.release()
         # the next run sees the drift gone, tells a new drift of T2, and dies after pending.json too
         self.gh["items"] = [pr(2, body=tracker_url(T1)), pr(3, body=tracker_url(T2))]
         self.tracker["tickets"].append(ticket(T2, "In review"))
         other = self.started_by_a_dead_run()
         self.done(other, ok=False, error="the ticket is locked")
-        self.script("state.py", "release")
+        self.release()
         self.tracker["tickets"][0].update(body_urls=[], updated_at="2")  # someone removes the link again
         events = self.events()
         self.assertEqual([e["drift"]["key"] for e in events.values() if e["kind"] == "hook_due"], [self.key])
@@ -2148,7 +2153,7 @@ class DetectTest(HookSteps, BotHome):
         run = self.started()
         self.add_link()
         self.done(run, ok=True, draft="PR 2 is on the ticket now")
-        self.script("state.py", "release")
+        self.release()
         self.assertEqual(self.events(), {})
         then = self.answer(run, "announce")
         ev = self.events()[f"hook_due:{then}"]
@@ -2215,7 +2220,7 @@ class HookRereadTest(HookSteps, BotHome):
         self.assertEqual(self.ledger("hook-start", run).returncode, 0)
         self.tracker["tickets"][1]["body_urls"] = []
         self.done(run, **result)
-        self.script("state.py", "release")
+        self.release()
         return run
 
     def test_the_run_after_a_done_hook_reads_the_bodies_of_the_drifts_tickets_once(self):
@@ -2296,7 +2301,7 @@ class AfterWriteTest(HookSteps, FixStatusHome):
         self.assertEqual(self.precheck().returncode, 0)
         due = self.told(self.claim())["tell-fix"]
         self.run_hook(due["run"], ok=True, draft="T1 is Done now")
-        self.script("state.py", "release")
+        self.release()
         self.landed("Done")
         return due
 
@@ -2381,7 +2386,7 @@ class AfterWriteTest(HookSteps, FixStatusHome):
                          ("tell-fix", tracker_url(T1), due["writes"], due["written_at"]))
         self.assertEqual(json.loads(self.ledger("hook-start", run).stdout), {"run": run, "resume": True})
         self.done(run, ok=True, draft="T1 is Done now")
-        self.script("state.py", "release")
+        self.release()
         self.landed("Done")
         self.assertEqual(self.events(), {})
         self.assertEqual(self.ledger("answer", run, "tell-fix").returncode, 2)  # never answered

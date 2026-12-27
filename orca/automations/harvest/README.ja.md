@@ -488,7 +488,7 @@ UTF-8 で、1 行に 1 つの JSON オブジェクト。空行は飛ばし、知
 | `precheck.lock` | precheck だけ | 2 本目の precheck を動かさないためのロック。実行の間ずっと持つ |
 | `seen.json` | precheck だけ | 最後に書いた実行が読み始めた時刻（`saved_at`）、今あるずれと、それぞれの `occurrence`（ずれが現れるたびに新しくなる id）、案件の Orca item がリンクするもの（`subject`）、ステータスのずれの原因と、見つけたときのステータスと `set_to` |
 | `pending.json` | precheck | エージェントを待っている 1 回分のイベント |
-| `processing.json` | `state.py claim` | エージェントが処理中のイベント |
+| `processing.json` | `state.py claim`。消すのは `state.py release <generated_at>` で、受け取ったエージェントのものだけを消す | エージェントが処理中のイベント |
 | `stop.json` | precheck。伝えた印は `state.py ack-stop` が付ける | 止まった理由と、エージェントが伝えたか |
 | `last-run.json` | precheck | 直近の実行の件数・API 回数・時間・`notes` |
 | `snapshot.jsonl` | `precheck.py --shadow` だけ | 直近の shadow 実行の結びつき・ずれ・API 回数（[正規化 JSONL](#正規化-jsonl)） |

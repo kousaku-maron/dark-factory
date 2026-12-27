@@ -701,7 +701,8 @@ class PrecheckAndStateTests(unittest.TestCase):
         w = self.run_script("automation-precheck.sh")
         self.assertEqual(w.returncode, 0)  # wakes once for unreported stop
         self.assertEqual(self.run_script("state.py", "unreported-stop").returncode, 0)
-        self.assertEqual(self.run_script("state.py", "ack-stop").returncode, 0)
+        since = json.loads(self.run_script("state.py", "show").stdout)["stop"]["since"]
+        self.assertEqual(self.run_script("state.py", "ack-stop", since).returncode, 0)
         self.assertEqual(self.run_script("state.py", "unreported-stop").returncode, 1)
         w2 = self.run_script("automation-precheck.sh")
         self.assertEqual(w2.returncode, 1)  # already reported

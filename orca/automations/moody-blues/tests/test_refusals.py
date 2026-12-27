@@ -176,7 +176,7 @@ class Arguments(ScriptCase):
                 self.assert_run(self.run_script("state.py", *args), 2, "", usage)
 
     def test_state_without_a_command_it_knows_lists_them_all(self):
-        for args in ((), ("nope",), ("next", "x"), ("show", "x")):
+        for args in ((), ("nope",), ("next", "x"), ("show", "x"), ("ack-stop",)):
             r = self.run_script("state.py", *args)
             self.assert_run(r, 2, "")
             for command in ("next", "started", "done", "ack-stop", "unreported-stop", "ack-missing-skills",
@@ -193,7 +193,7 @@ class Arguments(ScriptCase):
 
     def test_commands_with_nothing_to_do(self):
         for args, code, stdout, stderr in (
-                (["next"], 1, "", "nothing pending\n"), (["ack-stop"], 0, "no stop to acknowledge\n", ""),
+                (["next"], 1, "", "nothing pending\n"), (["ack-stop", "x"], 0, "no stop to acknowledge\n", ""),
                 (["ack-missing-skills"], 0, "no missing skills to acknowledge\n", ""),
                 (["ack-outlook-unreadable"], 0, "crazy-diamond's outlook.json can be read again\n", ""),
                 (["unreported-stop"], 1, "", ""), (["list-artifacts"], 0, "[]\n", "")):
