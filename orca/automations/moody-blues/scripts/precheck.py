@@ -59,6 +59,7 @@ import installed_skills
 import model
 import moody_blues
 import pr_authors
+import pr_checks
 import pr_statuses
 import state_files
 import state_writer
@@ -77,8 +78,7 @@ PR_FIELDS = f"""
       repository {{ nameWithOwner }}
       {pr_authors.AUTHOR_FIELDS}
       labels(first: 20) {{ nodes {{ name }} }}
-      commits(last: 1) {{ nodes {{ commit {{ oid statusCheckRollup {{
-        contexts(first: {github.MAX_CONTEXTS}) {{ {github.CONTEXT_FIELDS} }} }} }} }} }}
+      commits(last: 1) {{ nodes {{ commit {{ oid {pr_checks.ROLLUP_FIELDS} }} }} }}
       files(first: {github.MAX_FILES}) {{ totalCount nodes {{ path }} }}"""
 
 

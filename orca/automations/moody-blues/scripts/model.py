@@ -8,6 +8,7 @@ import fnmatch
 import re
 
 from commit_status import without_marks
+from pr_checks import head_contexts
 
 GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 PENDING_STATES = {"PENDING", "EXPECTED"}
@@ -112,17 +113,10 @@ def nodes(value):
     return [n for n in ((value or {}).get("nodes") or []) if n]
 
 
-def head_contexts(node):
-    """The `contexts` connection of a PR node's latest commit, or None when it has no checks."""
-    commits = nodes(node.get("commits"))
-    rollup = (commits[-1].get("commit") or {}).get("statusCheckRollup") if commits else None
-    return (rollup or {}).get("contexts")
-
-
 def ci_status(node):
     """Returns 'green', 'pending', 'failed', or 'none' for a PR node's latest commit checks, without the statuses that
     Automations wrote. GitHub's own rollup state counts those too, so it is not read."""
-    contexts = without_marks(nodes(head_contexts(node)))
+    contexts = without_marks(head_contexts(node))
     if not contexts:
         return "none"
     has_pending = False
@@ -167,7 +161,7 @@ def parse_pr(node):
         files=file_paths,
         files_total=files_total,
         is_fork=bool(node.get("isCrossRepository")),
-        checks=tuple(nodes(head_contexts(node))),
+        checks=tuple(head_contexts(node)),
     )
 
 

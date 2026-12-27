@@ -8,7 +8,7 @@
 
 スタンドのクレイジー・ダイヤモンドが壊れたものを直すように、壊れた PR を直す。
 
-- precheck（LLM を使わない）が定期的に GitHub の GraphQL を1回だけ呼ぶ。設定したリポジトリにある自分の open な PR について、4種類の変化を探す。新しいコンフリクト、head コミットでまだ伝えていない CI 失敗、新しいコメントか編集されたコメント、および（`verifier_artifacts_dir` 設定時）head コミットの verifier artifact にある `blocking` 指摘か、まだ判断していない `suggestion` 指摘。
+- precheck（LLM を使わない）が定期的に GitHub の GraphQL を1回だけ呼ぶ（チェックが 100 件を超える PR があるときだけ、続きも読む）。設定したリポジトリにある自分の open な PR について、4種類の変化を探す。新しいコンフリクト、head コミットでまだ伝えていない CI 失敗、新しいコメントか編集されたコメント、および（`verifier_artifacts_dir` 設定時）head コミットの verifier artifact にある `blocking` 指摘か、まだ判断していない `suggestion` 指摘。
 - 変化があるときだけ Automation のエージェントが起き、`skills/crazy-diamond/SKILL.md` に従って、変化をその PR の worker に渡す。worker は PR ごとに1つ。
 - 積み重なった PR は下から順に直す。同じスタックにない PR は並行して直す。[どの PR から始めるか](#どの-pr-から始めるか)を見る。worker は同時に `max_parallel_workers` 個（既定 4）まで動かす。worker が動いている PR の変化は、その worker に渡す。
 - worker は PR 自身の head ブランチ（または変更を連鎖取り込みする自分の open なスタック PR の head ブランチ）にだけ push し、force-push はしない。返信は既定では下書きにし、自分で送るか、[PR の item で認める](#オーナーが決めた後)。ただし、人の同意やお礼だけのコメントには、すぐ thumbs-up のリアクションを付ける。config の `replies` で、一部の返信を普通のコメントとして投稿させられる。レビューの Submit、承認、変更依頼、スレッドの解決はせず、PR を開く、ready にする、マージする、閉じることもしない。
@@ -514,6 +514,8 @@ precheck は変化ごとに1つのイベントを書く。`workers` は、いま
 `<bot home>/bot.json` があるか `--agent` を渡したとき、worker を起こす各イベント（`pr` があり `action` が `notify` 以外のもの）には、`worker_model`（`{"agent", "model", "effort", "source"}`）と `worker_start_args`（`["--agent", "claude", "--model", "...", "--effort", "..."]` のようなリスト）も入る。`hold_expired` と `notify` のイベントには入らない。`state.py next` も同じ2つの項目を出力するが、`workers.json` には保存しない。
 
 `ci_failed` の `failed` は、その head で失敗した全部のチェック。`new` は、そのうちまだどのイベントにも入っていないものの名前。チェックが実行中の間、失敗はほかのチェックを待つので、1つのイベントに全部が入る。その head でチェックの実行を最初に見てから 6 時間たってもまだ実行中のチェックがあれば、それを待たずに失敗を伝え、そのあとの失敗はすぐに伝える。実行中の worker が始めたときとは違う head（worker 自身の push など）の失敗は、その worker が終わるまで待つ。worker が直すのは、自分が始めたときの head だけだから。`ci_failed: notify` のときは、worker を待たない。
+
+Automation が書いたコミットステータス（[moody-blues](../moody-blues/README.ja.md#pr-のコミットステータス) のものなど）は、チェックとして数えない。worker を動かさず、失敗を待たせず、イベントにも入らない。precheck は、リンクの `#automation-status=` で見分ける。worker が CI を待つときに使う `state.py wait-checks` も、同じステータスを除く。
 
 `detail` は `conflict` では `{}`、`verifier` では `{"sha", "artifact", "verdict", "blocking": [{"fingerprint", "file", "line", "summary", "failure_path"}], "suggestions": [...]}`（`artifact` はボットのホームからの相対パス、`verdict` は証跡の値そのまま、`suggestions` の各項目のキーは `blocking` と同じ）、`comment` では `{"comments": [{"id", "type", "author", "class", "replies", "url", "updated_at", "edited", "thread_id"?, "path"?}]}`。`type` は `issue_comment`、`review`、`review_comment` のどれか。`class` は `machine` か `human`。`replies` は `{"needs_owner", "wont_fix", "fixed", "agree"}` で、それぞれ `post`、`draft`、`react`、`none` のどれか。`overrides` を当てた後の値。コメントの本文は写さない。worker が `gh` で読む。
 

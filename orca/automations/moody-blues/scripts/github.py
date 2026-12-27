@@ -5,14 +5,10 @@ import json
 import shutil
 import subprocess
 
-import model
+import pr_checks
 
 MAX_PRS = 20
-MAX_CONTEXTS = 100
 MAX_FILES = 100
-CONTEXT_FIELDS = """pageInfo { hasNextPage endCursor } totalCount nodes { __typename
-          ... on CheckRun { name conclusion status detailsUrl }
-          ... on StatusContext { context state description targetUrl } }"""
 
 AUTH_MARKS = ("gh auth login", "HTTP 401", "Bad credentials")
 
@@ -64,24 +60,10 @@ def graphql(query, variables=None, repo_aliases=None, missing_ok=False):
 
 
 def complete_contexts(pr_nodes):
-    """Adds to each PR node the checks after its first page. One call reads the next page of every PR that has one."""
-    checks = [(node, model.head_contexts(node)) for node in pr_nodes]
-    while unread := [(node, known) for node, known in checks if known and known["pageInfo"]["hasNextPage"]]:
-        query = ""
-        for i, (node, known) in enumerate(unread):
-            owner, name = node["repository"]["nameWithOwner"].split("/", 1)
-            query += (
-                f'\n  p{i}: repository(owner: "{owner}", name: "{name}") {{ object(oid: "{node["headRefOid"]}") {{'
-                f' ... on Commit {{ statusCheckRollup {{'
-                f' contexts(first: {MAX_CONTEXTS}, after: "{known["pageInfo"]["endCursor"]}") {{ {CONTEXT_FIELDS} }}'
-                " } } } }")
-        data = graphql(f"query {{{query}\n}}")
-        for i, (node, known) in enumerate(unread):
-            rollup = ((data.get(f"p{i}") or {}).get("object") or {}).get("statusCheckRollup")
-            if not rollup:
-                raise GhError("api", f"GitHub did not give the rest of the checks of {node['url']}")
-            known["nodes"] += rollup["contexts"]["nodes"]
-            known["pageInfo"] = rollup["contexts"]["pageInfo"]
+    try:
+        pr_checks.complete_contexts(pr_nodes, graphql)
+    except pr_checks.ChecksUnread as e:
+        raise GhError("api", str(e)) from None
 
 
 def gh_api(endpoint, *flags, accept=None, timeout=120):

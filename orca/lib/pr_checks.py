@@ -1,0 +1,54 @@
+"""All checks of the head commit of a pull request, however many there are.
+
+    query = f"... commits(last: 1) {{ nodes {{ commit {{ {ROLLUP_FIELDS} }} }} }} ..."
+    complete_contexts(pr_nodes, graphql)
+    contexts = head_contexts(node)
+
+GitHub gives at most 100 checks at once, and those that Automations wrote (commit_status.py) are among them. So a reader
+that stops there can miss a failure. The PullRequest nodes need `url`, `headRefOid`, and `repository.nameWithOwner` too.
+Python standard library only.
+"""
+from __future__ import annotations
+
+PAGE = 100
+CONTEXTS = """pageInfo { hasNextPage endCursor } nodes { __typename
+          ... on CheckRun { name conclusion status detailsUrl }
+          ... on StatusContext { context state description targetUrl } }"""
+ROLLUP_FIELDS = f"statusCheckRollup {{ contexts(first: {PAGE}) {{ {CONTEXTS} }} }}"
+
+
+class ChecksUnread(Exception):
+    """GitHub did not give all checks, so nothing can be judged from them."""
+
+
+def _connection(node):
+    commits = [n for n in (node.get("commits") or {}).get("nodes") or [] if n]
+    rollup = (commits[-1].get("commit") or {}).get("statusCheckRollup") if commits else None
+    return (rollup or {}).get("contexts")
+
+
+def head_contexts(node):
+    """The checks of a PR node's latest commit, with the marks of Automations."""
+    return [c for c in (_connection(node) or {}).get("nodes") or [] if c]
+
+
+def complete_contexts(pr_nodes, graphql):
+    """Adds to each PR node the checks after its first page. graphql(query) returns the data of a query, and one call
+    reads the next page of every PR that has one."""
+    checks = [(node, _connection(node)) for node in pr_nodes]
+    while unread := [(node, known) for node, known in checks if known and known["pageInfo"]["hasNextPage"]]:
+        query = ""
+        for i, (node, known) in enumerate(unread):
+            owner, name = node["repository"]["nameWithOwner"].split("/", 1)
+            query += (
+                f'\n  p{i}: repository(owner: "{owner}", name: "{name}") {{ object(oid: "{node["headRefOid"]}") {{'
+                f' ... on Commit {{ statusCheckRollup {{'
+                f' contexts(first: {PAGE}, after: "{known["pageInfo"]["endCursor"]}") {{ {CONTEXTS} }}'
+                " } } } }")
+        data = graphql(f"query {{{query}\n}}")
+        for i, (node, known) in enumerate(unread):
+            rollup = ((data.get(f"p{i}") or {}).get("object") or {}).get("statusCheckRollup")
+            if not rollup:
+                raise ChecksUnread(f"GitHub did not give the rest of the checks of {node['url']}")
+            known["nodes"] += rollup["contexts"]["nodes"]
+            known["pageInfo"] = rollup["contexts"]["pageInfo"]

@@ -3,7 +3,8 @@
 
     precheck.py [--home DIR] [--agent ID]
 
-One `gh api graphql` call reads the newest open PRs you authored in the configured repositories. A conflict,
+One `gh api graphql` call reads the newest open PRs you authored in the configured repositories. When a PR has more
+than 100 checks, further calls read the rest. A commit status that an Automation wrote is no check here. A conflict,
 a CI failure not reported yet for the head commit, a new or edited comment, and (when `verifier_artifacts_dir`
 is configured) a verifier artifact for the head commit with blocking findings or suggestions left to triage each
 become an event with the action the config names. Only comments that replies' include and exclude let through
@@ -163,7 +164,9 @@ def run(cfg, state, home, agent=None):
     try:
         data = github.graphql(query, {"q": q}, repo_aliases=aliases)
         search = data.get("search") or {}
-        prs = [model.parse_pr(n) for n in search.get("nodes") or [] if n and "number" in n]
+        pr_nodes = [n for n in search.get("nodes") or [] if n and "number" in n]
+        github.complete_contexts(pr_nodes)
+        prs = [model.parse_pr(n) for n in pr_nodes]
         if (search.get("issueCount") or 0) > pr_search.MAX_PRS:
             print(f"warning: {search['issueCount']} open PRs; watching the {pr_search.MAX_PRS} most recently updated")
         seen = state_files.read_json(state.seen)
