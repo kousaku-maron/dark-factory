@@ -12,6 +12,7 @@ import sys
 
 SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(SCRIPTS_DIR, "..", "..", "..", "lib")))
+from pr_authors import DEFAULT_AUTHORS, parse_authors  # noqa: E402
 from worker_model import (  # noqa: E402
     ALLOWED_ENTRY_KEYS,
     BOT_JSON_REL,
@@ -41,11 +42,16 @@ DEFAULT_MAX_PARALLEL_WORKERS = 4
 DEFAULT_STATE_DIR = "state/moody-blues"
 DEFAULT_ARTIFACTS_DIR = "state/verifications"
 DEFAULT_PUBLISH_PR_ARTIFACT = False
+DEFAULT_PUBLISH_COMMIT_STATUS = False
+DEFAULT_COMMIT_STATUS = "moody-blues"
 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+# One line without a space at either end. A bool is a mistaken publish_commit_status.
+COMMIT_STATUS_RE = re.compile(r"^(?!(?:true|false)$)\S(?:[^\r\n]*\S)?$")
 
 _KNOWN = {
     "repositories",
+    "authors",
     "path_globs",
     "exclude",
     "checks",
@@ -54,6 +60,8 @@ _KNOWN = {
     "state_dir",
     "artifacts_dir",
     "publish_pr_artifact",
+    "publish_commit_status",
+    "commit_status",
     "worker_models",
     "crazy_diamond_outlook",
 }
@@ -77,6 +85,9 @@ class Config:
     artifacts_dir: str
     worker_models: dict[str, ModelSpec]
     publish_pr_artifact: bool = DEFAULT_PUBLISH_PR_ARTIFACT
+    publish_commit_status: bool = DEFAULT_PUBLISH_COMMIT_STATUS
+    commit_status: str = DEFAULT_COMMIT_STATUS  # the name GitHub shows
+    authors: tuple = DEFAULT_AUTHORS
     crazy_diamond_outlook: str | None = None  # None: no crazy-diamond works on these PRs
 
     def enabled_skills(self):
@@ -221,6 +232,8 @@ def parse_config(data, home):
         problems.append("repositories: list at least one OWNER/REPO")
     problems.extend(f"repositories: not OWNER/REPO: {r}" for r in repos if not is_valid_repo(r))
 
+    authors = parse_authors(data.get("authors"), problems)
+
     if "path_globs" not in data or data.get("path_globs") is None:
         path_globs = ()
     else:
@@ -297,6 +310,15 @@ def parse_config(data, home):
     else:
         publish_pr_artifact = _parse_bool(data["publish_pr_artifact"], "publish_pr_artifact", problems)
 
+    if "publish_commit_status" not in data:
+        publish_commit_status = DEFAULT_PUBLISH_COMMIT_STATUS
+    else:
+        publish_commit_status = _parse_bool(data["publish_commit_status"], "publish_commit_status", problems)
+
+    commit_status = data.get("commit_status", DEFAULT_COMMIT_STATUS)
+    if not isinstance(commit_status, str) or not COMMIT_STATUS_RE.fullmatch(commit_status):
+        problems.append(f"commit_status: must be a name in one line, and not true or false, not {commit_status!r}")
+
     worker_models = parse_worker_models(data.get("worker_models"), problems)
     crazy_diamond_outlook = parse_crazy_diamond_outlook(data.get("crazy_diamond_outlook"), home, problems)
 
@@ -315,6 +337,9 @@ def parse_config(data, home):
         artifacts_dir=os.path.join(home, artifacts_dir),
         worker_models=worker_models,
         publish_pr_artifact=publish_pr_artifact,
+        publish_commit_status=publish_commit_status,
+        commit_status=commit_status,
+        authors=authors,
         crazy_diamond_outlook=crazy_diamond_outlook,
     )
 

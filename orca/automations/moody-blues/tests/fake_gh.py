@@ -6,17 +6,20 @@ Supports:
   - `gh api --paginate --slurp repos/<owner>/<repo>/pulls/<number>/files`
   - `gh api repos/<owner>/<repo>/compare/<a>...<b>?per_page=1`, and the same with the diff media type
   - `gh api --method PUT /repos/<owner>/<repo>/pulls/<number>/artifacts/<identifier> --input -`
+  - `gh api --method POST /repos/<owner>/<repo>/statuses/<sha> --input -`, which saves the status in the fixture
 
 The JSON fixture (FAKE_GH_FIXTURE) holds:
   - "viewer": login string
   - "repos": list of existing OWNER/REPO strings
-  - "prs": list of GraphQL PullRequest nodes, each with all its checks; an answer has at most 100 of them
+  - "prs": list of GraphQL PullRequest nodes, each with all its checks; an answer has at most 100 of them. The author
+    terms of the search count for a node that has an "author"
   - "commits": {"<head>": <what the query for its next checks gets instead of the commit>}
   - "pr_files": {"OWNER/REPO#N": ["path1", ...]} for paginated REST file calls
   - "ancestors": {"<commit>": ["<commits it contains>", ...]}
   - "diffs": {"<base>...<head>": "<diff>"}; a pair it lacks is a 404
   - "compare_seconds": how long each compare call takes
   - "issue_count": optional override for search.issueCount
+  - "refuse_statuses": {"OWNER/REPO": "<what gh prints when it does not write a status there>"}
   - "fail": optional {"exit", "stdout"?, "stderr"?} returned for every call
 """
 import json
@@ -42,6 +45,29 @@ def with_page(commit, start):
 def first_page(node):
     commits = [{"commit": with_page(n["commit"], 0)} for n in node["commits"]["nodes"]]
     return {**node, "commits": {"nodes": commits}}
+
+
+def save_status(fx, repo, sha, status):
+    """Puts the status on every PR node of that head, instead of the one with its name."""
+    context = {"__typename": "StatusContext", "context": status["context"], "state": status["state"].upper(),
+               "description": status["description"], "targetUrl": status["target_url"]}
+    for node in fx["prs"]:
+        if node["repository"]["nameWithOwner"] == repo and node["headRefOid"].lower() == sha:
+            commit = node["commits"]["nodes"][-1]["commit"]
+            contexts = (commit["statusCheckRollup"] or {"contexts": {"nodes": []}})["contexts"]["nodes"]
+            others = [c for c in contexts if c.get("context") != status["context"]]
+            commit["statusCheckRollup"] = {"contexts": {"nodes": [*others, context]}}
+    with open(os.environ["FAKE_GH_FIXTURE"], "w", encoding="utf-8") as f:
+        json.dump(fx, f)
+
+
+def is_by(node, terms, viewer):
+    """Whether one of the author: terms of a search finds the node."""
+    if "author" not in node:
+        return True
+    author = node["author"] or {"__typename": "User", "login": "ghost"}
+    name = author["login"] + ("[bot]" if author["__typename"] == "Bot" else "")
+    return name.lower() in {viewer.lower() if term == "@me" else term.lower() for term in terms}
 
 
 def main(argv):
@@ -92,8 +118,9 @@ def main(argv):
         if "viewer" in query:
             data["viewer"] = {"login": fx.get("viewer", "alice")}
         if "search(" in query:
-            repos = re.findall(r"repo:(\S+)", fields.get("q", ""))
-            nodes = [first_page(n) for n in fx.get("prs", []) if n["repository"]["nameWithOwner"] in repos]
+            repos, authors = (re.findall(rf"\b{term}:(\S+)", fields.get("q", "")) for term in ("repo", "author"))
+            nodes = [first_page(n) for n in fx.get("prs", []) if n["repository"]["nameWithOwner"] in repos
+                     and is_by(n, authors, fx.get("viewer", "alice"))]
             data["search"] = {"issueCount": fx.get("issue_count", len(nodes)), "nodes": nodes}
         print(json.dumps({"data": data, **({"errors": errors} if errors else {})}))
         if errors:
@@ -119,6 +146,15 @@ def main(argv):
                     "type": payload.get("type"),
                 }))
                 return 0
+        m_status = re.fullmatch(r"/repos/([^/]+/[^/]+)/statuses/(\w+)", argv[3] if method == "POST" else "")
+        if m_status:
+            refusal = fx.get("refuse_statuses", {}).get(m_status.group(1))
+            if refusal:
+                print(refusal, file=sys.stderr)
+                return 1
+            save_status(fx, m_status.group(1), m_status.group(2), json.loads(raw_stdin))
+            print("{}")
+            return 0
         endpoint = argv[-1]
         m = re.fullmatch(r"repos/[^/]+/[^/]+/compare/(\w+)\.\.\.(\w+)(\?per_page=1)?", endpoint)
         if m:

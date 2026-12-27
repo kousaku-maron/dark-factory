@@ -17,7 +17,7 @@ You can install one part and use it alone. Every Automation is off right after y
 
 The flow does not go on without what a solid line shows. It goes on without what a dotted line shows: your look at the tickets and pull requests, and crazy-diamond's look at the state. Each of the four Automations runs on its own schedule.
 
-- **Proposals and answers.** aerosmith, crazy-diamond, and harvest make proposals and wait for your answer. moody-blues only tells you the result of a verification, and never asks about a finding. It asks you something only when it cannot verify. A proposal arrives on an Orca item as "Needs you", and that case does not go on until you answer.
+- **Proposals and answers.** aerosmith, crazy-diamond, and harvest make proposals and wait for your answer. moody-blues only tells you the result of a verification, and never asks about a finding. It asks you something only when it cannot verify, or cannot write the commit status you turned on. A proposal arrives on an Orca item as "Needs you", and that case does not go on until you answer.
 - **Merging.** The settings of the repository decide who merges. With auto-merge set up, GitHub merges a pull request that meets the conditions. No Automation merges one itself. aerosmith opens its pull requests as drafts, so you mark one ready before it can merge.
 - **How harvest links and tracks status.** harvest links tickets, pull requests, and issues, and tracks the status of the tickets. It fixes a wrong status without asking only for a cause you set to `auto` in [`fix_status`](./orca/automations/harvest/README.md#configuration). It asks you about the others.
 - **The way from an issue.** harvest looks for the ticket that fits an issue and links the two. It makes a new ticket when you have set up a [hook](./orca/automations/harvest/README.md#hooks) for that and answer that it should. You can also have it do so without asking. aerosmith reads only the issues that a ticket names.
@@ -33,7 +33,7 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 | Part | What it does | What it writes outside |
 |---|---|---|
 | [`aerosmith`](./orca/automations/aerosmith/README.md) | Opens draft pull requests from the Notion tickets assigned to you | GitHub branches and pull requests, and text at the end of a ticket's body |
-| [`moody-blues`](./orca/automations/moody-blues/README.md) | Has another AI verify your open pull requests, and keeps the results | Nothing by default. A report on the pull request when you turn it on |
+| [`moody-blues`](./orca/automations/moody-blues/README.md) | Has another AI verify your open pull requests, and keeps the results | Nothing by default. A report and a commit status on the pull request when you turn them on |
 | [`crazy-diamond`](./orca/automations/crazy-diamond/README.md) | Fixes conflicts, CI failures, and comments, and pushes | The branches of the pull request and of yours stacked on it, draft replies, and reactions. Comments and a report when you turn them on |
 | [`harvest`](./orca/automations/harvest/README.md) | Links tickets, pull requests, and issues, and tracks the status of the tickets. It fixes a wrong status on its own only for the causes you set, and asks you about the others | A ticket's status and links, only when you allow it |
 
@@ -61,7 +61,7 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 - **Marking a draft ready.** aerosmith opens its pull requests as drafts. crazy-diamond is told never to mark one ready and never to resolve a review thread.
 - **The questions that arrive as Needs you.**
   - `aerosmith`: a ticket when it cannot tell which pull request caused the problem, and whether to add to an open pull request.
-  - `moody-blues`: only what keeps it from verifying, such as a missing skill or a wrong setting. It never asks about a finding.
+  - `moody-blues`: only what keeps it from verifying, such as a missing skill or a wrong setting, and a commit status it cannot write. It never asks about a finding.
   - `crazy-diamond`: a comment or finding that sets the direction, a CI failure that the pull request did not cause, whether to post a drafted reply, the limit on rounds of fixes, and a worker that stopped. Only you can decline a `blocking` finding.
   - `harvest`: each disagreement that you have not set to be fixed on its own.
 

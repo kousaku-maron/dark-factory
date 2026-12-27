@@ -4,6 +4,10 @@
 repositories:                   # Required: OWNER/REPO list
   - example-org/example-app
 
+# authors:                      # Optional. Omitted: only you. The code of whoever is listed runs on this computer
+#   - "@me"                     # You, as gh is logged in
+#   - "dependabot[bot]"         # A PR from a fork counts only when it is yours
+
 # path_globs:                   # Optional. Omitted: all PRs match. Set: match if any changed file matches a glob
 #   - "**/migrations/**"
 #   - "**/webhooks/**"
@@ -28,6 +32,8 @@ artifacts_dir: "state/verifications"
 # crazy_diamond_outlook: "state/crazy-diamond/outlook.json"  # Optional. What crazy-diamond will still do on each PR.
                                 # Relative to bot home; omitted when no crazy-diamond works on these PRs
 publish_pr_artifact: false      # Default false. true publishes verification-report to GitHub PR Artifacts via gh api
+publish_commit_status: false    # Default false. true shows the state of the verification as a commit status on each PR
+commit_status: "moody-blues"    # The name of that status. A ruleset that requires it names it too
 
 # worker_models:                # Optional: default only (same as aerosmith)
 #   default:

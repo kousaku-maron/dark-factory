@@ -1758,6 +1758,7 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
             "moody-blues",
             {
                 "repositories": ["example-org/example-app", "example-org/second-app"],
+                "authors": ["@me", "dependabot[bot]"],
                 "path_globs": ["**/webhooks/**"],
                 "exclude.labels": ["no-moody-blues"],
                 "exclude.branches": ["release/*"],
@@ -1771,12 +1772,15 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
                 "artifacts_dir": "state/results",
                 "crazy_diamond_outlook": "state/crazy-diamond/outlook.json",
                 "publish_pr_artifact": True,
+                "publish_commit_status": True,
+                "commit_status": "bot / verification",
             },
         )
         self.assertEqual(code, 0, res)
 
         cfg = moody_blues.load_config(self.bot)
         self.assertEqual(cfg.repositories, ("example-org/example-app", "example-org/second-app"))
+        self.assertEqual(cfg.authors, ("@me", "dependabot[bot]"))
         self.assertEqual(cfg.path_globs, ("**/webhooks/**",))
         self.assertEqual(cfg.exclude_labels, ("no-moody-blues",))
         self.assertEqual(cfg.exclude_branches, ("release/*",))
@@ -1788,6 +1792,8 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
         self.assertEqual(cfg.artifacts_dir, os.path.join(self.bot, "state/results"))
         self.assertEqual(cfg.crazy_diamond_outlook, os.path.join(self.bot, "state/crazy-diamond/outlook.json"))
         self.assertTrue(cfg.publish_pr_artifact)
+        self.assertTrue(cfg.publish_commit_status)
+        self.assertEqual(cfg.commit_status, "bot / verification")
 
         text = _read(self.mb_path)
         self.assertIn("# mb top comment\n", text)

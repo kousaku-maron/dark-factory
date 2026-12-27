@@ -19,11 +19,13 @@ import state_files
 
 # Where a PR stands with moody-blues itself.
 READY, RUNNING, CI_RUNS = "ready", "running", "ci_runs"
-VERIFIED, SKIPPED, CI_STOPS = "verified", "skipped", "ci_stops"
+VERIFIED, CI_STOPS = "verified", "ci_stops"
+OUT_OF_SCOPE, BASELINE = "out_of_scope", "baseline"
 
 MOVES = {READY: "it is verified first", RUNNING: "it is being verified", CI_RUNS: "its checks still run"}
-STOPS = {VERIFIED: "verified at this head", SKIPPED: "never verified at this head (baseline, exclude, or path_globs)",
-         CI_STOPS: "its checks are not green"}
+STOPS = {VERIFIED: "verified at this head", CI_STOPS: "its checks are not green",
+         OUT_OF_SCOPE: "never verified at this head (exclude or path_globs)",
+         BASELINE: "never verified at this head (baseline)"}
 
 # GitHub lists no check on a new commit until the first workflow starts, which takes seconds. Far under the minute
 # between two prechecks, so that the second one that sees the head decides, also when it starts a little early.
@@ -127,18 +129,22 @@ def standing(cfg, pr, *, seen_sha, record, seen_at, now, fetch_files=github.fetc
     """Where the PR stands. record is its workers.json entry, and seen_at when its head was first seen."""
     if record and record["state"] == state_files.RUNNING:
         return RUNNING
-    if seen_sha == pr.head_sha or model.is_excluded(cfg, pr):
-        return SKIPPED
+    if model.is_excluded(cfg, pr):
+        return OUT_OF_SCOPE
+    in_first_files = model.matches_path_globs(cfg, pr.files)
+    has_more_files = pr.files_total > len(pr.files)
+    if seen_sha == pr.head_sha:
+        return BASELINE if in_first_files or has_more_files else OUT_OF_SCOPE
     if os.path.lexists(artifact_store.artifact_path(cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha)):
         return VERIFIED
     ci = pr.ci if cfg.require_ci_green else "green"
     if ci == "failed" or (ci == "none" and now >= seen_at + CHECKS_APPEAR):
         return CI_STOPS
-    if cfg.path_globs and not model.matches_path_globs(cfg, pr.files):
-        if pr.files_total <= len(pr.files):
-            return SKIPPED
+    if not in_first_files:
+        if not has_more_files:
+            return OUT_OF_SCOPE
         if ci == "green" and not model.matches_path_globs(cfg, fetch_files(pr.repo, pr.number)):
-            return SKIPPED
+            return OUT_OF_SCOPE
     return READY if ci == "green" else CI_RUNS
 
 

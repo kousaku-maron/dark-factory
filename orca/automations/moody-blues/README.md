@@ -8,8 +8,8 @@ An Automation in which an Orca Bot has a worker in a separate context verify you
 
 Like Moody Blues replaying a scene to uncover what went wrong, it verifies a PR's changes in a separate context and records proven failures as artifacts.
 
-- A precheck (no LLM) checks that enabled `pstack` skills exist for the resolved Coding Agent, then runs one GitHub GraphQL call on a schedule to inspect open PRs you authored in the configured repositories.
-- On its first run (when `seen.json` does not exist), the precheck records the current `head_sha` of your open PRs, at most the 20 most recently updated, as a baseline and wakes no one. Only new PRs or new commits (`head_sha` changes) start verification after that.
+- A precheck (no LLM) checks that enabled `pstack` skills exist for the resolved Coding Agent, then runs one GitHub GraphQL call on a schedule to inspect your open PRs in the configured repositories, and those of the [other authors you list](#whose-prs).
+- On its first run (when `seen.json` does not exist), the precheck records the current `head_sha` of those PRs, at most the 20 most recently updated, as a baseline and wakes no one. Only new PRs or new commits (`head_sha` changes) start verification after that.
 - PRs are filtered by baseline `seen.json`, `exclude`, `require_ci_green`, optional `path_globs`, and whether an artifact already exists for the PR's current `head_sha`.
 - PRs stacked on each other are verified from the bottom up. PRs that are not in one stack are verified at the same time. See [Which PR is verified next](#which-pr-is-verified-next).
 - When a new head only took in the base branch and the PR's own diff is the same byte for byte, the precheck carries the previous result over, with no worker. See [Carrying a result over](#carrying-a-result-over).
@@ -83,6 +83,7 @@ Edit `<bot home>/config/automations/moody-blues.yaml`.
 | Setting | Default | Meaning |
 |---|---|---|
 | `repositories` | none (required) | Non-empty list of `OWNER/REPO` repositories to inspect |
+| `authors` | `"@me"` (you) | Non-empty list of whose PRs are verified. See [Whose PRs](#whose-prs) |
 | `path_globs` | omitted (all PRs match) | Optional non-empty list of globs. A PR matches when any changed file matches at least one glob |
 | `exclude.labels` | none | PRs with any of these labels are skipped |
 | `exclude.branches` | none | PRs whose head branch matches any of these globs are skipped |
@@ -94,7 +95,24 @@ Edit `<bot home>/config/automations/moody-blues.yaml`.
 | `artifacts_dir` | `state/verifications` | Directory for immutable verification JSON files, relative to the bot home |
 | `crazy_diamond_outlook` | unset (moody-blues works alone) | Path of the `outlook.json` of a [crazy-diamond](../crazy-diamond/README.md#what-moody-blues-reads) that works on the same PRs, relative to the bot home (for example `state/crazy-diamond/outlook.json`). See [Which PR is verified next](#which-pr-is-verified-next) |
 | `publish_pr_artifact` | `false` | When `true`, `state.py write-artifact` publishes a Markdown `verification-report` to GitHub Pull Request Artifacts via `gh api` |
+| `publish_commit_status` | `false` | When `true`, the precheck shows the state of the verification on each PR. See [The commit status on a PR](#the-commit-status-on-a-pr) |
+| `commit_status` | `moody-blues` | The name of that commit status, in one line |
 | `worker_models` | inherit | Optional `default`-only worker model overrides (same structure as `aerosmith`) |
+
+### Whose PRs
+
+By default, moody-blues verifies only your own PRs. `authors` lists whose PRs it takes instead: `"@me"` for you, a GitHub login for a person, and a login with `[bot]` for a bot. There are no wildcards.
+
+```yaml
+authors:
+  - "@me"
+  - "dependabot[bot]"
+```
+
+- **The code of whoever you list in `authors` runs on this computer**, because a worker runs the code of a PR to verify it. List only those you would let do that.
+- A PR from a fork is verified only when it is your own.
+- The open PRs of an author you add later count as new and are verified. The baseline holds only the PRs of the first run.
+- The limit of the 20 most recently updated PRs is one limit for all authors together.
 
 ### CI green rule
 
@@ -150,7 +168,7 @@ Two separate questions decide when a PR gets its worker. `state.py show` prints 
 | `exclude` matches it (a draft with `drafts: "true"`, too), `path_globs` does not, or it is in the baseline | Goes ahead |
 | crazy-diamond holds it, is at its round limit, or excludes it | Goes ahead |
 | The time in its `work_from` has passed: crazy-diamond takes it up from then on, although `outlook.json` was written before | Waits |
-| It is merged, closed, somebody else's, in another repository, or not among the 20 PRs of the search | Goes ahead |
+| It is merged, closed, of somebody not in `authors`, in another repository, or not among the 20 PRs of the search | Goes ahead |
 | Any other state that waits, after 6 hours in a row on the same head | Goes ahead |
 
 moody-blues reads the crazy-diamond states from the file `crazy_diamond_outlook` names, and runs nothing of crazy-diamond. Without the setting, no PR waits for crazy-diamond. Single PRs, separate stacks, and PRs on the same base branch never wait for each other. Neither do PRs stacked on each other in a circle, and a PR from a fork counts as below nothing.
@@ -181,6 +199,24 @@ A PR that takes in its base branch gets a new head with nothing new to verify. T
 - For every finding that may still be wrong at the previous head, also one of an older run that no later run saw solved, the newest decision in crazy-diamond's records declines it or asks the owner about it. `fixed` is no such decision, because only a verification can tell. A decision on a suggestion does not cover the same finding raised as `blocking`. Without crazy-diamond, a PR with such findings is never carried over. While its state cannot be read, a PR waits when only this rule is open.
 
 In every other case, also when GitHub does not answer, a worker verifies the head. `needs_worker` in `heads.json` says why. The artifact is the one a worker writes for a clean base-branch merge (`"skills_run": []`), with every earlier finding as `not_checked`, and it is published the same way. One run spends at most 15 seconds on comparing and goes on in the next one.
+
+## The commit status on a PR
+
+With `publish_commit_status: true`, the precheck writes a commit status on the head of each PR, under the name in `commit_status`. GitHub then shows there how far the verification is, in one Japanese sentence. The sentence has counts, never the text of a finding.
+
+| State | When |
+|---|---|
+| `pending` | A worker verifies the head, the PR waits for its turn or for CI, its CI has not passed, or the head is in the baseline |
+| `success` | The head is verified, and no finding that blocks the merge stands |
+| `failure` | The head is verified, and a finding that blocks the merge stands. One of an earlier run stands until a run sees it solved |
+| `error` | Verification cannot start, three or more workers in a row ended without a result, or the saved result cannot be read |
+
+- **No status:** a PR that `exclude` or `path_globs` leaves out gets none. One it already has stays, because GitHub cannot delete a status. A PR with more than 100 changed files gets none until it is known whether `path_globs` takes it.
+- **Who writes it, and when:** only the precheck, at the end of a run, and only where GitHub shows another state or sentence. The first run, which records the baseline, writes none. When several PRs have the same head, it gets the worst of their states.
+- **Permission:** the `gh` user needs push access to the repository. When GitHub refuses the status, or something else already writes one with that name, the precheck leaves it (exit code `13`), and the agent puts one Needs you item on `state/moody-blues/stop.json`. Verification goes on.
+- **A finding you declined:** the head stays `failure`, because the status says what the verification found and not what you decided.
+- **With crazy-diamond:** it does not leave these statuses out when it judges CI yet. Until it does, do not turn this on for PRs that crazy-diamond works on.
+- **Another name:** when a ruleset requires the status, change the name in the ruleset first and then in `commit_status`.
 
 ## Verification artifacts
 
@@ -369,6 +405,7 @@ When `state/moody-blues/seen.json` does not exist, the first run records the cur
 | 10 | Config error, invalid `seen.json`, or repository not found / inaccessible |
 | 11 | `gh` is not logged in |
 | 12 | `gh` missing, failed, or returned a GitHub API error |
+| 13 | GitHub refuses the [commit status](#the-commit-status-on-a-pr), or something else writes one with that name. Verification goes on: a run with PRs to verify exits `0` |
 
 When `precheck.py` exits `10` or above, the reason is recorded in `state/moody-blues/stop.json`. `automation-precheck.sh` wakes the agent once for each new stop until `state.py ack-stop` marks it reported.
 
@@ -408,7 +445,7 @@ The Automation runs with `--results-to none`, so the final message of a run it s
 
 moody-blues only verifies. Either verdict adds a comment to the PR's item, for a `fail` with the PR's URL and each proven `blocking` finding, and parks the item as Waiting. When a question to you on the item, such as one from crazy-diamond, is still unanswered, the item stays Needs you with that question. After a `fail`, the agent's last message in its conversation in Orca also says that verification failed.
 
-It never asks what to do about a finding. crazy-diamond decides that when its [`verifier_artifacts_dir`](../crazy-diamond/README.md#configuration) names the folder of the results; without it, the finding waits for you. moody-blues asks you something only when it cannot verify: the precheck stopped on an error, a [`pstack` skill is missing](#pstack-skill-availability-precheck), or [the state of crazy-diamond cannot be read](#when-the-state-of-crazy-diamond-cannot-be-read).
+It never asks what to do about a finding. crazy-diamond decides that when its [`verifier_artifacts_dir`](../crazy-diamond/README.md#configuration) names the folder of the results; without it, the finding waits for you. moody-blues asks you something only when it cannot verify or cannot write the [commit status](#the-commit-status-on-a-pr): the precheck stopped on an error, a [`pstack` skill is missing](#pstack-skill-availability-precheck), or [the state of crazy-diamond cannot be read](#when-the-state-of-crazy-diamond-cannot-be-read).
 
 ## Tests
 
