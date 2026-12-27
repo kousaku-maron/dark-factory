@@ -11,6 +11,41 @@ Orca Bot の Automation で、トラッカーのチケット（まずは Notion�
 - harvest 自身が書き込むのは 2 つ。ステータスのずれの原因ごとに `fix_status` がそう決めているとき、チケットのステータスを `status_map[<チケットの状態>].set_to` に直す（[チケットのステータスを直す](#チケットのステータスを直す)）。`tracker.append_links: "true"` のときは、オーナーの結びつきの URL をチケットの本文の末尾に足す（[結びつきをチケットに書く](#結びつきをチケットに書く)）。issue・PR や、チケットのほかの部分は変えない。ずれの種類ごとの action は `notify` か `ignore` だけ。
 - ずれに答えた後のほかの作業（チケットを作るなど）、harvest がステータスを書いた後の作業（直したことを知らせるなど）、ずれを見つけたときにひとりでに行う作業（チケットに足りない PR のリンクを足すなど）は、bot の home にあるスキルをフックとして名前で指定し、そのスキルが行う（[フック](#フック)）。`ignored_setters` に書いた人のステータスの編集には、harvest は何も言わない（[黙る相手](#黙る相手)）。
 
+## 詳しい流れ
+
+ステータスを書くのは、答えを記録した後の precheck。書く前に、チケットが聞いたときのままかを確かめる。[`fix_status`](#設定) を `auto` にした原因の新しい食い違いは、聞かずに直す。`hooks` には、人が選ぶと動くもののほかに、聞かずに動くものも作れる。
+
+色と形の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
+
+```mermaid
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
+flowchart TB
+  src[("Notion のチケット<br/>GitHub の issue と PR")]:::data
+  agent{{"エージェント<br/>チケットのない<br/>issue と PR に合う<br/>チケットを探す"}}:::ai
+  you(["人<br/>直す、結びつける、<br/>そのままにする"]):::you
+  links[("チケットの本文にリンク<br/>Notion")]:::data
+  ledger["ledger.py<br/>答えを記録する"]:::prog
+  none["何もしない"]:::prog
+  status[("チケットのステータス<br/>Notion")]:::data
+  hook{{"フックのスキル<br/>チケットを作る、など"}}:::ai
+  pre["precheck（15分ごと）<br/>結びつけて比べる"]:::prog
+  again["次の precheck<br/>答えのとおりに書く"]:::prog
+  you -->|"答え"| ledger
+  you -.->|"hooks"| hook
+  again -->|"聞いたときのままなら"| status
+  src --> pre
+  pre -.->|"fix_status: auto"| status
+  pre -->|"新しい食い違い"| agent
+  agent -->|"Needs you"| you
+  pre -->|"食い違いがない、<br/>もう知らせた"| none
+  ledger --> again
+  again -.->|"append_links"| links
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+```
+
 ## 結びつき
 
 結びつきは GitHub の issue・PR から 1 つのチケットへ向かう。1 つのチケットには複数付いてよい。タイトルは比べない。強い順に:

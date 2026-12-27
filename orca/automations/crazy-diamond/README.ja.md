@@ -14,6 +14,43 @@
 - worker は PR 自身の head ブランチ（または変更を連鎖取り込みする自分の open なスタック PR の head ブランチ）にだけ push し、force-push はしない。返信は既定では下書きにし、自分で送るか、[PR の item で認める](#オーナーが決めた後)。ただし、人の同意やお礼だけのコメントには、すぐ thumbs-up のリアクションを付ける。config の `replies` で、一部の返信を普通のコメントとして投稿させられる。レビューの Submit、承認、変更依頼、スレッドの解決はせず、PR を開く、ready にする、マージする、閉じることもしない。
 - worker は、変化のあとの次の precheck で始める。誰かが hold している PR では始めない。CI 失敗だけは、その head で実行中のチェックがなくなるまで最長 6 時間待ち、1つの worker が全部の失敗をまとめて受け取る。ほかの人が PR に push したことに気づいた worker は、その上に重ねずに止まり、残りの作業は次の worker が新しい head でやり直す。[crazy-diamond を PR から遠ざける](#crazy-diamond-を-pr-から遠ざける)を見る。
 
+## 詳しい流れ
+
+返信は、既定では下書き。直さない理由の返信は、出してよいかを人に聞く。直したという返信は、下書きのまま残るので、人が送る。[`replies`](#設定) で `post` にした種類の返信は、聞かずに投稿する。`publish_pr_artifact` を設定すると、PR にレポートも書く。
+
+色と形の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
+
+```mermaid
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
+flowchart TB
+  pr[("自分の open な PR<br/>GitHub")]:::data
+  file[("検証結果のファイル<br/>moody-blues が書く")]:::data
+  out[("返信の投稿")]:::data
+  pre["precheck（1分ごと）<br/>新しい変化を探す"]:::prog
+  worker{{"修正の worker<br/>PR ごとに1つ<br/>直す、見送る、人に聞く"}}:::ai
+  reply[("返信の下書き<br/>同意にはリアクション")]:::data
+  you(["人<br/>方針、返信の文、<br/>上限の後も続けるか"]):::you
+  push[("PR のブランチに push<br/>上に積んだ PR にも")]:::data
+  queue["待ちの列<br/>積んだ PR は下から<br/>同時に4つまで"]:::prog
+  wait["まだ始めない"]:::prog
+  worker -->|"コメントに答える"| reply
+  reply -.->|"replies: post"| out
+  pre -->|"hold 中、<br/>CI の失敗で<br/>CI がまだ動く"| wait
+  worker -->|"直した"| push
+  pre -->|"回数の上限"| you
+  worker -->|"決められない"| you
+  you -->|"出すと答えた"| out
+  pre -->|"変化がある"| queue
+  file -.->|"指摘<br/>verifier_artifacts_dir"| pre
+  pr -->|"コンフリクト、<br/>CI の失敗、コメント"| pre
+  you -->|"直すと答えた"| worker
+  queue --> worker
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+```
+
 ## アクション
 
 変化の種類ごとに、設定の `actions` でアクションを決める。

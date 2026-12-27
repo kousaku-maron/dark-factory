@@ -17,6 +17,46 @@ Like Moody Blues replaying a scene to uncover what went wrong, it verifies a PR'
 - Workers never edit files, commit, push, comment on PRs, submit reviews, change labels, or close/merge PRs.
 - Results are stored as immutable `1 PR x 1 SHA = 1 JSON` files under `artifacts_dir` (default `state/verifications/`). A new commit (`head_sha`) triggers a fresh verification automatically. The first review runs in `full` mode, and subsequent commits run in `incremental` mode against the latest verified artifact SHA when that commit is still an ancestor.
 
+## The flow in detail
+
+A stack is verified from the bottom up. While a lower pull request is likely to change without a person, the ones above it wait, for six hours at most. With [`crazy_diamond_outlook`](#configuration) set, they also wait while crazy-diamond is about to fix a lower one.
+
+[How to read the figures](../../README.md#how-the-automations-work) explains the colors and shapes.
+
+```mermaid
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
+flowchart TB
+  pr[("Your open PRs<br/>drafts too")]:::data
+  file[("Result file<br/>one per commit")]:::data
+  report[("Report on the PR<br/>GitHub")]:::data
+  wait["No verification now"]:::prog
+  agent{{"The agent<br/>reads the result"}}:::ai
+  ok[("Comment on the item<br/>asks nothing")]:::data
+  pre["precheck, every minute<br/>picks commits to verify"]:::prog
+  carry["Carry the last result over"]:::prog
+  you(["You<br/>read the result"]):::you
+  crazy[["3. crazy-diamond"]]:::part
+  worker{{"Verifying worker<br/>up to four at a time<br/>another AI, told not to edit"}}:::ai
+  save["state.py write-artifact<br/>makes unproven findings<br/>suggestions, sets verdict"]:::prog
+  pre -->|"all others"| worker
+  worker --> save
+  file -.->|"verifier_artifacts_dir"| crazy
+  carry --> file
+  agent -->|"pass or fail"| ok
+  ok --> you
+  pre -->|"only took in its base,<br/>no undecided findings"| carry
+  save -->|"worker's report"| agent
+  pre -->|"CI not green, a PR<br/>below still changes,<br/>or already verified"| wait
+  save --> file
+  pr --> pre
+  save -.->|"publish_pr_artifact"| report
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
+```
+
 ## Requirements
 
 - Python 3 (standard library only)
