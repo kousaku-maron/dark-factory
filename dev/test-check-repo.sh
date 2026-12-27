@@ -11,6 +11,7 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/lib/system-bash.sh"
 REPO_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
 GATE_REL="apps/pstack-out-of-tree/scripts/lib/cleanliness.sh"
+SIZES="dev/file-size-exceptions.txt"
 OK_EXCEPTION="reason: test; approved: PR #1; expires: 2999-12-31"
 
 # put <path> <line>...: writes the lines as the file's whole content.
@@ -48,6 +49,19 @@ two_bots() {
 two_bots_without() {
   two_bots orca/automations/bot-a/scripts/bot_a.py ''
   rm "$1"
+}
+
+# long <path> <lines> [<allowed>]: writes a file of that many lines, and its
+# entry in the exceptions.
+long() {
+  mkdir -p "$(dirname "$1")"
+  awk -v n="$2" 'BEGIN { print "#!/bin/sh"; for (i = 2; i <= n; i++) print "# " i }' > "$1"
+  if [[ $# -gt 2 ]]; then add "$SIZES" "$1 | $3"; fi
+}
+# long_twice <path>: a listed file whose entry is there two times.
+long_twice() {
+  long "$1" 801 801
+  add "$SIZES" "$1 | 801"
 }
 
 # run_case <dir>: runs the case <dir>/case describes in <dir>/tree, a fresh
@@ -398,6 +412,36 @@ done
 expect pass "rule 17: an automation whose config module has another name" two_bots_without "$A/scripts/bot_a.py"
 expect fail "rule 17: the template is gone" rm -r dev/automation-template
 expect_output "dev/automation-template/ has no files"
+
+# Rule 18: a source file has at most 800 lines, and one that
+# dev/file-size-exceptions.txt names has the lines written there.
+SPLIT="Move each role in it, such as the config, the GitHub calls, or the state files, to a file of its own beside it"
+expect pass "rule 18: a file at the limit" long orca/lib/probe.py 800
+expect fail "rule 18: a file over the limit" long orca/lib/probe.py 801
+expect_output "orca/lib/probe.py has 801 lines, over the limit of 800. $SPLIT, and change the callers. $SIZES takes no new file"
+expect fail "rule 18: a file over the limit in apps/" long apps/new/src/probe.ts 801
+expect_output "apps/new/src/probe.ts has 801 lines, over the limit of 800."
+expect fail "rule 18: a script without an extension over the limit" long plugins/new/bin/probe 801
+expect_output "plugins/new/bin/probe has 801 lines, over the limit of 800."
+expect pass "rule 18: a long test, fixture, vendored file, and document" sh -c 'mkdir -p orca/lib/tests/fixtures apps/new/src apps/new/vendor
+  for f in orca/lib/tests/test_probe.py orca/lib/tests/fixtures/probe.js apps/new/src/probe.test.ts apps/new/vendor/probe.mjs apps/new/notes.txt; do
+    awk "BEGIN { for (i = 0; i < 801; i++) print \"x\" }" > "$f"; done'
+expect pass "rule 18: a listed file with the lines of its entry" long orca/lib/probe.py 900 900
+expect fail "rule 18: a listed file that grew" long orca/lib/probe.py 901 900
+expect_output "orca/lib/probe.py has 901 lines, more than the 900 it may have by $SIZES:"
+expect_output "Leave the number as it is. $SPLIT, and change the callers, or at least put what you add in one"
+expect fail "rule 18: a listed file that shrank and kept its number" long orca/lib/probe.py 899 900
+expect_output "allows orca/lib/probe.py 900 lines, and it has 899 now. Write 899 there, so that it does not grow back"
+expect fail "rule 18: a listed file that is within the limit now" long orca/lib/probe.py 800 900
+expect_output "names orca/lib/probe.py, which has 800 lines now, within the limit of 800. Delete the entry"
+expect fail "rule 18: an entry whose file is gone" add "$SIZES" "orca/lib/gone.py | 900"
+expect_output "names orca/lib/gone.py, which is not a source file here. Delete the entry"
+expect fail "rule 18: an entry without a number" add "$SIZES" "orca/lib/probe.py"
+expect_output "is not '<path> | <lines>'"
+expect fail "rule 18: a file that is listed twice" long_twice orca/lib/probe.py
+expect_output "names orca/lib/probe.py a second time"
+expect fail "rule 18: the exceptions are gone" rm "$SIZES"
+expect_output "check-file-size: cannot read $SIZES"
 
 # Run the cases, as many at once as there are CPUs, then report them in order.
 if [[ -d "$SANDBOX/cases" ]]; then

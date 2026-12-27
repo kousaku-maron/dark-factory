@@ -81,8 +81,8 @@ scope_of() {
     dev/new-automation.sh | dev/lib/automation-template.sh | dev/automation-template/*)
       echo bash32 orca/automations/tests/test-new-automation.sh dev/test-check-repo.sh
       ;;
-    # dev/test-check-repo.sh appends to the allowlist.
-    dev/japanese-allowlist.txt) echo linux dev/test-check-repo.sh ;;
+    # dev/test-check-repo.sh appends to both lists.
+    dev/japanese-allowlist.txt | dev/file-size-exceptions.txt) echo linux dev/test-check-repo.sh ;;
     # Only dev/check-repo.sh reads these.
     *.md | .agents/capture/*) echo linux ;;
     *) echo bash32 all ;;

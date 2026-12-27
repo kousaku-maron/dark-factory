@@ -375,6 +375,12 @@ while IFS= read -r hit; do
 done < <(printf '%s\n' "${FILES[@]}" | grep -E '^orca/automations/[^/]+/' | grep -v '^orca/automations/tests/' \
   | tr '\n' '\0' | xargs -0 grep -HnF "$AUTOMATION_TODO" | cut -d: -f1,2)
 
+# Rule 18: a source file has a limited number of lines, and the longer ones that
+# dev/file-size-exceptions.txt names only get shorter.
+while IFS= read -r problem; do
+  fail "$problem"
+done < <(perl "$SCRIPT_DIR/lib/check-file-size.pl" dev/file-size-exceptions.txt "${FILES[@]}" || echo "dev/lib/check-file-size.pl failed. Fix the error above (AGENTS.md rule 18).")
+
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "check-repo: $FAILURES failure(s)." >&2
   exit 1
