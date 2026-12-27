@@ -121,6 +121,7 @@ When `require_ci_green` is `true`, only PRs with `ci == "green"` are selected:
 - **Zero checks is not green:** if a PR has no commits, no `statusCheckRollup`, or `0` check contexts, `ci_status` returns `"none"`, so the PR is skipped when `require_ci_green: true`.
 - `CheckRun`: `status != "COMPLETED"` is `"pending"`. `conclusion` in `{"SUCCESS", "NEUTRAL", "SKIPPED"}` is green; every other conclusion (including `CANCELLED` and `FAILURE`) fails.
 - `StatusContext`: `state == "SUCCESS"` is green; `state` in `{"PENDING", "EXPECTED"}` is `"pending"`; every other state fails.
+- **Of several runs of one check only the newest counts:** when a later run replaces one that failed or was cancelled, the older one is no failure. GitHub keeps both. A newest run that was cancelled still fails.
 - **All checks together:** if any check is pending, status is `"pending"`. Otherwise it is `"failed"` if any check failed, and `"green"` if none did. `precheck.py` reads every check, with further GraphQL calls when a PR has more than 100.
 - **A status that an Automation wrote does not count:** a `StatusContext` with `#automation-status=` in its `targetUrl` is left out before these rules, whatever its state. GitHub's `rollup.state` includes it, so `ci_status` does not read `rollup.state`.
 

@@ -8,10 +8,7 @@ import fnmatch
 import re
 
 from commit_status import without_marks
-from pr_checks import head_contexts
-
-GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
-PENDING_STATES = {"PENDING", "EXPECTED"}
+from pr_checks import head_contexts, is_running, unsuccessful
 
 
 @dataclasses.dataclass(frozen=True)
@@ -119,24 +116,9 @@ def ci_status(node):
     contexts = without_marks(head_contexts(node))
     if not contexts:
         return "none"
-    has_pending = False
-    has_failed = False
-    for ctx in contexts:
-        typename = ctx.get("__typename")
-        if typename == "CheckRun":
-            if ctx.get("status") != "COMPLETED":
-                has_pending = True
-            elif ctx.get("conclusion") not in GREEN_CONCLUSIONS:
-                has_failed = True
-        elif typename == "StatusContext":
-            state = ctx.get("state")
-            if state in PENDING_STATES:
-                has_pending = True
-            elif state != "SUCCESS":
-                has_failed = True
-    if has_pending:
+    if any(map(is_running, contexts)):
         return "pending"
-    return "failed" if has_failed else "green"
+    return "failed" if unsuccessful(contexts) else "green"
 
 
 def parse_pr(node):

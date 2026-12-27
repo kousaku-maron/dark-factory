@@ -121,6 +121,7 @@ authors:
 - **チェック 0 件は green ではない:** コミットなし、`statusCheckRollup` なし、または context が `0` 件の PR は `ci_status` が `"none"` を返すため、`require_ci_green: true` ではスキップされる。
 - `CheckRun`: `status != "COMPLETED"` は `"pending"`。`conclusion` が `{"SUCCESS", "NEUTRAL", "SKIPPED"}` なら green、それ以外（`CANCELLED` や `FAILURE` を含む）は失敗。
 - `StatusContext`: `state == "SUCCESS"` は green、`{"PENDING", "EXPECTED"}` は `"pending"`、それ以外は失敗。
+- **同じチェックが何度も動いたときは、いちばん新しいものだけを数える:** 失敗したか取り消された実行の後に、新しい実行があれば、古いほうは失敗にしない。GitHub には両方が残る。いちばん新しい実行が取り消されていれば、失敗になる。
 - **全体の判定:** どれかが pending なら `"pending"`。pending がなく、どれかが失敗なら `"failed"`。それ以外は `"green"`。チェックが 100 件を超える PR では、`precheck.py` が GraphQL を追加で呼び、残りもすべて読む。
 - **Automation が書いたステータスは数えない:** `targetUrl` に `#automation-status=` を含む `StatusContext` は、状態に関係なく、判定の前に除く。GitHub の `rollup.state` にはこれも含まれるため、`ci_status` は `rollup.state` を見ない。
 

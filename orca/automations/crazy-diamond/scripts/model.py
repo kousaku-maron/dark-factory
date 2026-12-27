@@ -8,12 +8,10 @@ import fnmatch
 
 import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
 from commit_status import without_marks
-from pr_checks import head_contexts, newest_runs
+from pr_checks import head_contexts, is_running, newest_runs, unsuccessful
 
 FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"}
 FAILED_STATES = {"FAILURE", "ERROR"}
-RUNNING_STATES = {"PENDING", "EXPECTED"}
-GOOD_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -75,24 +73,13 @@ def _checks(node):
     return without_marks(head_contexts(node))
 
 
-def _runs(c):
-    return c.get("status") != "COMPLETED" if c.get("__typename") == "CheckRun" else c.get("state") in RUNNING_STATES
-
-
 def _ci_running(node):
-    return any(map(_runs, _checks(node)))
-
-
-def _unsuccessful(node):
-    def is_good(c):
-        return (c.get("conclusion") in GOOD_CONCLUSIONS if c.get("__typename") == "CheckRun" else
-                c.get("state") == "SUCCESS")
-    return sum(not _runs(c) and not is_good(c) for c in newest_runs(_checks(node)))
+    return any(map(is_running, _checks(node)))
 
 
 def _ended(c):
     suite = c.get("checkSuite") or {}
-    return not _runs(c) and (not suite.get("workflowRun") or suite.get("status") == "COMPLETED")
+    return not is_running(c) and (not suite.get("workflowRun") or suite.get("status") == "COMPLETED")
 
 
 def _ci_ended(node):
@@ -146,7 +133,7 @@ def parse_pr(node):
               base_sha=((node.get("baseRef") or {}).get("target") or {}).get("oid") or "",
               labels=tuple(n.get("name", "") for n in nodes(node.get("labels"))),
               failing=_failing(node), comments=comments(node), is_fork=bool(node.get("isCrossRepository")),
-              ci_running=_ci_running(node), unsuccessful=_unsuccessful(node), ci_ended=_ci_ended(node),
+              ci_running=_ci_running(node), unsuccessful=len(unsuccessful(_checks(node))), ci_ended=_ci_ended(node),
               checks=tuple(head_contexts(node)))
 
 

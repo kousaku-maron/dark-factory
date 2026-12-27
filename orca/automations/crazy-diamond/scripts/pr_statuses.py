@@ -172,8 +172,10 @@ def judge(cfg, facts, board, pr, *, can_start=True):
             outlook.given_up(cfg, record, board.rounds.get(pr.key)) or outlook.round_limit(cfg, board.rounds.get(pr.key))):
         return "failure", status_text.GAVE_UP
     cannot_start = "error", status_text.CANNOT_START
-    if record or pr.key in board.with_events or board.work_left(pr.key):
-        return ("pending", status_text.WAITS) if can_start else cannot_start
+    work = board.work_left(pr.key)
+    if record or pr.key in board.with_events or work:
+        waits = status_text.waits([status_text.UNKNOWN_CONFLICT]) if work == outlook.MAY_CONFLICT else status_text.WAITS
+        return ("pending", waits) if can_start else cannot_start
     if facts.known_heads.get(pr.key) != pr.head_sha:
         return "pending", status_text.NEW  # GitHub may not list the checks of a push yet
     left = _left(cfg, facts, pr)
