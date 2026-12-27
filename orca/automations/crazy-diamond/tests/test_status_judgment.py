@@ -119,6 +119,7 @@ VERIFIER = {  # name -> ({head: artifact fields}, triage, questions, what is lef
     "blocking, asked": ({HEAD: {"findings": [FAIL]}}, [], [asked(FAIL)], {OWNER}),
     "blocking, answered": ({HEAD: {"findings": [FAIL]}}, [], [asked(FAIL, "answered")], {OWNER}),
     "asked, and the head is not verified": ({}, [], [asked(FAIL)], {OWNER, TIME}),
+    "asked, and the head no longer has it": ({HEAD: {"verdict": "pass", "findings": []}}, [], [asked(FAIL)], {OWNER}),
     "blocking of an earlier run": (
         {OLD_HEAD: {"findings": [FAIL]}, HEAD: {"verdict": "pass", "findings": [], "past_findings": [
             {"fingerprint": fingerprint(FAIL), "status": "not_checked"}]}}, [], [], {NOBODY}),
