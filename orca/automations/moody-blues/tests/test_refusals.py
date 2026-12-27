@@ -10,7 +10,9 @@ import unittest
 from unittest import mock
 
 import test_moody_blues
-from test_moody_blues import REPO, SCRIPTS, SHA1, SHA2, make_artifact, make_finding, moody_blues, pr_node, without
+from test_moody_blues import (REPO, SCRIPTS, SHA1, SHA2, artifact_store, make_artifact, make_finding, model, pr_node,
+                              without)
+import state_files
 
 KEY = f"{REPO}#1"
 CONFIG = f"repositories:\n  - {REPO}\n"
@@ -354,17 +356,17 @@ class BrokenFiles(ScriptCase):
         artifact = make_artifact()
         with mock.patch("os.replace", side_effect=OSError("disk full")):
             with self.assertRaisesRegex(OSError, "disk full"):
-                moody_blues.write_json(path, {"a": 1})
+                state_files.write_json(path, {"a": 1})
             with self.assertRaisesRegex(OSError, "disk full"):
-                moody_blues.write_artifact_atomic(saved, artifact)
+                artifact_store.write_artifact_atomic(saved, artifact)
         self.assertEqual(self.state_files(), ["workers.json"])
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), "{}\n")
         self.assertEqual(os.listdir(saved), [])
-        moody_blues.write_artifact_atomic(saved, artifact)
+        artifact_store.write_artifact_atomic(saved, artifact)
         self.assertEqual(os.listdir(saved), [f"example-org__example-app__12__{SHA1}.json"])
-        with self.assertRaises(moody_blues.ArtifactExistsError):
-            moody_blues.write_artifact_atomic(saved, artifact)
+        with self.assertRaises(artifact_store.ArtifactExistsError):
+            artifact_store.write_artifact_atomic(saved, artifact)
 
 
 class Selection(ScriptCase):
@@ -385,7 +387,7 @@ class Selection(ScriptCase):
                 ("a^.py", "a[^b].py", True), ("ab.py", "a[^b].py", True), ("ac.py", "a[^b].py", False),
                 ("a].py", "a[!]].py", False), ("a+b.py", "a+b.py", True)):
             with self.subTest(path=path, pattern=pattern):
-                self.assertIs(moody_blues.path_matches_glob(path, pattern), matches)
+                self.assertIs(model.path_matches_glob(path, pattern), matches)
 
 
 if __name__ == "__main__":

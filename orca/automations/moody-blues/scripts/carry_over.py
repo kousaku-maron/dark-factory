@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import time
 
-import moody_blues
-from verification_artifacts import earlier_findings, list_pr_artifacts, standing_findings
+import artifact_fields
+import artifact_store
+import github
+from verification_artifacts import SCHEMA_VERSION, earlier_findings, list_pr_artifacts, standing_findings
 
 PUBLISH_SECONDS = 10
 
@@ -41,13 +43,13 @@ def _check(pr, previous, stop_at):
 
     def own_diff(base_sha, head_sha):
         """The diff from the merge base of the two commits to head_sha: what the PR itself changes."""
-        return moody_blues.gh_api(f"repos/{pr.repo}/compare/{base_sha}...{head_sha}",
-                                  accept="application/vnd.github.diff", timeout=left())
+        return github.gh_api(f"repos/{pr.repo}/compare/{base_sha}...{head_sha}",
+                             accept="application/vnd.github.diff", timeout=left())
 
     if not previous.get("base_sha"):
         raise Differs("the previous artifact does not say which base it was verified on")
-    compared = moody_blues.gh_api_json(f"repos/{pr.repo}/compare/{previous['target_sha']}...{pr.head_sha}?per_page=1",
-                                       timeout=left())
+    compared = github.gh_api_json(f"repos/{pr.repo}/compare/{previous['target_sha']}...{pr.head_sha}?per_page=1",
+                                  timeout=left())
     if not isinstance(compared, dict) or compared.get("status") != "ahead":
         raise Differs("the previous head is not an ancestor of the new one")
     diff = own_diff(pr.base_sha, pr.head_sha)
@@ -63,7 +65,7 @@ def carry_over(cfg, pr, decided, stop_at):
     decided is {fingerprint: severity} of the findings somebody declined or asked the owner about, or None when nobody can
     say now: then MaybeDecided is raised when only that is left to know. stop_at is the time.monotonic() at which GitHub no
     longer gets time to answer."""
-    previous = moody_blues.resolve_previous_artifact(cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha)
+    previous = artifact_store.resolve_previous_artifact(cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha)
     if previous is None:
         return "no earlier artifact"
     undecided = _undecided(cfg, pr, previous, decided or {})
@@ -75,13 +77,13 @@ def carry_over(cfg, pr, decided, stop_at):
         _check(pr, previous, stop_at)
         if undecided:
             raise MaybeDecided(undecided)
-        moody_blues.save_artifact(cfg.artifacts_dir, {
-            "schema_version": moody_blues.SCHEMA_VERSION, "repo": pr.repo, "pr_number": pr.number,
+        artifact_store.save_artifact(cfg.artifacts_dir, {
+            "schema_version": SCHEMA_VERSION, "repo": pr.repo, "pr_number": pr.number,
             "pr_title": " ".join(pr.title.split()), "target_sha": pr.head_sha, "review_mode": "incremental",
             "previous_sha": previous["target_sha"].lower(), "skills_run": [], "findings": [],
         }, base_sha=pr.base_sha, publish=cfg.publish_pr_artifact, publish_seconds=PUBLISH_SECONDS)
-    except (Differs, moody_blues.ArtifactError) as e:
+    except (Differs, artifact_fields.ArtifactError) as e:
         return nobody or str(e)
-    except moody_blues.GhError as e:
+    except github.GhError as e:
         return nobody or f"cannot compare: {e.message}"
     return None

@@ -11,8 +11,11 @@ import datetime
 import json
 import os
 
-import moody_blues
+import artifact_store
+import github
+import model
 import pr_stack
+import state_files
 
 # Where a PR stands with moody-blues itself.
 READY, RUNNING, CI_RUNS = "ready", "running", "ci_runs"
@@ -110,31 +113,31 @@ def read_crazy_diamond(path, now):
 
 def findings_saved_at(artifacts_dir, pr):
     """When the artifact of the PR's head was saved, or None when there is none or it has no finding."""
-    path = moody_blues.artifact_path(artifacts_dir, pr.repo, pr.number, pr.head_sha)
+    path = artifact_store.artifact_path(artifacts_dir, pr.repo, pr.number, pr.head_sha)
     try:
         # ctime is set by the rename that made the file visible, and mtime by the last write before it.
         saved_at = datetime.datetime.fromtimestamp(os.stat(path).st_ctime, datetime.timezone.utc)
-        artifact = moody_blues.read_json(path)
+        artifact = state_files.read_json(path)
     except (OSError, ValueError):
         return None
     return saved_at if isinstance(artifact, dict) and artifact.get("findings") else None
 
 
-def standing(cfg, pr, *, seen_sha, record, seen_at, now, fetch_files=moody_blues.fetch_pr_files):
+def standing(cfg, pr, *, seen_sha, record, seen_at, now, fetch_files=github.fetch_pr_files):
     """Where the PR stands. record is its workers.json entry, and seen_at when its head was first seen."""
-    if record and record["state"] == moody_blues.RUNNING:
+    if record and record["state"] == state_files.RUNNING:
         return RUNNING
-    if seen_sha == pr.head_sha or moody_blues.is_excluded(cfg, pr):
+    if seen_sha == pr.head_sha or model.is_excluded(cfg, pr):
         return SKIPPED
-    if os.path.lexists(moody_blues.artifact_path(cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha)):
+    if os.path.lexists(artifact_store.artifact_path(cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha)):
         return VERIFIED
     ci = pr.ci if cfg.require_ci_green else "green"
     if ci == "failed" or (ci == "none" and now >= seen_at + CHECKS_APPEAR):
         return CI_STOPS
-    if cfg.path_globs and not moody_blues.matches_path_globs(cfg, pr.files):
+    if cfg.path_globs and not model.matches_path_globs(cfg, pr.files):
         if pr.files_total <= len(pr.files):
             return SKIPPED
-        if ci == "green" and not moody_blues.matches_path_globs(cfg, fetch_files(pr.repo, pr.number)):
+        if ci == "green" and not model.matches_path_globs(cfg, fetch_files(pr.repo, pr.number)):
             return SKIPPED
     return READY if ci == "green" else CI_RUNS
 

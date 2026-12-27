@@ -8,7 +8,8 @@ import time
 import unittest
 
 import test_moody_blues
-from test_moody_blues import HERE, OTHER_REPO, REPO, check_run, make_artifact, make_finding, moody_blues, pr_node
+from test_moody_blues import HERE, OTHER_REPO, REPO, artifact_store, check_run, make_artifact, make_finding, pr_node
+from verification_artifacts import finding_fingerprint
 
 LIVE = {"state": "ready", "stage": "running", "liveness": "live"}
 SETTLED = {"state": "succeeded", "stage": "settled", "liveness": "exited"}
@@ -170,8 +171,8 @@ class TurnCase(unittest.TestCase):
         return artifact
 
     def artifact(self, number, version=1, repo=REPO):
-        path = moody_blues.artifact_path(os.path.join(self.home, "state", "verifications"), repo, number,
-                                         sha(number, version))
+        path = artifact_store.artifact_path(os.path.join(self.home, "state", "verifications"), repo, number,
+                                            sha(number, version))
         if not os.path.exists(path):
             return None
         with open(path, encoding="utf-8") as f:
@@ -826,7 +827,7 @@ class CarryOver(TurnCase):
 
     def test_a_decision_on_a_suggestion_does_not_cover_a_blocking_finding(self):
         self.first_head(1, findings=[make_finding()])
-        self.crazy({1: None}, decided={key(1): {moody_blues.finding_fingerprint(make_finding()): "suggestion"}})
+        self.crazy({1: None}, decided={key(1): {finding_fingerprint(make_finding()): "suggestion"}})
         self.assert_needs_a_worker("nobody has decided on findings of earlier runs: F1", self.move())
 
     def test_a_finding_an_earlier_run_only_skipped_still_needs_a_worker(self):
@@ -861,7 +862,7 @@ class CarryOver(TurnCase):
     def test_a_finding_somebody_decided_on_is_listed_as_not_checked(self):
         self.first_head(1, findings=[make_finding()])
         node = self.move()
-        self.crazy({1: None}, decided={key(1): {moody_blues.finding_fingerprint(make_finding()): "blocking"}})
+        self.crazy({1: None}, decided={key(1): {finding_fingerprint(make_finding()): "blocking"}})
         self.assertEqual(self.tick(node), [])
         [past] = self.artifact(1, 2)["past_findings"]
         self.assertEqual((past["id"], past["status"], past["checked_by"]), ("F1", "not_checked", None))
@@ -881,7 +882,7 @@ class CarryOver(TurnCase):
         self.assertIsNone(self.artifact(1, 2))
         self.assertIn("carry-over: somebody may have decided on findings of earlier runs, F1", self.waiting(1))
         self.assertIsNone(self.state_json("heads.json")["prs"][key(1)]["needs_worker"])
-        self.crazy({1: None}, decided={key(1): {moody_blues.finding_fingerprint(make_finding()): "blocking"}})
+        self.crazy({1: None}, decided={key(1): {finding_fingerprint(make_finding()): "blocking"}})
         self.assertEqual(self.tick(), [])
         self.assertIsNotNone(self.artifact(1, 2))
 
