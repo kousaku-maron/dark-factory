@@ -1,0 +1,86 @@
+"""What a precheck run finds: it reads the tracker and GitHub, ties items to tickets, and lists the drifts
+(model.detect). Writes nothing. Python standard library only.
+"""
+import dataclasses
+
+import github_reads
+import harvest
+import hook_runs
+import model
+import tracker_reads
+import url_appends
+
+
+def could_drift(cfg, item, pr_states):
+    """An unlinked in-scope item that would be ticket_missing or merged_without_ticket."""
+    state = pr_states.get(item.key)
+    return item.in_scope and ((not item.is_pr and item.state == "OPEN") or state in (model.OPEN, model.DRAFT)
+                              or (state == model.LANDED and (item.merged_at or "")[:10] >= (cfg.ask_from or "")))
+
+
+def plan(reader, cfg, decisions, observed, today):
+    """Reads GitHub and the tracker and returns what the run found. Only reads; writes nothing."""
+    reread, reread_runs = hook_runs.hook_rechecks(decisions, observed)
+    reread |= set(observed.get("reread_tickets") or ())
+    tickets, complete = tracker_reads.list_tickets(reader, cfg, observed, reread)
+    items, bodies = github_reads.read_universe(reader, cfg, decisions, observed, tickets, today)
+    parents = github_reads.read_parents(reader, cfg, items)
+    pr_states = {k: model.pr_state(cfg, it, parents) for k, it in items.items() if it.is_pr}
+
+    decided = decisions.get("links", {})
+    found_cache = dict(observed.get("find") or {})
+    found = {k: v["ids"] for k, v in found_cache.items() if v.get("ids")}
+    named = {k.lower(): set(it.ticket_ids) for k, it in items.items()}  # tickets each item names now
+    for key, ids in [(k, [d["ticket"]]) for k, d in decided.items() if d.get("ticket")] + list(found.items()):
+        named.setdefault(key.lower(), set()).update(ids)
+    wanted = set()  # tickets `list` left out that an item needs, or the item that closes it or that it closes
+    for it in items.values():
+        if it.in_scope or not it.terminal:
+            for k in (it.key,) + it.closes + it.closers:
+                wanted |= named.get(k.lower(), set())
+    tracker_reads.get_tickets(reader, tickets, wanted)
+
+    links, conflicts = model.resolve_links(items, tickets, decided, found)
+    ask = [it for k, it in sorted(items.items()) if k not in links and could_drift(cfg, it, pr_states)
+           and (found_cache.get(k) or {}).get("date") != today]
+    if ask:
+        result = reader.adapter("find_by_url", {"urls": [it.url for it in ask]}).get("ids") or {}
+        for it in ask:
+            ids = [harvest.normalize_ticket_id(i) for i in result.get(it.url) or []]
+            found_cache[it.key] = {"date": today, "ids": ids}
+            if ids:
+                found[it.key] = ids
+        tracker_reads.get_tickets(reader, tickets, {i for ids in found.values() for i in ids})
+        links, conflicts = model.resolve_links(items, tickets, decided, found)
+
+    unwritten = url_appends.owner_links(cfg, decisions, observed)
+    body_cache = dict(observed.get("bodies") or {})
+    stale = sorted(tid for tid, t in tickets.items() if t.listed and (tid in reread or (
+        (model.needs_body(cfg, items, pr_states, links, tid) or tid in unwritten.values())
+        and not tracker_reads.body_fresh(body_cache.get(tid), t))))
+    if stale:
+        read = reader.adapter("body", {"ids": stale}).get("bodies") or {}
+        for tid in stale:
+            urls = tuple((read.get(tid) or {}).get("urls") or ())
+            body_cache[tid] = {"updated_at": tickets[tid].updated_at, "urls": list(urls)}
+            t = tickets[tid]
+            tickets[tid] = dataclasses.replace(t, urls=tuple(dict.fromkeys(t.urls + urls)))
+        links, conflicts = model.resolve_links(items, tickets, decided, found)
+
+    appends, appended = url_appends.append_plan(decisions, observed, items, tickets, unwritten)
+    drifts = model.detect(cfg, items, pr_states, tickets, links, conflicts)
+    if not complete:  # an unread ticket may link these items
+        drifts = [d for d in drifts if d.kind not in tracker_reads.UNREAD_SCOPE_KINDS]
+    kept = {k: it for k, it in items.items() if it.in_scope or (links.get(k) and links[k].ticket)}
+    new_observed = {
+        "links": {k: {"ticket": link.ticket, "route": link.route} for k, link in sorted(links.items())
+                  if link.by == model.URL},
+        "items": {k: it.to_dict() for k, it in sorted(kept.items())},
+        "find": {k: v for k, v in sorted(found_cache.items()) if k in kept},
+        "bodies": {tid: v for tid, v in sorted(body_cache.items()) if tid in tickets and tickets[tid].listed},
+        "ai_tried": {k: v for k, v in (observed.get("ai_tried") or {}).items() if k in kept},
+        "reread": sorted((set(observed.get("reread") or ()) | reread_runs) & set(decisions.get("hooks") or {})),
+        "appended": appended,
+    }
+    return {"items": items, "bodies": bodies, "pr_states": pr_states, "tickets": tickets, "links": links,
+            "drifts": drifts, "observed": new_observed, "complete": complete, "appends": appends}

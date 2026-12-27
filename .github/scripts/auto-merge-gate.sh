@@ -54,6 +54,14 @@ write	orca/automations/aerosmith/scripts/notion_codex_adapter.py
 write	orca/automations/aerosmith/scripts/pr_links.py
 write	orca/automations/harvest/scripts/notion_adapter.py
 write	orca/automations/harvest/scripts/precheck.py
+write	orca/automations/harvest/scripts/reading.py
+write	orca/automations/harvest/scripts/tracker_reads.py
+write	orca/automations/harvest/scripts/github_reads.py
+write	orca/automations/harvest/scripts/findings.py
+write	orca/automations/harvest/scripts/status_fixes.py
+write	orca/automations/harvest/scripts/url_appends.py
+write	orca/automations/harvest/scripts/drift_events.py
+write	orca/automations/harvest/scripts/hook_runs.py
 write	orca/automations/harvest/scripts/ledger.py
 write	orca/automations/crazy-diamond/scripts/*
 write	orca/automations/moody-blues/scripts/pr_statuses.py
