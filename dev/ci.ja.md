@@ -65,12 +65,18 @@ shellcheck は、シャードが `dev/check-repo.sh`、`dev/test-check-repo.sh`�
 
 `.github/workflows/auto-merge.yml` は、次の 2 種類の PR で GitHub の Auto-merge をオンにし、`auto-merge` ラベルを付けます。マージは、`main` の ruleset（`.github/rulesets/main.json`）が求めるチェックが通ったあとに GitHub が行います。ほかの PR と、push で次の条件から外れた PR では Auto-merge をオフにします。このリポジトリの中だけで動き、wrapper には関係しません。
 
-- このリポジトリ自身の actions と `apps/vscode-extension-review-desk/` の npm パッケージに対する Dependabot の patch・minor 更新。major 更新と、下の `deploy` グループのファイルに触れる更新は、人がマージします。
+- `apps/vscode-extension-review-desk/` の npm パッケージに対する Dependabot の更新（大きさは問いません）と、このリポジトリ自身の actions に対する patch・minor 更新。次のものは人がマージします。
+  - action の major 更新、大きさか種類を `dependabot/fetch-metadata` が確かめられなかった更新、下の `deploy` グループのファイルに触れる更新。
+  - GitHub の ruleset が `crazy-diamond` のステータスを必須にしていない間の、npm の major 更新。それまでは、CI のほかに誰も見ていないためです。
+  - オーナーか、オーナーとして動く `crazy-diamond` の worker が push した更新のうち、どれかのグループの止めるファイルに触れるもの。action の更新は必ず触れます。
+  - ほかの誰かが push した更新。commit の作者は push する人が自由に書けるので、ゲートはその branch に誰が push したかを GitHub に聞きます。push にはこのリポジトリへの書き込みの権限が要るので、フォークからはできません。
 - オーナーが `main` に出した、ドラフトでない PR のうち、止めるファイル（held file）を追加・変更・名前変更・削除しないもの。大きさは問いません。止めるファイルは `.github/scripts/auto-merge-gate.sh` の `HELD` に 4 つのグループで並んでおり、ゲートの notice は当たったファイルをグループの名前つきで示します。
   - `hook`: `apps/pstack-out-of-tree/` の下の、Markdown と `tests/` 以外すべて。`install.sh` がフレームワークを `~/.config` にリンクし、その hook を各 wrapper に登録するので、マージした変更はこの PC のすべてのエージェントで動きます。
   - `write`: オーナーの名前でチームの Notion・GitHub・Slack に書くコードとエージェントへの指示。コネクタとの通信（`orca/lib/codex_connector/`、`orca/lib/notion_codex.py`）、すべての bot のスキル（`orca/automations/*/skills/`）、`aerosmith` と `harvest` の Notion アダプタ、`aerosmith` の PR コメント（`pr_links.py`）、コミットステータス（`orca/lib/commit_status.py`、`moody-blues` の `pr_statuses.py`）、`harvest-status-writes` と `crazy-diamond-dispatch` のモデルが確かめるファイル（`harvest` の `ledger.py` と `precheck.py` と `state_writer.py`、その precheck だけが使う `reading.py`、`tracker_reads.py`、`github_reads.py`、`findings.py`、`status_fixes.py`、`url_appends.py`、`drift_events.py`、`hook_runs.py`、`crazy-diamond/scripts/` のすべて、`orca/lib/locked_files.py`、`orca/lib/pr_stack.py`、`orca/lib/worker_runs.py`）、`hierophant-green` の Slack への投稿（`slack_codex.py`、`hierophant.py`）です。worker が誰の PR を扱うか、つまり誰のコードがオーナーの PC で動くかを決める `orca/lib/pr_authors.py` も、このグループに入れています。
   - `deploy`: `apps/bot-network/` の下すべてと、`.github/workflows/deploy-bot-network.yml`。`main` へのマージで中継が Cloudflare にデプロイされるので、マージがオーナーの承認になります。このワークフローが使う action の更新も、このファイルを変えるので止まります。
   - `github`: `.github/` の下すべて。ゲート自身、CI、ruleset です。
+
+ruleset は `crazy-diamond` のステータスを必須にします。書くのは[同じ名前の Automation](../orca/automations/crazy-diamond/README.ja.md#pr-のコミットステータス) で、オーナーのトークンを使います。GitHub Actions が書くものではないので、`main.json` のその行にはアプリを書きません。`main.json` を自動で反映する仕組みはありません。変えたあとは、オーナーが GitHub の ruleset を変えます。ステータスを必須にするのは、開いている PR に Automation がそれを書くようになってからにしてください。先に必須にすると、どの PR もマージできなくなります。必須にしたあと、それまで止まっていた PR をゲートに判定し直させるには、ラベルを 1 つ付けるか push します。
 
 `no-auto-merge` ラベルを付けた PR は自動ではマージされません。Auto-merge がすでにオンの PR に付けるとオフになり、外すと改めて判定します。使う前に、リポジトリのラベルのページでこのラベルを一度作ってください。
 

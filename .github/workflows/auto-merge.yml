@@ -1,12 +1,12 @@
 name: auto-merge
 
 # Decides on every pull request event whether GitHub's Auto-merge is on:
-# .github/scripts/auto-merge-gate.sh turns it on for Dependabot's patch and
-# minor updates and the owner's changes that touch no held file, and off for
-# anything else. GitHub merges once the checks in the main ruleset
-# (.github/rulesets/main.json) pass. The ruleset requires this job too, so a
-# failed run, or one that has not yet turned Auto-merge off after a push, stops
-# the merge. A base without the script changes nothing.
+# .github/scripts/auto-merge-gate.sh turns it on for Dependabot's npm updates,
+# its patch and minor updates of actions, and the owner's changes, unless they
+# touch a held file, and off for anything else. GitHub merges once the checks in
+# the main ruleset (.github/rulesets/main.json) pass. The ruleset requires this
+# job too, so a failed run, or one that has not yet turned Auto-merge off after a
+# push, stops the merge. A base without the script changes nothing.
 on:
   pull_request:
     # labeled and unlabeled: adding no-auto-merge turns Auto-merge off, and
@@ -33,7 +33,7 @@ jobs:
       pull-requests: write # to read the files, turn Auto-merge on or off, and label
     steps:
       # Fails unless the author and the first commit are Dependabot's. A failure
-      # leaves update-type empty, and the gate then turns Auto-merge off instead
+      # leaves both outputs empty, and the gate then turns Auto-merge off instead
       # of stopping before it. The gate checks the other commits.
       - id: metadata
         if: github.event.pull_request.user.login == 'dependabot[bot]'
@@ -53,6 +53,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
           UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
         run: |
           if [ ! -f .github/scripts/auto-merge-gate.sh ]; then
