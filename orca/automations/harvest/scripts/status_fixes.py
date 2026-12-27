@@ -8,6 +8,7 @@ import datetime
 import harvest
 import model
 import reading
+import state_writer
 
 
 def stamp():
@@ -202,13 +203,14 @@ def apply_fixes(reader, fixes, now, journal):
     return {k: dict(r, at=returned) if not r.get("not_fixed") else r for k, r in records.items()}
 
 
-def journal_to(path):
+def journal_to(state):
     """Saves observed.json's pending writes at once: adds those in `pending`, and drops those in `drop`. The writes and
     statuses records stay as the last run saved them, so a write that never lands leaves them as they were."""
     def journal(pending, drop=()):
-        observed = harvest.read_json(path) or {}
-        kept = {k: v for k, v in dict(observed.get("pending") or {}, **pending).items() if k not in drop}
-        harvest.write_json(path, dict(observed, pending=kept))
+        with state_writer.locked(state) as writer:
+            observed = harvest.read_json(state.observed) or {}
+            kept = {k: v for k, v in dict(observed.get("pending") or {}, **pending).items() if k not in drop}
+            writer.write_observed(dict(observed, pending=kept))
     return journal
 
 

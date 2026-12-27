@@ -32,7 +32,8 @@
 (*   CommitSeen     precheck.save: write seen.json first                   *)
 (*   CommitObserved precheck.save: then observed.json (next_statuses; a    *)
 (*                  write's record is at the time apply_fixes saw it end)  *)
-(*   Crash          the run dies before a step in CrashAt (300 s timeout)  *)
+(*   Crash          the run dies before a step in CrashAt (300 s timeout), *)
+(*                  or gives up there because it cannot get state.lock     *)
 (*   PersonSetsStatus, PersonEditsProperty   a person edits the ticket;    *)
 (*                  a person in Ignored is one ignored_setters names. A    *)
 (*                  hook's skill edits the ticket as the owner and never   *)
@@ -226,7 +227,7 @@ OwnerSetsAction ==
 Others(i) == Runs \ {i}
 UNCHANGEDExceptRun == UNCHANGED <<notion, files, config, crashes, statusEdits, propEdits, setBy, ghosts>>
 
-\* precheck.state_lock: one run holds precheck.lock; another exits busy. A run
+\* state_writer.one_precheck: one run holds precheck.lock; another exits busy. A run
 \* that dies lets the lock go.
 Start(i) ==
     /\ pc[i] = "idle"
