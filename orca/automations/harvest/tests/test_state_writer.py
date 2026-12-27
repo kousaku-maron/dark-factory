@@ -188,6 +188,14 @@ class Events(Race):
         code, _, _ = self.precheck_while(lambda: self.script("state.py", "release"))
         self.assertEqual((code, self.keys("pending"), self.read("processing")), (0, [missing(4)], None))
 
+    def test_an_agent_that_took_long_does_not_delete_the_events_of_the_next_one(self):
+        first = json.loads(self.script("state.py", "claim").stdout)
+        self.age("processing")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.script("state.py", "claim")
+        self.script("state.py", "release")  # the first agent
+        self.assertEqual(self.keys("processing"), [missing(3), missing(4)], first["generated_at"])
+
     def test_a_precheck_that_stops_keeps_the_events_of_an_agent_that_died(self):
         self.script("state.py", "claim")
         self.age("processing")

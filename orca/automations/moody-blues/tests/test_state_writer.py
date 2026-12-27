@@ -77,6 +77,15 @@ class Races(RaceCase):
         self.race(("state.py", "ack-stop"), "stop.json", ("precheck.py",))
         self.assertIsNone(self.saved("stop.json"))
 
+    def test_ack_stop_does_not_mark_a_stop_the_agent_has_not_read(self):
+        self.save("stop.json", stop("the old stop"))
+        self.saved("stop.json")  # the agent reads it to tell the owner
+        self.github(fail={"exit": 1, "stderr": "the new stop"})
+        self.assertEqual(self.run_script("precheck.py").returncode, 12)
+        self.run_script("state.py", "ack-stop")
+        found = self.saved("stop.json")
+        self.assertEqual((found["message"], found["reported"]), ("gh exited 1: the new stop", False))
+
     def missing(self, *skills):
         self.save("missing_skills.json", {"agent": "claude", "skills": list(skills), "searched": [], "since": LONG_AGO,
                                           "reported": False})
