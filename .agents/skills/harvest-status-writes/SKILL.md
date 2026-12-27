@@ -1,6 +1,6 @@
 ---
 name: harvest-status-writes
-description: harvest がチケットのステータスを書くときに、人の編集・GitHub の動き・遅れて届くオーナーの答え・落ちた実行・重なった実行との順番で、人が設定したステータスを上書きしないかを TLA+ のモデルと TLC で確かめる。orca/automations/harvest/ の precheck.py、ledger.py、notion_adapter.py の書き込みまわりを変えたときに使う。
+description: harvest がチケットのステータスを書くときに、人の編集・GitHub の動き・遅れて届くオーナーの答え・落ちた実行・重なった実行との順番で、人が設定したステータスを上書きしないかを TLA+ のモデルと TLC で確かめる。orca/automations/harvest/ の precheck.py、status_fixes.py、hook_runs.py、findings.py、tracker_reads.py、github_reads.py、ledger.py、notion_adapter.py の書き込みまわりを変えたときに使う。
 ---
 
 # harvest status writes
@@ -81,7 +81,12 @@ Kept by checks that break when the guard is taken out of the model (see Changing
 
 The header of `HarvestStatus.tla` maps each action to the code. Code that the model covers:
 
-- `orca/automations/harvest/scripts/precheck.py`: `main` (the lock), `state_lock`, `run` (with `read_at`, a drift that is new because its kind is reported again after `ignore`, `occurrence`, the `seen.json` written before `pending.json`, no event for an ignored setter's drift, the `asked` mark of a drift's `ask` event in `seen.json`, and the `after_write` events in `pending.json`), `after_write_events`, `stamp`, `save`, `History`, `plan_fixes` (with the ignore mode of an ignored setter and of a kind `actions` ignores), `apply_fixes`, `journal_to`, `settle` (with its uncertain writes), `undone`, `next_statuses`, and the reads in `plan` and `list_tickets`
+- `orca/automations/harvest/scripts/precheck.py`: `main` (the lock), `state_lock`, `run` (with `read_at`, a drift that is new because its kind is reported again after `ignore`, `occurrence`, the `seen.json` written before `pending.json`, no event for an ignored setter's drift, the `asked` mark of a drift's `ask` event in `seen.json`, and the `after_write` events in `pending.json`), `save`
+- `orca/automations/harvest/scripts/status_fixes.py`: `stamp`, `History`, `plan_fixes` (with the ignore mode of an ignored setter and of a kind `actions` ignores), `apply_fixes`, `journal_to`, `settle` (with its uncertain writes), `undone`, `next_statuses`
+- `orca/automations/harvest/scripts/hook_runs.py`: `after_write_events`
+- `orca/automations/harvest/scripts/findings.py`: the reads in `plan`
+- `orca/automations/harvest/scripts/tracker_reads.py`: `list_tickets`
+- `orca/automations/harvest/scripts/github_reads.py`: `read_universe`
 - `orca/automations/harvest/scripts/model.py`: `detect` (the `status_mismatch` key), `changes_since`, `fix_cause` (with the ignored setters), `fix_mode`
 - `orca/automations/harvest/scripts/harvest.py`: `user_id`, `IgnoredSetter.matches`
 - `orca/automations/harvest/scripts/ledger.py`: `answer_fix` (an answer only to a drift `seen.json` marks `asked`)

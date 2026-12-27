@@ -1,0 +1,166 @@
+"""Reads the issues and PRs of a precheck run from GitHub: the ones in scope, the ones they or a ticket name, and the
+parents of stacked PRs. Writes nothing. Python standard library only.
+"""
+import datetime
+import json
+
+import harvest
+import model
+import reading
+
+PAGE = 100         # search results per call, newest first
+SEARCH_CAP = 1000  # GitHub returns no more results than this for one search
+BATCH = 50         # aliases per by-number or parent query
+PARENT_DEPTH = 3   # PRs stacked deeper than this are unknown
+ISSUE_FIELDS = """__typename number url title state stateReason closedAt body author { login }
+      repository { nameWithOwner }
+      closedByPullRequestsReferences(first: 10, includeClosedPrs: true) {
+        nodes { number state repository { nameWithOwner } } }"""
+PR_FIELDS = """__typename number url title state isDraft baseRefName headRefName headRefOid mergedAt closedAt body
+      author { login } repository { nameWithOwner }
+      closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }"""
+ITEM_FIELDS = f"... on Issue {{ {ISSUE_FIELDS} }}\n      ... on PullRequest {{ {PR_FIELDS} }}"
+
+
+def split_repo(repo):
+    return repo.split("/", 1)
+
+
+def repo_ref(repo):
+    owner, name = split_repo(repo)
+    return f'repository(owner: {json.dumps(owner)}, name: {json.dumps(name)})'
+
+
+def searches(cfg, today):
+    """{alias: search string} for the in-scope issues and PRs of every repository."""
+    out = {}
+    for i, r in enumerate(cfg.repositories):
+        since = (datetime.date.fromisoformat(today) - datetime.timedelta(days=r.window_days)).isoformat()
+        for kind, quals in (("issue", r.issues), ("pr", r.prs)):
+            if not quals:
+                continue
+            base = f"repo:{r.name} is:{kind} {quals} archived:false sort:updated-desc"
+            out[f"s{i}{kind}open"] = f"{base} is:open"
+            out[f"s{i}{kind}closed"] = f"{base} is:closed closed:>={since}"
+    return out
+
+
+def search_query(qs, after, checks):
+    """(query, variables) running each search in `qs` from its cursor in `after`, or from the first page."""
+    params = [f"${a}: String!" for a in qs] + [f"${a}_after: String!" for a in qs if after.get(a)]
+    found = "".join(f"\n  {a}: search(query: ${a}, type: ISSUE, first: {PAGE}"
+                    f"{f', after: ${a}_after' if after.get(a) else ''}) "
+                    f"{{ issueCount pageInfo {{ hasNextPage endCursor }} nodes {{ {ITEM_FIELDS} }} }}" for a in qs)
+    variables = dict(qs, **{f"{a}_after": after[a] for a in qs if after.get(a)})
+    head = "query(" + ", ".join(params) + ")" if params else "query"
+    return f"{head} {{\n  rateLimit {{ cost }}{checks}{found}\n}}", variables
+
+
+def read_scope(reader, cfg, today):
+    """({key: Item}, {key: body}) of every issue and PR the configured searches return, page by page."""
+    aliases = {f"r{i}": r.name for i, r in enumerate(cfg.repositories)}
+    checks = "".join(f"\n  {a}: {repo_ref(r)} {{ nameWithOwner }}" for a, r in aliases.items())
+    pending, after = searches(cfg, today), {}
+    items, bodies = {}, {}
+    while checks or pending:  # the first call also checks that each repository exists
+        query, variables = search_query(pending, after, checks)
+        data = reader.graphql(query, variables, repo_aliases=aliases if checks else None)
+        checks, more = "", {}
+        for alias, q in pending.items():
+            result = data.get(alias) or {}
+            if not after.get(alias) and (result.get("issueCount") or 0) > SEARCH_CAP:
+                reader.note(f"{q!r} has {result['issueCount']} results; GitHub returns the {SEARCH_CAP} most recently "
+                            "updated, so older ones were not read")
+            for node in result.get("nodes") or []:
+                if not node or "number" not in node or excluded(cfg, node):
+                    continue
+                it = reader.item(node, in_scope=True)
+                items[it.key], bodies[it.key] = it, node.get("body") or ""
+            page = result.get("pageInfo") or {}
+            if page.get("hasNextPage"):
+                if not page.get("endCursor"):
+                    raise reading.Stop("api", f"GitHub says {q!r} has more results but gives no endCursor to read them")
+                more[alias], after[alias] = q, page["endCursor"]
+        pending = more
+    return items, bodies
+
+
+def excluded(cfg, node):
+    repo = cfg.repo(node["repository"]["nameWithOwner"])
+    return node.get("__typename") == "PullRequest" and int(node["number"]) in repo.exclude_prs
+
+
+def read_numbers(reader, cfg, keys):
+    """{key: Item} for issue or PR keys, read by number; keys that do not exist are left out."""
+    out = {}
+    keys = sorted(keys)
+    for start in range(0, len(keys), BATCH):
+        chunk = keys[start:start + BATCH]
+        fields = "".join(
+            f"\n  n{j}: {repo_ref(k.rsplit('#', 1)[0])} {{ issueOrPullRequest(number: {k.rsplit('#', 1)[1]}) "
+            f"{{ {ITEM_FIELDS} }} }}" for j, k in enumerate(chunk))
+        data = reader.graphql(f"query {{\n  rateLimit {{ cost }}{fields}\n}}", missing_ok=True)
+        for j in range(len(chunk)):
+            node = ((data.get(f"n{j}") or {}).get("issueOrPullRequest"))
+            if node and not excluded(cfg, node):
+                it = reader.item(node, in_scope=False)
+                out[it.key] = it
+    return out
+
+
+def read_parents(reader, cfg, items):
+    """{(repo lowercased, head branch): [PR]} for every PR a merged PR went into, PARENT_DEPTH deep."""
+    parents = {}
+    for it in items.values():
+        if it.is_pr:
+            parents.setdefault((it.repo.lower(), it.head), []).append(it)
+    if not cfg.follow_parent_pr:
+        return parents
+    asked, frontier = set(), [it for it in items.values() if it.is_pr]
+    for _ in range(PARENT_DEPTH):
+        need = sorted({(p.repo, p.base) for p in frontier if p.state == "MERGED"
+                       and not model.is_landed_base(cfg, p.base) and (p.repo.lower(), p.base) not in parents
+                       and (p.repo.lower(), p.base) not in asked})
+        if not need:
+            break
+        asked.update((r.lower(), b) for r, b in need)
+        frontier = []
+        for start in range(0, len(need), BATCH):
+            chunk = need[start:start + BATCH]
+            fields = "".join(
+                f"\n  p{j}: {repo_ref(repo)} {{ pullRequests(headRefName: {json.dumps(base)}, first: 5, "
+                f"states: [OPEN, CLOSED, MERGED], orderBy: {{field: UPDATED_AT, direction: DESC}}) "
+                f"{{ nodes {{ {PR_FIELDS} }} }} }}" for j, (repo, base) in enumerate(chunk))
+            data = reader.graphql(f"query {{\n  rateLimit {{ cost }}{fields}\n}}", missing_ok=True)
+            for j in range(len(chunk)):
+                for node in ((data.get(f"p{j}") or {}).get("pullRequests") or {}).get("nodes") or []:
+                    pr = reader.item(node, in_scope=False)
+                    parents.setdefault((pr.repo.lower(), pr.head), []).append(pr)
+                    frontier.append(pr)
+    return parents
+
+
+def known_keys(cfg, decisions, observed, items, tickets):
+    """Item keys to read besides the search: items linked to a ticket or named in a listed ticket, and the
+    issues and PRs that in-scope items name."""
+    keys = {k for k, d in decisions.get("links", {}).items() if d.get("ticket")} | set(observed.get("links", {}))
+    keys |= harvest.github_keys(u for t in tickets.values() for u in t.urls)
+    for it in items.values():
+        keys.update(it.closes + it.closers)
+    have = {k.lower() for k in items}
+    return {k for k in keys if k.lower() not in have and cfg.repo(k.rsplit("#", 1)[0])}
+
+
+def read_universe(reader, cfg, decisions, observed, tickets, today):
+    items, bodies = read_scope(reader, cfg, today)
+    cached = {k.lower(): model.Item.from_dict(d) for k, d in (observed.get("items") or {}).items()}
+    fetch = set()
+    for key in known_keys(cfg, decisions, observed, items, tickets):
+        hit = cached.get(key.lower())
+        if hit and hit.terminal:
+            items[hit.key] = hit
+        else:
+            fetch.add(key)
+    if fetch:
+        items.update(read_numbers(reader, cfg, fetch))
+    return items, bodies

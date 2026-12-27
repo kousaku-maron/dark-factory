@@ -404,13 +404,13 @@ MUTANTS = [
      'if ticket.status == previous.get("status"):', "if True:", 1),
     ("an editor taken for the one who set the status, with no check that the history shows that status", "model.py",
      'if row["status"] != ticket.status or not row["editors"]:', 'if not row["editors"]:', 8),
-    ("a write changed back is not a new drift (no undone)", "precheck.py",
+    ("a write changed back is not a new drift (no undone)", "status_fixes.py",
      "            out.add(key)\n    return out", "            out.add(key)\n    return set()", 7),
-    ("a failed write is reported as written", "precheck.py",
+    ("a failed write is reported as written", "status_fixes.py",
      '**({"not_fixed": fix.not_fixed} if fix.not_fixed else {}))', "**{})", 13),
     ("an answer taken for a drift no ask event asked about", "ledger.py",
      'if not asked or not asked.get("asked"):', "if not asked:", 15),
-    ("a drift reported again after ignore has its cause decided anew", "precheck.py",
+    ("a drift reported again after ignore has its cause decided anew", "status_fixes.py",
      "        if d.key not in seen_drifts:", "        if d.key in new_keys:", 5),
 ]
 
