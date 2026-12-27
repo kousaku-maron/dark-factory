@@ -177,7 +177,7 @@ class Events(Race):
         code, out, _ = self.precheck_while(lambda: self.script("state.py", "claim"))
         self.assertEqual((code, out.split(":")[0]), (1, "busy"))
         self.assertEqual((self.keys("processing"), self.keys("pending")), ([missing(3)], [missing(4)]))
-        self.script("state.py", "release")
+        self.release()
         self.age("pending")
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual(self.keys("pending"), [missing(4)])
@@ -185,8 +185,23 @@ class Events(Race):
     def test_what_an_agent_finishes_while_a_precheck_reads_is_not_told_again(self):
         self.script("state.py", "claim")
         self.age("processing")
-        code, _, _ = self.precheck_while(lambda: self.script("state.py", "release"))
+        code, _, _ = self.precheck_while(self.release)
         self.assertEqual((code, self.keys("pending"), self.read("processing")), (0, [missing(4)], None))
+
+    def test_an_agent_that_took_long_does_not_delete_the_events_of_the_next_one(self):
+        first = LONG_AGO
+        self.save("pending", dict(self.read("pending"), generated_at=first))
+        self.assertEqual(json.loads(self.script("state.py", "claim").stdout)["generated_at"], first)
+        self.age("processing")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.script("state.py", "claim")
+        late = self.script("state.py", "release", first)
+        self.assertEqual((late.returncode, late.stderr),
+                         (1, "processing.json holds the events of another claim; nothing was deleted\n"))
+        self.assertEqual(self.keys("processing"), [missing(3), missing(4)])
+        self.release()
+        self.assertIsNone(self.read("processing"))
+        self.assertEqual(self.script("state.py", "release", first).returncode, 0)
 
     def test_a_precheck_that_stops_keeps_the_events_of_an_agent_that_died(self):
         self.script("state.py", "claim")
@@ -232,7 +247,7 @@ class Waiting(HeldLock):
         before = self.saved()
         with self.held():
             for script, *args in (
-                    (precheck,), (state_command, "claim"), (state_command, "release"), (state_command, "ack-stop"),
+                    (precheck,), (state_command, "claim"), (state_command, "release", "x"), (state_command, "ack-stop"),
                     (ledger, "link", item, T1), (ledger, "none", item), (ledger, "unlink", item),
                     (ledger, "ai-link", item, T1, "why"), (ledger, "reject-ai", item), (ledger, "import", other),
                     (ledger, "fix", "x"), (ledger, "keep", "x"), (ledger, "answer", "x", "note"),

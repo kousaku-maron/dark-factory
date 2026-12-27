@@ -488,7 +488,7 @@ All in `state/harvest/`.
 | `precheck.lock` | the precheck only | The lock that keeps a second precheck run from starting, held for the whole run |
 | `seen.json` | the precheck only | When the run that last wrote it began reading (`saved_at`), the drift there is now, each with its `occurrence` (an id that is new each time the drift appears), the link of its case's Orca item (`subject`), and a status drift's cause with the status and `set_to` it was found with |
 | `pending.json` | the precheck | The events of one run, waiting for the agent |
-| `processing.json` | `state.py claim` | The events the agent is working on |
+| `processing.json` | `state.py claim`; `state.py release <generated_at>` deletes it, and only for the agent that claimed it | The events the agent is working on |
 | `stop.json` | the precheck; `state.py ack-stop` marks it reported | Why it stopped, and whether the agent told you |
 | `last-run.json` | the precheck | Counts, API calls, time, and `notes` of the last run |
 | `snapshot.jsonl` | `precheck.py --shadow` only | The links, drift, and API counts of the last shadow run (see [Normalized JSONL](#normalized-jsonl)) |

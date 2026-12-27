@@ -326,7 +326,7 @@ class Problems(StatusCase):
         # Nothing is left to start, and the head and the PR that show the refusal are others.
         self.github(pr_node(3, sha=SHA3, contexts=CI_FAILED), refuse_statuses={REPO: FORBIDDEN})
         self.assertEqual(self.wakes(), 0)
-        self.assertEqual(self.run_script("state.py", "ack-stop").returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state("stop")["since"]).returncode, 0)
         self.assertEqual([self.wakes(), self.wakes()], [1, 1])
         self.assertTrue(self.state("stop")["reported"])
 

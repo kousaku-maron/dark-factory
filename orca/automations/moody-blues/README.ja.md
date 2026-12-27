@@ -407,7 +407,7 @@ python3 scripts/moody-blues/precheck.py --home . [--agent ID] [--skills-home DIR
 | 12 | `gh` 不在・失敗、または GitHub API エラー |
 | 13 | [コミットステータス](#pr-のコミットステータス)を GitHub に断られた、またはほかの何かが同じ名前で書いている。検証は止まらず、検証する PR がある実行は `0` で終わる |
 
-終了コード `10` 以上のときは理由を `state/moody-blues/stop.json` に記録する。`automation-precheck.sh` は `state.py ack-stop` が実行されるまで、新しい停止ごとに 1 回だけエージェントを起こす。
+終了コード `10` 以上のときは理由を `state/moody-blues/stop.json` に記録する。`automation-precheck.sh` は `state.py ack-stop <since>` が実行されるまで、新しい停止ごとに 1 回だけエージェントを起こす。`<since>` は、エージェントがオーナーに伝えた停止の `since`。そのときの `stop.json` が別の停止なら、何も変えずに `1` で終わる。
 
 ### `state.py`
 
@@ -416,7 +416,7 @@ cd ~/.orca/bots/<bot>
 python3 scripts/moody-blues/state.py --home . next
 python3 scripts/moody-blues/state.py --home . started <OWNER/REPO#N> --run <run> --dispatch <id> [--item <N>]
 python3 scripts/moody-blues/state.py --home . done <OWNER/REPO#N> --run <run>
-python3 scripts/moody-blues/state.py --home . ack-stop
+python3 scripts/moody-blues/state.py --home . ack-stop <since>
 python3 scripts/moody-blues/state.py --home . unreported-stop
 python3 scripts/moody-blues/state.py --home . ack-missing-skills
 python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
