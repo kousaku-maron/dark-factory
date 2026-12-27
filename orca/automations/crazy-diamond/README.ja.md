@@ -591,6 +591,8 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 
 どれも `scripts/state_writer.py` が、それぞれのロックを取って書く。`state.lock` を 10 秒、`replies.lock` を 5 分待っても取れないコマンドは、`another process holds <ロック>` と出して終了コード 1 で終わり、それ以上何も変えない。そのときは、もう一度実行する。
 
+precheck は、GitHub を読んでいる間に動き始めたエージェントがいないかを、保存の前にもう一度見る。いれば、そのエージェントの `processing.json` には触らず、新しいイベントを `pending.json` に残し、`busy` と出して終了コード 1 で終えるので、2 人目のエージェントは起きない。そのイベントは、後の実行が届ける。
+
 worker が終わったら、`python3 scripts/crazy-diamond/state.py --home . done <OWNER/REPO#N> --run <run> --head-sha <ending head sha>` で結果を記録して枠を空ける。`--head-sha` を省くのは、worker が報告せずに終わったときだけ。その PR は、次の precheck が待ち行列に戻す。手で枠を空けて記録を消すときは、両方を省く。
 
 ほかの人が PR 自身の head ブランチに push したために worker が止まったときは、`--run` と `--head-sha` に `--moved` を足す。次の precheck が PR を待ち行列に戻すときは `"retry": true` を出す。続けて 3 回目のときは `"retry": false` と、`moved` に止まった記録、`kinds` に残っている変化の種類を出し、記録を消す。

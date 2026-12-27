@@ -129,11 +129,11 @@ Until `check_workers` and `unrouted_events` came, `LiveCrash` broke `ConflictNot
 
 The header of each `.tla` file maps each action to the code. Code that the models cover, in `orca/automations/crazy-diamond/`:
 
-- `scripts/precheck.py`: `run` (the order of `write_heads`, `workers.json`, `pending.json`, and `seen.json`; `startable`), `busy`
+- `scripts/precheck.py`: `run` (the order of `write_heads`, `workers.json`, `pending.json`, and `seen.json`; `startable`), `agent_works`, `busy`
 - `scripts/pr_events.py`: `plan` (the deferral of a held PR's conflict), `expired_holds`
 - `scripts/pr_heads.py`: `track_heads`
 - `scripts/worker_queue.py`: `check_workers`, `queue_again`, `still_stands`, `queue_moved`, `without_run`
-- `scripts/outlook.py`: `recording`, `unrouted_events`, `given_up`, `Outlook.coming_work`, `start_blocker`, and `queue`
+- `scripts/outlook.py`: `recording`, `pending_events`, `unrouted_events`, `given_up`, `Outlook.coming_work`, `start_blocker`, and `queue`
 - `scripts/pr_holds.py`: `blocked`, `hold_matches`
 - `scripts/state_writer.py`: `locked`
 - `scripts/state.py`: `claim`, `route` and `send` (the queue and `hold_expired`), `next_worker`, `started`, `done`, `hold`, `release`, and `main` (which commands take the lock, and `finish`)
@@ -180,7 +180,7 @@ If the real code does not do what the path says, the model is wrong until you pr
 - The worker's `git fetch` and compare, and git's refusal of a push that is not a fast-forward, are one step each.
 - A session that dies after `route` removed an expired hold and before it told the owner loses that notice. `route` is where the notice counts, so it is never told twice.
 - The hold-taker stops working when its end time passes. A taker that works on past it, without holding again, can overlap a worker. The model does not cover a hold-taker that never holds.
-- The precheck runs only when `pending.json` does not exist. The code also runs it on a `pending.json` older than 15 minutes and merges the old events by key, so a `hold_expired` event can appear twice in one claim; `route` tells the owner once either way.
+- The precheck runs only when `pending.json` does not exist. The code also runs it on a `pending.json` older than 15 minutes and merges the old events by key, so a `hold_expired` event can appear twice in one claim; `route` tells the owner once either way. An agent can claim that old `pending.json` while the precheck reads GitHub. The precheck then keeps its `processing.json` and wakes no second agent, which `Events` in `orca/automations/crazy-diamond/tests/test_state_writer.py` checks.
 - The precheck runs every minute it is not busy, and two prechecks never run at once. The agent's manual precheck (step 0 of the crazy-diamond skill) is not modeled.
 - Orca items, the agent's messages, `orca orchestration` mail, and GitHub's own `mergeable` delays (`UNKNOWN`) are not in the model. While it is `UNKNOWN`, a record that a worker left at a moved head keeps its conflict, and the next worker looks again.
 - That a worker says in its report that the head moved, and that the agent passes `--moved` for it, are steps of the skill. The model takes both as done.

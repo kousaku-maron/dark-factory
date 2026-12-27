@@ -591,6 +591,8 @@ All in `state/crazy-diamond/`.
 
 `scripts/state_writer.py` writes all of them, each under its lock. A command that cannot get `state.lock` for 10 seconds, or `replies.lock` for 5 minutes, exits 1 with `another process holds <the lock>` and changes nothing more. Run it again.
 
+A precheck looks once more, before it saves, for an agent that began while it read GitHub. When there is one, the precheck leaves its `processing.json` alone and the new events in `pending.json`, prints `busy`, and exits 1, so it wakes no second agent. A later run brings them.
+
 When a worker finishes, run `python3 scripts/crazy-diamond/state.py --home . done <OWNER/REPO#N> --run <run> --head-sha <ending head sha>` to record the outcome and free its slot. Leave out `--head-sha` only when the worker ended without a report: the next precheck then queues its PR again. To free a slot by hand and drop the record, leave out both.
 
 Add `--moved` to `--run` and `--head-sha` when the worker stopped because someone else pushed to the PR's own head branch. It prints `"retry": true` when the next precheck queues the PR again. For the third such worker in a row it prints `"retry": false`, with the stops in `moved` and the `kinds` of change that are left, and deletes the record.
