@@ -14,7 +14,7 @@ You can install one part and use it alone. Every Automation is off right after y
 ## The flow
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
   ticket[("Tickets<br/>Notion")]:::data
   aero[["1. aerosmith<br/>opens PRs"]]:::part
@@ -49,7 +49,7 @@ A dotted arrow works only when you set it up. To pass moody-blues findings to cr
 The figures below show each number in detail. Colors and shapes mean the same in every figure.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart LR
   p["Program"]:::prog
   a{{"AI"}}:::ai
@@ -70,24 +70,24 @@ flowchart LR
 Every Automation starts with its precheck, on a schedule. The precheck is a program that uses no AI by default, and the run ends there when there is nothing to do. A worker's report or your answer wakes the agent again. harvest has no workers, and its agent does the work itself.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
-  pre["precheck, on a schedule<br/>reads Notion or GitHub<br/>and decides"]:::prog
-  agent{{"The agent<br/>sorts the work"}}:::ai
-  next["state.py next<br/>picks one that may start"]:::prog
-  worker{{"A worker<br/>does that work"}}:::ai
   you(["You<br/>answer on the Orca item"]):::you
+  next["state.py next<br/>picks one that may start"]:::prog
+  agent{{"The agent<br/>sorts the work"}}:::ai
+  pre["precheck, on a schedule<br/>reads Notion or GitHub<br/>and decides"]:::prog
   none["The run ends here<br/>No AI wakes up"]:::prog
-  pre -->|"there is work, or an<br/>error stopped it"| agent
-  pre -->|"nothing to do"| none
+  worker{{"A worker<br/>does that work"}}:::ai
+  agent -->|"Needs you"| you
   next -->|"may start"| worker
   worker -->|"report"| agent
-  agent --> next
-  agent -->|"Needs you"| you
+  pre -->|"nothing to do"| none
   you -->|"answer"| agent
+  pre -->|"there is work, or an<br/>error stopped it"| agent
+  agent --> next
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
 ```
 
 ### 1. aerosmith opens pull requests from tickets
@@ -95,33 +95,33 @@ flowchart TB
 When the pull request that caused the problem is your own draft, aerosmith adds the fix to it without asking. It asks you first about one in review, one that is approved, or one of someone else's. With [`jev.enabled`](./orca/automations/aerosmith/README.md#configuration) set, the precheck sends the title and body of new tickets to an outside AI service to label them.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
-  ticket[("Your tickets<br/>Notion")]:::data
-  pre["precheck, every 30 min<br/>makes tasks of new<br/>bodies and issues"]:::prog
-  agent{{"The agent<br/>labels each task<br/>finds the PR that caused it"}}:::ai
-  skip["Only recorded"]:::prog
-  you(["You<br/>which PR caused it<br/>may the fix go in it"]):::you
-  queue["Queue<br/>one bundle per cause<br/>oldest first, two at a time"]:::prog
-  worker{{"One worker per bundle<br/>reproduces it on screen<br/>fixes it, and checks again"}}:::ai
-  pr[("PR<br/>GitHub")]:::data
-  report{{"The agent<br/>sums up the work"}}:::ai
-  body[("End of the ticket's body<br/>images and the PR link")]:::data
   lines[("Comment on the PR<br/>the fixed lines and why")]:::data
-  ticket --> pre
-  pre -->|"there is work"| agent
-  agent -->|"features,<br/>verification"| skip
-  agent -->|"bugs,<br/>improvements"| queue
-  agent -->|"cannot decide"| you
-  you -->|"answer"| agent
-  queue --> worker
-  worker -->|"opens a draft PR, or<br/>pushes to an open one"| pr
-  worker -->|"report"| report
-  report -->|"append"| body
+  body[("End of the ticket's body<br/>images and the PR link")]:::data
+  report{{"The agent<br/>sums up the work"}}:::ai
+  pr[("PR<br/>GitHub")]:::data
+  worker{{"One worker per bundle<br/>reproduces it on screen<br/>fixes it, and checks again"}}:::ai
+  queue["Queue<br/>one bundle per cause<br/>oldest first, two at a time"]:::prog
+  you(["You<br/>which PR caused it<br/>may the fix go in it"]):::you
+  skip["Only recorded"]:::prog
+  agent{{"The agent<br/>labels each task<br/>finds the PR that caused it"}}:::ai
+  pre["precheck, every 30 min<br/>makes tasks of new<br/>bodies and issues"]:::prog
+  ticket[("Your tickets<br/>Notion")]:::data
   report -.->|"post_fix_comments"| lines
+  report -->|"append"| body
+  worker -->|"report"| report
+  worker -->|"opens a draft PR, or<br/>pushes to an open one"| pr
+  queue --> worker
+  you -->|"answer"| agent
+  agent -->|"cannot decide"| you
+  agent -->|"bugs,<br/>improvements"| queue
+  agent -->|"features,<br/>verification"| skip
+  pre -->|"there is work"| agent
+  ticket --> pre
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
 ```
 
@@ -130,37 +130,37 @@ flowchart TB
 A stack is verified from the bottom up. While a lower pull request is likely to change without a person, the ones above it wait, for six hours at most. With [`crazy_diamond_outlook`](./orca/automations/moody-blues/README.md#configuration) set, they also wait while crazy-diamond is about to fix a lower one.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
   pr[("Your open PRs<br/>drafts too")]:::data
-  pre["precheck, every minute<br/>picks commits to verify"]:::prog
-  wait["No verification now"]:::prog
-  carry["Carry the last result over"]:::prog
-  worker{{"Verifying worker<br/>up to four at a time<br/>another AI, told not to edit"}}:::ai
-  save["state.py write-artifact<br/>makes unproven findings<br/>suggestions, sets verdict"]:::prog
-  file[("Result file<br/>one per commit")]:::data
-  report[("Report on the PR<br/>GitHub")]:::data
   agent{{"The agent<br/>reads the result"}}:::ai
-  crazy[["3. crazy-diamond"]]:::part
+  save["state.py write-artifact<br/>makes unproven findings<br/>suggestions, sets verdict"]:::prog
+  wait["No verification now"]:::prog
+  pre["precheck, every minute<br/>picks commits to verify"]:::prog
+  report[("Report on the PR<br/>GitHub")]:::data
   ok[("Comment on the item")]:::data
+  carry["Carry the last result over"]:::prog
   you(["You<br/>fix it or accept it"]):::you
-  pr --> pre
-  pre -->|"CI not green, a PR<br/>below still changes,<br/>or already verified"| wait
-  pre -->|"only took in its base,<br/>no undecided findings"| carry
-  pre -->|"all others"| worker
-  carry --> file
-  worker --> save
-  save --> file
-  save -.->|"publish_pr_artifact"| report
+  crazy[["3. crazy-diamond"]]:::part
+  worker{{"Verifying worker<br/>up to four at a time<br/>another AI, told not to edit"}}:::ai
+  file[("Result file<br/>one per commit")]:::data
   save -->|"worker's report"| agent
   file -.->|"verifier_artifacts_dir"| crazy
-  agent -->|"pass"| ok
+  carry --> file
+  pre -->|"CI not green, a PR<br/>below still changes,<br/>or already verified"| wait
   agent -->|"fail"| you
+  save -.->|"publish_pr_artifact"| report
+  pr --> pre
+  pre -->|"all others"| worker
+  agent -->|"pass"| ok
+  worker --> save
+  save --> file
+  pre -->|"only took in its base,<br/>no undecided findings"| carry
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
 ```
 
 ### 3. crazy-diamond fixes pull requests
@@ -168,30 +168,30 @@ flowchart TB
 Replies are drafts by default. crazy-diamond asks you whether to post a reply that says why it will not fix something. A reply that says it fixed something stays a draft, and you send it. The kinds of reply you set to `post` in [`replies`](./orca/automations/crazy-diamond/README.md#configuration) are posted without asking. With `publish_pr_artifact`, it also writes a report on the pull request.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
   pr[("Your open PRs<br/>GitHub")]:::data
-  file[("Result file<br/>written by moody-blues")]:::data
-  pre["precheck, every minute<br/>looks for new changes"]:::prog
-  wait["Not yet"]:::prog
   queue["Queue<br/>a stack goes bottom up<br/>up to four at a time"]:::prog
-  worker{{"Fixing worker<br/>one per PR<br/>fixes, declines, or asks"}}:::ai
-  push[("Push to the PR's branch<br/>and to PRs stacked on it")]:::data
-  reply[("Draft replies<br/>a reaction to agreement")]:::data
   out[("Posted replies")]:::data
+  reply[("Draft replies<br/>a reaction to agreement")]:::data
+  worker{{"Fixing worker<br/>one per PR<br/>fixes, declines, or asks"}}:::ai
+  file[("Result file<br/>written by moody-blues")]:::data
   you(["You<br/>design, reply texts,<br/>going on after a limit"]):::you
+  push[("Push to the PR's branch<br/>and to PRs stacked on it")]:::data
+  wait["Not yet"]:::prog
+  pre["precheck, every minute<br/>looks for new changes"]:::prog
+  reply -.->|"replies: post"| out
+  you -->|"you say to post it"| out
   pr -->|"conflicts, CI failures,<br/>comments"| pre
-  file -.->|"findings<br/>verifier_artifacts_dir"| pre
+  you -->|"you say to fix it"| worker
   pre -->|"on hold, or a<br/>CI failure while<br/>CI still runs"| wait
-  pre -->|"a change"| queue
   pre -->|"round limit"| you
   queue --> worker
-  worker -->|"fixed"| push
   worker -->|"answers a comment"| reply
-  reply -.->|"replies: post"| out
   worker -->|"cannot decide"| you
-  you -->|"you say to post it"| out
-  you -->|"you say to fix it"| worker
+  file -.->|"findings<br/>verifier_artifacts_dir"| pre
+  worker -->|"fixed"| push
+  pre -->|"a change"| queue
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
@@ -203,30 +203,30 @@ flowchart TB
 When crazy-diamond pushes, the new commit goes back to CI and verification. By default, it pushes to one pull request at most 2 times for moody-blues findings, 5 for comments from bots, 10 each for conflicts, CI failures, and comments from people, and 20 in all. The count starts again from 0 when someone else pushes. A `fail` always reaches you. With the dotted arrow set up, crazy-diamond starts to fix it without waiting for your answer.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
-  commit[("New commit on the PR")]:::data
-  ci["CI"]:::prog
-  moody{{"2. moody-blues<br/>verifies it"}}:::ai
-  file[("Result file")]:::data
-  count["3. crazy-diamond<br/>checks its push count"]:::prog
-  fix{{"3. crazy-diamond<br/>a worker fixes it"}}:::ai
-  limit(["You<br/>reset the count,<br/>or take over"]):::you
   ship(["You<br/>on fail, decide on a fix<br/>mark it ready and merge"]):::you
-  commit --> ci
-  ci -->|"passed"| moody
-  ci -->|"failed"| count
-  moody --> file
-  file -->|"pass or fail"| ship
-  file -.->|"findings"| count
-  count -->|"under the limit"| fix
-  count -->|"at the limit"| limit
-  limit -->|"reset"| count
+  limit(["You<br/>reset the count,<br/>or take over"]):::you
+  fix{{"3. crazy-diamond<br/>a worker fixes it"}}:::ai
+  count["3. crazy-diamond<br/>checks its push count"]:::prog
+  file[("Result file")]:::data
+  moody{{"2. moody-blues<br/>verifies it"}}:::ai
+  ci["CI"]:::prog
+  commit[("New commit on the PR")]:::data
   fix -->|"push"| commit
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  limit -->|"reset"| count
+  count -->|"at the limit"| limit
+  count -->|"under the limit"| fix
+  file -.->|"findings"| count
+  file -->|"pass or fail"| ship
+  moody --> file
+  ci -->|"failed"| count
+  ci -->|"passed"| moody
+  commit --> ci
   classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
 ```
 
 ### 5. harvest compares tickets and pull requests
@@ -234,28 +234,28 @@ flowchart TB
 The status is written by the next precheck after your answer is recorded, and only if the ticket is still as it was when harvest asked. When you set a cause to `auto` in [`fix_status`](./orca/automations/harvest/README.md#configuration), harvest fixes new differences with that cause without asking. Besides hooks that run when you pick them, `hooks` can hold ones that run without asking.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
-  src[("Tickets on Notion<br/>issues, PRs on GitHub")]:::data
-  pre["precheck, every 15 min<br/>links and compares them"]:::prog
-  none["Nothing to do"]:::prog
-  agent{{"The agent<br/>looks for a ticket for<br/>issues and PRs<br/>that have none"}}:::ai
-  you(["You<br/>fix it, link it,<br/>or leave it"]):::you
-  ledger["ledger.py<br/>records your answer"]:::prog
-  again["The next precheck<br/>writes what you chose"]:::prog
   status[("The ticket's status<br/>Notion")]:::data
-  links[("Links in the ticket's body<br/>Notion")]:::data
+  pre["precheck, every 15 min<br/>links and compares them"]:::prog
+  ledger["ledger.py<br/>records your answer"]:::prog
+  src[("Tickets on Notion<br/>issues, PRs on GitHub")]:::data
+  agent{{"The agent<br/>looks for a ticket for<br/>issues and PRs<br/>that have none"}}:::ai
+  again["The next precheck<br/>writes what you chose"]:::prog
+  none["Nothing to do"]:::prog
+  you(["You<br/>fix it, link it,<br/>or leave it"]):::you
   hook{{"A hook skill<br/>such as creating a ticket"}}:::ai
-  src --> pre
+  links[("Links in the ticket's body<br/>Notion")]:::data
   pre -->|"no difference, or<br/>you already know"| none
-  pre -->|"a new difference"| agent
-  pre -.->|"fix_status: auto"| status
-  agent -->|"Needs you"| you
   you -->|"answer"| ledger
-  ledger --> again
-  again -->|"if still as asked"| status
+  pre -->|"a new difference"| agent
   again -.->|"append_links"| links
+  agent -->|"Needs you"| you
+  src --> pre
+  ledger --> again
   you -.->|"hooks"| hook
+  again -->|"if still as asked"| status
+  pre -.->|"fix_status: auto"| status
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
