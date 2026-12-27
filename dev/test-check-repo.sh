@@ -460,6 +460,11 @@ expect fail "rule 19: another file of crazy-diamond appends to a log" add "$C/pr
 expect_output "can change a file: open() for writing. Only $C/state_writer.py writes what this Automation saves: give the file a method there"
 expect fail "rule 19: another file of crazy-diamond claims pending.json" add "$C/state.py" 'os.replace(STATE.pending, STATE.processing)'
 expect_output "can change a file: os.replace. Only $C/state_writer.py writes"
+H="orca/automations/harvest/scripts"
+expect fail "rule 19: another file of harvest changes the state" put "$H/probe.py" 'import os' 'from locked_files import holding' \
+  'os.replace(STATE.pending, STATE.processing)' 'open(STATE.decisions, "w").close()' 'state_writer._Writer(S).write_seen({})'
+for n in 2 3 4 5; do expect_output "$H/probe.py:$n can change a file:"; done
+expect_output "Only $H/state_writer.py writes what this Automation saves: give the file a method there"
 expect fail "rule 19: another file goes around the writer" put "$C/probe.py" 'import locked_files' 'from locked_files import holding' \
   'import state_writer' 'state_writer.locked_files.Writer()._put("x", {})' 'state_writer._RepliesWriter(S)'
 for n in 1 2 4 5; do expect_output "$C/probe.py:$n can change a file:"; done
@@ -470,8 +475,8 @@ expect_output "can change a file: open() for writing. Only $M/state_writer.py wr
 expect fail "rule 19: a new file replaces a state file" put "$M/probe.py" 'import json' 'import os as o' 'def f(tmp, path):' '    o.replace(tmp, path)'
 expect_output "$M/probe.py:4 can change a file: o.replace."
 expect fail "rule 19: settings.py writes" add orca/automations/moody-blues/settings.py 'open("state/x.json", mode="a")'
-expect fail "rule 19: a file goes around the lock" put "$M/probe.py" 'import state_writer' 'state_writer._write_json("x", {})'
-expect_output "$M/probe.py:2 can change a file: state_writer._write_json."
+expect fail "rule 19: a file goes around the lock" put "$M/probe.py" 'import state_writer' 'state_writer._write_text("x", "")'
+expect_output "$M/probe.py:2 can change a file: state_writer._write_text."
 expect fail "rule 19: the other ways to write" put "$M/probe.py" 'import io, os, pathlib, shutil, tempfile' 'from os import remove as r' \
   'open("x", MODE)' 'f = open' 'io.open("x", "r+")' 'shutil.copy("a", "b")' 'tempfile.mkstemp()' 'pathlib.Path("x").write_text("")' \
   'pathlib.Path("x").open("w")' 'pathlib.Path("x").replace("y")' 'g = os.rename' 'open(*ARGS)' 'from state_writer import _Writer'

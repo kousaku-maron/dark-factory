@@ -321,7 +321,7 @@ python3 scripts/harvest/precheck.py --home .             # baseline
 | Exit code | 意味 |
 |---|---|
 | 0 | `state/harvest/pending.json` を書いた |
-| 1 | 何もない、処理中、または baseline を記録した |
+| 1 | 何もない、処理中、ほかのコマンドが 10 秒を超えて `state.lock` を持っている、または baseline を記録した |
 | 2 | 使い方の誤り |
 | 10 | 設定の誤り、または設定したリポジトリがない・読めない |
 | 11 | `gh` が未ログイン |
@@ -478,19 +478,24 @@ UTF-8 で、1 行に 1 つの JSON オブジェクト。空行は飛ばし、知
 
 ## 状態ファイル
 
-すべて `state/harvest/` にある。どのファイルも書き手は 1 つ。
+すべて `state/harvest/` にある。
 
 | ファイル | 書き手 | 中身 |
 |---|---|---|
 | `decisions.json` | `ledger.py` だけ | オーナーの結びつきと `none`、AI の結びつき、オーナーが退けた AI の結びつき、ステータスを直すかのオーナーの答え（聞いたずれの `occurrence`、聞いたときのステータスと `set_to` 付き）、フックの実行（`hooks`。フック、ずれとその `occurrence` と `subject`（`answer` か `detect` の実行）か `after_write` の実行の `writes`、オーナーの補足、親の実行、始めたときのずれ（`view`）、始めた時刻と終えた時刻と結果） |
 | `observed.json` | precheck だけ | URL の結びつき、issue・PR のキャッシュ、`find_by_url` の結果、チケット本文の GitHub URL、AI が試した item、実行が見たか書いたチケットごとのステータス、ステータスの書き込み（`writes`）、送ったがまだ記録していない書き込み（`pending`）、古くなったと伝え済みのオーナーの答え（`outdated`）、エージェントに伝え済みのフックの実行（`hooks`）、伝え済みの `detect` の実行と、ok で終わった後にずれを知らせたか（`detect`）、チケットを読み直し済みの終わったフックの実行（`reread`）、チケットの本文に書いた結びつき（`appended`）、追記したので次の実行が本文を読み直すチケット（`reread_tickets`） |
-| `precheck.lock` | precheck だけ | 2 本目の precheck を動かさないためのロック |
+| `state.lock` | `state.py`、`ledger.py`、precheck | ここにあるすべてのファイルのロック。読んで書く間だけ持つ |
+| `precheck.lock` | precheck だけ | 2 本目の precheck を動かさないためのロック。実行の間ずっと持つ |
 | `seen.json` | precheck だけ | 最後に書いた実行が読み始めた時刻（`saved_at`）、今あるずれと、それぞれの `occurrence`（ずれが現れるたびに新しくなる id）、案件の Orca item がリンクするもの（`subject`）、ステータスのずれの原因と、見つけたときのステータスと `set_to` |
 | `pending.json` | precheck | エージェントを待っている 1 回分のイベント |
 | `processing.json` | `state.py claim` | エージェントが処理中のイベント |
-| `stop.json` | precheck | 止まった理由と、エージェントが伝えたか |
+| `stop.json` | precheck。伝えた印は `state.py ack-stop` が付ける | 止まった理由と、エージェントが伝えたか |
 | `last-run.json` | precheck | 直近の実行の件数・API 回数・時間・`notes` |
 | `snapshot.jsonl` | `precheck.py --shadow` だけ | 直近の shadow 実行の結びつき・ずれ・API 回数（[正規化 JSONL](#正規化-jsonl)） |
+
+どれも `scripts/state_writer.py` が、`state.lock` を取って書く。10 秒待っても取れないコマンドは、`another process holds <ロック>` と出して終了コード 1 で終わり、それ以上何も変えない。そのときは、もう一度実行する。もうステータスを書いた precheck は、途中で落ちた実行と同じように、続きを次の実行に任せる。
+
+precheck は、GitHub とトラッカーを読んでいる間に動き始めたエージェントがいないかを、保存の前にもう一度見る。いれば、新しいイベントを `pending.json` に残し、`busy` と出して終了コード 1 で終えるので、2 人目のエージェントは起きない。そのイベントは、後の実行が届ける。
 
 ## トラッカーの adapter
 

@@ -125,10 +125,13 @@ class BotHome(unittest.TestCase):
         env.update(getattr(self, "extra_env", {}))
         return env
 
-    def script(self, name, *args, stdin=None):
+    def write_fixtures(self):
         for path, data in ((self.gh_fixture, self.gh), (self.tr_fixture, self.tracker)):
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f)
+
+    def script(self, name, *args, stdin=None):
+        self.write_fixtures()
         cmd = [sys.executable, os.path.join(SCRIPTS, name), "--home", self.home, *args]
         # a hung script fails its test with the command, instead of running into the CI job's time limit
         return subprocess.run(cmd, capture_output=True, text=True, env=self.env(), input=stdin, timeout=120)

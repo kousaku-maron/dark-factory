@@ -511,6 +511,8 @@ class State:
         for name in self.FILES:
             setattr(self, name.replace("-", "_"), os.path.join(state_dir, f"{name}.json"))
         self.snapshot = os.path.join(state_dir, "snapshot.jsonl")  # precheck.py --shadow
+        self.lock = os.path.join(state_dir, "state.lock")
+        self.precheck_lock = os.path.join(state_dir, "precheck.lock")
 
 
 def read_json(path, default=None):
@@ -519,26 +521,6 @@ def read_json(path, default=None):
             return json.load(f)
     except FileNotFoundError:
         return default
-
-
-def write_text(path, text):
-    """Writes atomically: a temp file in the same folder, then os.replace."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
-
-
-def write_json(path, data):
-    write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-
-
-def remove(path):
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
 
 
 def now_iso():

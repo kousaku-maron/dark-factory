@@ -24,7 +24,7 @@ recorded, or a shadow run; 2 usage; 10 config or a repository; 11 gh auth; 12 gh
 14 tracker schema; 15 adapter; 16 anything else, such as a corrupt state file. A stop (10 and up) is printed as `stopped (<code> <kind>): <message>`
 and written to <state>/stop.json.
 """
-import fcntl
+import contextlib
 import json
 import os
 import sys
@@ -38,6 +38,7 @@ import harvest
 import hook_runs
 import normalized
 import reading
+import state_writer
 import status_fixes
 import tracker_reads
 import url_appends
@@ -54,30 +55,18 @@ def age(path):
         return None
 
 
-def busy(state):
-    """(busy, events): busy while a run holds processing.json or is about to claim pending.json. A stale
-    processing.json is dropped and its events returned, to be reported again."""
+def waiting(state):
+    """(busy, events): busy while an agent works on processing.json or is about to claim pending.json, and the events
+    told earlier that no agent works on, to be told again: those of a processing.json that nobody touched for an hour,
+    whose agent died, and those of pending.json."""
+    pending = (harvest.read_json(state.pending) or {}).get("events", [])
     processing = age(state.processing)
-    if processing is not None:
-        if processing < BUSY_PROCESSING_SECONDS:
-            return True, []
-        events = (harvest.read_json(state.processing) or {}).get("events", [])
-        harvest.remove(state.processing)
-        return False, events
-    pending = age(state.pending)
-    return pending is not None and pending < BUSY_PENDING_SECONDS, []
-
-
-def state_lock(state):
-    """An exclusive lock on the state dir for one precheck run, or None when another run holds it."""
-    os.makedirs(state.dir, exist_ok=True)
-    f = open(os.path.join(state.dir, "precheck.lock"), "a")
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return None
-    return f
+    if processing is None:
+        waits = age(state.pending)
+        return waits is not None and waits < BUSY_PENDING_SECONDS, pending
+    if processing < BUSY_PROCESSING_SECONDS:
+        return True, pending
+    return False, (harvest.read_json(state.processing) or {}).get("events", []) + pending
 
 
 def check_mode(state, seen, mode):
@@ -93,10 +82,14 @@ def run(home, cfg, state, mode):
     """Returns 0 or 1, or raises Stop."""
     seen = harvest.read_json(state.seen)
     check_mode(state, seen, mode)
-    is_busy, carried = busy(state) if mode == LIVE else (False, [])
-    if is_busy:
-        print("busy: a run is in progress or about to start")
-        return 1
+    if mode == LIVE:
+        with state_writer.locked(state):
+            is_busy, told = waiting(state)
+        if is_busy:
+            print("busy: a run is in progress or about to start")
+            return 1
+    else:
+        told = (harvest.read_json(state.pending) or {}).get("events", [])
     started = time.time()
     reader = reading.Reader(home, cfg)
     tracker_reads.check_account(cfg, reader.adapter("accounts").get("accounts") or [])
@@ -115,16 +108,14 @@ def run(home, cfg, state, mode):
     reverted = status_fixes.undone(observed, found) | uncertain
     observed = dict(observed, writes={k: v for k, v in (observed.get("writes") or {}).items() if k not in reverted})
     previous = {k: v for k, v in ((seen or {}).get("drifts") or {}).items() if k not in reverted}
-    previous = hook_runs.adopt_told_detects(
-        cfg, previous, (seen or {}).get("saved_at", ""),
-        carried + (harvest.read_json(state.pending) or {}).get("events", []), decisions)
+    previous = hook_runs.adopt_told_detects(cfg, previous, (seen or {}).get("saved_at", ""), told, decisions)
     # a drift is new when it was not there, or was there under ignore and is now reported
     new = [d for d in drifts if d.key not in previous
            or (previous[d.key].get("action") == harvest.IGNORE and cfg.actions[d.kind] != harvest.IGNORE)]
     new_keys = {d.key for d in new}
     fixes = status_fixes.plan_fixes(reader, cfg, found, new_keys, observed, decisions, previous, history) \
         if seen is not None and mode != SHADOW else {}
-    records = status_fixes.apply_fixes(reader, fixes, read_at, status_fixes.journal_to(state.observed)) \
+    records = status_fixes.apply_fixes(reader, fixes, read_at, status_fixes.journal_to(state)) \
         if mode == LIVE else {}
     appends = found["appends"] if seen is not None and mode != SHADOW else {}
     appended = url_appends.apply_appends(reader, appends, new_observed) if mode == LIVE else set()
@@ -197,41 +188,53 @@ def run(home, cfg, state, mode):
         print("stats " + json.dumps(last_run))
         return 0 if events or hooks else 1
 
-    harvest.write_json(state.last_run, last_run)
-    if seen is None and not found["complete"]:
-        print("baseline not recorded: the scope view was not read in full; the next run tries again")
-        return 1
-    if mode == SHADOW:
-        normalized.write(state.snapshot, found["links"], drifts, last_run)
-        save(state, new_seen, new_observed)
-        print(f"shadow: {len(found['links'])} links, {len(drifts)} drifts, {len(events)} events -> {state.snapshot}")
-        return 1
-    if seen is None:
-        save(state, new_seen, new_observed)
-        counts = {}
-        for d in drifts:
-            counts[d.kind] = counts.get(d.kind, 0) + 1
-        detail = ", ".join(f"{k} {n}" for k, n in sorted(counts.items())) or "none"
-        print(f"baseline: recorded {len(drifts)} drifts as reported ({detail}); only new ones wake the agent")
-        return 1
+    with state_writer.locked(state) as writer:
+        writer.write_last_run(last_run)
+        # an agent may have claimed, started a hook, or finished since this run looked
+        agent_works, stale = waiting(state) if mode == LIVE else (False, [])
+        if mode == LIVE and seen is None and not agent_works:
+            writer.write_processing(None)  # a baseline tells nothing again
+        if seen is None and not found["complete"]:
+            print("baseline not recorded: the scope view was not read in full; the next run tries again")
+            return 1
+        if mode == SHADOW:
+            writer.write_snapshot(normalized.text(found["links"], drifts, last_run))
+            save(writer, new_seen, new_observed)
+            print(f"shadow: {len(found['links'])} links, {len(drifts)} drifts, {len(events)} events "
+                  f"-> {state.snapshot}")
+            return 1
+        if seen is None:
+            save(writer, new_seen, new_observed)
+            counts = {}
+            for d in drifts:
+                counts[d.kind] = counts.get(d.kind, 0) + 1
+            detail = ", ".join(f"{k} {n}" for k, n in sorted(counts.items())) or "none"
+            print(f"baseline: recorded {len(drifts)} drifts as reported ({detail}); only new ones wake the agent")
+            return 1
 
-    events += hooks
-    fresh = {e["key"] for e in events}
-    stale = carried + (harvest.read_json(state.pending) or {}).get("events", [])
-    events = [e for e in {e["key"]: e for e in stale}.values() if e["key"] not in fresh] + events
+        events += hooks
+        fresh = {e["key"] for e in events}
+        events = [e for e in {e["key"]: e for e in stale}.values() if e["key"] not in fresh] + events
+        if events:
+            # before pending.json, seen.json drops the drifts this run found gone and still leaves out the new ones: a
+            # run that dies after pending.json then tells a drift that comes back, and one that dies before it tells
+            # the new ones again. Its saved_at is this run's, since it holds this run's view of the drifts gone
+            # (adopt_told_detects)
+            writer.write_seen(dict(seen, saved_at=read_at,
+                                   drifts={k: v for k, v in previous.items() if k in new_seen["drifts"]}))
+            writer.write_pending({"generated_at": now, "events": events, "stats": stats})
+        # after pending.json: a crash in between repeats events, never loses them
+        save(writer, new_seen, new_observed)
+        if not events:
+            writer.write_pending(None)
+        if not agent_works:
+            writer.write_processing(None)  # its events are in pending.json now
     if not events:
-        save(state, new_seen, new_observed)
-        harvest.remove(state.pending)
         print("nothing to do")
         return 1
-    # before pending.json, seen.json drops the drifts this run found gone and still leaves out the new ones: a run that
-    # dies after pending.json then tells a drift that comes back, and one that dies before it tells the new ones again.
-    # Its saved_at is this run's, since it holds this run's view of the drifts gone (adopt_told_detects)
-    harvest.write_json(state.seen, dict(seen, saved_at=read_at,
-                                        drifts={k: v for k, v in previous.items() if k in new_seen["drifts"]}))
-    harvest.write_json(state.pending, {"generated_at": now, "events": events, "stats": stats})
-    # after pending.json: a crash in between repeats events, never loses them
-    save(state, new_seen, new_observed)
+    if agent_works:
+        print(f"busy: an agent began while this run read; {len(events)} events wait in {state.pending} for a later run")
+        return 1
     print(f"pending: {len(events)} events -> {state.pending}")
     return 0
 
@@ -244,20 +247,21 @@ def occurrence(previous, new_keys, key):
     return (previous.get(key) or {}).get("occurrence") or uuid.uuid4().hex
 
 
-def save(state, seen, observed):
+def save(writer, seen, observed):
     """seen.json before observed.json. A run that dies in between leaves the drift it reported in seen with the
     statuses of the run before, so the next run neither reports it again nor decides its cause from a status that
     already shows the drift."""
-    harvest.write_json(state.seen, seen)
-    harvest.write_json(state.observed, observed)
+    writer.write_seen(seen)
+    writer.write_observed(observed)
 
 
 def record_stop(state, stop):
-    previous = harvest.read_json(state.stop) or {}
-    same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    harvest.write_json(state.stop, {"code": stop.code, "kind": stop.kind, "message": stop.message,
-                                    "since": previous["since"] if same else harvest.now_iso(),
-                                    "reported": bool(previous.get("reported")) if same else False})
+    with state_writer.locked(state) as writer:
+        previous = harvest.read_json(state.stop) or {}
+        same = previous.get("code") == stop.code and previous.get("message") == stop.message
+        writer.write_stop({"code": stop.code, "kind": stop.kind, "message": stop.message,
+                           "since": previous["since"] if same else harvest.now_iso(),
+                           "reported": bool(previous.get("reported")) if same else False})
 
 
 def main(argv):
@@ -269,6 +273,17 @@ def main(argv):
     mode = modes.get(tuple(rest))
     if mode is None:
         return harvest.usage_exit("usage: precheck.py [--home DIR] [--dry-run [--config FILE] | --shadow]")
+    try:
+        with contextlib.ExitStack() as run_lock:
+            return run_and_record(home, config, mode, run_lock)
+    except state_writer.LockBusy as e:  # as a run that died here: the next one settles what this one sent
+        print(f"busy: {e}")
+        return 1
+
+
+def run_and_record(home, config, mode, run_lock):
+    """The exit code of the run, which holds precheck.lock on run_lock. A Stop of a live run is in stop.json, which goes
+    away with the next one that has none."""
     state = harvest.State(os.path.join(home, harvest.DEFAULT_STATE_DIR))
     try:
         try:
@@ -276,13 +291,15 @@ def main(argv):
         except harvest.ConfigError as e:
             raise reading.Stop("config", str(e)) from None
         state = harvest.State(cfg.state_dir)
-        lock = state_lock(state) if mode != DRY_RUN else None
-        if mode != DRY_RUN and lock is None:
-            print("busy: another precheck run holds the state lock")
-            return 1
+        if mode != DRY_RUN:
+            try:
+                run_lock.enter_context(state_writer.one_precheck(state))
+            except state_writer.LockBusy:
+                print("busy: another precheck run holds the state lock")
+                return 1
         try:
             code = run(home, cfg, state, mode)
-        except reading.Stop:
+        except (reading.Stop, state_writer.LockBusy):
             raise
         except Exception as e:  # a corrupt state file or a malformed adapter answer: tell the owner
             traceback.print_exc()
@@ -295,7 +312,11 @@ def main(argv):
             record_stop(state, e)
         return e.code
     if mode == LIVE:
-        harvest.remove(state.stop)
+        try:
+            with state_writer.locked(state) as writer:
+                writer.write_stop(None)
+        except state_writer.LockBusy as e:  # the events are saved, and must wake the agent
+            print(f"stop.json stays as it is: {e}", file=sys.stderr)
     return code
 
 
