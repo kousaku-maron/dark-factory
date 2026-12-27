@@ -168,6 +168,7 @@ hold hook "the wrapper's guardrail shim" "$(f modified apps/pstack-out-of-tree/w
 hold hook "a removed hook" "$(f removed apps/pstack-out-of-tree/scripts/opencode/pre-tool-use.mjs)"
 hold write "the connector transport" "$(f modified orca/lib/codex_connector/__init__.py)"
 hold write "the shared Notion session" "$(f modified orca/lib/notion_codex.py)"
+hold write "the commit statuses" "$(f modified orca/lib/commit_status.py)"
 hold write "a bot skill" "$(f modified orca/automations/aerosmith/skills/aerosmith/SKILL.md)"
 hold write "a new bot's skill" "$(f added orca/automations/new-bot/skills/new-bot/SKILL.md)"
 hold write "a tests/ folder inside a skill" "$(f added orca/automations/harvest/skills/harvest/tests/run.sh)"

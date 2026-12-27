@@ -11,7 +11,7 @@ from unittest import mock
 
 import test_moody_blues
 from test_moody_blues import (REPO, SCRIPTS, SHA1, SHA2, artifact_store, make_artifact, make_finding, model, pr_node,
-                              without)
+                              status_ctx, without)
 import artifact_fields
 import state_files
 import state_writer
@@ -28,6 +28,7 @@ class ScriptCase(unittest.TestCase):
     seed_seen = test_moody_blues.PrecheckAndStateTests.seed_seen
     install_skill = test_moody_blues.PrecheckAndStateTests.install_skill
     run_script = test_moody_blues.PrecheckAndStateTests.run_script
+    read_calls = test_moody_blues.PrecheckAndStateTests.read_calls
 
     def setUp(self):
         test_moody_blues.PrecheckAndStateTests.setUp(self)
@@ -323,7 +324,7 @@ class GitHubFailures(ScriptCase):
                 self.assert_stops(code, kind, message)
 
     def test_a_check_state_nobody_knows_is_not_green_and_a_pr_without_commits_has_no_checks(self):
-        self.github(pr_node(1, rollup_state="WEIRD"), pr_node(2, has_commits=False))
+        self.github(pr_node(1, contexts=[status_ctx("ci", "WEIRD")]), pr_node(2, has_commits=False))
         self.assertEqual(self.run_script("precheck.py").returncode, 1)
         heads = json.loads(self.run_script("state.py", "show").stdout)["heads"]["prs"]
         self.assertEqual(heads[KEY]["waiting"], "its checks are not green")

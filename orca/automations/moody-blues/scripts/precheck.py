@@ -3,7 +3,8 @@
 
     precheck.py [--home DIR] [--agent ID] [--skills-home DIR] [--dry-run]
 
-One `gh api graphql` call reads the newest open PRs you authored in the configured repositories.
+One `gh api graphql` call reads the newest open PRs you authored in the configured repositories. When a PR has more than
+100 checks, further calls read the rest.
 PRs are filtered by baseline recorded head_sha (<state>/seen.json), exclude rules, require_ci_green,
 path_globs (fetching paginated PR files only when a PR has more than 100 changed files), and whether
 an immutable artifact already exists for the PR's current head_sha. turns.py then decides which of them may be
@@ -65,10 +66,8 @@ PR_FIELDS = f"""
       number url title isDraft isCrossRepository headRefName headRefOid baseRefName baseRef {{ target {{ oid }} }}
       repository {{ nameWithOwner }}
       labels(first: 20) {{ nodes {{ name }} }}
-      commits(last: 1) {{ nodes {{ commit {{ oid statusCheckRollup {{ state
-        contexts(first: {github.MAX_CONTEXTS}) {{ totalCount nodes {{ __typename
-          ... on CheckRun {{ name conclusion status detailsUrl }}
-          ... on StatusContext {{ context state targetUrl }} }} }} }} }} }} }}
+      commits(last: 1) {{ nodes {{ commit {{ oid statusCheckRollup {{
+        contexts(first: {github.MAX_CONTEXTS}) {{ {github.CONTEXT_FIELDS} }} }} }} }} }}
       files(first: {github.MAX_FILES}) {{ totalCount nodes {{ path }} }}"""
 
 
@@ -86,7 +85,7 @@ def split_repo(repo):
 
 
 def search_query(cfg):
-    """(query, search string, {alias: repo}) for the one GraphQL call."""
+    """(query, search string, {alias: repo}) for the GraphQL call that finds the PRs."""
     aliases = {f"r{i}": repo for i, repo in enumerate(cfg.repositories)}
     checks = "".join(
         f'\n  {a}: repository(owner: "{split_repo(r)[0]}", name: "{split_repo(r)[1]}") {{ nameWithOwner }}'
@@ -296,7 +295,9 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
         search = data.get("search")
         if not isinstance(search, dict):
             raise Stop("api", "GitHub GraphQL response missing search object")
-        prs = [model.parse_pr(n) for n in search.get("nodes") or [] if n and "number" in n]
+        pr_nodes = [n for n in search.get("nodes") or [] if n and "number" in n]
+        github.complete_contexts(pr_nodes)
+        prs = [model.parse_pr(n) for n in pr_nodes]
         raw_count = search.get("issueCount")
         has_count = isinstance(raw_count, int) and not isinstance(raw_count, bool)
         if has_count and raw_count > github.MAX_PRS:
