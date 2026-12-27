@@ -35,7 +35,12 @@ import os
 import sys
 
 import aerosmith
+import github
 import pr_links
+import routing
+import state_files
+import work_ledger
+from notion_codex import normalize_id  # aerosmith puts orca/lib on sys.path
 
 USAGE = __doc__.split("\n\n", 1)[1]
 # What a report makes of a task of its run is IN_PR, OPEN (for a later bundle), STOPPED, or RETARGET (open, no goal).
@@ -87,7 +92,7 @@ def label(home, state, ledger, args):
     cfg = aerosmith.load_config(home)
     tid, task = task_of(ledger, args[0])
     given = args[1] if len(args) == 2 else None
-    if task["state"] != aerosmith.UNLABELED:
+    if task["state"] != work_ledger.UNLABELED:
         return fail(f"{tid} is {task['state']}" + (f" and labeled {task['label']}" if task.get("label") else "")
                     + "; only an unlabeled task takes a label")
     lab = cfg.label(given) if given else None
@@ -95,8 +100,8 @@ def label(home, state, ledger, args):
         names = ", ".join(lab.name for lab in cfg.labels)
         return fail(f"{tid}: pick one of the labels: {names}" if not given else f"{given} is not a label ({names})")
     task.update(label=lab.name, action=lab.action,
-                state=aerosmith.SKIPPED if lab.action == aerosmith.SKIP else aerosmith.OPEN)
-    aerosmith.write_json(state.ledger, ledger)
+                state=work_ledger.SKIPPED if lab.action == aerosmith.SKIP else work_ledger.OPEN)
+    state_files.write_json(state.ledger, ledger)
     return emit({"id": tid, "label": lab.name, "action": lab.action, "state": task["state"]})
 
 
@@ -104,10 +109,10 @@ def stop_task(state, ledger, args):
     if len(args) != 2:
         return aerosmith.usage_exit(USAGE)
     tid, task = task_of(ledger, args[0])
-    if task["state"] not in (aerosmith.UNLABELED, aerosmith.OPEN):
+    if task["state"] not in (work_ledger.UNLABELED, work_ledger.OPEN):
         return fail(f"{tid} is {task['state']}; stop its bundle instead (state.py stop <bundle> <reason>)")
-    task.update(state=aerosmith.STOPPED, reason=args[1])
-    aerosmith.write_json(state.ledger, ledger)
+    task.update(state=work_ledger.STOPPED, reason=args[1])
+    state_files.write_json(state.ledger, ledger)
     return emit({"id": tid, "state": task["state"]})
 
 
@@ -115,18 +120,18 @@ def reopen_task(state, ledger, args):
     if len(args) != 1:
         return aerosmith.usage_exit(USAGE)
     tid, task = task_of(ledger, args[0])
-    if task["state"] != aerosmith.STOPPED:
+    if task["state"] != work_ledger.STOPPED:
         return fail(f"{tid} is {task['state']}; only a stopped task opens again")
-    task.update(state=aerosmith.OPEN if task.get("label") else aerosmith.UNLABELED, bundle=None, reason=None)
-    aerosmith.write_json(state.ledger, ledger)
+    task.update(state=work_ledger.OPEN if task.get("label") else work_ledger.UNLABELED, bundle=None, reason=None)
+    state_files.write_json(state.ledger, ledger)
     return emit({"id": tid, "state": task["state"]})
 
 
 def goal_arg(raw):
     """A goal from the command line: pr#N, or a ticket id (which is the ticket's goal)."""
-    if aerosmith.goal_pr(raw.lower()) is not None:
+    if work_ledger.goal_pr(raw.lower()) is not None:
         return raw.lower()
-    return aerosmith.normalize_id(raw)
+    return normalize_id(raw)
 
 
 def target(home, state, ledger, args):
@@ -140,12 +145,12 @@ def target(home, state, ledger, args):
         rest = rest[2:]
     tid, task = task_of(ledger, args[0])
     source, evidence = args[3], args[5].strip()
-    if task["kind"] != aerosmith.ISSUE or task["state"] not in (aerosmith.UNLABELED, aerosmith.OPEN):
+    if task["kind"] != work_ledger.ISSUE or task["state"] not in (work_ledger.UNLABELED, work_ledger.OPEN):
         return fail(f"{tid} is a {task['kind']} task that is {task['state']}; only an issue task not yet in a bundle "
                     "takes a goal")
-    if source not in (aerosmith.CANDIDATES, aerosmith.INFERRED, aerosmith.OWNER_SOURCE):
+    if source not in (work_ledger.CANDIDATES, work_ledger.INFERRED, work_ledger.OWNER_SOURCE):
         return fail(f"--source must be candidates, inferred, or owner, not {source}")
-    if task.get("retarget") and source != aerosmith.OWNER_SOURCE:
+    if task.get("retarget") and source != work_ledger.OWNER_SOURCE:
         return fail(f"{tid}: a worker found its goal wrong ({task['retarget']}); ask the owner (ask-target), "
                     "and record the answer with --source owner")
     if not evidence:
@@ -156,39 +161,39 @@ def target(home, state, ledger, args):
     elif args[1].lstrip("#").isdigit():
         number = int(args[1].lstrip("#"))
         own = next((b for b in ledger["bundles"].values()
-                    if aerosmith.pr_number((b.get("pr") or {}).get("url")) == number), None)
-        key = own["goal"] if own else aerosmith.pr_goal(number)
+                    if github.pr_number((b.get("pr") or {}).get("url")) == number), None)
+        key = own["goal"] if own else work_ledger.pr_goal(number)
         if own is None:
             try:
                 told = ledger["targets"].get(str(number), {}).get("told_closed")
                 ledger["targets"][str(number)] = dict(
-                    aerosmith.read_target(cfg.repository, number, aerosmith.gh_user()), told_closed=told)
-            except aerosmith.GhError as e:
+                    github.read_target(cfg.repository, number, github.gh_user()), told_closed=told)
+            except github.GhError as e:
                 return fail(f"cannot read #{number}: {e}")
     else:
         return aerosmith.usage_exit(USAGE)
     try:
-        not_prs = [n for n in before if not aerosmith.is_pr(ledger, cfg.repository, n)]
-    except aerosmith.GhError as e:
+        not_prs = [n for n in before if not github.is_pr(ledger, cfg.repository, n)]
+    except github.GhError as e:
         return fail(f"cannot read --before: {e}")
     if not_prs:
         return fail(f"--before must name PRs; not a PR: {', '.join(f'#{n}' for n in not_prs)}")
-    task.update(goal={"key": key, "source": source, "evidence": evidence, "at": aerosmith.now_iso()},
+    task.update(goal={"key": key, "source": source, "evidence": evidence, "at": state_files.now_iso()},
                 before=before, goal_question=None, retarget=None)
-    aerosmith.write_json(state.ledger, ledger)
+    state_files.write_json(state.ledger, ledger)
     return emit({"id": tid, "goal": task["goal"], "before": before,
-                 "target": ledger["targets"].get(str(aerosmith.goal_pr(key)))})
+                 "target": ledger["targets"].get(str(work_ledger.goal_pr(key)))})
 
 
 def ask_target(state, ledger, args):
     if not args or not all(a.lstrip("#").isdigit() for a in args[1:]):
         return aerosmith.usage_exit(USAGE)
     tid, task = task_of(ledger, args[0])
-    if task["kind"] != aerosmith.ISSUE or task.get("goal") or task["state"] not in (aerosmith.UNLABELED,
-                                                                                      aerosmith.OPEN):
+    if task["kind"] != work_ledger.ISSUE or task.get("goal") or task["state"] not in (work_ledger.UNLABELED,
+                                                                                      work_ledger.OPEN):
         return fail(f"{tid} has a goal or is {task['state']}; nothing to ask")
-    task["goal_question"] = {"candidates": [int(a.lstrip("#")) for a in args[1:]], "asked_at": aerosmith.now_iso()}
-    aerosmith.write_json(state.ledger, ledger)
+    task["goal_question"] = {"candidates": [int(a.lstrip("#")) for a in args[1:]], "asked_at": state_files.now_iso()}
+    state_files.write_json(state.ledger, ledger)
     return emit({"id": tid, "goal_question": task["goal_question"]})
 
 
@@ -197,61 +202,61 @@ def route(home, state, ledger):
     ticket whose open tasks wait for a goal. A worker entry carries the running worker's dispatch, to hand it the
     tasks; an ask entry records the question."""
     cfg = aerosmith.load_config(home)
-    now = aerosmith.now_iso()
+    now = state_files.now_iso()
     out = []
-    for plan in aerosmith.route_plans(cfg, ledger):
+    for plan in routing.route_plans(cfg, ledger):
         to = plan["to"]
-        if to == aerosmith.AWAITING_TARGET:
+        if to == routing.AWAITING_TARGET:
             out.append(plan)
             continue
         goal = plan["goal"]
-        if to == aerosmith.NEW:
-            pr = ({"url": plan["pr"], "state": plan["pr_state"]} if plan["mode"] == aerosmith.JOIN_TARGET
+        if to == routing.NEW:
+            pr = ({"url": plan["pr"], "state": plan["pr_state"]} if plan["mode"] == work_ledger.JOIN_TARGET
                   else None)
-            plan["bundle"] = aerosmith.new_bundle(ledger, goal, plan["tasks"], now, plan["mode"], plan["base"], pr)
-        elif to in (aerosmith.QUEUE, aerosmith.WORKER):
-            aerosmith.join_bundle(ledger, plan["bundle"], plan["tasks"])
-        elif to == aerosmith.REOPEN:
+            plan["bundle"] = work_ledger.new_bundle(ledger, goal, plan["tasks"], now, plan["mode"], plan["base"], pr)
+        elif to in (routing.QUEUE, routing.WORKER):
+            work_ledger.join_bundle(ledger, plan["bundle"], plan["tasks"])
+        elif to == routing.REOPEN:
             b = ledger["bundles"][plan["bundle"]]
-            b.update(state=aerosmith.QUEUED, run=b["run"] + 1, dispatch=None, queued_at=now)
-            aerosmith.join_bundle(ledger, plan["bundle"], plan["tasks"])
-        elif to == aerosmith.ASK_OWNER:
+            b.update(state=work_ledger.QUEUED, run=b["run"] + 1, dispatch=None, queued_at=now)
+            work_ledger.join_bundle(ledger, plan["bundle"], plan["tasks"])
+        elif to == routing.ASK_OWNER:
             ledger["questions"][goal] = {"bundle": plan.get("bundle"), "pr": plan.get("pr"),
                                          "pr_state": plan["pr_state"], "own": plan["own"], "tasks": plan["tasks"],
                                          "asked_at": now, "answer": None}
-        if to not in aerosmith.QUIET_ROUTES and to != aerosmith.ASK_OWNER:
+        if to not in routing.QUIET_ROUTES and to != routing.ASK_OWNER:
             ledger["questions"].pop(goal, None)
-        if to == aerosmith.WORKER:
+        if to == routing.WORKER:
             plan["dispatch"] = ledger["bundles"][plan["bundle"]]["dispatch"]
         b = ledger["bundles"].get(plan.get("bundle") or "")
         tickets = b["tickets"] if b else sorted({ledger["tasks"][t]["ticket"] for t in plan["tasks"]})
         plan.update(ticket=tickets[0], tickets=tickets, item=ledger["tickets"][tickets[0]].get("item"))
         out.append(plan)
-    aerosmith.write_json(state.ledger, ledger)
+    state_files.write_json(state.ledger, ledger)
     return emit({"routes": out})
 
 
 def answer(state, ledger, args):
-    if len(args) != 2 or args[1] not in (aerosmith.MERGE, aerosmith.SEPARATE):
+    if len(args) != 2 or args[1] not in (routing.MERGE, routing.SEPARATE):
         return aerosmith.usage_exit(USAGE)
     goal = goal_arg(args[0])
-    q = aerosmith.merge_question(ledger, goal) if goal else None
+    q = routing.merge_question(ledger, goal) if goal else None
     if q is None:
         return fail(f"{args[0]} has no open question; its PR may have merged or closed, and route goes on without one")
-    q.update(answer=args[1], answered_at=aerosmith.now_iso())
-    aerosmith.write_json(state.ledger, ledger)
+    q.update(answer=args[1], answered_at=state_files.now_iso())
+    state_files.write_json(state.ledger, ledger)
     return emit({"goal": goal, "bundle": q["bundle"], "pr": q["pr"], "answer": args[1]})
 
 
 def bundle_view(ledger, bid):
     b = ledger["bundles"][bid]
-    lead = aerosmith.lead_ticket(b)
+    lead = work_ledger.lead_ticket(b)
     ticket = ledger["tickets"][lead]
     tasks = [dict({k: ledger["tasks"][t][k] for k in ("ticket", "kind", "ref", "title", "label", "action", "goal",
                                                       "before")}, id=t)
-             for t in b["tasks"] if ledger["tasks"][t]["state"] == aerosmith.BUNDLED]
+             for t in b["tasks"] if ledger["tasks"][t]["state"] == work_ledger.BUNDLED]
     return {"bundle": bid, "goal": b["goal"], "mode": b["mode"], "base": b["base"], "before": b["before"],
-            "target": ledger["targets"].get(str(aerosmith.goal_pr(b["goal"]))),
+            "target": ledger["targets"].get(str(work_ledger.goal_pr(b["goal"]))),
             "ticket": lead, "url": ticket.get("url", ""), "title": ticket.get("title", ""), "item": ticket.get("item"),
             "tickets": {t: {"url": ledger["tickets"][t].get("url", ""), "item": ledger["tickets"][t].get("item")}
                         for t in b["tickets"]},
@@ -263,17 +268,17 @@ def next_bundle(home, state, agent=None):
     fix_comments says whether `done` will comment on the fixes, which the worker then reports."""
     cfg = aerosmith.load_config(home)
     worker_launch = aerosmith.resolve_worker_launch(cfg, home, agent=agent)
-    ledger = aerosmith.read_ledger(state)  # after the resolve: agy takes seconds, and others write meanwhile
+    ledger = work_ledger.read_ledger(state)  # after the resolve: agy takes seconds, and others write meanwhile
     limit = cfg.max_parallel_workers
-    running, queued = (aerosmith.bundles(ledger, (aerosmith.RUNNING,)),
-                       aerosmith.bundles(ledger, (aerosmith.QUEUED,)))
+    running, queued = (work_ledger.bundles(ledger, (work_ledger.RUNNING,)),
+                       work_ledger.bundles(ledger, (work_ledger.QUEUED,)))
     if not queued:
         return fail("no bundle is queued")
     if len(running) >= limit:
         return fail(f"all {limit} worker slots are busy; {len(queued)} queued")
     bid, b = queued[0]
-    b.update(state=aerosmith.RUNNING, dispatch=None, started_at=aerosmith.now_iso())
-    aerosmith.write_json(state.ledger, ledger)
+    b.update(state=work_ledger.RUNNING, dispatch=None, started_at=state_files.now_iso())
+    state_files.write_json(state.ledger, ledger)
     return emit(dict(bundle_view(ledger, bid), fix_comments=cfg.post_fix_comments and bool(b["pr"]),
                      **worker_launch))
 
@@ -288,10 +293,10 @@ def next_cmd(home, state, args):
 def started(state, ledger, args):
     if len(args) != 5 or args[1] != "--item" or not args[2].isdigit() or args[3] != "--dispatch" or not args[4]:
         return aerosmith.usage_exit(USAGE)
-    b = bundle_of(ledger, args[0], aerosmith.RUNNING)
+    b = bundle_of(ledger, args[0], work_ledger.RUNNING)
     b["dispatch"] = args[4]
-    ledger["tickets"][aerosmith.lead_ticket(b)]["item"] = int(args[2])
-    aerosmith.write_json(state.ledger, ledger)
+    ledger["tickets"][work_ledger.lead_ticket(b)]["item"] = int(args[2])
+    state_files.write_json(state.ledger, ledger)
     return emit({"bundle": args[0], "item": int(args[2]), "dispatch": args[4]})
 
 
@@ -322,35 +327,35 @@ def read_report(path):
 def outcome_of(tid, kind, attempts, report, pr):
     """What the report makes of a task of its run. With a PR, a task the report leaves out opens
     again, but one left out MAX_ATTEMPTS times stops; without one, all but those in left stop."""
-    if tid in report["retarget"] and kind == aerosmith.ISSUE:
+    if tid in report["retarget"] and kind == work_ledger.ISSUE:
         return RETARGET
     if pr and tid in report["handled"]:
-        return aerosmith.IN_PR
-    if tid in report["left"] or (pr and attempts < aerosmith.MAX_ATTEMPTS):
-        return aerosmith.OPEN
-    return aerosmith.STOPPED
+        return work_ledger.IN_PR
+    if tid in report["left"] or (pr and attempts < work_ledger.MAX_ATTEMPTS):
+        return work_ledger.OPEN
+    return work_ledger.STOPPED
 
 
 def apply_outcome(task, tid, outcome, bid, attempts, report, pr):
-    if outcome == aerosmith.IN_PR:
-        task.update(state=aerosmith.IN_PR, bundle=bid, reason=None)
-    elif outcome == aerosmith.OPEN:
-        task.update(state=aerosmith.OPEN, bundle=None, reason=None)
+    if outcome == work_ledger.IN_PR:
+        task.update(state=work_ledger.IN_PR, bundle=bid, reason=None)
+    elif outcome == work_ledger.OPEN:
+        task.update(state=work_ledger.OPEN, bundle=None, reason=None)
     elif outcome == RETARGET:
-        task.update(state=aerosmith.OPEN, bundle=None, reason=None, goal=None,
+        task.update(state=work_ledger.OPEN, bundle=None, reason=None, goal=None,
                     retarget=str(report["retarget"][tid]) or "goal is wrong")
     else:
-        task.update(state=aerosmith.STOPPED, bundle=bid, reason=report["reason"] if not pr else
+        task.update(state=work_ledger.STOPPED, bundle=bid, reason=report["reason"] if not pr else
                     f"the worker left it out of the PR {attempts} times")
 
 
 def as_left(b, bid, task, outcome):
     """Whether the bundle and the task are still as `done` left them with that outcome. A task sent back for a goal
     never counts: its goal is gone, and only `target` names one."""
-    done_state = aerosmith.PR_OPEN if b["reported"]["pr"] else aerosmith.BUNDLE_STOPPED
+    done_state = work_ledger.PR_OPEN if b["reported"]["pr"] else work_ledger.BUNDLE_STOPPED
     return b["state"] == done_state and (task["state"], task["bundle"]) == {
-        aerosmith.IN_PR: (aerosmith.IN_PR, bid), aerosmith.OPEN: (aerosmith.OPEN, None),
-        aerosmith.STOPPED: (aerosmith.STOPPED, bid)}.get(outcome)
+        work_ledger.IN_PR: (work_ledger.IN_PR, bid), work_ledger.OPEN: (work_ledger.OPEN, None),
+        work_ledger.STOPPED: (work_ledger.STOPPED, bid)}.get(outcome)
 
 
 def first_report(b, tasks, report):
@@ -359,14 +364,14 @@ def first_report(b, tasks, report):
     had = (b["pr"] or {}).get("url")
     pr = report["pr"] or had
     b["reported"] = {"run": b["run"], "pr": pr, "outcomes": {},
-                     "added": bool(had) and aerosmith.pr_number(had) == aerosmith.pr_number(pr),
+                     "added": bool(had) and github.pr_number(had) == github.pr_number(pr),
                      "attempts": {t: tasks[t]["attempts"] for t in b["tasks"]
-                                  if tasks[t]["state"] == aerosmith.BUNDLED}}
+                                  if tasks[t]["state"] == work_ledger.BUNDLED}}
     if pr:
-        b.update(state=aerosmith.PR_OPEN, pr=dict(b["pr"] or {}, url=pr, state=(b["pr"] or {}).get("state")),
+        b.update(state=work_ledger.PR_OPEN, pr=dict(b["pr"] or {}, url=pr, state=(b["pr"] or {}).get("state")),
                  dispatch=None)
     else:
-        b.update(state=aerosmith.BUNDLE_STOPPED, reason=report["reason"], dispatch=None)
+        b.update(state=work_ledger.BUNDLE_STOPPED, reason=report["reason"], dispatch=None)
 
 
 def record_report(ledger, bid, report):
@@ -375,11 +380,11 @@ def record_report(ledger, bid, report):
     The same report again changes nothing. A corrected one changes only the tasks whose outcome differs, and is
     refused as a whole when one of them has moved on."""
     b, tasks = bundle_of(ledger, bid), ledger["tasks"]
-    first = b["state"] == aerosmith.RUNNING
+    first = b["state"] == work_ledger.RUNNING
     if first:
         first_report(b, tasks, report)
     elif (b.get("reported") or {}).get("run") != b["run"]:
-        raise SystemExit(fail(f"{bid} is {b['state']}, not {aerosmith.RUNNING}"))
+        raise SystemExit(fail(f"{bid} is {b['state']}, not {work_ledger.RUNNING}"))
     reported = b["reported"]
     pr = report["pr"] or (b["pr"] or {}).get("url")
     if pr != reported["pr"]:
@@ -396,8 +401,8 @@ def record_report(ledger, bid, report):
     for t in changed:
         apply_outcome(tasks[t], t, outcomes[t], bid, reported["attempts"][t], report, pr)
     b["tasks"] = [t for t in dict.fromkeys(b["tasks"] + changed)
-                  if outcomes.get(t) in (aerosmith.IN_PR, aerosmith.STOPPED)
-                  or t not in outcomes and tasks[t]["state"] == aerosmith.IN_PR]
+                  if outcomes.get(t) in (work_ledger.IN_PR, work_ledger.STOPPED)
+                  or t not in outcomes and tasks[t]["state"] == work_ledger.IN_PR]
     reported["outcomes"] = outcomes
     return True
 
@@ -405,15 +410,15 @@ def record_report(ledger, bid, report):
 def check_links(ledger, b):
     """(the PR as gh reads it, or None; `links` of done's output). Checks the issues of earlier runs too."""
     tasks, reported = ledger["tasks"], b["reported"]
-    inside = {t: tasks[t]["ref"] for t in b["tasks"] if tasks[t]["kind"] == aerosmith.ISSUE
-              and tasks[t]["state"] in (aerosmith.IN_PR, aerosmith.MERGED)}
+    inside = {t: tasks[t]["ref"] for t in b["tasks"] if tasks[t]["kind"] == work_ledger.ISSUE
+              and tasks[t]["state"] in (work_ledger.IN_PR, work_ledger.MERGED)}
     outside = {t: tasks[t]["ref"] for t, outcome in reported["outcomes"].items()
-               if tasks[t]["kind"] == aerosmith.ISSUE and outcome != aerosmith.IN_PR}
+               if tasks[t]["kind"] == work_ledger.ISSUE and outcome != work_ledger.IN_PR}
     if not reported["pr"] or not (inside or outside):
         return None, pr_links.links(pr_links.NONE)
     try:
         pr = pr_links.read_pr(reported["pr"])
-    except aerosmith.GhError as e:
+    except github.GhError as e:
         return None, pr_links.links(pr_links.UNREAD, error=str(e))
     return pr, pr_links.check(pr, inside, outside)
 
@@ -423,7 +428,7 @@ def comment_fixes(home, ledger, b, pr, report):
     linked to the issue."""
     reported = b["reported"]
     fixes = {t: (ledger["tasks"][t]["ref"], report["fixes"].get(t)) for t, outcome in reported["outcomes"].items()
-             if outcome == aerosmith.IN_PR and pr and t in pr.closes}
+             if outcome == work_ledger.IN_PR and pr and t in pr.closes}
     if not reported["added"] or not fixes:
         return {}
     try:
@@ -457,12 +462,12 @@ def done(home, state, ledger, args):
         return aerosmith.usage_exit(USAGE)
     bid, report = args[0], read_report(args[2])
     if record_report(ledger, bid, report):
-        aerosmith.write_json(state.ledger, ledger)
+        state_files.write_json(state.ledger, ledger)
     b = ledger["bundles"][bid]
     pr, links = check_links(ledger, b)
     comments = comment_fixes(home, ledger, b, pr, report)
     named = report["handled"] | report["left"] | set(b["tasks"]) | set(b["reported"]["outcomes"])
-    emit({"bundle": bid, "state": b["state"], "item": ledger["tickets"][aerosmith.lead_ticket(b)].get("item"),
+    emit({"bundle": bid, "state": b["state"], "item": ledger["tickets"][work_ledger.lead_ticket(b)].get("item"),
           "items": {t: ledger["tickets"][t].get("item") for t in b["tickets"]},
           "tasks": {t: ledger["tasks"][t]["state"] for t in sorted(named) if t in ledger["tasks"]},
           "links": links, "comments": comments})
@@ -472,21 +477,21 @@ def done(home, state, ledger, args):
 def stop(state, ledger, args):
     if len(args) != 2:
         return aerosmith.usage_exit(USAGE)
-    b = bundle_of(ledger, args[0], *aerosmith.OPEN_BUNDLE_STATES)
+    b = bundle_of(ledger, args[0], *work_ledger.OPEN_BUNDLE_STATES)
     for tid in b["tasks"]:
-        if ledger["tasks"][tid]["state"] in (aerosmith.BUNDLED, aerosmith.IN_PR):
-            ledger["tasks"][tid].update(state=aerosmith.STOPPED, reason=args[1])
-    b.update(state=aerosmith.BUNDLE_STOPPED, reason=args[1], dispatch=None)
-    aerosmith.write_json(state.ledger, ledger)
+        if ledger["tasks"][tid]["state"] in (work_ledger.BUNDLED, work_ledger.IN_PR):
+            ledger["tasks"][tid].update(state=work_ledger.STOPPED, reason=args[1])
+    b.update(state=work_ledger.BUNDLE_STOPPED, reason=args[1], dispatch=None)
+    state_files.write_json(state.ledger, ledger)
     return emit({"bundle": args[0], "state": b["state"]})
 
 
 def ack_stop(state):
-    stop_file = aerosmith.read_json(state.stop)
+    stop_file = state_files.read_json(state.stop)
     if not stop_file:
         print("no stop to acknowledge")
         return 0
-    aerosmith.write_json(state.stop, dict(stop_file, reported=True))
+    state_files.write_json(state.stop, dict(stop_file, reported=True))
     print(f"acknowledged: {stop_file.get('message')}")
     return 0
 
@@ -495,20 +500,20 @@ def main(argv):
     home, rest = aerosmith.home_arg(argv)
     if not rest:
         return aerosmith.usage_exit(USAGE)
-    state = aerosmith.State(aerosmith.resolve_state_dir(home))
+    state = state_files.State(aerosmith.resolve_state_dir(home))
     cmd, args = rest[0], rest[1:]
     if cmd == "claim" and not args:
         return claim(state)
     if cmd == "release" and not args:
-        aerosmith.remove(state.processing)
+        state_files.remove(state.processing)
         return 0
     if cmd == "ack-stop" and not args:
         return ack_stop(state)
     if cmd == "unreported-stop" and not args:
-        stop_file = aerosmith.read_json(state.stop)
+        stop_file = state_files.read_json(state.stop)
         return 0 if stop_file and not stop_file.get("reported") else 1
     if cmd == "show" and not args:
-        print(json.dumps({name: aerosmith.read_json(getattr(state, name))
+        print(json.dumps({name: state_files.read_json(getattr(state, name))
                           for name in ("ledger", "pending", "processing", "stop")}, ensure_ascii=False, indent=2))
         return 0
     commands = {"label": lambda: label(home, state, ledger, args),
@@ -524,7 +529,7 @@ def main(argv):
                 "stop": lambda: stop(state, ledger, args)}
     if cmd not in commands:
         return aerosmith.usage_exit(USAGE)
-    ledger = aerosmith.read_ledger(state)
+    ledger = work_ledger.read_ledger(state)
     if ledger is None:
         return fail("no state.json yet; record the baseline first (precheck.py --baseline)")
     try:

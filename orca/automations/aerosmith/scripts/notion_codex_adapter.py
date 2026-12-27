@@ -17,9 +17,13 @@ import sys
 
 import aerosmith
 import codex_connector  # aerosmith puts orca/lib on sys.path
+import notion_tickets
+import state_files
+import work_ledger
 from codex_connector import AppServer, ConnectorError, ToolError
 from notion_codex import (FETCH, FILE_UPLOAD, HISTORY, QUERY, UPDATE_PAGE, Failure, NotionSession, Refused,
-                          content_refusal, emit_error, files_refusal, page_content, page_url, person_list, tagged_json)
+                          content_refusal, emit_error, files_refusal, normalize_id, page_content, page_url, person_list,
+                          property_values, tagged_json)
 
 ALLOWED_TOOLS = frozenset({FETCH, QUERY, HISTORY, UPDATE_PAGE, FILE_UPLOAD})
 # notion-update-page may only insert blocks at the end of the page: no property, title, icon, or
@@ -41,17 +45,20 @@ class Notion(NotionSession):
         self.home, self.cfg = home, cfg
 
     def filter_values(self, props):
-        return {name: aerosmith.property_values(props.get(name)) for name in aerosmith.filter_properties(self.cfg)}
+        return {name: property_values(props.get(name)) for name in notion_tickets.filter_properties(self.cfg)}
 
     def url_values(self, props):
-        return tuple(u for name in self.cfg.url_properties for u in aerosmith.property_values(props.get(name)))
+        return tuple(u for name in self.cfg.url_properties for u in property_values(props.get(name)))
 
     def row_ticket(self, row, edited_property):
         c = self.cfg
-        return aerosmith.Ticket(id=aerosmith.normalize_id(row.get("url", "")), url=row.get("url", ""),
-                                title=str(row.get(c.title_property, "")), status=str(row.get(c.status_property, "")),
-                                assignees=person_list(row.get(c.assignee_property)), properties=self.filter_values(row),
-                                edited_at=aerosmith.edit_time(row.get(edited_property)), urls=self.url_values(row))
+        return notion_tickets.Ticket(id=normalize_id(row.get("url", "")), url=row.get("url", ""),
+                                     title=str(row.get(c.title_property, "")),
+                                     status=str(row.get(c.status_property, "")),
+                                     assignees=person_list(row.get(c.assignee_property)),
+                                     properties=self.filter_values(row),
+                                     edited_at=notion_tickets.edit_time(row.get(edited_property)),
+                                     urls=self.url_values(row))
 
     def query(self, edited_property):
         c = self.cfg
@@ -63,7 +70,7 @@ class Notion(NotionSession):
                             "operator": "status_is_not", "value": {"type": "is_option", "value": status}})
         data = {"mode": "rows", "data_source_url": f"collection://{c.data_source_id}", "limit": 100,
                 "filter_properties": [c.title_property, c.status_property, c.assignee_property, edited_property]
-                + list(c.url_properties) + aerosmith.filter_properties(c),
+                + list(c.url_properties) + notion_tickets.filter_properties(c),
                 "filter": {"type": "group", "operator": "and", "filters": filters}}
         return {"tickets": [self.row_ticket(r, edited_property).to_dict() for r in self.query_rows(data)
                             if r.get("url")]}
@@ -78,19 +85,19 @@ class Notion(NotionSession):
         inside = self.in_data_source(text)
         props = tagged_json(text, "properties") or {}
         c = self.cfg
-        ticket = aerosmith.Ticket(id=page_id, url=page_url(page_id),
-                                  title=str(props.get(c.title_property, page.get("title", ""))),
-                                  status=str(props.get(c.status_property, "")),
-                                  assignees=person_list(props.get(c.assignee_property)),
-                                  properties=self.filter_values(props),
-                                  edited_at=aerosmith.edit_time(page.get("page_last_edited_at")),
-                                  urls=self.url_values(props))
+        ticket = notion_tickets.Ticket(id=page_id, url=page_url(page_id),
+                                       title=str(props.get(c.title_property, page.get("title", ""))),
+                                       status=str(props.get(c.status_property, "")),
+                                       assignees=person_list(props.get(c.assignee_property)),
+                                       properties=self.filter_values(props),
+                                       edited_at=notion_tickets.edit_time(page.get("page_last_edited_at")),
+                                       urls=self.url_values(props))
         return ticket, inside
 
     def get(self, ids):
         out = []
         for raw in ids:
-            page_id = aerosmith.normalize_id(raw)
+            page_id = normalize_id(raw)
             found = self.page(page_id) if page_id else None
             if found is None:
                 out.append({"id": page_id or raw, "missing": True})
@@ -99,7 +106,7 @@ class Notion(NotionSession):
         return {"tickets": out}
 
     def require_in_data_source(self, raw):
-        page_id = aerosmith.normalize_id(raw)
+        page_id = normalize_id(raw)
         found = self.page(page_id) if page_id else None
         if found is None:
             raise Refused(f"{raw}: no such page")
@@ -121,7 +128,7 @@ class Notion(NotionSession):
     def bodies(self, ids):
         out = {}
         for raw_id in ids:
-            page_id = aerosmith.normalize_id(raw_id)
+            page_id = normalize_id(raw_id)
             text = self.fetch_json(page_id).get("text", "") if page_id else ""
             if not self.in_data_source(text):
                 raise Refused(f"{raw_id} is not a row of the configured data source")
@@ -136,7 +143,7 @@ class Notion(NotionSession):
             refusal = refusal or "append needs a heading and a text"
         if refusal:
             raise Refused(refusal)
-        page_id = aerosmith.normalize_id(raw_id)
+        page_id = normalize_id(raw_id)
         media = [self.upload(path) for path in files]
         self.call(UPDATE_PAGE, {"page_id": page_id, "command": "insert_content",
                                 "content": append_markdown(heading, text, media), "position": {"type": "end"}})
@@ -148,8 +155,8 @@ def running_bundle(cfg, page_id, bundle_id=None):
     """(ledger, bundle id, bundle) of a bundle holding a task of the ticket whose worker runs: `bundle_id`, or else
     the oldest one that has not written its section of this run to the ticket (the oldest of all when each has).
     None when there is no such bundle."""
-    ledger = aerosmith.read_ledger(aerosmith.State(cfg.state_dir)) or aerosmith.empty_ledger()
-    found = [(bid, b) for bid, b in aerosmith.bundles(ledger, (aerosmith.RUNNING,), ticket=page_id)
+    ledger = work_ledger.read_ledger(state_files.State(cfg.state_dir)) or work_ledger.empty_ledger()
+    found = [(bid, b) for bid, b in work_ledger.bundles(ledger, (work_ledger.RUNNING,), ticket=page_id)
              if bundle_id is None or bid == bundle_id]
     fresh = [(bid, b) for bid, b in found if [b["run"], page_id] not in b["appended_runs"]]
     return (ledger,) + (fresh or found)[0] if found else None
@@ -157,10 +164,10 @@ def running_bundle(cfg, page_id, bundle_id=None):
 
 def append_refusal(notion, raw_page, bundle_id=None):
     """Why appending to this page is refused, or None. Both the append op and `raw call` use it."""
-    page_id = aerosmith.normalize_id(raw_page or "")
+    page_id = normalize_id(raw_page or "")
     if not page_id:
         return "the append names no page_id"
-    ledger = aerosmith.read_ledger(aerosmith.State(notion.cfg.state_dir)) or aerosmith.empty_ledger()
+    ledger = work_ledger.read_ledger(state_files.State(notion.cfg.state_dir)) or work_ledger.empty_ledger()
     if page_id not in ledger["tickets"]:
         return f"{page_id} is not a ticket aerosmith holds"
     found = running_bundle(notion.cfg, page_id, bundle_id)
@@ -181,15 +188,15 @@ def mark_appended(notion, page_id, heading, bundle_id=None):
     """Records the append on the running bundle's run and the ticket's own_writes, with the edit time the ticket
     shows right after it."""
     try:
-        edited = aerosmith.edit_time(notion.fetch_json(page_id).get("page_last_edited_at"))
+        edited = notion_tickets.edit_time(notion.fetch_json(page_id).get("page_last_edited_at"))
     except (ToolError, ConnectorError):
         edited = ""
     ledger, bid, bundle = running_bundle(notion.cfg, page_id, bundle_id)
     bundle["appended_runs"].append([bundle["run"], page_id])
     ticket = ledger["tickets"][page_id]
     ticket["own_writes"] = ticket.get("own_writes", []) + [{"at": edited, "heading": " ".join(heading.split()),
-                                                            "bundle": bid, "written": aerosmith.now_iso()}]
-    aerosmith.write_json(aerosmith.State(notion.cfg.state_dir).ledger, ledger)
+                                                            "bundle": bid, "written": state_files.now_iso()}]
+    state_files.write_json(state_files.State(notion.cfg.state_dir).ledger, ledger)
 
 
 def raw(home, cfg, argv):
@@ -219,7 +226,7 @@ def raw(home, cfg, argv):
         refusal = append_refusal(Notion(home, cfg, server), page_id) or content_refusal(str(args["content"]))
         if refusal is None:
             heading = str(args["content"]).lstrip()[3:].split("\n", 1)[0]
-            appended.append((Notion(home, cfg, server), aerosmith.normalize_id(page_id), heading))
+            appended.append((Notion(home, cfg, server), normalize_id(page_id), heading))
         return refusal
 
     code = codex_connector.main(argv, allowed_tools=ALLOWED_TOOLS, guard=guard,

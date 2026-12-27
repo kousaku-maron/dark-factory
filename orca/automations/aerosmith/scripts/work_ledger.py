@@ -1,0 +1,99 @@
+"""The ledger, state.json: tickets, their tasks, and the bundles that hold the tasks of one goal, with the states of
+each. Writes no file. Python standard library only.
+"""
+import re
+
+import state_files
+
+# A ticket holds tasks; a bundle is the tasks of one goal that one worker settles in one PR.
+# Task kinds: an issue of the configured repository (id OWNER/REPO#N), or the ticket's body (id <ticket>#body).
+ISSUE, BODY = "issue", "body"
+# A task's goal is the PR that caused it (key pr#N), or, with no such PR, its ticket (key: the ticket id). A body
+# task's goal is its ticket; an issue task's goal stays None until the agent or the owner names one.
+# Where a goal came from: the ticket (a body task), the precheck's candidates, the agent's inference, the owner.
+GOAL_SOURCES = (TICKET_SOURCE, CANDIDATES, INFERRED, OWNER_SOURCE) = ("ticket", "candidates", "inferred", "owner")
+# How a bundle's worker settles it: add to the open goal PR itself, or open a new PR on `base`.
+JOIN_TARGET, NEW_PR = "join_target", "new_pr"
+# Task states. BASELINE, MERGED, SKIPPED, CLOSED, and STOPPED are final; reopen-task takes STOPPED back to OPEN.
+BASELINE, UNLABELED, OPEN, BUNDLED, IN_PR, MERGED, SKIPPED, CLOSED, STOPPED = (
+    "baseline", "unlabeled", "open", "bundled", "in_pr", "merged", "skipped", "closed", "stopped")
+LIVE_TASK_STATES = (UNLABELED, OPEN, BUNDLED, IN_PR)
+# Bundle states. QUEUED, RUNNING, and PR_OPEN are open; the others are final.
+QUEUED, RUNNING, PR_OPEN, PR_MERGED, PR_CLOSED, BUNDLE_STOPPED = (
+    "queued", "running", "pr_open", "merged", "closed", "stopped")
+OPEN_BUNDLE_STATES = (QUEUED, RUNNING, PR_OPEN)
+# A task a worker leaves out of its report this many times stops instead of opening again.
+MAX_ATTEMPTS = 2
+
+
+def empty_ledger():
+    """tickets, tasks, and bundles; targets: the goal PRs as gh last read them, by number; questions: the owner's
+    merge question per goal; refs: whether a number of the repository is a PR, as gh answered."""
+    return {"tickets": {}, "tasks": {}, "bundles": {}, "targets": {}, "questions": {}, "refs": {}}
+
+
+def read_ledger(state):
+    """state.json, or None before the baseline."""
+    data = state_files.read_json(state.ledger)
+    return None if data is None else dict(empty_ledger(), **data)
+
+
+def bundles(ledger, states, ticket=None, goal=None):
+    """[(id, bundle)] in one of `states` (holding a task of `ticket`, of `goal`, when given), oldest queued first."""
+    found = [(bid, b) for bid, b in ledger["bundles"].items()
+             if b["state"] in states and (ticket is None or ticket in b["tickets"])
+             and (goal is None or b["goal"] == goal)]
+    return sorted(found, key=lambda kv: kv[1]["seq"])
+
+
+def pr_goal(number):
+    return f"pr#{int(number)}"
+
+
+def goal_pr(goal):
+    """The PR number of a pr#N goal, or None for a ticket goal."""
+    m = re.fullmatch(r"pr#(\d+)", goal or "")
+    return int(m.group(1)) if m else None
+
+
+def lead_ticket(bundle):
+    """The ticket whose item a bundle's worker reports to: the first ticket a task of the bundle came from."""
+    return bundle["tickets"][0]
+
+
+def body_task_id(ticket_id):
+    return f"{ticket_id}#body"
+
+
+def add_task(ledger, task_id, ticket_id, kind, ref, title, state, now):
+    goal = ({"key": ticket_id, "source": TICKET_SOURCE, "evidence": "the ticket's body", "at": now}
+            if kind == BODY else None)
+    ledger["tasks"][task_id] = {"ticket": ticket_id, "kind": kind, "ref": ref, "title": title, "label": None,
+                                "action": None, "state": state, "bundle": None, "added_at": now, "reason": None,
+                                "goal": goal, "before": [], "candidates": [], "goal_question": None,
+                                "retarget": None}
+
+
+def new_bundle(ledger, goal, task_ids, now, mode=NEW_PR, base=None, pr=None):
+    """Puts the tasks in a new queued bundle <goal>-b<n>; returns its id. A join_target bundle starts with the
+    goal PR as its PR; a new_pr bundle's worker opens one on `base` (None: the repository's default branch)."""
+    n = 1 + sum(1 for b in ledger["bundles"].values() if b["goal"] == goal)
+    seq = 1 + max((b["seq"] for b in ledger["bundles"].values()), default=0)
+    bid = f"{goal}-b{n}"
+    ledger["bundles"][bid] = {"goal": goal, "tickets": [], "tasks": [], "mode": mode, "base": base, "before": [],
+                              "state": QUEUED, "seq": seq, "run": 1, "dispatch": None, "pr": pr,
+                              "appended_runs": [], "queued_at": now}
+    join_bundle(ledger, bid, task_ids)
+    return bid
+
+
+def join_bundle(ledger, bid, task_ids):
+    b = ledger["bundles"][bid]
+    for tid in task_ids:
+        task = ledger["tasks"][tid]
+        task.update(state=BUNDLED, bundle=bid, attempts=task.get("attempts", 0) + 1)
+        if tid not in b["tasks"]:
+            b["tasks"].append(tid)
+        if task["ticket"] not in b["tickets"]:
+            b["tickets"].append(task["ticket"])
+        b["before"] = sorted(set(b["before"]) | set(task.get("before") or []))
