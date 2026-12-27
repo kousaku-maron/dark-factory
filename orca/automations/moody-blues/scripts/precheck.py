@@ -50,6 +50,7 @@ import installed_skills
 import model
 import moody_blues
 import state_files
+import state_writer
 import turns
 import worker_runs
 
@@ -167,17 +168,15 @@ def track_heads(prev_heads, prs, now):
 def track_unreadable(state, crazy, path, now, *, dry_run):
     """(crazy, what the owner has to hear or None). An Unreadable gets the time since which it has been so without a
     break, from outlook_unreadable.json."""
-    with state_files.locked(state):
+    with state_writer.locked(state, dry_run=dry_run) as writer:
         if not isinstance(crazy, turns.Unreadable):
-            if not dry_run:
-                state_files.remove(state.outlook_unreadable)
+            writer.write_outlook_unreadable(None)
             return crazy, None
         print(f"warning: crazy-diamond's {path} cannot be read: {crazy.why}", file=sys.stderr)
         known = state_files.read_json(state.outlook_unreadable) or {"since": now.isoformat(), "reported": False}
         crazy = dataclasses.replace(crazy, since=datetime.datetime.fromisoformat(known["since"]))
         told = {"since": known["since"], "why": crazy.why, "path": path}
-        if not dry_run:
-            state_files.write_json(state.outlook_unreadable, {**told, "reported": known["reported"]})
+        writer.write_outlook_unreadable({**told, "reported": known["reported"]})
     return crazy, told if crazy.is_long(now) and not known["reported"] else None
 
 
@@ -226,28 +225,10 @@ def check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=False):
     effective_home = installed_skills.resolve_skills_home(skills_home)
     missing, searched = installed_skills.find_missing_skills(agent, cfg.enabled_skills(), effective_home)
     if not missing:
-        if not dry_run:
-            state_files.remove(state.missing_skills)
+        with state_writer.locked(state, dry_run=dry_run) as writer:
+            writer.write_missing_skills(None)
         return None
     sorted_missing = sorted(missing)
-    prev = state_files.read_json(state.missing_skills) or {}
-    same = prev.get("agent") == agent and sorted(prev.get("skills") or []) == sorted_missing
-    if same and prev.get("reported"):
-        if not dry_run:
-            state_files.remove(state.pending)
-        print(f"missing skills already reported for {agent}: {', '.join(missing)}")
-        return 1
-    if not dry_run:
-        state_files.write_json(
-            state.missing_skills,
-            {
-                "agent": agent,
-                "skills": sorted_missing,
-                "searched": searched,
-                "since": prev["since"] if same and prev.get("since") else state_files.now_iso(),
-                "reported": False,
-            },
-        )
     payload = {
         "generated_at": state_files.now_iso(),
         "prs": [],
@@ -262,8 +243,21 @@ def check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=False):
         },
         **worker_launch,
     }
-    if not dry_run:
-        state_files.write_json(state.pending, payload)
+    with state_writer.locked(state, dry_run=dry_run) as writer:
+        prev = state_files.read_json(state.missing_skills) or {}
+        same = prev.get("agent") == agent and sorted(prev.get("skills") or []) == sorted_missing
+        if same and prev.get("reported"):
+            writer.write_pending(None)
+            print(f"missing skills already reported for {agent}: {', '.join(missing)}")
+            return 1
+        writer.write_missing_skills({
+            "agent": agent,
+            "skills": sorted_missing,
+            "searched": searched,
+            "since": prev["since"] if same and prev.get("since") else state_files.now_iso(),
+            "reported": False,
+        })
+        writer.write_pending(payload)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
 
@@ -313,8 +307,9 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
         if seen_raw is _MISSING:
             baseline_prs = {pr.key: pr.head_sha for pr in prs}
             if not dry_run:
-                state_files.write_json(state.seen, {"baseline_at": state_files.now_iso(), "prs": baseline_prs})
-                state_files.remove(state.pending)
+                with state_writer.locked(state) as writer:
+                    writer.write_seen({"baseline_at": state_files.now_iso(), "prs": baseline_prs})
+                    writer.write_pending(None)
                 print(
                     f"baseline: recorded {len(baseline_prs)} PRs; "
                     "only new PRs or new commits from now on wake the agent"
@@ -327,13 +322,12 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
             return 1
 
         complete = has_count and raw_count <= github.MAX_PRS
-        with state_files.locked(state):
+        with state_writer.locked(state, dry_run=dry_run) as writer:
             workers = check_workers(cfg, state_files.read_json(state.workers) or {}, answers, now)
             by_key = {pr.key: pr for pr in prs}
             workers = {key: r for key, r in workers.items() if r["state"] == state_files.RUNNING or (
                 by_key[key].head_sha == r["head_sha"] if key in by_key else not complete)}
-            if not dry_run:
-                state_files.write_json(state.workers, workers)
+            writer.write_workers(workers)
         heads = track_heads((state_files.read_json(state.heads) or {}).get("prs") or {}, prs, now)
         path = cfg.crazy_diamond_outlook
         crazy, unreadable = track_unreadable(state, turns.read_crazy_diamond(path, now), path, now, dry_run=dry_run)
@@ -346,17 +340,17 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
 
     pruned_seen = prune_seen(seen_prs, prs, complete=complete)
     free_slots = cfg.max_parallel_workers - sum(r["state"] == state_files.RUNNING for r in workers.values())
-    if not dry_run:
-        said = board.waiting(free_slots)
-        state_files.write_json(state.heads, {"checked_at": now.isoformat(), "prs": {
+    starting = ready if free_slots > 0 else []
+    idle = not starting and not unreadable
+    said = board.waiting(free_slots)
+    with state_writer.locked(state, dry_run=dry_run) as writer:
+        writer.write_heads({"checked_at": now.isoformat(), "prs": {
             key: dict(head, waiting=said[key]) for key, head in heads.items()}})
         if pruned_seen != seen_prs:
-            state_files.write_json(state.seen, {"baseline_at": baseline_at, "prs": pruned_seen})
-
-    starting = ready if free_slots > 0 else []
-    if not starting and not unreadable:
-        if not dry_run:
-            state_files.remove(state.pending)
+            writer.write_seen({"baseline_at": baseline_at, "prs": pruned_seen})
+        if idle:
+            writer.write_pending(None)
+    if idle:
         print(f"nothing to do: {len(ready)} PRs may be verified, {max(0, free_slots)} worker slots are free")
         return 1
 
@@ -383,25 +377,23 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
         **({"outlook_unreadable": unreadable} if unreadable else {}),
         **worker_launch,
     }
-    if not dry_run:
-        state_files.write_json(state.pending, payload)
+    with state_writer.locked(state, dry_run=dry_run) as writer:
+        writer.write_pending(payload)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
 
 
 def record_stop(state, stop):
-    previous = state_files.read_json(state.stop) or {}
-    same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    state_files.write_json(
-        state.stop,
-        {
+    with state_writer.locked(state) as writer:
+        previous = state_files.read_json(state.stop) or {}
+        same = previous.get("code") == stop.code and previous.get("message") == stop.message
+        writer.write_stop({
             "code": stop.code,
             "kind": stop.kind,
             "message": stop.message,
             "since": previous["since"] if same else state_files.now_iso(),
             "reported": bool(previous.get("reported")) if same else False,
-        },
-    )
+        })
 
 
 def main(argv):
@@ -413,6 +405,15 @@ def main(argv):
         return cli_args.usage_exit(
             "usage: precheck.py [--home DIR] [--agent ID] [--skills-home DIR] [--dry-run]"
         )
+    try:
+        return run_and_record(home, agent=agent, skills_home=skills_home, dry_run=dry_run)
+    except state_writer.LockBusy as e:
+        print(f"busy: {e}")
+        return 1
+
+
+def run_and_record(home, *, agent, skills_home, dry_run):
+    """The exit code of the run. A Stop is in stop.json, which goes away with the next run that has none."""
     state = state_files.State.from_dir(os.path.join(home, moody_blues.DEFAULT_STATE_DIR))
     try:
         try:
@@ -428,8 +429,8 @@ def main(argv):
         print(line)
         print(line, file=sys.stderr)
         return e.code
-    if not dry_run:
-        state_files.remove(state.stop)
+    with state_writer.locked(state, dry_run=dry_run) as writer:
+        writer.write_stop(None)
     return code
 
 

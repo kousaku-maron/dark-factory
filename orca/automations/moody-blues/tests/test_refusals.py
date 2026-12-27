@@ -12,7 +12,9 @@ from unittest import mock
 import test_moody_blues
 from test_moody_blues import (REPO, SCRIPTS, SHA1, SHA2, artifact_store, make_artifact, make_finding, model, pr_node,
                               without)
+import artifact_fields
 import state_files
+import state_writer
 
 KEY = f"{REPO}#1"
 CONFIG = f"repositories:\n  - {REPO}\n"
@@ -137,7 +139,7 @@ class ConfigRefusals(ScriptCase):
         self.github()
         self.assertEqual(self.run_script("precheck.py").returncode, 1)
         self.assertEqual(self.run_script("state.py", "write-artifact", stdin_text=json.dumps(make_artifact())).returncode, 0)
-        self.assertEqual(os.listdir(os.path.join(self.home, "elsewhere", "state")), ["seen.json"])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.home, "elsewhere", "state"))), ["seen.json", "state.lock"])
         self.assertEqual(os.listdir(os.path.join(self.home, "elsewhere", "saved")),
                          [f"example-org__example-app__12__{SHA1}.json"])
         self.assertFalse(os.path.exists(os.path.join(self.home, "state")))
@@ -354,19 +356,22 @@ class BrokenFiles(ScriptCase):
         path = self.write_state("workers.json", "{}\n")
         saved = os.path.join(self.home, "saved")
         artifact = make_artifact()
-        with mock.patch("os.replace", side_effect=OSError("disk full")):
+        name = artifact_store.artifact_filename(REPO, 12, SHA1)
+        state = state_files.State.from_dir(os.path.dirname(path))
+        with mock.patch("os.replace", side_effect=OSError("disk full")), state_writer.locked(state) as writer:
             with self.assertRaisesRegex(OSError, "disk full"):
-                state_files.write_json(path, {"a": 1})
+                writer.write_workers({"a": 1})
             with self.assertRaisesRegex(OSError, "disk full"):
-                artifact_store.write_artifact_atomic(saved, artifact)
-        self.assertEqual(self.state_files(), ["workers.json"])
+                writer.write_artifact(os.path.join(saved, name), artifact)
+        self.assertEqual(self.state_files(), ["state.lock", "workers.json"])
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), "{}\n")
         self.assertEqual(os.listdir(saved), [])
-        artifact_store.write_artifact_atomic(saved, artifact)
-        self.assertEqual(os.listdir(saved), [f"example-org__example-app__12__{SHA1}.json"])
-        with self.assertRaises(artifact_store.ArtifactExistsError):
-            artifact_store.write_artifact_atomic(saved, artifact)
+        with state_writer.locked(state) as writer:
+            writer.write_artifact(os.path.join(saved, name), artifact)
+            self.assertEqual(os.listdir(saved), [name])
+            with self.assertRaises(artifact_fields.ArtifactExistsError):
+                writer.write_artifact(os.path.join(saved, name), artifact)
 
 
 class Selection(ScriptCase):

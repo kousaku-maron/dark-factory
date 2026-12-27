@@ -381,6 +381,11 @@ while IFS= read -r problem; do
   fail "$problem"
 done < <(perl "$SCRIPT_DIR/lib/check-file-size.pl" dev/file-size-exceptions.txt "${FILES[@]}" || echo "dev/lib/check-file-size.pl failed. Fix the error above (AGENTS.md rule 18).")
 
+# Rule 19: one file writes what an Automation saves.
+while IFS= read -r problem; do
+  fail "$problem"
+done < <(python3 -I "$SCRIPT_DIR/lib/check-state-writers.py" "${FILES[@]}" || echo "dev/lib/check-state-writers.py failed. Fix the error above (AGENTS.md rule 19).")
+
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "check-repo: $FAILURES failure(s)." >&2
   exit 1

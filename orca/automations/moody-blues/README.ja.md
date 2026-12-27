@@ -323,7 +323,7 @@ python3 scripts/moody-blues/precheck.py --home . [--agent ID] [--skills-home DIR
 | 終了コード | 意味 |
 |---|---|
 | 0 | 検証する PR と空き枠があるか、足りないスキルや読めない `outlook.json` を知らせる必要があり、`state/moody-blues/pending.json` を書いた（`--dry-run` 時は、書くはずだった） |
-| 1 | 対象なし、空き枠なし、実行中（`pending.json` ができてから 15 分以内）、または初回 baseline を記録した |
+| 1 | 対象なし、空き枠なし、実行中（`pending.json` ができてから 15 分以内、またはほかのコマンドが 10 秒を超えて `state.lock` を持っている）、または初回 baseline を記録した |
 | 2 | 使い方の誤り |
 | 10 | 設定エラー、`seen.json` の形式不正、またはリポジトリが見つからない／読めない |
 | 11 | `gh` がログインしていない |

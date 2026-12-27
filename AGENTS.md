@@ -22,6 +22,7 @@ This repository is `dark-factory`: a factory where AI turns the owner's tickets 
 16. **An Automation's settings are defined in its own folder, in `orca/automations/<name>/settings.py`.** `orca/lib/` finds that file by listing the folders; `orca/lib/` and `orca/plugins/` name no Automation.
 17. **Create a new Automation with `./dev/new-automation.sh <name>`.** It copies `dev/automation-template/`, and every Automation keeps the files of that template.
 18. **A source file has at most 800 lines.** Put a new role in a file of its own instead of a file that is already long. `dev/file-size-exceptions.txt` names the files that are longer, with the lines each has now. A number there only goes down, in the change that makes the file shorter, and the list takes no new file. Tests, vendored code, and files that are not source are exempt.
+19. **One file writes what an Automation saves.** For moody-blues it is `scripts/state_writer.py`, with one method per saved file, and every other file calls it with the lock held. `WRITERS` in `dev/lib/check-state-writers.py` names the Automations this covers. Add a line there when another one has moved its writes into one file.
 
 ## Rule Enforcement
 
@@ -45,5 +46,6 @@ This repository is `dark-factory`: a factory where AI turns the owner's tickets 
 | 16. An Automation's settings in its own folder | `dev/check-repo.sh` (`dev/lib/check-automation-deps.pl` finds an Automation's name in `orca/lib/` or `orca/plugins/`) |
 | 17. A new Automation from the template | `dev/check-repo.sh` (a file of the template that an Automation lacks; in CI, text marked `TODO(template)`); `orca/automations/tests/test-new-automation.sh` creates one and runs its tests |
 | 18. At most 800 lines | `dev/check-repo.sh` (`dev/lib/check-file-size.pl`: a file over the limit, a listed file with more lines than its number, and a number the file no longer has); that no change adds an entry or raises a number: Text only |
+| 19. One file writes what an Automation saves | `dev/check-repo.sh` (`dev/lib/check-state-writers.py`: anything else in a listed Automation that can change a file; its top says what it misses); that the writer has one method per file: Text only |
 
 `dev/test-check-repo.sh` proves each `dev/check-repo.sh` row fails on a real violation. When a correction repeats a Text only rule, add a check in the same change and update its row.

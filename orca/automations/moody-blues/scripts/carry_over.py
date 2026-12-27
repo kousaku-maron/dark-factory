@@ -12,6 +12,8 @@ import time
 import artifact_fields
 import artifact_store
 import github
+import state_files
+import state_writer
 from verification_artifacts import SCHEMA_VERSION, earlier_findings, list_pr_artifacts, standing_findings
 
 PUBLISH_SECONDS = 10
@@ -77,11 +79,14 @@ def carry_over(cfg, pr, decided, stop_at):
         _check(pr, previous, stop_at)
         if undecided:
             raise MaybeDecided(undecided)
-        artifact_store.save_artifact(cfg.artifacts_dir, {
-            "schema_version": SCHEMA_VERSION, "repo": pr.repo, "pr_number": pr.number,
-            "pr_title": " ".join(pr.title.split()), "target_sha": pr.head_sha, "review_mode": "incremental",
-            "previous_sha": previous["target_sha"].lower(), "skills_run": [], "findings": [],
-        }, base_sha=pr.base_sha, publish=cfg.publish_pr_artifact, publish_seconds=PUBLISH_SECONDS)
+        with state_writer.locked(state_files.State.from_dir(cfg.state_dir)) as writer:
+            artifact = artifact_store.save_artifact(writer, cfg.artifacts_dir, {
+                "schema_version": SCHEMA_VERSION, "repo": pr.repo, "pr_number": pr.number,
+                "pr_title": " ".join(pr.title.split()), "target_sha": pr.head_sha, "review_mode": "incremental",
+                "previous_sha": previous["target_sha"].lower(), "skills_run": [], "findings": [],
+            }, base_sha=pr.base_sha)
+        if cfg.publish_pr_artifact:
+            artifact_store.publish_artifact(cfg.artifacts_dir, artifact, seconds=PUBLISH_SECONDS)
     except (Differs, artifact_fields.ArtifactError) as e:
         return nobody or str(e)
     except github.GhError as e:

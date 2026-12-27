@@ -50,6 +50,10 @@ class ArtifactError(Exception):
     pass
 
 
+class ArtifactExistsError(ArtifactError):
+    pass
+
+
 def validate_repo(repo):
     if not is_valid_repo(repo):
         raise ArtifactError(f"repo: must be OWNER/REPO without '.' or '..' segments, got {repo!r}")

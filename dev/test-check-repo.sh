@@ -12,6 +12,7 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
 GATE_REL="apps/pstack-out-of-tree/scripts/lib/cleanliness.sh"
 SIZES="dev/file-size-exceptions.txt"
+WRITERS="dev/lib/check-state-writers.py"
 OK_EXCEPTION="reason: test; approved: PR #1; expires: 2999-12-31"
 
 # put <path> <line>...: writes the lines as the file's whole content.
@@ -62,6 +63,14 @@ long() {
 long_twice() {
   long "$1" 801 801
   add "$SIZES" "$1 | 801"
+}
+
+# precheck_writes_for_bot_a <line>...: creates bot-a, names its precheck.py as
+# the file that writes, and puts the lines in another file of it.
+precheck_writes_for_bot_a() {
+  two_bots orca/automations/bot-a/scripts/probe.py "$@"
+  awk '{ print } /^WRITERS = \($/ { print "    \"orca/automations/bot-a/scripts/precheck.py\"," }' "$WRITERS" > writers.tmp
+  mv writers.tmp "$WRITERS"
 }
 
 # run_case <dir>: runs the case <dir>/case describes in <dir>/tree, a fresh
@@ -442,6 +451,33 @@ expect fail "rule 18: a file that is listed twice" long_twice orca/lib/probe.py
 expect_output "names orca/lib/probe.py a second time"
 expect fail "rule 18: the exceptions are gone" rm "$SIZES"
 expect_output "check-file-size: cannot read $SIZES"
+
+# Rule 19: only one file writes what an Automation saves, for the Automations
+# dev/lib/check-state-writers.py names.
+M="orca/automations/moody-blues/scripts"
+expect fail "rule 19: another file opens a state file to write" add "$M/precheck.py" 'open(STATE.stop, "w").close()'
+expect_output "can change a file: open() for writing. Only $M/state_writer.py writes what this Automation saves: give the file a method there"
+expect fail "rule 19: a new file replaces a state file" put "$M/probe.py" 'import json' 'import os as o' 'def f(tmp, path):' '    o.replace(tmp, path)'
+expect_output "$M/probe.py:4 can change a file: o.replace."
+expect fail "rule 19: settings.py writes" add orca/automations/moody-blues/settings.py 'open("state/x.json", mode="a")'
+expect fail "rule 19: a file goes around the lock" put "$M/probe.py" 'import state_writer' 'state_writer._write_json("x", {})'
+expect_output "$M/probe.py:2 can change a file: state_writer._write_json."
+expect fail "rule 19: the other ways to write" put "$M/probe.py" 'import io, os, pathlib, shutil, tempfile' 'from os import remove as r' \
+  'open("x", MODE)' 'f = open' 'io.open("x", "r+")' 'shutil.copy("a", "b")' 'tempfile.mkstemp()' 'pathlib.Path("x").write_text("")' \
+  'pathlib.Path("x").open("w")' 'pathlib.Path("x").replace("y")' 'g = os.rename' 'open(*ARGS)' 'from state_writer import _Writer'
+for n in 2 3 4 5 6 7 8 9 10 11 12 13; do expect_output "$M/probe.py:$n can change a file:"; done
+expect fail "rule 19: a shell script writes" put "$M/probe.sh" '#!/usr/bin/env bash' 'echo x > "$1/stop.json"' 'if true; then rm -f "$1"; fi' 'echo x | tee "$1"'
+for n in 2 3 4; do expect_output "$M/probe.sh:$n can change a file:"; done
+expect pass "rule 19: a file that reads, and a test that writes" sh -c "printf '%s\n' 'import dataclasses, os, sys' 'open(\"x\", \"rb\")' 'open(\"x\", encoding=\"utf-8\")' '\"a\".replace(\"a\", \"b\")' \
+  'dataclasses.replace(x, since=1)' 'os.path.exists(\"x\")' 'sys.stdout.write(\"open(1, 2)\")' 'opener.open(request)' > $M/probe.py
+  printf '%s\n' '#!/bin/sh' 'echo \"a > b\" >&2  # rm x' 'command -v rm > /dev/null 2>&1' > $M/probe.sh
+  echo 'open(\"x\", \"w\")' > orca/automations/moody-blues/tests/probe.py"
+expect fail "rule 19: an automation that gets a line" precheck_writes_for_bot_a 'open("x", "w")'
+expect_output "$A/scripts/probe.py:1 can change a file: open() for writing. Only $A/scripts/precheck.py writes"
+expect pass "rule 19: an automation that gets a line and writes in one file" precheck_writes_for_bot_a 'import precheck'
+expect pass "rule 19: an automation without a line" two_bots "$A/scripts/probe.py" 'open("x", "w")'
+expect fail "rule 19: the writer is gone" mv "$M/state_writer.py" "$M/writer.py"
+expect_output "dev/lib/check-state-writers.py names $M/state_writer.py, which is not here."
 
 # Run the cases, as many at once as there are CPUs, then report them in order.
 if [[ -d "$SANDBOX/cases" ]]; then
