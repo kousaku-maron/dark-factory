@@ -11,6 +11,41 @@ An Automation in which an Orca Bot maps tracker tickets (Notion first) to GitHub
 - harvest makes two writes itself. It sets a ticket's status to `status_map[<ticket state>].set_to` when `fix_status` says so for the cause of a status drift (see [Fixing ticket status](#fixing-ticket-status)). With `tracker.append_links: "true"`, it adds the URLs of your links to the end of the ticket's body (see [Writing your links into tickets](#writing-your-links-into-tickets)). It never changes an issue, a PR, or anything else on a ticket. Every drift kind's action is `notify` or `ignore`.
 - Other work after you answer a drift, such as creating a ticket, after harvest writes a status, such as announcing the fix, or on its own when a drift is found, such as adding a missing PR link to a ticket, is done by skills in your bot's home that you name as hooks (see [Hooks](#hooks)). harvest stays silent about the status edits of the people you name in `ignored_setters` (see [Ignored setters](#ignored-setters)).
 
+## The flow in detail
+
+The status is written by the next precheck after your answer is recorded, and only if the ticket is still as it was when harvest asked. When you set a cause to `auto` in [`fix_status`](#configuration), harvest fixes new differences with that cause without asking. Besides hooks that run when you pick them, `hooks` can hold ones that run without asking.
+
+[How to read the figures](../../README.md#how-the-automations-work) explains the colors and shapes.
+
+```mermaid
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
+flowchart TB
+  src[("Tickets on Notion<br/>issues, PRs on GitHub")]:::data
+  agent{{"The agent<br/>looks for a ticket for<br/>issues and PRs<br/>that have none"}}:::ai
+  you(["You<br/>fix it, link it,<br/>or leave it"]):::you
+  links[("Links in the ticket's body<br/>Notion")]:::data
+  ledger["ledger.py<br/>records your answer"]:::prog
+  none["Nothing to do"]:::prog
+  status[("The ticket's status<br/>Notion")]:::data
+  hook{{"A hook skill<br/>such as creating a ticket"}}:::ai
+  pre["precheck, every 15 min<br/>links and compares them"]:::prog
+  again["The next precheck<br/>writes what you chose"]:::prog
+  you -->|"answer"| ledger
+  you -.->|"hooks"| hook
+  again -->|"if still as asked"| status
+  src --> pre
+  pre -.->|"fix_status: auto"| status
+  pre -->|"a new difference"| agent
+  agent -->|"Needs you"| you
+  pre -->|"no difference, or<br/>you already know"| none
+  ledger --> again
+  again -.->|"append_links"| links
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+```
+
 ## Links
 
 A link goes from a GitHub issue or PR to one ticket. A ticket can have many. Titles are never compared. In order of strength:

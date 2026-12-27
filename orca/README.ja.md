@@ -9,7 +9,7 @@ Orca のボットに入れる部品。ボットの持ち主が、Automation を�
 | [`aerosmith`](./automations/aerosmith/README.ja.md) | 自分に割り当てられた Notion のチケットから draft PR を作る | 30分 |
 | [`moody-blues`](./automations/moody-blues/README.ja.md) | 自分の open な PR を、コードを変えないよう指示した別コンテキストの worker に検証させ、証明できた破綻を証跡として残す | 1分 |
 | [`crazy-diamond`](./automations/crazy-diamond/README.ja.md) | 自分の open な PR を見張り、新しいコンフリクト、CI の失敗、コメントを worker に片付けさせる | 1分 |
-| [`harvest`](./automations/harvest/README.ja.md) | チケットと GitHub の issue・PR の食い違いを見つけ、許した場合はチケットのステータスを直す | 15分 |
+| [`harvest`](./automations/harvest/README.ja.md) | チケット・PR・issue を紐付けて、チケットの状態を管理する。状態の食い違いは、設定した原因のものだけ自動で直し、ほかは人に聞く | 15分 |
 | [`hierophant-green`](./automations/hierophant-green/README.ja.md) | 登録した Slack のスレッドの、答えるべき書き込みに、期限まで代わりに答える | 1分 |
 
 どれも、まず LLM を使わない precheck が動く。エージェントが起きるのは、することがあるときだけ。
@@ -58,6 +58,89 @@ Orca のボットに入れる部品。ボットの持ち主が、Automation を�
 Automation の実行は、伝えることを Orca の item にだけ書く。チャットには何も届かない。判断が要るときは、item が Needs you になる。答えは item に書く。
 
 `aerosmith`、`moody-blues`、`crazy-diamond`、`harvest` は、precheck が設定や接続の誤りで止まったときも、item で1回知らせる。precheck の終了コードは、`0` ならエージェントを起こす、`1` ならすることがない、`10` 以上なら誤りで止まった、という意味。
+
+## Automation の動き方
+
+図の色と形の意味は、どの Automation の README でも同じ。点線は、設定したときだけ通る道。図の中の番号は、下の番号を指す。
+
+```mermaid
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
+flowchart LR
+  p["プログラム"]:::prog
+  a{{"AI"}}:::ai
+  y(["人"]):::you
+  d[("読む所、書く所")]:::data
+  b[["Automation<br/>（中は下の図）"]]:::part
+  p -->|"既定の動き"| a
+  a -.->|"設定したときだけ"| d
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
+```
+
+1. [aerosmith がチケットから PR を作る](./automations/aerosmith/README.ja.md#詳しい流れ)
+2. [moody-blues が PR を検証する](./automations/moody-blues/README.ja.md#詳しい流れ)
+3. [crazy-diamond が PR を直す](./automations/crazy-diamond/README.ja.md#詳しい流れ)
+4. [検証と修正を繰り返す](#検証と修正の繰り返し)
+5. [harvest がチケット・PR・issue を紐付けて、状態を管理する](./automations/harvest/README.ja.md#詳しい流れ)
+
+### 1回の実行
+
+どの Automation も、決めた時刻に precheck から始まる。precheck は、既定では AI を使わないプログラムで、することがなければそこで終わる。worker の報告と人の答えが届くと、エージェントがまた起きる。harvest には worker がなく、エージェントが自分で仕事をする。
+
+```mermaid
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
+flowchart TB
+  pre["precheck（決めた時刻）<br/>Notion や GitHub を<br/>読んで判断する"]:::prog
+  agent{{"エージェント<br/>仕事を分ける"}}:::ai
+  next["state.py next<br/>順番と空きを見て選ぶ"]:::prog
+  worker{{"worker<br/>選ばれた仕事をする"}}:::ai
+  you(["人<br/>Orca の item で答える"]):::you
+  none["ここで終わる<br/>AI は起きない"]:::prog
+  pre -->|"することがある、<br/>または誤りで止まった"| agent
+  pre -->|"することがない"| none
+  next -->|"始めてよい"| worker
+  worker -->|"報告"| agent
+  agent --> next
+  agent -->|"Needs you"| you
+  you -->|"答え"| agent
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+```
+
+### 検証と修正の繰り返し
+
+crazy-diamond が push すると、新しい commit がまた CI と検証に戻る。1つの PR に push する回数の上限は、既定では、moody-blues の指摘で2回、ボットのコメントで5回、コンフリクト、CI の失敗、人のコメントでそれぞれ10回、全部で20回。ほかの誰かが push すると、0から数え直す。moody-blues は、`pass` も `fail` も Orca の item で人に知らせるだけで、質問はしない。点線をつなぐと、crazy-diamond が指摘を直し、決められないものだけを人に聞く。つながないときは、指摘をどうするかを人が決める。
+
+```mermaid
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
+flowchart TB
+  commit[("PR の新しい commit")]:::data
+  moody{{"2. moody-blues<br/>検証する"}}:::ai
+  file[("検証結果のファイル")]:::data
+  count["3. crazy-diamond<br/>push した回数を見る"]:::prog
+  ship(["人<br/>結果を読む<br/>ready にして、マージする"]):::you
+  ci["CI"]:::prog
+  limit(["人<br/>回数を戻して続けるか、<br/>自分で見るか"]):::you
+  fix{{"3. crazy-diamond<br/>worker が直す"}}:::ai
+  file -->|"pass か fail"| ship
+  commit --> ci
+  count -->|"上限に達した"| limit
+  ci -->|"失敗した"| count
+  ci -->|"通った"| moody
+  fix -->|"push"| commit
+  moody --> file
+  count -->|"上限の前"| fix
+  limit -->|"回数を戻す"| count
+  file -.->|"指摘がある"| count
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+```
 
 ## worker のモデル設定
 

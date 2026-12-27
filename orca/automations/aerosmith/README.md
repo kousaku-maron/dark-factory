@@ -18,6 +18,43 @@ Like the stand Aerosmith, whose carbon dioxide radar finds its targets, it finds
 
 The bot connects to Notion through Codex's Notion connector, without running a model (`../../lib/codex_connector`). It can call only `notion.fetch`, `notion.query-data-sources`, `notion.notion-get-version-changes`, `notion.notion-update-page`, and `notion.notion-create-file-upload`. The only write is an append (`insert_content`) to the end of the body of a ticket while a bundle holding a task of it has a running worker, at most once per run of that bundle for each ticket. Images and videos (20 MiB each at most; any other file is refused) are uploaded to Notion with `notion-create-file-upload` and placed in the append. An append that contains tags that move pages or databases (such as `<page>`) is also refused.
 
+## The flow in detail
+
+When the pull request that caused the problem is your own draft, aerosmith adds the fix to it without asking. It asks you first about one in review, one that is approved, or one of someone else's. With [`jev.enabled`](#configuration) set, the precheck sends the title and body of new tickets to an outside AI service to label them.
+
+[How to read the figures](../../README.md#how-the-automations-work) explains the colors and shapes.
+
+```mermaid
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
+flowchart TB
+  ticket[("Your tickets<br/>Notion")]:::data
+  pr[("PR<br/>GitHub")]:::data
+  worker{{"One worker per bundle<br/>reproduces it on screen<br/>fixes it, and checks again"}}:::ai
+  pre["precheck, every 30 min<br/>makes tasks of new<br/>bodies and issues"]:::prog
+  queue["Queue<br/>one bundle per cause<br/>oldest first, two at a time"]:::prog
+  you(["You<br/>which PR caused it<br/>may the fix go in it"]):::you
+  agent{{"The agent<br/>labels each task<br/>finds the PR that caused it"}}:::ai
+  lines[("Comment on the PR<br/>the fixed lines and why")]:::data
+  body[("End of the ticket's body<br/>images and the PR link")]:::data
+  report{{"The agent<br/>sums up the work"}}:::ai
+  skip["Only recorded"]:::prog
+  agent -->|"cannot decide"| you
+  agent -->|"bugs,<br/>improvements"| queue
+  worker -->|"report"| report
+  agent -->|"features,<br/>verification"| skip
+  ticket --> pre
+  worker -->|"opens a draft PR, or<br/>pushes to an open one"| pr
+  report -.->|"post_fix_comments"| lines
+  pre -->|"there is work"| agent
+  report -->|"append"| body
+  queue --> worker
+  you -->|"answer"| agent
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+```
+
 ## Tickets, tasks, and bundles
 
 | Unit | What it is | Id |
