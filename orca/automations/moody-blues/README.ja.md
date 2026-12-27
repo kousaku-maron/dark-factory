@@ -8,7 +8,7 @@
 
 スタンドのムーディー・ブルースが現場を再生して真実を暴くように、PR の変更を別コンテキストで検証し、見落とした破綻を証跡として残す。
 
-- precheck（LLM を使わない）が、解決された Coding Agent の環境に有効な `pstack` スキルが実在することを確認したうえで、定期的に GitHub の GraphQL を 1 回呼び、設定したリポジトリにある自分の open な PR を取得する。
+- precheck（LLM を使わない）が、解決された Coding Agent の環境に有効な `pstack` スキルが実在することを確認したうえで、定期的に GitHub の GraphQL を 1 回呼び、設定したリポジトリにある自分の open な PR と、[`authors` に書いた作者](#誰の-pr-を検証するか)の open な PR を取得する。
 - 初回実行時（`seen.json` がないとき）は、現在 open な PR のうち更新の新しい20件までの `head_sha` を baseline として記録し、誰も起こさない。以降は新規 PR と新しいコミット（`head_sha` の変化）だけが検証対象になる。
 - baseline の `seen.json`、`exclude`、`require_ci_green`、任意の `path_globs`、および現在の `head_sha` の証跡ファイルがすでにあるかどうかで対象を絞る。
 - 積み重なった PR は下から順に検証する。同じスタックにない PR は並行して検証する。[次に検証する PR](#次に検証する-pr) を見る。
@@ -83,6 +83,7 @@ orca/automations/moody-blues/install.sh ~/.orca/bots/<bot> --bot "<ボットの�
 | 設定 | 既定 | 意味 |
 |---|---|---|
 | `repositories` | なし（必須） | 検証対象にする `OWNER/REPO` の非空リスト |
+| `authors` | `"@me"`（自分） | 誰の PR を検証するかの非空リスト。[誰の PR を検証するか](#誰の-pr-を検証するか) を見る |
 | `path_globs` | 省略（全 PR が対象） | 任意の glob リスト。変更ファイルのどれかが 1 つでも一致した PR だけを対象にする |
 | `exclude.labels` | なし | 指定したラベルを持つ PR を除外する |
 | `exclude.branches` | なし | head ブランチが指定した glob に一致する PR を除外する |
@@ -95,6 +96,21 @@ orca/automations/moody-blues/install.sh ~/.orca/bots/<bot> --bot "<ボットの�
 | `crazy_diamond_outlook` | 未設定（moody-blues だけで動く） | 同じ PR を扱う [crazy-diamond](../crazy-diamond/README.ja.md#moody-blues-が読むもの) の `outlook.json` のパス。ボットホームからの相対パス（例: `state/crazy-diamond/outlook.json`）。[次に検証する PR](#次に検証する-pr) を見る |
 | `publish_pr_artifact` | `false` | `true` にすると、`state.py write-artifact` が Markdown の `verification-report` を `gh api` で GitHub Pull Request Artifacts に公開する |
 | `worker_models` | 引き継ぎ | 任意の `default` 専用モデル上書き（`aerosmith` と同じ形式） |
+
+### 誰の PR を検証するか
+
+既定では、自分の PR だけを検証する。`authors` を書くと、そこに載せた作者の PR を検証する。自分は `"@me"`、人は GitHub のログイン名、ボットは `[bot]` を付けたログイン名で書く。ワイルドカードは使えない。
+
+```yaml
+authors:
+  - "@me"
+  - "dependabot[bot]"
+```
+
+- **`authors` に載せた相手のコードは、この PC で動く。** worker が、PR のコードを動かして検証するため。そうしてよい相手だけを載せる。
+- fork からの PR は、自分のものだけを検証する。
+- 作者を後から足すと、その作者の open な PR は新しい PR として検証される。baseline に入るのは、初回の PR だけ。
+- 更新の新しい 20 件までという上限は、全員の PR を合わせて数える。
 
 ### CI green 判定ルール
 
@@ -150,7 +166,7 @@ PR に worker が付く時期は、2 つの別々の判断で決まる。`state.
 | `exclude` に当たる（`drafts: "true"` のときの draft も）、`path_globs` に合わない、または baseline にある | 進む |
 | crazy-diamond で hold 中、ラウンド上限に達した、または除外されている | 進む |
 | `work_from` の時刻を過ぎた。`outlook.json` が書かれた後でも、この時刻から crazy-diamond の仕事がある | 待つ |
-| マージ済み、閉じている、ほかの人の PR、別のリポジトリ、または検索で返る 20 件に入っていない | 進む |
+| マージ済み、閉じている、`authors` にない人の PR、別のリポジトリ、または検索で返る 20 件に入っていない | 進む |
 | そのほかの待つ状態が、head が同じまま続けて 6 時間を過ぎた | 進む |
 
 crazy-diamond の状態は、`crazy_diamond_outlook` に書いたファイルから読む。crazy-diamond のプログラムは何も動かさない。設定がなければ、crazy-diamond のために待つ PR はない。単独の PR、別々のスタック、同じベースブランチから分かれた PR は、互いに待たない。輪になって積まれた PR も互いに待たない。fork からの PR は、どの PR の下にもないものとして扱う。

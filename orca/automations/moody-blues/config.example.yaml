@@ -4,6 +4,10 @@
 repositories:                   # Required: OWNER/REPO list
   - example-org/example-app
 
+# authors:                      # Optional. Omitted: only you. The code of whoever is listed runs on this computer
+#   - "@me"                     # You, as gh is logged in
+#   - "dependabot[bot]"         # A PR from a fork counts only when it is yours
+
 # path_globs:                   # Optional. Omitted: all PRs match. Set: match if any changed file matches a glob
 #   - "**/migrations/**"
 #   - "**/webhooks/**"

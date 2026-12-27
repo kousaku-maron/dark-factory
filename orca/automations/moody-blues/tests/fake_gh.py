@@ -10,7 +10,8 @@ Supports:
 The JSON fixture (FAKE_GH_FIXTURE) holds:
   - "viewer": login string
   - "repos": list of existing OWNER/REPO strings
-  - "prs": list of GraphQL PullRequest nodes, each with all its checks; an answer has at most 100 of them
+  - "prs": list of GraphQL PullRequest nodes, each with all its checks; an answer has at most 100 of them. The author
+    terms of the search count for a node that has an "author"
   - "commits": {"<head>": <what the query for its next checks gets instead of the commit>}
   - "pr_files": {"OWNER/REPO#N": ["path1", ...]} for paginated REST file calls
   - "ancestors": {"<commit>": ["<commits it contains>", ...]}
@@ -42,6 +43,15 @@ def with_page(commit, start):
 def first_page(node):
     commits = [{"commit": with_page(n["commit"], 0)} for n in node["commits"]["nodes"]]
     return {**node, "commits": {"nodes": commits}}
+
+
+def is_by(node, terms, viewer):
+    """Whether one of the author: terms of a search finds the node."""
+    if "author" not in node:
+        return True
+    author = node["author"] or {"__typename": "User", "login": "ghost"}
+    name = author["login"] + ("[bot]" if author["__typename"] == "Bot" else "")
+    return name.lower() in {viewer.lower() if term == "@me" else term.lower() for term in terms}
 
 
 def main(argv):
@@ -92,8 +102,9 @@ def main(argv):
         if "viewer" in query:
             data["viewer"] = {"login": fx.get("viewer", "alice")}
         if "search(" in query:
-            repos = re.findall(r"repo:(\S+)", fields.get("q", ""))
-            nodes = [first_page(n) for n in fx.get("prs", []) if n["repository"]["nameWithOwner"] in repos]
+            repos, authors = (re.findall(rf"\b{term}:(\S+)", fields.get("q", "")) for term in ("repo", "author"))
+            nodes = [first_page(n) for n in fx.get("prs", []) if n["repository"]["nameWithOwner"] in repos
+                     and is_by(n, authors, fx.get("viewer", "alice"))]
             data["search"] = {"issueCount": fx.get("issue_count", len(nodes)), "nodes": nodes}
         print(json.dumps({"data": data, **({"errors": errors} if errors else {})}))
         if errors:

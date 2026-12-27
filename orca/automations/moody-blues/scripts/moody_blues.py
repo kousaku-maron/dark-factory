@@ -12,6 +12,7 @@ import sys
 
 SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(SCRIPTS_DIR, "..", "..", "..", "lib")))
+from pr_authors import DEFAULT_AUTHORS, parse_authors  # noqa: E402
 from worker_model import (  # noqa: E402
     ALLOWED_ENTRY_KEYS,
     BOT_JSON_REL,
@@ -46,6 +47,7 @@ REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 _KNOWN = {
     "repositories",
+    "authors",
     "path_globs",
     "exclude",
     "checks",
@@ -77,6 +79,7 @@ class Config:
     artifacts_dir: str
     worker_models: dict[str, ModelSpec]
     publish_pr_artifact: bool = DEFAULT_PUBLISH_PR_ARTIFACT
+    authors: tuple = DEFAULT_AUTHORS
     crazy_diamond_outlook: str | None = None  # None: no crazy-diamond works on these PRs
 
     def enabled_skills(self):
@@ -221,6 +224,8 @@ def parse_config(data, home):
         problems.append("repositories: list at least one OWNER/REPO")
     problems.extend(f"repositories: not OWNER/REPO: {r}" for r in repos if not is_valid_repo(r))
 
+    authors = parse_authors(data.get("authors"), problems)
+
     if "path_globs" not in data or data.get("path_globs") is None:
         path_globs = ()
     else:
@@ -315,6 +320,7 @@ def parse_config(data, home):
         artifacts_dir=os.path.join(home, artifacts_dir),
         worker_models=worker_models,
         publish_pr_artifact=publish_pr_artifact,
+        authors=authors,
         crazy_diamond_outlook=crazy_diamond_outlook,
     )
 

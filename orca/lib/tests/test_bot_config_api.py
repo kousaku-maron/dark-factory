@@ -1758,6 +1758,7 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
             "moody-blues",
             {
                 "repositories": ["example-org/example-app", "example-org/second-app"],
+                "authors": ["@me", "dependabot[bot]"],
                 "path_globs": ["**/webhooks/**"],
                 "exclude.labels": ["no-moody-blues"],
                 "exclude.branches": ["release/*"],
@@ -1777,6 +1778,7 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
 
         cfg = moody_blues.load_config(self.bot)
         self.assertEqual(cfg.repositories, ("example-org/example-app", "example-org/second-app"))
+        self.assertEqual(cfg.authors, ("@me", "dependabot[bot]"))
         self.assertEqual(cfg.path_globs, ("**/webhooks/**",))
         self.assertEqual(cfg.exclude_labels, ("no-moody-blues",))
         self.assertEqual(cfg.exclude_branches, ("release/*",))

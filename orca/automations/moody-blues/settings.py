@@ -1,6 +1,7 @@
 """What Bot Config shows and edits of moody-blues' config (orca/lib/automation_settings.py)."""
 from automation_settings import AutomationSettingsSpec, SettingFieldSpec, WorkerModelsSpec, reader
 import moody_blues
+import pr_authors
 
 SETTINGS = AutomationSettingsSpec(
     fields=(
@@ -13,6 +14,17 @@ SETTINGS = AutomationSettingsSpec(
             required=True,
             item_pattern=moody_blues.REPO_RE.pattern,
             quote_string=False,
+        ),
+        SettingFieldSpec(
+            key="authors",
+            label="対象の作者",
+            hint="@me は自分です。ここに載せた相手の PR のコードは、この PC で動きます。fork からの PR は、自分のものだけが"
+                 "対象です。",
+            group="general",
+            field_type="string_list",
+            default=pr_authors.DEFAULT_AUTHORS,
+            item_pattern=pr_authors.AUTHOR_PATTERN,
+            empty_removes_key=True,
         ),
         *(
             SettingFieldSpec(

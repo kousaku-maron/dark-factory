@@ -3,8 +3,9 @@
 
     precheck.py [--home DIR] [--agent ID] [--skills-home DIR] [--dry-run]
 
-One `gh api graphql` call reads the newest open PRs you authored in the configured repositories. When a PR has more than
-100 checks, further calls read the rest.
+One `gh api graphql` call reads the newest open PRs of the configured `authors` (default: you) in the configured
+repositories. When a PR has more than 100 checks, further calls read the rest. A PR from a fork counts only when it is
+yours.
 PRs are filtered by baseline recorded head_sha (<state>/seen.json), exclude rules, require_ci_green,
 path_globs (fetching paginated PR files only when a PR has more than 100 changed files), and whether
 an immutable artifact already exists for the PR's current head_sha. turns.py then decides which of them may be
@@ -50,6 +51,7 @@ import github
 import installed_skills
 import model
 import moody_blues
+import pr_authors
 import state_files
 import state_writer
 import turns
@@ -65,6 +67,7 @@ _MISSING = object()
 PR_FIELDS = f"""
       number url title isDraft isCrossRepository headRefName headRefOid baseRefName baseRef {{ target {{ oid }} }}
       repository {{ nameWithOwner }}
+      {pr_authors.AUTHOR_FIELDS}
       labels(first: 20) {{ nodes {{ name }} }}
       commits(last: 1) {{ nodes {{ commit {{ oid statusCheckRollup {{
         contexts(first: {github.MAX_CONTEXTS}) {{ {github.CONTEXT_FIELDS} }} }} }} }} }}
@@ -96,7 +99,7 @@ def search_query(cfg):
         f"  search(query: $q, type: ISSUE, first: {github.MAX_PRS}) {{\n    issueCount\n"
         f"    nodes {{ ... on PullRequest {{{PR_FIELDS}\n    }} }}\n  }}\n}}"
     )
-    q = "is:pr is:open author:@me archived:false sort:updated-desc " + " ".join(
+    q = f"is:pr is:open {pr_authors.search_terms(cfg.authors)} archived:false sort:updated-desc " + " ".join(
         f"repo:{r}" for r in cfg.repositories
     )
     return query, q, aliases
@@ -295,7 +298,8 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
         search = data.get("search")
         if not isinstance(search, dict):
             raise Stop("api", "GitHub GraphQL response missing search object")
-        pr_nodes = [n for n in search.get("nodes") or [] if n and "number" in n]
+        pr_nodes = pr_authors.keep_wanted([n for n in search.get("nodes") or [] if n and "number" in n], cfg.authors,
+                                          data["viewer"]["login"])
         github.complete_contexts(pr_nodes)
         prs = [model.parse_pr(n) for n in pr_nodes]
         raw_count = search.get("issueCount")

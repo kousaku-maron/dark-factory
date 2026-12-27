@@ -8,8 +8,8 @@ An Automation in which an Orca Bot has a worker in a separate context verify you
 
 Like Moody Blues replaying a scene to uncover what went wrong, it verifies a PR's changes in a separate context and records proven failures as artifacts.
 
-- A precheck (no LLM) checks that enabled `pstack` skills exist for the resolved Coding Agent, then runs one GitHub GraphQL call on a schedule to inspect open PRs you authored in the configured repositories.
-- On its first run (when `seen.json` does not exist), the precheck records the current `head_sha` of your open PRs, at most the 20 most recently updated, as a baseline and wakes no one. Only new PRs or new commits (`head_sha` changes) start verification after that.
+- A precheck (no LLM) checks that enabled `pstack` skills exist for the resolved Coding Agent, then runs one GitHub GraphQL call on a schedule to inspect your open PRs in the configured repositories, and those of the [other authors you list](#whose-prs).
+- On its first run (when `seen.json` does not exist), the precheck records the current `head_sha` of those PRs, at most the 20 most recently updated, as a baseline and wakes no one. Only new PRs or new commits (`head_sha` changes) start verification after that.
 - PRs are filtered by baseline `seen.json`, `exclude`, `require_ci_green`, optional `path_globs`, and whether an artifact already exists for the PR's current `head_sha`.
 - PRs stacked on each other are verified from the bottom up. PRs that are not in one stack are verified at the same time. See [Which PR is verified next](#which-pr-is-verified-next).
 - When a new head only took in the base branch and the PR's own diff is the same byte for byte, the precheck carries the previous result over, with no worker. See [Carrying a result over](#carrying-a-result-over).
@@ -83,6 +83,7 @@ Edit `<bot home>/config/automations/moody-blues.yaml`.
 | Setting | Default | Meaning |
 |---|---|---|
 | `repositories` | none (required) | Non-empty list of `OWNER/REPO` repositories to inspect |
+| `authors` | `"@me"` (you) | Non-empty list of whose PRs are verified. See [Whose PRs](#whose-prs) |
 | `path_globs` | omitted (all PRs match) | Optional non-empty list of globs. A PR matches when any changed file matches at least one glob |
 | `exclude.labels` | none | PRs with any of these labels are skipped |
 | `exclude.branches` | none | PRs whose head branch matches any of these globs are skipped |
@@ -95,6 +96,21 @@ Edit `<bot home>/config/automations/moody-blues.yaml`.
 | `crazy_diamond_outlook` | unset (moody-blues works alone) | Path of the `outlook.json` of a [crazy-diamond](../crazy-diamond/README.md#what-moody-blues-reads) that works on the same PRs, relative to the bot home (for example `state/crazy-diamond/outlook.json`). See [Which PR is verified next](#which-pr-is-verified-next) |
 | `publish_pr_artifact` | `false` | When `true`, `state.py write-artifact` publishes a Markdown `verification-report` to GitHub Pull Request Artifacts via `gh api` |
 | `worker_models` | inherit | Optional `default`-only worker model overrides (same structure as `aerosmith`) |
+
+### Whose PRs
+
+By default, moody-blues verifies only your own PRs. `authors` lists whose PRs it takes instead: `"@me"` for you, a GitHub login for a person, and a login with `[bot]` for a bot. There are no wildcards.
+
+```yaml
+authors:
+  - "@me"
+  - "dependabot[bot]"
+```
+
+- **The code of whoever you list in `authors` runs on this computer**, because a worker runs the code of a PR to verify it. List only those you would let do that.
+- A PR from a fork is verified only when it is your own.
+- The open PRs of an author you add later count as new and are verified. The baseline holds only the PRs of the first run.
+- The limit of the 20 most recently updated PRs is one limit for all authors together.
 
 ### CI green rule
 
@@ -150,7 +166,7 @@ Two separate questions decide when a PR gets its worker. `state.py show` prints 
 | `exclude` matches it (a draft with `drafts: "true"`, too), `path_globs` does not, or it is in the baseline | Goes ahead |
 | crazy-diamond holds it, is at its round limit, or excludes it | Goes ahead |
 | The time in its `work_from` has passed: crazy-diamond takes it up from then on, although `outlook.json` was written before | Waits |
-| It is merged, closed, somebody else's, in another repository, or not among the 20 PRs of the search | Goes ahead |
+| It is merged, closed, of somebody not in `authors`, in another repository, or not among the 20 PRs of the search | Goes ahead |
 | Any other state that waits, after 6 hours in a row on the same head | Goes ahead |
 
 moody-blues reads the crazy-diamond states from the file `crazy_diamond_outlook` names, and runs nothing of crazy-diamond. Without the setting, no PR waits for crazy-diamond. Single PRs, separate stacks, and PRs on the same base branch never wait for each other. Neither do PRs stacked on each other in a circle, and a PR from a fork counts as below nothing.
