@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """The run state of harvest, for the Automation agent.
 
-    state.py [--home DIR] claim                    pending.json -> processing.json, printed
+    state.py [--home DIR] claim                    pending.json -> processing.json, printed; exit 1 while there is a
+                                                   processing.json, which the precheck takes away when its agent is dead
     state.py [--home DIR] release <generated_at>   deletes the processing.json that claim printed with this
                                                    generated_at; exit 1 when another claim replaced it
-    state.py [--home DIR] ack-stop                 the owner has been told about stop.json
+    state.py [--home DIR] ack-stop <since>         the owner has been told about the stop.json with this since; exit 1
+                                                   when it is about another stop by now
     state.py [--home DIR] unreported-stop          exit 0 when stop.json is not reported yet
     state.py [--home DIR] show
 """
@@ -20,11 +22,13 @@ USAGE = __doc__.split("\n\n", 1)[1]
 
 def claim(state):
     with state_writer.locked(state) as writer:
-        try:
-            writer.claim_pending()
-        except FileNotFoundError:
+        if not os.path.exists(state.pending):
             print("nothing pending", file=sys.stderr)
             return 1
+        if os.path.exists(state.processing):
+            print("processing.json holds the events of another claim; nothing was claimed", file=sys.stderr)
+            return 1
+        writer.claim_pending()
         with open(state.processing, encoding="utf-8") as f:
             events = f.read()
     sys.stdout.write(events)
@@ -43,12 +47,16 @@ def release(state, generated_at):
     return 0
 
 
-def ack_stop(state):
+def ack_stop(state, since):
     with state_writer.locked(state) as writer:
         stop = harvest.read_json(state.stop)
         if not stop:
             print("no stop to acknowledge")
             return 0
+        if stop.get("since") != since:
+            print(f"stop.json is about another stop, since {stop.get('since')}: {stop.get('message')}; nothing was "
+                  "acknowledged", file=sys.stderr)
+            return 1
         writer.write_stop(dict(stop, reported=True))
     print(f"acknowledged: {stop.get('message')}")
     return 0
@@ -69,8 +77,8 @@ def run_command(argv):
         return claim(state)
     if rest[:1] == ["release"] and len(rest) == 2:
         return release(state, rest[1])
-    if rest == ["ack-stop"]:
-        return ack_stop(state)
+    if rest[:1] == ["ack-stop"] and len(rest) == 2:
+        return ack_stop(state, rest[1])
     if rest == ["unreported-stop"]:
         stop = harvest.read_json(state.stop)
         return 0 if stop and not stop.get("reported") else 1

@@ -136,7 +136,7 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `scripts/outlook.py`: `recording`, `pending_events`, `unrouted_events`, `given_up`, `Outlook.coming_work`, `start_blocker`, and `queue`
 - `scripts/pr_holds.py`: `blocked`, `hold_matches`
 - `scripts/state_writer.py`: `locked`
-- `scripts/state.py`: `claim`, `route` and `send` (the queue and `hold_expired`), `next_worker`, `started`, `done`, `hold`, `release`, and `main` (which commands take the lock, and `finish`)
+- `scripts/state.py`: `claim`, `route` and `send` (the queue and `hold_expired`), `next_worker`, `started`, `done`, `hold`, `release`, `finish`, and `main` (which commands take the lock)
 - `skills/crazy-diamond/SKILL.md`: step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.check` and `without_report`
 
@@ -174,7 +174,7 @@ If the real code does not do what the path says, the model is wrong until you pr
 - Only conflicts. CI failures and comments take the same deferral path in `plan`. That a CI failure waits for the other checks of its head, for `WAIT_LIMIT` at most, and that a CI failure or a verifier finding of an old commit goes when its worker stopped at a moved head, are left to the tests. So is that a CI failure on a worker's own push waits for the end of that worker, and that an upper PR waits while GitHub works out whether the lower one has a conflict. `CrazyDiamondStack.tla` has several PRs, but takes the start of a worker as one step and has no round limit, no two PRs from one branch, and no change that waits before it is queued. A PR at its round limit is to the others what a held PR is. The tests cover these.
 - A worker that hangs does so before its first push. One that hangs while it works on a PR above lets its hold run out after 30 minutes, and then only git's refusal of its push keeps it off a second worker's branch.
 - What Orca says about a worker. The models take its end as known for certain. When Orca could say nothing about a worker for 6 hours, `worker_runs.check` gives up a worker that may still be alive, and a second one can start. That worker's check of the head, and git's refusal of a push, are what is left.
-- The precheck writes `pending.json` first and removes the old `processing.json` after `seen.json`. The model takes both as one step. After a crash in between, the next claim replaces the old `processing.json`, whose unrouted events are all in the new one.
+- The precheck writes `pending.json` first and removes the old `processing.json` after `seen.json`. The model takes both as one step. After a crash in between, `claim` refuses until a later precheck has put the unrouted events of the old `processing.json` in `pending.json` and removed it.
 - `route` that dies after it queued the event and before it marked it `routed` gives the event out twice. The second worker finds nothing to do.
 - Holds by branch glob: a glob that matches the PR is the same hold as its number. Matching is left to the tests.
 - The worker's `git fetch` and compare, and git's refusal of a push that is not a fast-forward, are one step each.

@@ -110,24 +110,29 @@ class Stops(Race):
     def github_fails(self, why):
         self.gh["fail"] = {"exit": 1, "stderr": why}
 
-    def test_ack_stop_does_not_overwrite_the_next_stop_and_names_the_one_it_marks(self):
+    def test_ack_stop_does_not_overwrite_the_next_stop(self):
         self.github_fails("the new stop")
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.save("stop", stop("the old stop"))
-                ack, _ = self.race(("state.py", "ack-stop"), before, PRECHECK)
+                self.race(("state.py", "ack-stop", LONG_AGO), before, PRECHECK)
                 found = self.read("stop")
                 self.assertIn("the new stop", found["message"])
-                self.assertEqual(found["reported"], ack.stdout == f"acknowledged: {found['message']}\n", ack.stdout)
+                self.assertIs(found["reported"], False)
 
     def test_ack_stop_does_not_mark_a_stop_the_agent_has_not_read(self):
         self.save("stop", stop("the old stop"))
         self.github_fails("the new stop")
         self.assertEqual(self.precheck().returncode, 12)
-        self.script("state.py", "ack-stop")
+        ack = self.script("state.py", "ack-stop", LONG_AGO)  # the agent read and told the old stop
         found = self.read("stop")
         self.assertIn("the new stop", found["message"])
         self.assertIs(found["reported"], False)
+        self.assertEqual((ack.returncode, ack.stdout, ack.stderr), (
+            1, "", f"stop.json is about another stop, since {found['since']}: {found['message']}; nothing was "
+                   "acknowledged\n"))
+        self.assertEqual(self.script("state.py", "ack-stop", found["since"]).returncode, 0)
+        self.assertEqual(self.read("stop"), dict(found, reported=True))
 
     def stopped_and_not_told(self):
         self.github_fails("down")
@@ -136,7 +141,7 @@ class Stops(Race):
 
     def test_a_precheck_that_stops_again_does_not_undo_ack_stop(self):
         self.stopped_and_not_told()
-        self.race(PRECHECK, "stop.json", ("state.py", "ack-stop"))
+        self.race(PRECHECK, "stop.json", ("state.py", "ack-stop", self.read("stop")["since"]))
         self.assertIs(self.read("stop")["reported"], True)
 
     def test_a_precheck_that_stops_again_reads_the_last_stop_under_the_lock(self):
@@ -144,7 +149,7 @@ class Stops(Race):
         locked, record_stop = state_writer.locked, precheck.record_stop
 
         def locked_after_an_ack(state):
-            self.script("state.py", "ack-stop")
+            self.script("state.py", "ack-stop", self.read("stop")["since"])
             return locked(state)
 
         def record(*args):
@@ -159,7 +164,7 @@ class Stops(Race):
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.save("stop", stop("over"))
-                self.race(("state.py", "ack-stop"), before, PRECHECK)
+                self.race(("state.py", "ack-stop", LONG_AGO), before, PRECHECK)
                 self.assertIsNone(self.read("stop"))
 
 
@@ -195,8 +200,15 @@ class Events(Race):
         self.age("pending")
         self.precheck_while(lambda: self.script("state.py", "claim"))
         self.assertEqual((self.keys("processing"), self.keys("pending")), ([missing(3)], [missing(4)]))
-        self.script("state.py", "claim")
-        self.assertEqual((self.keys("processing"), self.keys("pending")), ([missing(3)], [missing(4)]))
+        for _ in ("the agent works", "the agent is dead"):
+            again = self.script("state.py", "claim")
+            self.assertEqual((again.returncode, again.stdout, again.stderr),
+                             (1, "", "processing.json holds the events of another claim; nothing was claimed\n"))
+            self.assertEqual((self.keys("processing"), self.keys("pending")), ([missing(3)], [missing(4)]))
+            self.age("processing")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.script("state.py", "claim").returncode, 0)
+        self.assertEqual(self.keys("processing"), [missing(3), missing(4)])
 
     def test_what_an_agent_finishes_while_a_precheck_reads_is_not_told_again(self):
         self.script("state.py", "claim")
@@ -263,7 +275,7 @@ class Waiting(HeldLock):
         before = self.saved()
         with self.held():
             for script, *args in (
-                    (precheck,), (state_command, "claim"), (state_command, "release", "x"), (state_command, "ack-stop"),
+                    (precheck,), (state_command, "claim"), (state_command, "release", "x"), (state_command, "ack-stop", LONG_AGO),
                     (ledger, "link", item, T1), (ledger, "none", item), (ledger, "unlink", item),
                     (ledger, "ai-link", item, T1, "why"), (ledger, "reject-ai", item), (ledger, "import", other),
                     (ledger, "fix", "x"), (ledger, "keep", "x"), (ledger, "answer", "x", "note"),

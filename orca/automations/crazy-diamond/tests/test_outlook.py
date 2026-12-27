@@ -69,7 +69,7 @@ class EveryCommandWritesItsAnswer(OutlookCase):
         self.set_prs(pr_node(1, **CONFLICT), pr_node(2))
         self.precheck()
         self.state_py("claim")
-        self.state_py("finish")
+        self.finish()
         self.assertIsNone(self.work())
 
     def test_hold_and_release(self):
@@ -214,8 +214,8 @@ class TriageCommandsWriteWhatIsDecided(QuestionHome):
         self.assertEqual(os.stat(path).st_ino, before.st_ino)
 
     def test_the_precheck_writes_it_before_the_slow_report_to_github(self):
-        for command in ("claim", "finish"):
-            self.state_py(command)
+        self.state_py("claim")
+        self.finish()
         self.round(records=[record(RENAME, "wontfix")], not_landed=[fp(CRASH)])
         self.verify(SHA2, created_at="2026-12-22T10:00:00Z", past_findings=[
             {"fingerprint": fp(RENAME), "status": "remains", "title": RENAME, "checked_by": "verifier"}])

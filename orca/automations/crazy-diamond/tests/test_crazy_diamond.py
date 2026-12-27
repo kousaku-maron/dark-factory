@@ -154,13 +154,18 @@ class BotHome(unittest.TestCase):
         with open(self.log) as f:
             return [json.loads(line) for line in f]
 
+    def finish(self):
+        """The agent that claimed processing.json ends."""
+        r = self.run_script("state.py", "finish", self.state_file("processing.json")["generated_at"])
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+
     def events(self):
         """Runs the precheck, asserts it wrote pending.json, claims it, and returns its events."""
         r = self.precheck()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         claimed = self.run_script("state.py", "claim")
         self.assertEqual(claimed.returncode, 0, claimed.stderr)
-        self.run_script("state.py", "finish")
+        self.finish()
         return json.loads(claimed.stdout)["events"]
 
     def assert_quiet(self):
@@ -183,7 +188,7 @@ class BotHome(unittest.TestCase):
             r = self.run_script("state.py", "route", ev["key"])
             self.assertEqual(r.returncode, 0, r.stderr)
             routes.append(json.loads(r.stdout))
-        self.run_script("state.py", "finish")
+        self.finish()
         return routes
 
     def start_all(self):
@@ -506,7 +511,7 @@ class Stops(BotHome):
         self.assertIn("stopped (11 auth)", r.stdout)
         self.assertEqual(self.state_file("stop.json")["code"], 11)
         self.assertEqual(self.run_script("automation-precheck.sh", self.home).returncode, 0, "tells the owner once")
-        self.assertEqual(self.run_script("state.py", "ack-stop").returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"]).returncode, 0)
         self.assertEqual(self.run_script("automation-precheck.sh", self.home).returncode, 1)
         self.write_fixture(dict(self.fx, fail=None))
         self.assert_quiet()
@@ -894,7 +899,7 @@ class HoldExpiry(BotHome):
         self.assertEqual(self.route(expired["key"]), "owner")
         self.assertEqual(self.state_file("holds.json")["holds"], {})
         self.assertEqual(self.route(expired["key"]), "none")
-        self.run_script("state.py", "finish")
+        self.finish()
         self.assert_quiet()
 
     def test_a_hold_released_or_renewed_before_routing_routes_to_none(self):
@@ -908,7 +913,7 @@ class HoldExpiry(BotHome):
         self.assertEqual(self.run_script("state.py", "hold", REPO, "2", "--for", "1h").returncode, 0)
         self.assertEqual([self.route(e["key"]) for e in claimed], ["none", "none"])
         self.assertEqual(list(self.state_file("holds.json")["holds"]), [f"{REPO} 2"])
-        self.run_script("state.py", "finish")
+        self.finish()
         self.set_prs(pr_node(1), pr_node(2, mergeable="CONFLICTING"))
         self.assert_quiet()
 
@@ -1089,7 +1094,7 @@ class WorkerModelsTests(unittest.TestCase):
         for ev in events:
             r = self.run_script("state.py", "route", ev["key"])
             self.assertEqual(r.returncode, 0, r.stderr)
-        self.run_script("state.py", "finish")
+        self.finish()
         return events
 
     def next_worker(self, *args, env_extra=None):
@@ -1740,7 +1745,7 @@ class RoundLimitsTests(BotHome):
         self.assertEqual([c["id"] for c in lr["detail"]["blocked_comments"]], ["C3"])
         route = json.loads(self.run_script("state.py", "route", lr["key"]).stdout)
         self.assertEqual(route["to"], "owner")
-        self.run_script("state.py", "finish")
+        self.finish()
         # Never calls gh to post comments (only the GraphQL search call happened)
         self.assertEqual(len(self.calls()), calls_before + 1)
         self.assertTrue(self.calls()[-1]["search"])
@@ -2094,7 +2099,7 @@ class VerifierTests(BotHome):
         self.assertIn("root must be an object", r.stderr)
         self.assertIn("non-file verifier artifact", r.stderr)
         claimed = json.loads(self.run_script("state.py", "claim").stdout)["events"]
-        self.run_script("state.py", "finish")
+        self.finish()
         self.assertEqual([(e["kind"], e["pr"]["key"]) for e in claimed], [("verifier", f"{REPO}#12")])
         self.assertIsNone(claimed[0]["detail"]["blocking"][0]["line"])
 
@@ -2219,7 +2224,7 @@ class VerifierTests(BotHome):
         self.assertNotIn("worker_model", claimed[0])
         route = json.loads(self.run_script("state.py", "route", claimed[0]["key"]).stdout)
         self.assertEqual(route["to"], "owner")
-        self.run_script("state.py", "finish")
+        self.finish()
 
         # ignore: recorded, wakes nobody
         self.enable_verifier(actions={"verifier": "ignore"})
@@ -2583,7 +2588,7 @@ class VerifierTriageTests(BotHome):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("skipping invalid verifier triage entry", r.stderr)
         claimed = json.loads(self.run_script("state.py", "claim").stdout)["events"]
-        self.run_script("state.py", "finish")
+        self.finish()
         self.assertEqual(len(claimed), 1)
         self.assertEqual([b["fingerprint"] for b in claimed[0]["detail"]["blocking"]], [fp_a, fp_b])
 
@@ -2603,7 +2608,7 @@ class VerifierTriageTests(BotHome):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("skipping invalid verifier triage entry", r.stderr)
         claimed = json.loads(self.run_script("state.py", "claim").stdout)["events"]
-        self.run_script("state.py", "finish")
+        self.finish()
         self.assertEqual(len(claimed), 1)
         self.assertEqual(claimed[0]["detail"]["blocking"], [{
             "fingerprint": fp_b,

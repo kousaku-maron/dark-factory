@@ -578,8 +578,8 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 | `workers.json` | `state.py`。失われた worker と、ほかの人の push で止まった worker の PR は、precheck が待ち行列に戻す | worker のある PR ごとに1件。`queued`、`running`、`moved`（ほかの人が push し、新しい head をまだどの precheck も読んでいない）のどれか、そのイベント、item、`run` と dispatch、`start_head_sha`、Orca に聞いた時刻、失われた worker、`moved` に続けて push で止まった worker |
 | `rounds.json` | `state.py` と precheck | PR ごとのバケット別 push 回数、`total`、`last_worker_head_sha`、`limit_notified`、未確定の `pending_round` |
 | `pending.json` | precheck | 1回分のイベント。エージェントを待つ |
-| `processing.json` | `state.py claim` | エージェントが扱っているイベント。渡し終えたものには `routed` が付く。落ちた実行の残りは、precheck が次の実行に渡す |
-| `stop.json` | precheck。伝えた印は `state.py ack-stop` が付ける | 止まった理由と、エージェントが伝えたかどうか |
+| `processing.json` | `state.py claim`。残っているものは上書きしない。消すのは `state.py finish <generated_at>` で、受け取ったエージェントのものだけを消す | エージェントが扱っているイベント。渡し終えたものには `routed` が付く。落ちた実行の残りは、precheck が次の実行に渡す |
+| `stop.json` | precheck。伝えた印は `state.py ack-stop <since>` が、その `since` の停止だけに付ける | 止まった理由と、エージェントが伝えたかどうか |
 | `verifier-questions.jsonl` | `state.py` の `record-round` と `answer-question` | オーナーへの質問と答え（追記専用） |
 | `verifier-triage.jsonl` | `state.py` の `record-round`・`answer-question`・`record-triage`。`not_triaged` の行は precheck | verifier 指摘の判断結果（追記専用）。`precheck.py` では、オーナー承認済みの `wontfix`、`false_positive`、`follow_up` が該当する `blocking` 指摘を抑制し、`not_triaged` 以外のどの行も該当する `suggestion` 指摘を止める |
 | `triage-reports.json` | precheck と `state.py publish-triage` | PR ごとに、worker なしで最後に公開したレポートのコミットと、もとにしたログのハッシュ |
