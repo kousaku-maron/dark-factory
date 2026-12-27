@@ -84,6 +84,7 @@ import pr_holds
 import reply_leftovers
 import round_counts
 import state_files
+import state_writer
 import verifier_commands
 import verifier_questions
 import verifier_triage
@@ -95,14 +96,15 @@ DURATION_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
 
 
 def claim(state):
-    try:
-        os.replace(state.pending, state.processing)
-    except FileNotFoundError:
-        print("nothing pending", file=sys.stderr)
-        return 1
-    os.utime(state.processing)
-    with open(state.processing, encoding="utf-8") as f:
-        sys.stdout.write(f.read())
+    with state_writer.locked(state) as writer:
+        try:
+            writer.claim_pending()
+        except FileNotFoundError:
+            print("nothing pending", file=sys.stderr)
+            return 1
+        with open(state.processing, encoding="utf-8") as f:
+            claimed = f.read()
+    sys.stdout.write(claimed)
     return 0
 
 
@@ -114,20 +116,20 @@ def read_rounds(state):
     return (state_files.read_json(state.rounds) or {}).get("prs") or {}
 
 
-def route(state, key):
+def route(state, writer, key):
     processing = state_files.read_json(state.processing) or {}
     ev = next((e for e in processing.get("events", []) if e["key"] == key), None)
     if ev is None:
         print(f"{key} is not an event in processing.json", file=sys.stderr)
         return 1
-    code = send(state, {k: v for k, v in ev.items() if k != "routed"})
+    code = send(state, writer, {k: v for k, v in ev.items() if k != "routed"})
     # Last, so that the precheck gives an event of a run that died before this to the next run.
     ev["routed"] = True
-    state_files.write_json(state.processing, processing)
+    writer.write_processing(processing)
     return code
 
 
-def send(state, ev):
+def send(state, writer, ev):
     """Puts one event where it goes, and prints where that is."""
     key = ev["key"]
     if ev["kind"] == "hold_expired":
@@ -136,13 +138,13 @@ def send(state, ev):
         if (holds.get(hid) or {}).get("until") != ev["hold"]["until"]:
             return cli_args.emit({"to": "none", "event": ev})  # released, renewed, or already told
         del holds[hid]
-        state_files.write_json(state.holds, {"holds": holds})
+        writer.write_holds({"holds": holds})
         return cli_args.emit({"to": "owner", "event": ev})
     if ev["kind"] == reply_leftovers.KIND:
         notices = state_files.read_json(state.reply_notices, {})
         untold = reply_leftovers.tell(notices, ev)
         code = cli_args.emit({"to": "owner", "event": untold} if untold else {"to": "none", "event": ev})
-        state_files.write_json(state.reply_notices, notices)  # last, so that a crash tells the owner twice, not never
+        writer.write_reply_notices(notices)  # last, so that a crash tells the owner twice, not never
         return code
     if ev["action"] == crazy_diamond.NOTIFY:
         return cli_args.emit({"to": "owner", "event": ev})
@@ -158,7 +160,7 @@ def send(state, ev):
         record["events"].append(ev)
         if "lost" in record:
             record["lost"] = record["lost"][-1:]  # new tries, and the next worker still knows that one was lost
-    state_files.write_json(state.workers, workers)
+    writer.write_workers(workers)
     if record["state"] == worker_queue.RUNNING:
         return cli_args.emit({"to": "worker", "dispatch": record["dispatch"], "item": record["item"], "event": ev})
     return cli_args.emit({"to": "queue", "key": pr["key"]})
@@ -175,13 +177,13 @@ def read_quota_before_lock(cfg, home, agent):
         raise SystemExit(10) from None
 
 
-def next_worker(cfg, state, home, agent=None):
+def next_worker(cfg, state, writer, home, agent=None):
     """Marks the oldest queued PR that may start running and prints its record, with the head and base the precheck
     last read; exit 1 when none is queued, no slot is free, or no queued PR may start."""
     now = state_files.utcnow()
     board = outlook.load(cfg, state, now)
     workers, heads, queue = board.workers, board.heads, board.queue()
-    state_files.write_json(state.workers, workers)
+    writer.write_workers(workers)
     if not queue:
         print("no PR is queued", file=sys.stderr)
         return 1
@@ -202,13 +204,13 @@ def next_worker(cfg, state, home, agent=None):
     start_head_sha = head.get("head_sha") or first_ev_sha
     workers[key].update(state=worker_queue.RUNNING, run=worker_runs.new_run(), started_at=now.isoformat(),
                         start_head_sha=start_head_sha)
-    state_files.write_json(state.workers, workers)
+    writer.write_workers(workers)
     return cli_args.emit(dict(workers[key], key=key,
                               **{k: head[k] for k in ("head_sha", "base_ref", "base_sha") if k in head},
                               **worker_launch))
 
 
-def started(state, key, run, dispatch, item):
+def started(state, writer, key, run, dispatch, item):
     workers = state_files.read_json(state.workers, {}) or {}
     record = workers.get(key) or {}
     if record.get("run") != run:
@@ -218,11 +220,11 @@ def started(state, key, run, dispatch, item):
         print(f"run {run} of {key} is dispatch {record['dispatch']}; change nothing", file=sys.stderr)
         return 1
     record.update(dispatch=dispatch, item=item or record["item"])
-    state_files.write_json(state.workers, workers)
+    writer.write_workers(workers)
     return cli_args.emit({"key": key, "item": record["item"], "dispatch": dispatch})
 
 
-def done(cfg, state, key, run=None, end_head_sha=None, moved=False):
+def done(cfg, state, writer, key, run=None, end_head_sha=None, moved=False):
     workers = state_files.read_json(state.workers, {}) or {}
     record = workers.get(key)
     if record is None:
@@ -233,7 +235,7 @@ def done(cfg, state, key, run=None, end_head_sha=None, moved=False):
         return 1
     if run is not None and end_head_sha is None:
         workers[key] = worker_runs.without_report(record, state_files.utcnow())
-        state_files.write_json(state.workers, workers)
+        writer.write_workers(workers)
         return cli_args.emit({"key": key, "item": record.get("item"), "lost": True})
     result = {"key": key, "item": record.get("item")}
     if moved:
@@ -255,16 +257,16 @@ def done(cfg, state, key, run=None, end_head_sha=None, moved=False):
     rounds_prs[key] = round_counts.record_worker_completion(
         rounds_prs.get(key), start_head_sha, end_head_sha, buckets
     )
-    state_files.write_json(state.rounds, {"prs": rounds_prs})
-    state_files.write_json(state.workers, workers)
+    writer.write_rounds({"prs": rounds_prs})
+    writer.write_workers(workers)
     return cli_args.emit(result)
 
 
-def reset_rounds(state, pr_key, bucket=None):
+def reset_rounds(state, writer, pr_key, bucket=None):
     rounds_prs = read_rounds(state)
     updated = round_counts.reset_round_entry(rounds_prs.get(pr_key), bucket)
     rounds_prs[pr_key] = updated
-    state_files.write_json(state.rounds, {"prs": rounds_prs})
+    writer.write_rounds({"prs": rounds_prs})
     return cli_args.emit({"key": pr_key, "bucket": bucket or "all", "rounds": updated["rounds"]})
 
 
@@ -276,13 +278,13 @@ def hold_args(args):
     return (args[0], target) if target else None
 
 
-def hold(state, repo, target, duration):
+def hold(state, writer, repo, target, duration):
     now = state_files.utcnow()
     until = (now + duration).isoformat()
     hid = pr_holds.hold_id(repo, target)
     holds = read_holds(state)
     holds[hid] = {"repo": repo, "target": target, "until": until, "held_at": now.isoformat()}
-    state_files.write_json(state.holds, {"holds": holds})
+    writer.write_holds({"holds": holds})
     workers = state_files.read_json(state.workers, {}) or {}
     running = [{"key": k, "item": r.get("item")} for k, r in sorted(workers.items())
                if r["state"] == worker_queue.RUNNING and pr_holds.hold_matches(holds[hid], *k.rsplit("#", 1),
@@ -295,21 +297,21 @@ def hold(state, repo, target, duration):
     return cli_args.emit({"held": hid, "until": until})
 
 
-def release(state, repo, target):
+def release(state, writer, repo, target):
     hid = pr_holds.hold_id(repo, target)
     holds = read_holds(state)
     existed = holds.pop(hid, None) is not None
     if existed:
-        state_files.write_json(state.holds, {"holds": holds})
+        writer.write_holds({"holds": holds})
     return cli_args.emit({"released": hid, "existed": existed})
 
 
-def ack_stop(state):
+def ack_stop(state, writer):
     stop = state_files.read_json(state.stop)
     if not stop:
         print("no stop to acknowledge")
         return 0
-    state_files.write_json(state.stop, dict(stop, reported=True))
+    writer.write_stop(dict(stop, reported=True))
     print(f"acknowledged: {stop.get('message')}")
     return 0
 
@@ -340,6 +342,14 @@ def load_config(home):
 
 
 def main(argv):
+    try:
+        return run_command(argv)
+    except state_writer.LockBusy as e:
+        print(f"nothing was changed: {e}", file=sys.stderr)
+        return 1
+
+
+def run_command(argv):
     home, rest = cli_args.home_arg(argv)
     if not rest:
         return cli_args.usage_exit(USAGE)
@@ -350,8 +360,8 @@ def main(argv):
             cfg = load_config(home)
             state = state_files.State(cfg.state_dir)
             read_quota_before_lock(cfg, home, agent)
-            with outlook.recording(home, state):
-                return next_worker(cfg, state, home, agent=agent)
+            with outlook.recording(home, state) as writer:
+                return next_worker(cfg, state, writer, home, agent=agent)
     if cmd == "hold":
         target = hold_args(args) if len(args) == 4 and args[2] == "--for" else None
         duration = re.fullmatch(r"([0-9]+)([mhd])", args[3]) if target else None
@@ -363,14 +373,14 @@ def main(argv):
             return cli_args.usage_exit(f"{target[0]} is not in repositories: {', '.join(cfg.repositories)}")
         state = state_files.State(cfg.state_dir)
         delta = datetime.timedelta(**{DURATION_UNITS[duration.group(2)]: int(duration.group(1))})
-        with outlook.recording(home, state):
-            return hold(state, target[0], target[1], delta)
+        with outlook.recording(home, state) as writer:
+            return hold(state, writer, target[0], target[1], delta)
     state = state_files.State(crazy_diamond.resolve_state_dir(home))
     if cmd == "claim" and not args:
         return claim(state)
     if cmd == "route" and len(args) == 1:
-        with outlook.recording(home, state):
-            return route(state, args[0])
+        with outlook.recording(home, state) as writer:
+            return route(state, writer, args[0])
     if cmd == "started" and args:
         usage = "usage: state.py started <pr key> --run <run> --dispatch <id> [--item <N>]"
         try:
@@ -378,8 +388,8 @@ def main(argv):
             item = cli_args.parse_number_flag(opts, "--item") if "--item" in opts else None
         except ValueError as e:
             return cli_args.usage_exit(str(e))
-        with state_files.locked(state):
-            return started(state, args[0], opts["--run"], opts["--dispatch"], item)
+        with state_writer.locked(state) as writer:
+            return started(state, writer, args[0], opts["--run"], opts["--dispatch"], item)
     if cmd == "done":
         usage = "usage: state.py done <pr key> [--run <run>] [--head-sha <sha>] [--moved, with both of them]"
         try:
@@ -393,8 +403,8 @@ def main(argv):
             return cli_args.usage_exit(str(e))
         cfg = load_config(home)
         state = state_files.State(cfg.state_dir)
-        with outlook.recording(home, state):
-            return done(cfg, state, args[0], opts.get("--run"), opts.get("--head-sha", "").strip() or None, moved)
+        with outlook.recording(home, state) as writer:
+            return done(cfg, state, writer, args[0], opts.get("--run"), opts.get("--head-sha", "").strip() or None, moved)
     if cmd == "reset-rounds":
         if len(args) == 1:
             pr_key, bucket = args[0], None
@@ -409,20 +419,21 @@ def main(argv):
             return cli_args.usage_exit("usage: state.py reset-rounds <OWNER/REPO#N> [--bucket <bucket>]")
         if not re.fullmatch(rf"{crazy_diamond.REPO_RE}#[0-9]+", pr_key):
             return cli_args.usage_exit("usage: state.py reset-rounds <OWNER/REPO#N> [--bucket <bucket>]")
-        with outlook.recording(home, state):
-            return reset_rounds(state, pr_key, bucket=bucket)
+        with outlook.recording(home, state) as writer:
+            return reset_rounds(state, writer, pr_key, bucket=bucket)
     if cmd == "release" and len(args) == 2:
         target = hold_args(args)
         if not target:
             return cli_args.usage_exit("usage: state.py release <OWNER/REPO> <PR number or branch glob>")
-        with outlook.recording(home, state):
-            return release(state, *target)
+        with outlook.recording(home, state) as writer:
+            return release(state, writer, *target)
     if cmd == "finish" and not args:
-        with outlook.recording(home, state):
-            state_files.remove(state.processing)
+        with outlook.recording(home, state) as writer:
+            writer.write_processing(None)
         return 0
     if cmd == "ack-stop" and not args:
-        return ack_stop(state)
+        with state_writer.locked(state) as writer:
+            return ack_stop(state, writer)
     if cmd == "record-triage":
         return verifier_commands.record_triage(home, state, args, *verifier_commands.verifier_config(home))
     if cmd == "record-round":

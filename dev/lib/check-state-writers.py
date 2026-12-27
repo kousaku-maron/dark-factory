@@ -2,12 +2,12 @@
 
     python3 dev/lib/check-state-writers.py <file>...
 
-WRITERS names that file for each Automation the rule covers. To cover another one, move its writes into one file and add
-the path as a line. The check fails on anything in the Automation's other files that changes a file, state or not:
+WRITERS names that file for each Automation the rule covers, and SHARED what those files are built on. To cover another
+Automation, move its writes into one file and add the path as a line. The check fails on anything in the Automation's other files that changes a file, state or not:
 
 - Python: open() with a mode that writes or that is no literal, open passed on under another name, what os, shutil, and
-  tempfile have for changing files, the methods of pathlib that do, and a private name of the writer, which would go
-  around its lock.
+  tempfile have for changing files, the methods of pathlib that do, and a private name of the writer or SHARED itself,
+  which would go around the lock.
 - Shell scripts: a redirection to a file, and commands such as rm, mv, and tee.
 
 It skips tests/, install.sh (it writes links and the config, no state), and Markdown.
@@ -18,6 +18,7 @@ It misses, because it reads names and runs nothing:
 - a name found at run time: getattr(os, "replace"), eval, exec, and importlib.
 - Path.open() with a mode from a variable. Other things have an open() too.
 - a second method for the same file inside the writer itself.
+- a state file given to a function of the writer that needs no lock, such as crazy-diamond's write_text().
 
 Prints one problem per line and exits 0; check-repo.sh counts the lines.
 """
@@ -27,8 +28,11 @@ import re
 import sys
 
 WRITERS = (
+    "orca/automations/crazy-diamond/scripts/state_writer.py",
     "orca/automations/moody-blues/scripts/state_writer.py",
 )
+SHARED = "orca/lib/locked_files.py"
+SHARED_NAME = os.path.basename(SHARED)[:-3]
 
 RULE = "(AGENTS.md rule 19)"
 OS_CHANGES = {
@@ -78,14 +82,17 @@ def python_writes(tree, private):
         if isinstance(node, ast.ImportFrom):
             for alias in node.names:
                 if (changes_files(node.module, alias.name) or (node.module, alias.name) in OPENERS
+                        or SHARED_NAME in (node.module, alias.name)
                         or alias.name in private or alias.name == "*" and node.module in ("os", "shutil", "tempfile")):
                     yield node.lineno, f"from {node.module} import {alias.name}"
+        elif isinstance(node, ast.Import) and SHARED_NAME in [alias.name for alias in node.names]:
+            yield node.lineno, f"import {SHARED_NAME}"
         elif isinstance(node, ast.Name) and node.id == "open" and id(node) not in called:
             yield node.lineno, "open under another name"
         elif isinstance(node, ast.Attribute):
             module = module_of(node.value)
             if (changes_files(module, node.attr) or node.attr in private
-                    or module is None and node.attr in PATH_CHANGES):
+                    or node.attr == SHARED_NAME or module is None and node.attr in PATH_CHANGES):
                 yield node.lineno, ast.unparse(node)
             elif (module, node.attr) in OPENERS and id(node) not in called:
                 yield node.lineno, "open under another name"
@@ -122,12 +129,15 @@ def read(path):
 
 
 def problems(files):
+    if SHARED not in files:
+        yield f"dev/lib/check-state-writers.py names {SHARED}, which is not here. Write its new path there {RULE}."
+        return
     for writer in WRITERS:
         if writer not in files:
             yield f"dev/lib/check-state-writers.py names {writer}, which is not here. Write its new path there {RULE}."
             continue
         folder = "/".join(writer.split("/")[:3]) + "/"
-        private = private_names(ast.parse(read(writer), writer))
+        private = {name for path in (writer, SHARED) for name in private_names(ast.parse(read(path), path))}
         for path in files:
             if not path.startswith(folder) or path == writer or "/tests/" in path or os.path.islink(path):
                 continue

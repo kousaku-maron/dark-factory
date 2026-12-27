@@ -51,6 +51,7 @@ import reply_leftovers
 import round_counts
 import standing_triage
 import state_files
+import state_writer
 import verifier_findings
 import verifier_log
 import verifier_triage
@@ -71,9 +72,9 @@ class Stop(Exception):
         self.message = message
 
 
-def record_leftovers(cfg, state, artifacts, prs, leftovers, rounds_prs):
+def record_leftovers(cfg, state, writer, artifacts, prs, leftovers, rounds_prs):
     """Appends a not_triaged entry for each suggestion in leftovers that has no entry yet, so a run every minute
-    writes it once. Call it under state.lock."""
+    writes it once."""
     entries = verifier_triage.read_log(state.verifier_triage) if leftovers else []
     known = {(e["repo"], e["pr_number"], e["fingerprint"]) for e in entries}
     for pr in prs:
@@ -90,7 +91,7 @@ def record_leftovers(cfg, state, artifacts, prs, leftovers, rounds_prs):
             if key in known:
                 continue
             known.add(key)
-            verifier_triage.append_entry(state.verifier_triage, {
+            writer.append_triage([verifier_triage.validate_entry({
                 "schema_version": verifier_log.TRIAGE_SCHEMA_VERSION,
                 "recorded_at": state_files.now_iso(),
                 "repo": pr.repo,
@@ -103,7 +104,7 @@ def record_leftovers(cfg, state, artifacts, prs, leftovers, rounds_prs):
                 "actor": verifier_triage.PRECHECK,
                 "reason": f"round limit reached before a worker looked at it: {bucket} {count}/{limit}",
                 "commit_sha": None,
-            })
+            })])
 
 
 def publish_standing(cfg, state, prs, new_seen):
@@ -173,13 +174,14 @@ def run(cfg, state, home, agent=None):
         verifier_artifacts = verifier_findings.load_verifier_artifacts(cfg, prs, triage_entries)
         if seen is None:
             _, new_seen, _, _ = pr_events.plan(cfg, data["viewer"]["login"], {}, prs, verifier_artifacts=verifier_artifacts)
-            outlook.withdraw(state)
-            write_heads(state, heads, new_seen)
-            state_files.write_json(state.seen, {"baseline_at": now.isoformat(), "prs": new_seen})
-            outlook.create(cfg, state, now)
+            with state_writer.locked(state) as writer:
+                writer.write_outlook(None)
+                write_heads(writer, heads, new_seen)
+                writer.write_seen({"baseline_at": now.isoformat(), "prs": new_seen})
+                outlook.create(writer, cfg, state, now)
             print(f"baseline: recorded {len(new_seen)} PRs; only changes from now on wake the agent")
             return 1
-        with state_files.locked(state):
+        with state_writer.locked(state):
             workers_now = state_files.read_json(state.workers, {}) or {}
             rounds_now = (state_files.read_json(state.rounds) or {}).get("prs") or {}
             reconciled_snapshot = {
@@ -214,14 +216,14 @@ def run(cfg, state, home, agent=None):
                 for key, head in prev_heads.items()}, **heads}
     events += pr_events.expired_holds(holds, now)
 
-    outlook.withdraw(state)
-    # Before the PRs of lost and moved workers are queued again: state.py next must not start one on its old head.
-    write_heads(state, heads, new_seen)
-    with state_files.locked(state):
+    with state_writer.locked(state) as writer:
+        writer.write_outlook(None)
+        # Before the PRs of lost and moved workers are queued again: state.py next must not start one on its old head.
+        write_heads(writer, heads, new_seen)
         notices = state_files.read_json(state.reply_notices, {})
         if found:
             reply_leftovers.check(replies, notices, found, now)
-            state_files.write_json(state.reply_notices, notices)
+            writer.write_reply_notices(notices)
         events += reply_leftovers.events(replies, notices, open_keys, quiet, now)
         raw_workers = state_files.read_json(state.workers, {}) or {}
         rounds_prs = (state_files.read_json(state.rounds) or {}).get("prs") or {}
@@ -252,10 +254,10 @@ def run(cfg, state, home, agent=None):
         may_tell = [pr for pr in prs if pr.key not in blocked and not heads[pr.key]["excluded"]]
         events += pr_events.limited_in_queue(cfg, raw_workers, may_tell, reconciled_prs)
         reconciled_prs = {k: v for k, v in reconciled_prs.items() if k in new_seen}
-        state_files.write_json(state.rounds, {"prs": reconciled_prs})
+        writer.write_rounds({"prs": reconciled_prs})
         workers = worker_queue.live_workers(raw_workers, new_seen)
-        state_files.write_json(state.workers, workers)
-        record_leftovers(cfg, state, verifier_artifacts, prs, leftovers, reconciled_prs)
+        writer.write_workers(workers)
+        record_leftovers(cfg, state, writer, verifier_artifacts, prs, leftovers, reconciled_prs)
 
     if dropped_limit_events:
         events = [
@@ -295,10 +297,11 @@ def run(cfg, state, home, agent=None):
     startable = min(len(ready), max(0, cfg.max_parallel_workers - running))
     seen = dict(seen, prs=new_seen)
     if not events and not startable:
-        state_files.write_json(state.seen, seen)
-        state_files.remove(state.pending)
-        state_files.remove(state.processing)
-        outlook.create(cfg, state, now)
+        with state_writer.locked(state) as writer:
+            writer.write_seen(seen)
+            writer.write_pending(None)
+            writer.write_processing(None)
+            outlook.create(writer, cfg, state, now)
         publish_standing(cfg, state, prs, new_seen)
         print("nothing to do")
         return 1
@@ -321,32 +324,35 @@ def run(cfg, state, home, agent=None):
         }
         for ev in events
     ]
-    state_files.write_json(state.pending, {"generated_at": state_files.now_iso(), "events": events,
-                                   "workers": {"running": running, "queued": len(queued),
-                                               "max": cfg.max_parallel_workers, "startable": startable}})
-    state_files.write_json(state.seen, seen)  # after pending.json: a crash in between repeats events, never loses them
-    state_files.remove(state.processing)
-    if given_up:
-        with state_files.locked(state):
+    with state_writer.locked(state) as writer:
+        # An agent that began before this run may have routed some of the stale ones meanwhile.
+        routed = {e["key"] for e in stale} - {e["key"] for e in outlook.unrouted_events(state)} - keys
+        events = [e for e in events if e["key"] not in routed]
+        writer.write_pending({"generated_at": state_files.now_iso(), "events": events,
+                              "workers": {"running": running, "queued": len(queued),
+                                          "max": cfg.max_parallel_workers, "startable": startable}})
+        writer.write_seen(seen)  # after pending.json: a crash in between repeats events, never loses them
+        writer.write_processing(None)
+        if given_up:
             kept = state_files.read_json(state.workers, {})
-            state_files.write_json(state.workers, {k: r for k, r in kept.items()
-                                                   if not (k in given_up and r == workers[k])})
-    outlook.create(cfg, state, now)
+            writer.write_workers({k: r for k, r in kept.items() if not (k in given_up and r == workers[k])})
+        outlook.create(writer, cfg, state, now)
     publish_standing(cfg, state, prs, new_seen)
     print(f"pending: {len(events)} events, {startable} queued to start -> {state.pending}")
     return 0
 
 
-def write_heads(state, heads, new_seen):
-    state_files.write_json(state.heads, {"prs": {k: heads[k] for k in new_seen if k in heads}})
+def write_heads(writer, heads, new_seen):
+    writer.write_heads({"prs": {k: heads[k] for k in new_seen if k in heads}})
 
 
 def record_stop(state, stop):
-    previous = state_files.read_json(state.stop) or {}
-    same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    state_files.write_json(state.stop, {"code": stop.code, "kind": stop.kind, "message": stop.message,
-                                "since": previous["since"] if same else state_files.now_iso(),
-                                "reported": bool(previous.get("reported")) if same else False})
+    with state_writer.locked(state) as writer:
+        previous = state_files.read_json(state.stop) or {}
+        same = previous.get("code") == stop.code and previous.get("message") == stop.message
+        writer.write_stop({"code": stop.code, "kind": stop.kind, "message": stop.message,
+                           "since": previous["since"] if same else state_files.now_iso(),
+                           "reported": bool(previous.get("reported")) if same else False})
 
 
 def main(argv):
@@ -354,6 +360,15 @@ def main(argv):
     agent, rest = cli_args.agent_arg(rest)
     if rest:
         return cli_args.usage_exit("usage: precheck.py [--home DIR] [--agent ID]")
+    try:
+        return run_and_record(home, agent)
+    except state_writer.LockBusy as e:
+        print(f"busy: {e}")
+        return 1
+
+
+def run_and_record(home, agent):
+    """The exit code of the run. A Stop is in stop.json, which goes away with the next run that has none."""
     state = state_files.State(os.path.join(home, crazy_diamond.DEFAULT_STATE_DIR))
     try:
         try:
@@ -368,7 +383,8 @@ def main(argv):
         print(line)
         print(line, file=sys.stderr)
         return e.code
-    state_files.remove(state.stop)
+    with state_writer.locked(state) as writer:
+        writer.write_stop(None)
     return code
 
 

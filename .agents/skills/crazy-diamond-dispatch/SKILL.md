@@ -12,7 +12,7 @@ Two models, checked by TLC in every order of steps within the bounds of each con
 
 ## When to use
 
-Run it when a change touches a function in the coverage record below, the order in which `precheck.run` writes `heads.json`, `pending.json`, and `seen.json`, the commands of `state.py` that take `state.lock`, `orca/lib/pr_stack.py`, `orca/lib/worker_runs.py`, or step 3 and the worker rules in step 4 of `orca/automations/crazy-diamond/skills/crazy-diamond/SKILL.md`.
+Run it when a change touches a function in the coverage record below, the order in which `precheck.run` writes `heads.json`, `pending.json`, and `seen.json`, the commands of `state.py` that take `state.lock`, `orca/lib/locked_files.py`, `orca/lib/pr_stack.py`, `orca/lib/worker_runs.py`, or step 3 and the worker rules in step 4 of `orca/automations/crazy-diamond/skills/crazy-diamond/SKILL.md`.
 
 ## Run
 
@@ -133,19 +133,19 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `scripts/pr_events.py`: `plan` (the deferral of a held PR's conflict), `expired_holds`
 - `scripts/pr_heads.py`: `track_heads`
 - `scripts/worker_queue.py`: `check_workers`, `queue_again`, `still_stands`, `queue_moved`, `without_run`
-- `scripts/outlook.py`: `unrouted_events`, `given_up`, `Outlook.coming_work`, `start_blocker`, and `queue`
+- `scripts/outlook.py`: `recording`, `unrouted_events`, `given_up`, `Outlook.coming_work`, `start_blocker`, and `queue`
 - `scripts/pr_holds.py`: `blocked`, `hold_matches`
-- `scripts/state_files.py`: `locked`
+- `scripts/state_writer.py`: `locked`
 - `scripts/state.py`: `claim`, `route` and `send` (the queue and `hold_expired`), `next_worker`, `started`, `done`, `hold`, `release`, and `main` (which commands take the lock, and `finish`)
 - `skills/crazy-diamond/SKILL.md`: step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
-- `orca/lib/`: `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.check` and `without_report`
+- `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.check` and `without_report`
 
 The models describe the covered code at the commit that added `configs/StackMoved.cfg`. Put a newer commit in `sync` below only after you confirm that the models still describe the code there.
 
 ```bash
 sync="$(git log --diff-filter=A --format=%h -- .agents/skills/crazy-diamond-dispatch/configs/StackMoved.cfg)"
 git log --oneline "$sync..HEAD" -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
-  orca/lib/pr_stack.py orca/lib/worker_runs.py
+  orca/lib/locked_files.py orca/lib/pr_stack.py orca/lib/worker_runs.py
 ```
 
 Every commit this prints may need the model updated.

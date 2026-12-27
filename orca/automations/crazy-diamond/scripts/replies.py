@@ -43,7 +43,6 @@ Exit codes: 0 done; 1 a reply could not be written as it should be, or nothing t
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -60,6 +59,7 @@ import reply_permission
 import reply_questions
 import reply_settler
 import state_files
+import state_writer
 from crazy_diamond import ALLOWED, WONT_FIX
 from github import GhError
 from record_fields import TriageError
@@ -74,12 +74,9 @@ STOP_CODES = {"config": 10, "auth": 11, "api": 12}
 
 @contextlib.contextmanager
 def writing(state):
-    """Holds <state>/replies.lock and yields the ledger. A worker waits here while another one writes to GitHub, and the
-    precheck does not, because it only reads the file."""
-    os.makedirs(state.dir, exist_ok=True)
-    with open(os.path.join(state.dir, "replies.lock"), "a", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield reply_ledger.load(state)
+    """Holds <state>/replies.lock and yields the writer of the ledger and the ledger."""
+    with state_writer.locked_replies(state) as writer:
+        yield writer, reply_ledger.load(state)
 
 
 def policies_now(cfg, state, key, facts=()):
@@ -116,7 +113,7 @@ def write(cfg, state, repo, number, raw):
     entries = reply_input.parse_input(raw)
     facts, _ = read_facts(state, repo, number, {e["comment"]: e["thread"] for e in entries})
     policies = policies_now(cfg, state, f"{repo}#{number}", facts.values())
-    with writing(state) as ledger:
+    with writing(state) as (writer, ledger):
         pr = ledger["prs"].setdefault(f"{repo}#{number}", {"url": "", "next": 1, "comments": {}})
         renew_policies(pr, policies)
         for entry in entries:
@@ -138,7 +135,7 @@ def write(cfg, state, repo, number, raw):
             if reply_ledger.is_posted(record) and not same_text(body(record), body(old)):
                 record["why"] = "this reply was posted before, so the new text is not on GitHub"
             pr["comments"][cid] = record
-        settler = reply_settler.Settler(state, ledger, repo, number)
+        settler = reply_settler.Settler(writer, ledger, repo, number)
         settler.save()
         settler.run()
         return [reply_ledger.summary(pr["comments"][e["comment"]]) for e in entries]
@@ -151,7 +148,7 @@ def answer(cfg, state, repo, number, item, readings, bot_home, restart):
     events = orca_item.events(item)
     key = f"{repo}#{number}"
     policies = policies_now(cfg, state, key)
-    with writing(state) as ledger:
+    with writing(state) as (writer, ledger):
         pr = ledger["prs"].get(key) or {"comments": {}}
         renew_policies(pr, policies)
         by_id = {f["id"]: (r, f) for r in pr["comments"].values() for f in r["findings"]}
@@ -199,7 +196,7 @@ def answer(cfg, state, repo, number, item, readings, bot_home, restart):
         if not pr["comments"]:
             return decided, unclear, [], None
         touched = {d["finding"] for d in decided}
-        settler = reply_settler.Settler(state, ledger, repo, number, held=held)
+        settler = reply_settler.Settler(writer, ledger, repo, number, held=held)
         settler.save()
         settler.run()
         shown = [r for r in pr["comments"].values()
@@ -341,8 +338,7 @@ def main(argv):
             decided, unclear, replies, spec = answer(cfg, state, opts["--repo"], opts["--pr"], opts["--item"],
                                                      parse_readings(opts["--read"]), home, "--restart" in opts)
             if spec:
-                with open(opts["--spec-file"], "w", encoding="utf-8") as f:
-                    f.write(spec)
+                state_writer.write_text(opts["--spec-file"], spec)
             emit({"decided": decided, "unclear": unclear, "replies": replies,
                   "worker_spec": opts["--spec-file"] if spec else None})
             return undone(replies)
@@ -350,11 +346,11 @@ def main(argv):
             opts = parse(args, pr_flags, switches=("--owner-approved",))
             key = f"{opts['--repo']}#{opts['--pr']}"
             policies = policies_now(cfg, state, key)
-            with writing(state) as ledger:
+            with writing(state) as (writer, ledger):
                 if key not in ledger["prs"]:
                     raise TriageError(f"{key} has no replies")
                 renew_policies(ledger["prs"][key], policies)
-                reply_settler.Settler(state, ledger, opts["--repo"], opts["--pr"], "--owner-approved" in opts).run()
+                reply_settler.Settler(writer, ledger, opts["--repo"], opts["--pr"], "--owner-approved" in opts).run()
                 replies = [reply_ledger.summary(r) for r in ledger["prs"][key]["comments"].values()
                            if step(r) != reply_ledger.SETTLED or (r["written"] or {}).get("as") != POST]
             emit({"replies": replies})
@@ -372,6 +368,9 @@ def main(argv):
     except GhError as e:
         print(e.message, file=sys.stderr)
         return STOP_CODES[e.kind]
+    except state_writer.LockBusy as e:
+        print(f"nothing was changed: {e}", file=sys.stderr)
+        return 1
     except (OSError, ValueError, TriageError) as e:
         return cli_args.usage_exit(str(e))
     return cli_args.usage_exit(USAGE)
@@ -383,8 +382,7 @@ def note(state, opts):
     if not text:
         print("the item says it all already", file=sys.stderr)
         return 1
-    with open(opts["--comment-file"], "w", encoding="utf-8") as f:
-        f.write(text)
+    state_writer.write_text(opts["--comment-file"], text)
     emit({"orca_args": ["--text-file", opts["--comment-file"]]})
     return 0
 
@@ -395,7 +393,7 @@ def ask(state, opts):
     if "--append" in opts:
         with open(path, encoding="utf-8") as f:
             before = f.read().rstrip("\n") + "\n\n"
-    with writing(state) as ledger:
+    with writing(state) as (writer, ledger):
         pr = ledger["prs"].get(f"{opts['--repo']}#{opts['--pr']}") or {"comments": {}}
         comment, ids, orca_args, left_out = reply_questions.ask(
             opts["--pr"], pr["comments"].values(), min(opts.get("--max", reply_questions.MAX_ASKS), reply_questions.MAX_ASKS),
@@ -403,12 +401,11 @@ def ask(state, opts):
         for finding in (f for r in pr["comments"].values() for f in r["findings"] if f["id"] in ids):
             finding["asked"] = True
         if ids:
-            state_files.write_json(state.replies, ledger)
+            writer.write_replies(ledger)
     if not ids:
         print(f"no question fits; {left_out} left out" if left_out else "no question about a reply is open", file=sys.stderr)
         return 1
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(before + comment)
+    state_writer.write_text(path, before + comment)
     emit({"findings": ids, "left_out": left_out,
           "orca_args": [*([] if before else ["--comment-file", path]), *orca_args]})
     return 0

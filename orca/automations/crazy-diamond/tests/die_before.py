@@ -15,8 +15,9 @@ KILLED = 99
 
 def main(n, script, *args):
     sys.path.insert(0, test_crazy_diamond.SCRIPTS)
-    import state_files
-    import verifier_log
+    import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
+    import locked_files
+    import state_writer
     left = int(n)
 
     def counted(write):
@@ -28,8 +29,8 @@ def main(n, script, *args):
             return write(*a)
         return write_or_die
 
-    for module, name in ((state_files, "write_json"), (state_files, "remove"), (verifier_log, "append_jsonl")):
-        setattr(module, name, counted(getattr(module, name)))
+    for owner, name in ((locked_files.Writer, "_put"), (state_writer._Writer, "_append")):
+        setattr(owner, name, counted(getattr(owner, name)))
     sys.argv = [script, *args]
     runpy.run_path(os.path.join(test_crazy_diamond.SCRIPTS, script), run_name="__main__")
 
