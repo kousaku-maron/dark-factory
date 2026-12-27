@@ -8,13 +8,14 @@
 (*                  seen.json                                              *)
 (*   LoadFiles      precheck.run: read decisions.json and observed.json    *)
 (*   ReadNotion     precheck.run takes read_at (stamp), then               *)
-(*                  precheck.list_tickets: the scope view (status)         *)
-(*   ReadGitHub     precheck.read_universe, then the pure part of the run, *)
-(*                  with the version history read once (History,           *)
-(*                  notion_adapter.history): model.detect, settle          *)
+(*                  tracker_reads.list_tickets: the scope view (status)    *)
+(*   ReadGitHub     github_reads.read_universe, then the pure part of the  *)
+(*                  run, with the version history read once                *)
+(*                  (status_fixes.History, notion_adapter.history):        *)
+(*                  model.detect, then in status_fixes settle              *)
 (*                  (model.changes_since, uncertain), undone, plan_fixes,  *)
 (*                  model.fix_cause (with ignored_setters), model.fix_mode *)
-(*   Journal        precheck.journal_to: the pending write, beside the     *)
+(*   Journal        status_fixes.journal_to: the pending write, beside the *)
 (*                  writes and statuses, into observed.json                *)
 (*   ReRead         notion_adapter.set_status: read the page again         *)
 (*   Write, WriteFails, WriteUnsure  notion_adapter.set_status:            *)
@@ -27,7 +28,7 @@
 (*                  the drifts the run found gone or new                   *)
 (*   CommitPending  precheck.run: write pending.json when there are events,*)
 (*                  with the after_write hook_due of the run's own write   *)
-(*                  (precheck.after_write_events)                          *)
+(*                  (hook_runs.after_write_events)                         *)
 (*   CommitSeen     precheck.save: write seen.json first                   *)
 (*   CommitObserved precheck.save: then observed.json (next_statuses; a    *)
 (*                  write's record is at the time apply_fixes saw it end)  *)
@@ -249,7 +250,7 @@ ReadNotion(i) ==
                        ![i].byPerson = byPerson]
     /\ UNCHANGEDExceptRun
 
-\* precheck.settle: a pending write is one a dead run sent. It is done when the
+\* status_fixes.settle: a pending write is one a dead run sent. It is done when the
 \* ticket shows its status, or any status but the one before it (undone then
 \* takes it as set back), and the status record is then its status at its `at`.
 \* Otherwise the status before it comes back, and the drift keeps the write record
@@ -277,7 +278,7 @@ ReadGitHub(i) ==
            settled == Settled(m.obsWrites, m.obsPending, m.s)
            prevRec == SettledStatus(m.obsPending, m.obsAt, m.s, m.obsStatus, m.obsStatusAt)
            unsure == Uncertain(m.obsPending, m.obsAt, m.s, ok, h)
-           \* precheck.undone: a written drift that is back means a person changed the
+           \* status_fixes.undone: a written drift that is back means a person changed the
            \* status back. It and each uncertain drift lose their write record and
            \* seen entry, so they are new again.
            undone == k # NoKey /\ settled[k] = "done"
