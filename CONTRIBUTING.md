@@ -42,6 +42,12 @@ The template holds only what every Automation has. It leaves out the picture in 
 
 `TODO(template)` marks the text to replace. `dev/check-repo.sh` only notes it on your machine, and fails on it in CI. `orca/automations/tests/test-new-automation.sh` creates an Automation and runs the checks on it, so a change that the template does not follow fails there.
 
+## How long a source file may be
+
+A source file has at most 800 lines (rule 18). An agent changes the file that is already open, so a long file that holds many roles gets longer with every feature, and every change to it touches code that other features use. The limit makes the next feature a file of its own, which you can read, test, and delete without the rest. When the rule came, 95 of 100 source files were shorter than that.
+
+The files that were longer are in `dev/file-size-exceptions.txt`, each with the lines it has now. `dev/check-repo.sh` fails when one of them grows, and also when one shrinks and its number stays, because the room left over would let it grow back. When you make one shorter, write the new number, or delete the entry once the file is within the limit. When a file you need to change is at its limit, move one of its roles to a file of its own, and change the callers in the same pull request.
+
 ## After you open a pull request
 
 CI runs only the tests your change needs on a pull request, and every test on `main`. When a test fails on `main`, it opens the issue "Tests fail on main".
