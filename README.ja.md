@@ -72,22 +72,22 @@ flowchart LR
 ```mermaid
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
-  you(["人<br/>Orca の item で答える"]):::you
-  next["state.py next<br/>順番と空きを見て選ぶ"]:::prog
-  agent{{"エージェント<br/>仕事を分ける"}}:::ai
   pre["precheck（決めた時刻）<br/>Notion や GitHub を<br/>読んで判断する"]:::prog
-  none["ここで終わる<br/>AI は起きない"]:::prog
+  agent{{"エージェント<br/>仕事を分ける"}}:::ai
+  next["state.py next<br/>順番と空きを見て選ぶ"]:::prog
   worker{{"worker<br/>選ばれた仕事をする"}}:::ai
-  agent -->|"Needs you"| you
+  you(["人<br/>Orca の item で答える"]):::you
+  none["ここで終わる<br/>AI は起きない"]:::prog
+  pre -->|"することがある、<br/>または誤りで止まった"| agent
+  pre -->|"することがない"| none
   next -->|"始めてよい"| worker
   worker -->|"報告"| agent
-  pre -->|"することがない"| none
-  you -->|"答え"| agent
-  pre -->|"することがある、<br/>または誤りで止まった"| agent
   agent --> next
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  agent -->|"Needs you"| you
+  you -->|"答え"| agent
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
 ```
 
 ### 1. aerosmith がチケットから PR を作る
@@ -97,28 +97,28 @@ flowchart TB
 ```mermaid
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
+  ticket[("自分のチケット<br/>Notion")]:::data
+  pr[("PR<br/>GitHub")]:::data
+  worker{{"worker（束ごとに1つ）<br/>画面で再現し、直し、<br/>同じ手順で確かめる"}}:::ai
+  pre["precheck（30分ごと）<br/>新しい本文と issue を<br/>タスクにする"]:::prog
+  queue["待ちの列<br/>同じ原因は1つに束ねる<br/>古い順、同時に2つまで"]:::prog
+  you(["人<br/>原因の PR はどれか<br/>その PR に足すか"]):::you
+  agent{{"エージェント<br/>ラベルを付ける<br/>原因の PR を探す"}}:::ai
   lines[("PR へのコメント<br/>直した行と理由")]:::data
   body[("チケットの本文の最後<br/>画像と PR のリンク")]:::data
   report{{"エージェント<br/>したことをまとめる"}}:::ai
-  pr[("PR<br/>GitHub")]:::data
-  worker{{"worker（束ごとに1つ）<br/>画面で再現し、直し、<br/>同じ手順で確かめる"}}:::ai
-  queue["待ちの列<br/>同じ原因は1つに束ねる<br/>古い順、同時に2つまで"]:::prog
-  you(["人<br/>原因の PR はどれか<br/>その PR に足すか"]):::you
   skip["記録だけする"]:::prog
-  agent{{"エージェント<br/>ラベルを付ける<br/>原因の PR を探す"}}:::ai
-  pre["precheck（30分ごと）<br/>新しい本文と issue を<br/>タスクにする"]:::prog
-  ticket[("自分のチケット<br/>Notion")]:::data
-  report -.->|"post_fix_comments"| lines
-  report -->|"追記"| body
-  worker -->|"報告"| report
-  worker -->|"draft PR を開くか、<br/>開いている PR に push"| pr
-  queue --> worker
-  you -->|"答え"| agent
   agent -->|"決められない"| you
   agent -->|"不具合、改善"| queue
+  worker -->|"報告"| report
   agent -->|"新機能、検証"| skip
-  pre -->|"することがある"| agent
   ticket --> pre
+  worker -->|"draft PR を開くか、<br/>開いている PR に push"| pr
+  report -.->|"post_fix_comments"| lines
+  pre -->|"することがある"| agent
+  report -->|"追記"| body
+  queue --> worker
+  you -->|"答え"| agent
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
@@ -133,32 +133,32 @@ flowchart TB
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
   pr[("自分の open な PR<br/>draft も含む")]:::data
-  agent{{"エージェント<br/>結果を読む"}}:::ai
-  save["state.py write-artifact<br/>証明のない指摘を<br/>提案に下げて判定する"]:::prog
-  wait["始めない"]:::prog
-  pre["precheck（1分ごと）<br/>検証する commit を選ぶ"]:::prog
+  file[("検証結果のファイル<br/>1つの commit に1つ")]:::data
   report[("PR のレポート<br/>GitHub")]:::data
+  wait["始めない"]:::prog
+  agent{{"エージェント<br/>結果を読む"}}:::ai
   ok[("item にコメント")]:::data
+  pre["precheck（1分ごと）<br/>検証する commit を選ぶ"]:::prog
   carry["前の結果を引き継ぐ"]:::prog
   you(["人<br/>直すか、受け入れるか"]):::you
   crazy[["3. crazy-diamond"]]:::part
   worker{{"検証の worker<br/>同時に4つまで<br/>別の AI、編集は禁止"}}:::ai
-  file[("検証結果のファイル<br/>1つの commit に1つ")]:::data
-  save -->|"worker の報告"| agent
+  save["state.py write-artifact<br/>証明のない指摘を<br/>提案に下げて判定する"]:::prog
+  pre -->|"それ以外"| worker
+  worker --> save
   file -.->|"verifier_artifacts_dir"| crazy
   carry --> file
-  pre -->|"CI が通っていない、<br/>下の PR がまだ変わる、<br/>検証済み"| wait
-  agent -->|"fail"| you
-  save -.->|"publish_pr_artifact"| report
-  pr --> pre
-  pre -->|"それ以外"| worker
   agent -->|"pass"| ok
-  worker --> save
-  save --> file
+  agent -->|"fail"| you
   pre -->|"base の取り込みだけ、<br/>未決の指摘なし"| carry
+  save -->|"worker の報告"| agent
+  pre -->|"CI が通っていない、<br/>下の PR がまだ変わる、<br/>検証済み"| wait
+  save --> file
+  pr --> pre
+  save -.->|"publish_pr_artifact"| report
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
   classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
   classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
 ```
@@ -171,27 +171,27 @@ flowchart TB
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
   pr[("自分の open な PR<br/>GitHub")]:::data
-  queue["待ちの列<br/>積んだ PR は下から<br/>同時に4つまで"]:::prog
-  out[("返信の投稿")]:::data
-  reply[("返信の下書き<br/>同意にはリアクション")]:::data
-  worker{{"修正の worker<br/>PR ごとに1つ<br/>直す、見送る、人に聞く"}}:::ai
   file[("検証結果のファイル<br/>moody-blues が書く")]:::data
+  out[("返信の投稿")]:::data
+  pre["precheck（1分ごと）<br/>新しい変化を探す"]:::prog
+  worker{{"修正の worker<br/>PR ごとに1つ<br/>直す、見送る、人に聞く"}}:::ai
+  reply[("返信の下書き<br/>同意にはリアクション")]:::data
   you(["人<br/>方針、返信の文、<br/>上限の後も続けるか"]):::you
   push[("PR のブランチに push<br/>上に積んだ PR にも")]:::data
+  queue["待ちの列<br/>積んだ PR は下から<br/>同時に4つまで"]:::prog
   wait["まだ始めない"]:::prog
-  pre["precheck（1分ごと）<br/>新しい変化を探す"]:::prog
+  worker -->|"コメントに答える"| reply
   reply -.->|"replies: post"| out
+  pre -->|"hold 中、<br/>CI の失敗で<br/>CI がまだ動く"| wait
+  worker -->|"直した"| push
+  pre -->|"回数の上限"| you
+  worker -->|"決められない"| you
   you -->|"出すと答えた"| out
+  pre -->|"変化がある"| queue
+  file -.->|"指摘<br/>verifier_artifacts_dir"| pre
   pr -->|"コンフリクト、<br/>CI の失敗、コメント"| pre
   you -->|"直すと答えた"| worker
-  pre -->|"hold 中、<br/>CI の失敗で<br/>CI がまだ動く"| wait
-  pre -->|"回数の上限"| you
   queue --> worker
-  worker -->|"コメントに答える"| reply
-  worker -->|"決められない"| you
-  file -.->|"指摘<br/>verifier_artifacts_dir"| pre
-  worker -->|"直した"| push
-  pre -->|"変化がある"| queue
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
@@ -205,28 +205,28 @@ crazy-diamond が push すると、新しい commit がまた CI と検証に戻
 ```mermaid
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
+  commit[("PR の新しい commit")]:::data
+  moody{{"2. moody-blues<br/>検証する"}}:::ai
+  file[("検証結果のファイル")]:::data
+  count["3. crazy-diamond<br/>push した回数を見る"]:::prog
   ship(["人<br/>fail なら直すか決める<br/>ready にして、マージする"]):::you
+  ci["CI"]:::prog
   limit(["人<br/>回数を戻して続けるか、<br/>自分で見るか"]):::you
   fix{{"3. crazy-diamond<br/>worker が直す"}}:::ai
-  count["3. crazy-diamond<br/>push した回数を見る"]:::prog
-  file[("検証結果のファイル")]:::data
-  moody{{"2. moody-blues<br/>検証する"}}:::ai
-  ci["CI"]:::prog
-  commit[("PR の新しい commit")]:::data
-  fix -->|"push"| commit
-  limit -->|"回数を戻す"| count
-  count -->|"上限に達した"| limit
-  count -->|"上限の前"| fix
-  file -.->|"指摘がある"| count
   file -->|"pass か fail"| ship
-  moody --> file
+  commit --> ci
+  count -->|"上限に達した"| limit
   ci -->|"失敗した"| count
   ci -->|"通った"| moody
-  commit --> ci
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  fix -->|"push"| commit
+  moody --> file
+  count -->|"上限の前"| fix
+  limit -->|"回数を戻す"| count
+  file -.->|"指摘がある"| count
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
 ```
 
 ### 5. harvest がチケットと PR を比べる
@@ -236,30 +236,30 @@ flowchart TB
 ```mermaid
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
-  status[("チケットのステータス<br/>Notion")]:::data
-  pre["precheck（15分ごと）<br/>結びつけて比べる"]:::prog
-  ledger["ledger.py<br/>答えを記録する"]:::prog
   src[("Notion のチケット<br/>GitHub の issue と PR")]:::data
   agent{{"エージェント<br/>チケットのない<br/>issue と PR に合う<br/>チケットを探す"}}:::ai
-  again["次の precheck<br/>答えのとおりに書く"]:::prog
-  none["何もしない"]:::prog
   you(["人<br/>直す、結びつける、<br/>そのままにする"]):::you
-  hook{{"フックのスキル<br/>チケットを作る、など"}}:::ai
   links[("チケットの本文にリンク<br/>Notion")]:::data
-  pre -->|"食い違いがない、<br/>もう知らせた"| none
+  ledger["ledger.py<br/>答えを記録する"]:::prog
+  none["何もしない"]:::prog
+  status[("チケットのステータス<br/>Notion")]:::data
+  hook{{"フックのスキル<br/>チケットを作る、など"}}:::ai
+  pre["precheck（15分ごと）<br/>結びつけて比べる"]:::prog
+  again["次の precheck<br/>答えのとおりに書く"]:::prog
   you -->|"答え"| ledger
-  pre -->|"新しい食い違い"| agent
-  again -.->|"append_links"| links
-  agent -->|"Needs you"| you
-  src --> pre
-  ledger --> again
   you -.->|"hooks"| hook
   again -->|"聞いたときのままなら"| status
+  src --> pre
   pre -.->|"fix_status: auto"| status
+  pre -->|"新しい食い違い"| agent
+  agent -->|"Needs you"| you
+  pre -->|"食い違いがない、<br/>もう知らせた"| none
+  ledger --> again
+  again -.->|"append_links"| links
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
   classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
 ```
 
 ## 部品

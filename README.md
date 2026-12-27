@@ -72,22 +72,22 @@ Every Automation starts with its precheck, on a schedule. The precheck is a prog
 ```mermaid
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
-  you(["You<br/>answer on the Orca item"]):::you
-  next["state.py next<br/>picks one that may start"]:::prog
-  agent{{"The agent<br/>sorts the work"}}:::ai
   pre["precheck, on a schedule<br/>reads Notion or GitHub<br/>and decides"]:::prog
-  none["The run ends here<br/>No AI wakes up"]:::prog
+  agent{{"The agent<br/>sorts the work"}}:::ai
+  next["state.py next<br/>picks one that may start"]:::prog
   worker{{"A worker<br/>does that work"}}:::ai
-  agent -->|"Needs you"| you
+  you(["You<br/>answer on the Orca item"]):::you
+  none["The run ends here<br/>No AI wakes up"]:::prog
+  pre -->|"there is work, or an<br/>error stopped it"| agent
+  pre -->|"nothing to do"| none
   next -->|"may start"| worker
   worker -->|"report"| agent
-  pre -->|"nothing to do"| none
-  you -->|"answer"| agent
-  pre -->|"there is work, or an<br/>error stopped it"| agent
   agent --> next
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  agent -->|"Needs you"| you
+  you -->|"answer"| agent
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
 ```
 
 ### 1. aerosmith opens pull requests from tickets
@@ -97,28 +97,28 @@ When the pull request that caused the problem is your own draft, aerosmith adds 
 ```mermaid
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
+  ticket[("Your tickets<br/>Notion")]:::data
+  pr[("PR<br/>GitHub")]:::data
+  worker{{"One worker per bundle<br/>reproduces it on screen<br/>fixes it, and checks again"}}:::ai
+  pre["precheck, every 30 min<br/>makes tasks of new<br/>bodies and issues"]:::prog
+  queue["Queue<br/>one bundle per cause<br/>oldest first, two at a time"]:::prog
+  you(["You<br/>which PR caused it<br/>may the fix go in it"]):::you
+  agent{{"The agent<br/>labels each task<br/>finds the PR that caused it"}}:::ai
   lines[("Comment on the PR<br/>the fixed lines and why")]:::data
   body[("End of the ticket's body<br/>images and the PR link")]:::data
   report{{"The agent<br/>sums up the work"}}:::ai
-  pr[("PR<br/>GitHub")]:::data
-  worker{{"One worker per bundle<br/>reproduces it on screen<br/>fixes it, and checks again"}}:::ai
-  queue["Queue<br/>one bundle per cause<br/>oldest first, two at a time"]:::prog
-  you(["You<br/>which PR caused it<br/>may the fix go in it"]):::you
   skip["Only recorded"]:::prog
-  agent{{"The agent<br/>labels each task<br/>finds the PR that caused it"}}:::ai
-  pre["precheck, every 30 min<br/>makes tasks of new<br/>bodies and issues"]:::prog
-  ticket[("Your tickets<br/>Notion")]:::data
-  report -.->|"post_fix_comments"| lines
-  report -->|"append"| body
-  worker -->|"report"| report
-  worker -->|"opens a draft PR, or<br/>pushes to an open one"| pr
-  queue --> worker
-  you -->|"answer"| agent
   agent -->|"cannot decide"| you
   agent -->|"bugs,<br/>improvements"| queue
+  worker -->|"report"| report
   agent -->|"features,<br/>verification"| skip
-  pre -->|"there is work"| agent
   ticket --> pre
+  worker -->|"opens a draft PR, or<br/>pushes to an open one"| pr
+  report -.->|"post_fix_comments"| lines
+  pre -->|"there is work"| agent
+  report -->|"append"| body
+  queue --> worker
+  you -->|"answer"| agent
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
@@ -133,32 +133,32 @@ A stack is verified from the bottom up. While a lower pull request is likely to 
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
   pr[("Your open PRs<br/>drafts too")]:::data
-  agent{{"The agent<br/>reads the result"}}:::ai
-  save["state.py write-artifact<br/>makes unproven findings<br/>suggestions, sets verdict"]:::prog
-  wait["No verification now"]:::prog
-  pre["precheck, every minute<br/>picks commits to verify"]:::prog
+  file[("Result file<br/>one per commit")]:::data
   report[("Report on the PR<br/>GitHub")]:::data
+  wait["No verification now"]:::prog
+  agent{{"The agent<br/>reads the result"}}:::ai
   ok[("Comment on the item")]:::data
+  pre["precheck, every minute<br/>picks commits to verify"]:::prog
   carry["Carry the last result over"]:::prog
   you(["You<br/>fix it or accept it"]):::you
   crazy[["3. crazy-diamond"]]:::part
   worker{{"Verifying worker<br/>up to four at a time<br/>another AI, told not to edit"}}:::ai
-  file[("Result file<br/>one per commit")]:::data
-  save -->|"worker's report"| agent
+  save["state.py write-artifact<br/>makes unproven findings<br/>suggestions, sets verdict"]:::prog
+  pre -->|"all others"| worker
+  worker --> save
   file -.->|"verifier_artifacts_dir"| crazy
   carry --> file
-  pre -->|"CI not green, a PR<br/>below still changes,<br/>or already verified"| wait
-  agent -->|"fail"| you
-  save -.->|"publish_pr_artifact"| report
-  pr --> pre
-  pre -->|"all others"| worker
   agent -->|"pass"| ok
-  worker --> save
-  save --> file
+  agent -->|"fail"| you
   pre -->|"only took in its base,<br/>no undecided findings"| carry
+  save -->|"worker's report"| agent
+  pre -->|"CI not green, a PR<br/>below still changes,<br/>or already verified"| wait
+  save --> file
+  pr --> pre
+  save -.->|"publish_pr_artifact"| report
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
   classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
   classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
 ```
@@ -171,27 +171,27 @@ Replies are drafts by default. crazy-diamond asks you whether to post a reply th
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
   pr[("Your open PRs<br/>GitHub")]:::data
-  queue["Queue<br/>a stack goes bottom up<br/>up to four at a time"]:::prog
-  out[("Posted replies")]:::data
-  reply[("Draft replies<br/>a reaction to agreement")]:::data
-  worker{{"Fixing worker<br/>one per PR<br/>fixes, declines, or asks"}}:::ai
   file[("Result file<br/>written by moody-blues")]:::data
+  out[("Posted replies")]:::data
+  pre["precheck, every minute<br/>looks for new changes"]:::prog
+  worker{{"Fixing worker<br/>one per PR<br/>fixes, declines, or asks"}}:::ai
+  reply[("Draft replies<br/>a reaction to agreement")]:::data
   you(["You<br/>design, reply texts,<br/>going on after a limit"]):::you
   push[("Push to the PR's branch<br/>and to PRs stacked on it")]:::data
+  queue["Queue<br/>a stack goes bottom up<br/>up to four at a time"]:::prog
   wait["Not yet"]:::prog
-  pre["precheck, every minute<br/>looks for new changes"]:::prog
+  worker -->|"answers a comment"| reply
   reply -.->|"replies: post"| out
+  pre -->|"on hold, or a<br/>CI failure while<br/>CI still runs"| wait
+  worker -->|"fixed"| push
+  pre -->|"round limit"| you
+  worker -->|"cannot decide"| you
   you -->|"you say to post it"| out
+  pre -->|"a change"| queue
+  file -.->|"findings<br/>verifier_artifacts_dir"| pre
   pr -->|"conflicts, CI failures,<br/>comments"| pre
   you -->|"you say to fix it"| worker
-  pre -->|"on hold, or a<br/>CI failure while<br/>CI still runs"| wait
-  pre -->|"round limit"| you
   queue --> worker
-  worker -->|"answers a comment"| reply
-  worker -->|"cannot decide"| you
-  file -.->|"findings<br/>verifier_artifacts_dir"| pre
-  worker -->|"fixed"| push
-  pre -->|"a change"| queue
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
@@ -205,28 +205,28 @@ When crazy-diamond pushes, the new commit goes back to CI and verification. By d
 ```mermaid
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
+  commit[("New commit on the PR")]:::data
+  moody{{"2. moody-blues<br/>verifies it"}}:::ai
+  file[("Result file")]:::data
+  count["3. crazy-diamond<br/>checks its push count"]:::prog
   ship(["You<br/>on fail, decide on a fix<br/>mark it ready and merge"]):::you
+  ci["CI"]:::prog
   limit(["You<br/>reset the count,<br/>or take over"]):::you
   fix{{"3. crazy-diamond<br/>a worker fixes it"}}:::ai
-  count["3. crazy-diamond<br/>checks its push count"]:::prog
-  file[("Result file")]:::data
-  moody{{"2. moody-blues<br/>verifies it"}}:::ai
-  ci["CI"]:::prog
-  commit[("New commit on the PR")]:::data
-  fix -->|"push"| commit
-  limit -->|"reset"| count
-  count -->|"at the limit"| limit
-  count -->|"under the limit"| fix
-  file -.->|"findings"| count
   file -->|"pass or fail"| ship
-  moody --> file
+  commit --> ci
+  count -->|"at the limit"| limit
   ci -->|"failed"| count
   ci -->|"passed"| moody
-  commit --> ci
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  fix -->|"push"| commit
+  moody --> file
+  count -->|"under the limit"| fix
+  limit -->|"reset"| count
+  file -.->|"findings"| count
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
   classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
 ```
 
 ### 5. harvest compares tickets and pull requests
@@ -236,30 +236,30 @@ The status is written by the next precheck after your answer is recorded, and on
 ```mermaid
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
 flowchart TB
-  status[("The ticket's status<br/>Notion")]:::data
-  pre["precheck, every 15 min<br/>links and compares them"]:::prog
-  ledger["ledger.py<br/>records your answer"]:::prog
   src[("Tickets on Notion<br/>issues, PRs on GitHub")]:::data
   agent{{"The agent<br/>looks for a ticket for<br/>issues and PRs<br/>that have none"}}:::ai
-  again["The next precheck<br/>writes what you chose"]:::prog
-  none["Nothing to do"]:::prog
   you(["You<br/>fix it, link it,<br/>or leave it"]):::you
-  hook{{"A hook skill<br/>such as creating a ticket"}}:::ai
   links[("Links in the ticket's body<br/>Notion")]:::data
-  pre -->|"no difference, or<br/>you already know"| none
+  ledger["ledger.py<br/>records your answer"]:::prog
+  none["Nothing to do"]:::prog
+  status[("The ticket's status<br/>Notion")]:::data
+  hook{{"A hook skill<br/>such as creating a ticket"}}:::ai
+  pre["precheck, every 15 min<br/>links and compares them"]:::prog
+  again["The next precheck<br/>writes what you chose"]:::prog
   you -->|"answer"| ledger
-  pre -->|"a new difference"| agent
-  again -.->|"append_links"| links
-  agent -->|"Needs you"| you
-  src --> pre
-  ledger --> again
   you -.->|"hooks"| hook
   again -->|"if still as asked"| status
+  src --> pre
   pre -.->|"fix_status: auto"| status
+  pre -->|"a new difference"| agent
+  agent -->|"Needs you"| you
+  pre -->|"no difference, or<br/>you already know"| none
+  ledger --> again
+  again -.->|"append_links"| links
   classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
   classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
   classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
 ```
 
 ## The parts
