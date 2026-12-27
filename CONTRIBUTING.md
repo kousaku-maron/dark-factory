@@ -48,6 +48,14 @@ A source file has at most 800 lines (rule 18). An agent changes the file that is
 
 The files that were longer are in `dev/file-size-exceptions.txt`, each with the lines it has now. `dev/check-repo.sh` fails when one of them grows, and also when one shrinks and its number stays, because the room left over would let it grow back. When you make one shorter, write the new number, or delete the entry once the file is within the limit. When a file you need to change is at its limit, move one of its roles to a file of its own, and change the callers in the same pull request.
 
+## Who writes the state of an Automation
+
+One file of an Automation writes what it saves (rule 19). In moody-blues, it is `scripts/state_writer.py`. The precheck, the agent, and several workers run commands of the same bot at the same time. When each command wrote a file on its own, one could overwrite what another had just saved: `ack-stop` marked a new stop as reported before the owner had heard of it.
+
+`with locked(state) as writer` is the only way to get something that writes, so nobody can forget the lock. Read what a write depends on inside the block, and do nothing there that waits for a network or another process. A command that cannot get the lock for 10 seconds gives up with exit code 1 and changes nothing more.
+
+To save something new, add a method for its file to the writer. To put another Automation under the rule, move its writes into one file and add that file to `WRITERS` in `dev/lib/check-state-writers.py`. The top of that file says what the check finds and what it misses.
+
 ## After you open a pull request
 
 CI runs only the tests your change needs on a pull request, and every test on `main`. When a test fails on `main`, it opens the issue "Tests fail on main".
