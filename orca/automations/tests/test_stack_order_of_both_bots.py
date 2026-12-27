@@ -135,7 +135,7 @@ class BothBots(unittest.TestCase):
         self.assertEqual(self.crazy_tick(), [1])
         entry = {"schema_version": 1, "recorded_at": "2026-12-21T11:00:00+00:00", "repo": moody.REPO, "pr_number": 1,
                  "target_sha": sha(1), "artifact": "a.json", "severity": "blocking", "disposition": "fixed",
-                 "fingerprint": moody.moody_blues.finding_fingerprint(finding), "actor": "worker", "reason": "fixed",
+                 "fingerprint": moody.finding_fingerprint(finding), "actor": "worker", "reason": "fixed",
                  "commit_sha": sha(1, 2)}
         with open(os.path.join(self.crazy.state, "verifier-triage.jsonl"), "w", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")

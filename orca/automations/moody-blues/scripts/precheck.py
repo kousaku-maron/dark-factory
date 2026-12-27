@@ -41,8 +41,15 @@ import os
 import sys
 import time
 
+import artifact_fields
+import artifact_store
 import carry_over
+import cli_args
+import github
+import installed_skills
+import model
 import moody_blues
+import state_files
 import turns
 import worker_runs
 
@@ -58,10 +65,10 @@ PR_FIELDS = f"""
       repository {{ nameWithOwner }}
       labels(first: 20) {{ nodes {{ name }} }}
       commits(last: 1) {{ nodes {{ commit {{ oid statusCheckRollup {{ state
-        contexts(first: {moody_blues.MAX_CONTEXTS}) {{ totalCount nodes {{ __typename
+        contexts(first: {github.MAX_CONTEXTS}) {{ totalCount nodes {{ __typename
           ... on CheckRun {{ name conclusion status detailsUrl }}
           ... on StatusContext {{ context state targetUrl }} }} }} }} }} }} }}
-      files(first: {moody_blues.MAX_FILES}) {{ totalCount nodes {{ path }} }}"""
+      files(first: {github.MAX_FILES}) {{ totalCount nodes {{ path }} }}"""
 
 
 class Stop(Exception):
@@ -86,7 +93,7 @@ def search_query(cfg):
     )
     query = (
         f"query($q: String!) {{\n  viewer {{ login }}{checks}\n"
-        f"  search(query: $q, type: ISSUE, first: {moody_blues.MAX_PRS}) {{\n    issueCount\n"
+        f"  search(query: $q, type: ISSUE, first: {github.MAX_PRS}) {{\n    issueCount\n"
         f"    nodes {{ ... on PullRequest {{{PR_FIELDS}\n    }} }}\n  }}\n}}"
     )
     q = "is:pr is:open author:@me archived:false sort:updated-desc " + " ".join(
@@ -137,12 +144,12 @@ def check_workers(cfg, workers, answers, now):
     kept = {}
     for key, record in workers.items():
         repo, number = key.rsplit("#", 1)
-        if os.path.lexists(moody_blues.artifact_path(cfg.artifacts_dir, repo, int(number), record["head_sha"])):
+        if os.path.lexists(artifact_store.artifact_path(cfg.artifacts_dir, repo, int(number), record["head_sha"])):
             continue
-        if record["state"] == moody_blues.RUNNING:
+        if record["state"] == state_files.RUNNING:
             record, why = worker_runs.check(record, answers, now)
             if why:
-                record = moody_blues.failed_record(record, now)
+                record = state_files.failed_record(record, now)
                 print(f"verified again: {key}: {why}", file=sys.stderr)
         kept[key] = record
     return kept
@@ -160,17 +167,17 @@ def track_heads(prev_heads, prs, now):
 def track_unreadable(state, crazy, path, now, *, dry_run):
     """(crazy, what the owner has to hear or None). An Unreadable gets the time since which it has been so without a
     break, from outlook_unreadable.json."""
-    with moody_blues.locked(state):
+    with state_files.locked(state):
         if not isinstance(crazy, turns.Unreadable):
             if not dry_run:
-                moody_blues.remove(state.outlook_unreadable)
+                state_files.remove(state.outlook_unreadable)
             return crazy, None
         print(f"warning: crazy-diamond's {path} cannot be read: {crazy.why}", file=sys.stderr)
-        known = moody_blues.read_json(state.outlook_unreadable) or {"since": now.isoformat(), "reported": False}
+        known = state_files.read_json(state.outlook_unreadable) or {"since": now.isoformat(), "reported": False}
         crazy = dataclasses.replace(crazy, since=datetime.datetime.fromisoformat(known["since"]))
         told = {"since": known["since"], "why": crazy.why, "path": path}
         if not dry_run:
-            moody_blues.write_json(state.outlook_unreadable, {**told, "reported": known["reported"]})
+            state_files.write_json(state.outlook_unreadable, {**told, "reported": known["reported"]})
     return crazy, told if crazy.is_long(now) and not known["reported"] else None
 
 
@@ -216,33 +223,33 @@ def check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=False):
     agent = (worker_launch.get("worker_model") or {}).get("agent")
     if not agent:
         return None
-    effective_home = moody_blues.resolve_skills_home(skills_home)
-    missing, searched = moody_blues.find_missing_skills(agent, cfg.enabled_skills(), effective_home)
+    effective_home = installed_skills.resolve_skills_home(skills_home)
+    missing, searched = installed_skills.find_missing_skills(agent, cfg.enabled_skills(), effective_home)
     if not missing:
         if not dry_run:
-            moody_blues.remove(state.missing_skills)
+            state_files.remove(state.missing_skills)
         return None
     sorted_missing = sorted(missing)
-    prev = moody_blues.read_json(state.missing_skills) or {}
+    prev = state_files.read_json(state.missing_skills) or {}
     same = prev.get("agent") == agent and sorted(prev.get("skills") or []) == sorted_missing
     if same and prev.get("reported"):
         if not dry_run:
-            moody_blues.remove(state.pending)
+            state_files.remove(state.pending)
         print(f"missing skills already reported for {agent}: {', '.join(missing)}")
         return 1
     if not dry_run:
-        moody_blues.write_json(
+        state_files.write_json(
             state.missing_skills,
             {
                 "agent": agent,
                 "skills": sorted_missing,
                 "searched": searched,
-                "since": prev["since"] if same and prev.get("since") else moody_blues.now_iso(),
+                "since": prev["since"] if same and prev.get("since") else state_files.now_iso(),
                 "reported": False,
             },
         )
     payload = {
-        "generated_at": moody_blues.now_iso(),
+        "generated_at": state_files.now_iso(),
         "prs": [],
         "checks": dict(cfg.checks),
         "skills": list(cfg.enabled_skills()),
@@ -256,7 +263,7 @@ def check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=False):
         **worker_launch,
     }
     if not dry_run:
-        moody_blues.write_json(state.pending, payload)
+        state_files.write_json(state.pending, payload)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
 
@@ -276,7 +283,7 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
         return skill_rc
 
     try:
-        seen_raw = moody_blues.read_json(state.seen, default=_MISSING)
+        seen_raw = state_files.read_json(state.seen, default=_MISSING)
     except ValueError as e:
         raise Stop("config", f"{state.seen}: invalid JSON: {e}") from None
     except OSError as e:
@@ -286,28 +293,28 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
     else:
         baseline_at, seen_prs = None, None
 
-    now = moody_blues.utcnow()
-    running = [r for r in (moody_blues.read_json(state.workers) or {}).values() if r["state"] == moody_blues.RUNNING]
+    now = state_files.utcnow()
+    running = [r for r in (state_files.read_json(state.workers) or {}).values() if r["state"] == state_files.RUNNING]
     answers = worker_runs.ask_orca(running, now)
     query, q, aliases = search_query(cfg)
     try:
-        data = moody_blues.graphql(query, {"q": q}, repo_aliases=aliases)
+        data = github.graphql(query, {"q": q}, repo_aliases=aliases)
         search = data.get("search")
         if not isinstance(search, dict):
             raise Stop("api", "GitHub GraphQL response missing search object")
-        prs = [moody_blues.parse_pr(n) for n in search.get("nodes") or [] if n and "number" in n]
+        prs = [model.parse_pr(n) for n in search.get("nodes") or [] if n and "number" in n]
         raw_count = search.get("issueCount")
         has_count = isinstance(raw_count, int) and not isinstance(raw_count, bool)
-        if has_count and raw_count > moody_blues.MAX_PRS:
+        if has_count and raw_count > github.MAX_PRS:
             print(
-                f"warning: {raw_count} open PRs; checking the {moody_blues.MAX_PRS} most recently updated",
+                f"warning: {raw_count} open PRs; checking the {github.MAX_PRS} most recently updated",
                 file=sys.stderr,
             )
         if seen_raw is _MISSING:
             baseline_prs = {pr.key: pr.head_sha for pr in prs}
             if not dry_run:
-                moody_blues.write_json(state.seen, {"baseline_at": moody_blues.now_iso(), "prs": baseline_prs})
-                moody_blues.remove(state.pending)
+                state_files.write_json(state.seen, {"baseline_at": state_files.now_iso(), "prs": baseline_prs})
+                state_files.remove(state.pending)
                 print(
                     f"baseline: recorded {len(baseline_prs)} PRs; "
                     "only new PRs or new commits from now on wake the agent"
@@ -319,43 +326,43 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
                 )
             return 1
 
-        complete = has_count and raw_count <= moody_blues.MAX_PRS
-        with moody_blues.locked(state):
-            workers = check_workers(cfg, moody_blues.read_json(state.workers) or {}, answers, now)
+        complete = has_count and raw_count <= github.MAX_PRS
+        with state_files.locked(state):
+            workers = check_workers(cfg, state_files.read_json(state.workers) or {}, answers, now)
             by_key = {pr.key: pr for pr in prs}
-            workers = {key: r for key, r in workers.items() if r["state"] == moody_blues.RUNNING or (
+            workers = {key: r for key, r in workers.items() if r["state"] == state_files.RUNNING or (
                 by_key[key].head_sha == r["head_sha"] if key in by_key else not complete)}
             if not dry_run:
-                moody_blues.write_json(state.workers, workers)
-        heads = track_heads((moody_blues.read_json(state.heads) or {}).get("prs") or {}, prs, now)
+                state_files.write_json(state.workers, workers)
+        heads = track_heads((state_files.read_json(state.heads) or {}).get("prs") or {}, prs, now)
         path = cfg.crazy_diamond_outlook
         crazy, unreadable = track_unreadable(state, turns.read_crazy_diamond(path, now), path, now, dry_run=dry_run)
         board = take_turns(cfg, prs, seen_prs, workers, heads, crazy, now, carry=not dry_run)
         ready = [by_key[key] for key in board.ready() if dry_run or heads[key]["needs_worker"]]
-    except moody_blues.GhError as e:
+    except github.GhError as e:
         raise Stop(e.kind, e.message) from None
-    except moody_blues.ArtifactError as e:
+    except artifact_fields.ArtifactError as e:
         raise Stop("api", str(e)) from None
 
     pruned_seen = prune_seen(seen_prs, prs, complete=complete)
-    free_slots = cfg.max_parallel_workers - sum(r["state"] == moody_blues.RUNNING for r in workers.values())
+    free_slots = cfg.max_parallel_workers - sum(r["state"] == state_files.RUNNING for r in workers.values())
     if not dry_run:
         said = board.waiting(free_slots)
-        moody_blues.write_json(state.heads, {"checked_at": now.isoformat(), "prs": {
+        state_files.write_json(state.heads, {"checked_at": now.isoformat(), "prs": {
             key: dict(head, waiting=said[key]) for key, head in heads.items()}})
         if pruned_seen != seen_prs:
-            moody_blues.write_json(state.seen, {"baseline_at": baseline_at, "prs": pruned_seen})
+            state_files.write_json(state.seen, {"baseline_at": baseline_at, "prs": pruned_seen})
 
     starting = ready if free_slots > 0 else []
     if not starting and not unreadable:
         if not dry_run:
-            moody_blues.remove(state.pending)
+            state_files.remove(state.pending)
         print(f"nothing to do: {len(ready)} PRs may be verified, {max(0, free_slots)} worker slots are free")
         return 1
 
     prs_payload = []
     for pr in starting:
-        review_mode, previous_sha = moody_blues.resolve_review_mode(
+        review_mode, previous_sha = artifact_store.resolve_review_mode(
             cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha
         )
         prs_payload.append(dict(pr.to_dict(review_mode=review_mode, previous_sha=previous_sha),
@@ -367,7 +374,7 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
         raise Stop("config", str(e)) from None
 
     payload = {
-        "generated_at": moody_blues.now_iso(),
+        "generated_at": state_files.now_iso(),
         "prs": prs_payload,
         "checks": dict(cfg.checks),
         "skills": list(cfg.enabled_skills()),
@@ -377,42 +384,42 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
         **worker_launch,
     }
     if not dry_run:
-        moody_blues.write_json(state.pending, payload)
+        state_files.write_json(state.pending, payload)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
 
 
 def record_stop(state, stop):
-    previous = moody_blues.read_json(state.stop) or {}
+    previous = state_files.read_json(state.stop) or {}
     same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    moody_blues.write_json(
+    state_files.write_json(
         state.stop,
         {
             "code": stop.code,
             "kind": stop.kind,
             "message": stop.message,
-            "since": previous["since"] if same else moody_blues.now_iso(),
+            "since": previous["since"] if same else state_files.now_iso(),
             "reported": bool(previous.get("reported")) if same else False,
         },
     )
 
 
 def main(argv):
-    home, rest = moody_blues.home_arg(argv)
-    agent, rest = moody_blues.agent_arg(rest)
-    skills_home, rest = moody_blues.skills_home_arg(rest)
-    dry_run, rest = moody_blues.dry_run_arg(rest)
+    home, rest = cli_args.home_arg(argv)
+    agent, rest = cli_args.agent_arg(rest)
+    skills_home, rest = cli_args.skills_home_arg(rest)
+    dry_run, rest = cli_args.dry_run_arg(rest)
     if rest:
-        return moody_blues.usage_exit(
+        return cli_args.usage_exit(
             "usage: precheck.py [--home DIR] [--agent ID] [--skills-home DIR] [--dry-run]"
         )
-    state = moody_blues.State.from_dir(os.path.join(home, moody_blues.DEFAULT_STATE_DIR))
+    state = state_files.State.from_dir(os.path.join(home, moody_blues.DEFAULT_STATE_DIR))
     try:
         try:
             cfg = moody_blues.load_config(home)
         except moody_blues.ConfigError as e:
             raise Stop("config", str(e)) from None
-        state = moody_blues.State.from_dir(cfg.state_dir)
+        state = state_files.State.from_dir(cfg.state_dir)
         code = run(cfg, state, home, agent=agent, skills_home=skills_home, dry_run=dry_run)
     except Stop as e:
         if not dry_run:
@@ -422,7 +429,7 @@ def main(argv):
         print(line, file=sys.stderr)
         return e.code
     if not dry_run:
-        moody_blues.remove(state.stop)
+        state_files.remove(state.stop)
     return code
 
 

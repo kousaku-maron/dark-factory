@@ -16,6 +16,10 @@ AUTOMATION = os.path.dirname(HERE)
 SCRIPTS = os.path.join(AUTOMATION, "scripts")
 sys.path.insert(0, SCRIPTS)
 
+import artifact_store  # noqa: E402
+import github  # noqa: E402
+import installed_skills  # noqa: E402
+import model  # noqa: E402
 import moody_blues  # noqa: E402
 
 REPO = "example-org/example-app"
@@ -353,24 +357,24 @@ class ConfigTests(unittest.TestCase):
 class GlobTests(unittest.TestCase):
     def test_migrations_glob(self):
         pat = "**/migrations/**"
-        self.assertTrue(moody_blues.path_matches_glob("migrations/001.sql", pat))
-        self.assertTrue(moody_blues.path_matches_glob("migrations/sub/001.sql", pat))
-        self.assertTrue(moody_blues.path_matches_glob("apps/api/migrations/sub/001.sql", pat))
-        self.assertFalse(moody_blues.path_matches_glob("apps/api/notmigrations/001.sql", pat))
-        self.assertFalse(moody_blues.path_matches_glob("apps/api/migrations.sql", pat))
-        self.assertFalse(moody_blues.path_matches_glob("apps/api/migrations_v2/001.sql", pat))
+        self.assertTrue(model.path_matches_glob("migrations/001.sql", pat))
+        self.assertTrue(model.path_matches_glob("migrations/sub/001.sql", pat))
+        self.assertTrue(model.path_matches_glob("apps/api/migrations/sub/001.sql", pat))
+        self.assertFalse(model.path_matches_glob("apps/api/notmigrations/001.sql", pat))
+        self.assertFalse(model.path_matches_glob("apps/api/migrations.sql", pat))
+        self.assertFalse(model.path_matches_glob("apps/api/migrations_v2/001.sql", pat))
 
     def test_other_glob_features(self):
-        self.assertTrue(moody_blues.path_matches_glob("apps/api/foo.ts", "apps/api/**"))
-        self.assertTrue(moody_blues.path_matches_glob("apps/api/sub/foo.ts", "apps/api/**"))
-        self.assertFalse(moody_blues.path_matches_glob("apps/api2/foo.ts", "apps/api/**"))
-        self.assertTrue(moody_blues.path_matches_glob("a/b/c.py", "a/**/c.py"))
-        self.assertTrue(moody_blues.path_matches_glob("a/c.py", "a/**/c.py"))
-        self.assertTrue(moody_blues.path_matches_glob("src/a1.py", "src/a[0-9].py"))
-        self.assertFalse(moody_blues.path_matches_glob("src/ab.py", "src/a[0-9].py"))
-        self.assertTrue(moody_blues.path_matches_glob("src/ab.py", "src/a[!0-9].py"))
-        self.assertTrue(moody_blues.path_matches_glob("src/ax.py", "src/a?.py"))
-        self.assertFalse(moody_blues.path_matches_glob("src/a/x.py", "src/a?.py"))
+        self.assertTrue(model.path_matches_glob("apps/api/foo.ts", "apps/api/**"))
+        self.assertTrue(model.path_matches_glob("apps/api/sub/foo.ts", "apps/api/**"))
+        self.assertFalse(model.path_matches_glob("apps/api2/foo.ts", "apps/api/**"))
+        self.assertTrue(model.path_matches_glob("a/b/c.py", "a/**/c.py"))
+        self.assertTrue(model.path_matches_glob("a/c.py", "a/**/c.py"))
+        self.assertTrue(model.path_matches_glob("src/a1.py", "src/a[0-9].py"))
+        self.assertFalse(model.path_matches_glob("src/ab.py", "src/a[0-9].py"))
+        self.assertTrue(model.path_matches_glob("src/ab.py", "src/a[!0-9].py"))
+        self.assertTrue(model.path_matches_glob("src/ax.py", "src/a?.py"))
+        self.assertFalse(model.path_matches_glob("src/a/x.py", "src/a?.py"))
 
 
 class PrecheckAndStateTests(unittest.TestCase):
@@ -650,31 +654,31 @@ class PrecheckAndStateTests(unittest.TestCase):
     def test_skill_paths_for_antigravity_and_codex(self):
         # antigravity: plugin path and direct skills path
         self.assertEqual(
-            moody_blues.find_missing_skills("antigravity", ("interrogate", "thermos"), self.skills_home.name)[0],
+            installed_skills.find_missing_skills("antigravity", ("interrogate", "thermos"), self.skills_home.name)[0],
             ["interrogate", "thermos"],
         )
         self.install_skill(".gemini/config/plugins/pstack/skills/interrogate/SKILL.md")
         self.install_skill(".gemini/skills/thermos/SKILL.md")
         self.assertEqual(
-            moody_blues.find_missing_skills("antigravity", ("interrogate", "thermos"), self.skills_home.name)[0],
+            installed_skills.find_missing_skills("antigravity", ("interrogate", "thermos"), self.skills_home.name)[0],
             [],
         )
 
         # codex: .codex/skills and .agents/skills
         self.assertEqual(
-            moody_blues.find_missing_skills("codex", ("interrogate", "blast-radius"), self.skills_home.name)[0],
+            installed_skills.find_missing_skills("codex", ("interrogate", "blast-radius"), self.skills_home.name)[0],
             ["interrogate", "blast-radius"],
         )
         self.install_skill(".codex/skills/interrogate/SKILL.md")
         self.install_skill(".agents/skills/blast-radius/SKILL.md")
         self.assertEqual(
-            moody_blues.find_missing_skills("codex", ("interrogate", "blast-radius"), self.skills_home.name)[0],
+            installed_skills.find_missing_skills("codex", ("interrogate", "blast-radius"), self.skills_home.name)[0],
             [],
         )
 
         # Unsupported agent skips the check
         self.assertEqual(
-            moody_blues.find_missing_skills("custom-agent", ("interrogate",), self.skills_home.name),
+            installed_skills.find_missing_skills("custom-agent", ("interrogate",), self.skills_home.name),
             ([], []),
         )
 
@@ -785,7 +789,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         outside = os.path.join(self.home, "outside.json")
         with open(outside, "w", encoding="utf-8") as f:
             f.write("{}")
-        link_name = moody_blues.artifact_filename(REPO, 77, SHA1)
+        link_name = artifact_store.artifact_filename(REPO, 77, SHA1)
         os.symlink(outside, os.path.join(art_dir, link_name))
         self.assertEqual(
             self.run_script("state.py", "write-artifact", stdin_text=json.dumps(make_artifact(pr_number=77))).returncode,
@@ -947,13 +951,13 @@ class PrecheckAndStateTests(unittest.TestCase):
             {
                 "viewer": "alice",
                 "repos": [REPO],
-                "issue_count": moody_blues.MAX_PRS + 5,
+                "issue_count": github.MAX_PRS + 5,
                 "prs": [pr_node(1, sha=SHA1)],
             }
         )
         r1 = self.run_script("precheck.py")
         self.assertEqual(r1.returncode, 1, r1.stderr)
-        self.assertIn(f"warning: {moody_blues.MAX_PRS + 5} open PRs", r1.stderr)
+        self.assertIn(f"warning: {github.MAX_PRS + 5} open PRs", r1.stderr)
         self.assertEqual(self.read_seen()["prs"], {f"{REPO}#1": SHA1, extra_key: SHA1})
 
         # Once the search returns all open PRs, the missing PR is pruned
@@ -1036,7 +1040,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         # Single existing artifact for a different SHA -> incremental mode
         os.remove(os.path.join(self.home, "state", "moody-blues", "pending.json"))
         self._write_raw_artifact(
-            moody_blues.artifact_filename(REPO, 12, SHA1),
+            artifact_store.artifact_filename(REPO, 12, SHA1),
             make_artifact(pr_number=12, target_sha=SHA1, created_at="2026-12-20T10:00:00Z"),
         )
         r2 = self.run_script("precheck.py")
@@ -1048,11 +1052,11 @@ class PrecheckAndStateTests(unittest.TestCase):
         # Multiple artifacts: UTC conversion picks the true newest timestamp (+00:00 beats Z and +09:00)
         os.remove(os.path.join(self.home, "state", "moody-blues", "pending.json"))
         self._write_raw_artifact(
-            moody_blues.artifact_filename(REPO, 12, SHA2),
+            artifact_store.artifact_filename(REPO, 12, SHA2),
             make_artifact(pr_number=12, target_sha=SHA2, created_at="2026-12-20T10:05:00+00:00"),
         )
         self._write_raw_artifact(
-            moody_blues.artifact_filename(REPO, 12, "4444444ddddddd"),
+            artifact_store.artifact_filename(REPO, 12, "4444444ddddddd"),
             make_artifact(pr_number=12, target_sha="4444444ddddddd", created_at="2026-12-20T19:00:00+09:00"),
         )
         r3 = self.run_script("precheck.py")
@@ -1346,11 +1350,11 @@ class PrecheckAndStateTests(unittest.TestCase):
 
         # Noise: other repo, other PR, symlink, corrupt JSON
         self._write_raw_artifact(
-            moody_blues.artifact_filename(OTHER_REPO, 61, SHA1),
+            artifact_store.artifact_filename(OTHER_REPO, 61, SHA1),
             make_artifact(repo=OTHER_REPO, pr_number=61, target_sha=SHA1, created_at="2026-12-25T00:00:00Z"),
         )
         self._write_raw_artifact(
-            moody_blues.artifact_filename(REPO, 62, SHA1),
+            artifact_store.artifact_filename(REPO, 62, SHA1),
             make_artifact(repo=REPO, pr_number=62, target_sha=SHA1, created_at="2026-12-25T00:00:00Z"),
         )
         outside = os.path.join(self.home, "outside-history.json")
@@ -1563,7 +1567,7 @@ class PrecheckAndStateTests(unittest.TestCase):
 
     def test_a_long_summary_an_older_artifact_has_is_kept(self):
         long = "The import stops at an empty line " * 5
-        self._write_raw_artifact(moody_blues.artifact_filename(REPO, 12, SHA1), make_flow_artifact(
+        self._write_raw_artifact(artifact_store.artifact_filename(REPO, 12, SHA1), make_flow_artifact(
             created_at="2026-12-20T10:00:00Z", findings=[make_finding(), make_finding(summary=long)]))
         again = make_artifact(target_sha=SHA2, findings=[make_finding(summary=long, line=99)])
         again["past_findings"] = [make_past("F1", cause="It is a record", proposed_fix="Skip it")]
@@ -1616,7 +1620,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": []})
         # Each of the two old runs called its first finding F1.
         for sha, day, summary in ((SHA1, 19, "First"), (SHA2, 20, "Second")):
-            self._write_raw_artifact(moody_blues.artifact_filename(REPO, 12, sha), make_flow_artifact(
+            self._write_raw_artifact(artifact_store.artifact_filename(REPO, 12, sha), make_flow_artifact(
                 target_sha=sha, created_at=f"2026-12-{day}T10:00:00Z", findings=[make_finding(summary=summary)]))
         self.write_ok(make_artifact(target_sha=SHA3, findings=[make_finding(summary="Second", severity="suggestion"),
                                                                make_finding(summary="Third", severity="suggestion")],
@@ -1695,7 +1699,7 @@ class PrecheckAndStateTests(unittest.TestCase):
             {**later, "target_sha": "4444444ddddddd", "past_findings": [{"id": "F1"}]}))
 
     def test_what_an_old_finding_lacks_can_be_written_once(self):
-        self._write_raw_artifact(moody_blues.artifact_filename(REPO, 12, SHA1), make_old_artifact(
+        self._write_raw_artifact(artifact_store.artifact_filename(REPO, 12, SHA1), make_old_artifact(
             created_at="2026-12-20T10:00:00Z", findings=[make_finding(summary="a" * 51)]))
         texts = {"title": "It stops", "situation": "A line is empty", "impact": "It stops", "cause": "It is a record",
                  "proposed_fix": "Skip it"}
@@ -1731,7 +1735,7 @@ class PrecheckAndStateTests(unittest.TestCase):
              for key in ("cause", "decision_ids")])
 
     def test_a_text_saved_when_it_had_no_limit_stays_as_it_is(self):
-        self._write_raw_artifact(moody_blues.artifact_filename(REPO, 12, SHA1), make_flow_artifact(
+        self._write_raw_artifact(artifact_store.artifact_filename(REPO, 12, SHA1), make_flow_artifact(
             created_at="2026-12-20T10:00:00Z", findings=[make_finding(situation="a" * 143)]))
         shorter = make_past("F1", situation="Shorter", cause="It is a record", proposed_fix="Skip it")
         self.assertIn("past_findings[0].situation: leave it out", self.write_rejected(
@@ -1764,12 +1768,12 @@ class PrecheckAndStateTests(unittest.TestCase):
 
     def test_earlier_findings_prints_what_is_saved_and_what_is_missing(self):
         long = "The import stops at an empty line " * 5
-        self._write_raw_artifact(moody_blues.artifact_filename(REPO, 12, SHA1), make_old_artifact(
+        self._write_raw_artifact(artifact_store.artifact_filename(REPO, 12, SHA1), make_old_artifact(
             created_at="2026-12-20T10:00:00Z", findings=[make_finding(summary=long)]))
         self.write_ok(make_artifact(target_sha=SHA2, created_at="2026-12-21T10:00:00Z", findings=[make_finding()],
                                     past_findings=[make_past("F1", status="remains", checked_by="pr_test", title="T",
                                                              situation="S", impact="I", cause="C", proposed_fix="P")]))
-        self._write_raw_artifact(moody_blues.artifact_filename(REPO, 13, SHA1), make_old_artifact(
+        self._write_raw_artifact(artifact_store.artifact_filename(REPO, 13, SHA1), make_old_artifact(
             pr_number=13, created_at="2026-12-20T10:00:00Z", findings=[make_finding(summary=long)]))
 
         def printed(number):
@@ -1844,7 +1848,7 @@ class PrecheckAndStateTests(unittest.TestCase):
                       self.write_rejected(spec_missing, *review))
 
         self._write_raw_artifact(
-            moody_blues.artifact_filename(REPO, 12, SHA1), make_old_artifact(created_at="2026-12-20T10:00:00Z"),
+            artifact_store.artifact_filename(REPO, 12, SHA1), make_old_artifact(created_at="2026-12-20T10:00:00Z"),
         )
         self.assertIn(f"spec: required; the previous artifact {SHA1} has no spec, so write spec in this",
                       self.write_rejected(spec_missing, *review))
@@ -1856,7 +1860,7 @@ class PrecheckAndStateTests(unittest.TestCase):
     def test_a_previous_artifact_in_an_older_shape_gives_nothing_but_keeps_its_history(self):
         self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": []})
-        self._write_raw_artifact(moody_blues.artifact_filename(REPO, 12, SHA1), make_flow_artifact(
+        self._write_raw_artifact(artifact_store.artifact_filename(REPO, 12, SHA1), make_flow_artifact(
             created_at="2026-12-20T10:00:00Z", production_impact="a" * 81, findings=[make_finding()]))
         review = ("--review-mode", "incremental", "--previous-sha", SHA1)
         clean_merge = make_artifact(target_sha=SHA2, skills_run=[])
@@ -1879,7 +1883,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": []})
         old = make_old_artifact(created_at="2026-12-20T10:00:00Z", findings=[make_finding()], verdict="fail")
-        self._write_raw_artifact(moody_blues.artifact_filename(REPO, 12, SHA1), old)
+        self._write_raw_artifact(artifact_store.artifact_filename(REPO, 12, SHA1), old)
         review = ("--review-mode", "incremental", "--previous-sha", SHA1)
         new = make_artifact(target_sha=SHA2, created_at="2026-12-21T10:00:00Z", past_findings=[make_past("F1")])
         self.assertEqual(self.write_rejected(new, *review).splitlines(), [
@@ -1898,7 +1902,7 @@ class PrecheckAndStateTests(unittest.TestCase):
     def test_precheck_reads_old_artifacts(self):
         self.seed_seen()
         self._write_raw_artifact(
-            moody_blues.artifact_filename(REPO, 12, SHA1), make_old_artifact(created_at="2026-12-20T10:00:00Z"),
+            artifact_store.artifact_filename(REPO, 12, SHA1), make_old_artifact(created_at="2026-12-20T10:00:00Z"),
         )
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": [pr_node(12, sha=SHA1)]})
         r = self.run_script("precheck.py")
