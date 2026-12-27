@@ -57,7 +57,7 @@ Orca のボットに入れる部品。ボットの持ち主が、Automation を�
 
 Automation の実行は、伝えることを Orca の item にだけ書く。チャットには何も届かない。判断が要るときは、item が Needs you になる。答えは item に書く。
 
-`aerosmith`、`moody-blues`、`crazy-diamond`、`harvest` は、precheck が設定や接続の誤りで止まったときも、item で1回知らせる。precheck の終了コードは、`0` ならエージェントを起こす、`1` ならすることがない、`10` 以上なら誤りで止まった、という意味。
+`aerosmith`、`moody-blues`、`crazy-diamond`、`harvest` は、precheck が設定や接続の誤りで止まったときも、item で1回知らせる。precheck の終了コードは、`0` ならエージェントを起こす、`1` ならすることがない、`10` 以上なら問題がある、という意味。
 
 ## Automation の動き方
 

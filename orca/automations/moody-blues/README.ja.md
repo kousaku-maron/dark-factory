@@ -95,6 +95,8 @@ orca/automations/moody-blues/install.sh ~/.orca/bots/<bot> --bot "<ボットの�
 | `artifacts_dir` | `state/verifications` | ボットホームからの相対パスでの不変証跡 JSON 保存先 |
 | `crazy_diamond_outlook` | 未設定（moody-blues だけで動く） | 同じ PR を扱う [crazy-diamond](../crazy-diamond/README.ja.md#moody-blues-が読むもの) の `outlook.json` のパス。ボットホームからの相対パス（例: `state/crazy-diamond/outlook.json`）。[次に検証する PR](#次に検証する-pr) を見る |
 | `publish_pr_artifact` | `false` | `true` にすると、`state.py write-artifact` が Markdown の `verification-report` を `gh api` で GitHub Pull Request Artifacts に公開する |
+| `publish_commit_status` | `false` | `true` にすると、precheck が検証の状態を PR に出す。[PR のコミットステータス](#pr-のコミットステータス) を見る |
+| `commit_status` | `moody-blues` | そのコミットステータスの名前。1 行で書く |
 | `worker_models` | 引き継ぎ | 任意の `default` 専用モデル上書き（`aerosmith` と同じ形式） |
 
 ### 誰の PR を検証するか
@@ -197,6 +199,24 @@ worker を始めるたびに、別の `run` の id が付く。worker は最初�
 - 前回の head でまだ残っているかもしれない指摘のすべてについて、crazy-diamond の記録にある最新の判断が、見送りか、オーナーへの質問である。古い回の指摘で、その後どの回も解決を確かめていないものも含む。`fixed`（直した）は、検証しないと分からないので、判断に数えない。提案への判断は、同じ指摘が `blocking` で挙がったときには使わない。crazy-diamond がなければ、こうした指摘のある PR は引き継がない。crazy-diamond の状態が読めない間は、この条件だけが分からない PR は待つ。
 
 それ以外は、GitHub が答えないときも含めて、worker がその head を検証する。理由は `heads.json` の `needs_worker` に残る。保存する証跡は、クリーンなベースブランチマージのときに worker が書くもの（`"skills_run": []`）と同じで、過去の指摘はすべて `not_checked` になる。公開の仕方も同じ。1 回の実行で比べるのは 15 秒までで、残りは次の実行に回す。
+
+## PR のコミットステータス
+
+`publish_commit_status: true` にすると、precheck が PR ごとに、head へ `commit_status` の名前でコミットステータスを書く。検証がどこまで進んだかが、GitHub に日本語の 1 文で出る。文に入るのは件数だけで、指摘の中身は書かない。
+
+| 状態 | いつ |
+|---|---|
+| `pending` | worker が検証している、順番か CI を待っている、CI が通っていない、または head が baseline にある |
+| `success` | 検証済みで、マージを止める指摘が残っていない |
+| `failure` | 検証済みで、マージを止める指摘が残っている。前の回の指摘は、どれかの回が解決を確かめるまで残る |
+| `error` | 検証を始められない、worker が 3 回以上続けて結果を残さずに終わった、または保存した結果を読めない |
+
+- **書かない PR:** `exclude` か `path_globs` で外れた PR には書かない。すでに付いているステータスは残る。GitHub では消せないため。変更ファイルが 100 件を超える PR には、`path_globs` に合うかどうかが分かるまで書かない。
+- **書く人と時期:** 書くのは precheck だけ。実行の最後に、GitHub に出ている状態か文が違うときだけ書く。baseline を記録する初回は書かない。複数の PR の head が同じコミットなら、いちばん悪い状態を書く。
+- **権限:** `gh` のユーザーに、リポジトリへの push 権限が要る。GitHub に断られたとき、またはほかの何かが同じ名前で書いているときは、書かずに終わり（終了コード `13`）、エージェントが `state/moody-blues/stop.json` に紐づく item を 1 回だけ Needs you にする。検証は止まらない。
+- **見送った指摘:** 見送っても、その head は `failure` のまま。ステータスは検証で見つかったことを示すもので、人の判断は示さない。
+- **crazy-diamond と使うとき:** crazy-diamond は、CI の判定でこのステータスをまだ除かない。除くようになるまで、crazy-diamond が扱う PR では有効にしない。
+- **名前を変えるとき:** ruleset でこの名前を必須にしているなら、先に ruleset を、次に `commit_status` を変える。
 
 ## 検証証跡（Artifacts）
 
@@ -385,6 +405,7 @@ python3 scripts/moody-blues/precheck.py --home . [--agent ID] [--skills-home DIR
 | 10 | 設定エラー、`seen.json` の形式不正、またはリポジトリが見つからない／読めない |
 | 11 | `gh` がログインしていない |
 | 12 | `gh` 不在・失敗、または GitHub API エラー |
+| 13 | [コミットステータス](#pr-のコミットステータス)を GitHub に断られた、またはほかの何かが同じ名前で書いている。検証は止まらず、検証する PR がある実行は `0` で終わる |
 
 終了コード `10` 以上のときは理由を `state/moody-blues/stop.json` に記録する。`automation-precheck.sh` は `state.py ack-stop` が実行されるまで、新しい停止ごとに 1 回だけエージェントを起こす。
 
@@ -424,7 +445,7 @@ orca automations edit <id> --enabled
 
 moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item にコメントを残して Waiting にする。`fail` のコメントには、PR の URL と、証明できた `blocking` の指摘を書く。crazy-diamond からの質問など、その item にまだ答えていない質問があれば、質問を残して Needs you のままにする。`fail` のときは、Orca に残る会話の最後のメッセージでも、不合格だったことを伝える。
 
-指摘をどうするかは聞かない。crazy-diamond の [`verifier_artifacts_dir`](../crazy-diamond/README.ja.md#設定) に結果のフォルダを書いてあれば、crazy-diamond が決める。書いていなければ、指摘は人が決めるまでそのまま残る。moody-blues が人に聞くのは、検証できないときだけ。precheck がエラーで止まったとき、[`pstack` のスキルがないとき](#pstack-スキルの事前実在チェック)、[crazy-diamond の状態が読めないとき](#crazy-diamond-の状態が読めないとき)がこれに当たる。
+指摘をどうするかは聞かない。crazy-diamond の [`verifier_artifacts_dir`](../crazy-diamond/README.ja.md#設定) に結果のフォルダを書いてあれば、crazy-diamond が決める。書いていなければ、指摘は人が決めるまでそのまま残る。moody-blues が人に聞くのは、検証できないときと、[コミットステータス](#pr-のコミットステータス)を書けないときだけ。precheck がエラーで止まったとき、[`pstack` のスキルがないとき](#pstack-スキルの事前実在チェック)、[crazy-diamond の状態が読めないとき](#crazy-diamond-の状態が読めないとき)がこれに当たる。
 
 ## テスト
 

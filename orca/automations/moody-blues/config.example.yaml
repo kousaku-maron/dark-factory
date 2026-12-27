@@ -32,6 +32,8 @@ artifacts_dir: "state/verifications"
 # crazy_diamond_outlook: "state/crazy-diamond/outlook.json"  # Optional. What crazy-diamond will still do on each PR.
                                 # Relative to bot home; omitted when no crazy-diamond works on these PRs
 publish_pr_artifact: false      # Default false. true publishes verification-report to GitHub PR Artifacts via gh api
+publish_commit_status: false    # Default false. true shows the state of the verification as a commit status on each PR
+commit_status: "moody-blues"    # The name of that status. A ruleset that requires it names it too
 
 # worker_models:                # Optional: default only (same as aerosmith)
 #   default:

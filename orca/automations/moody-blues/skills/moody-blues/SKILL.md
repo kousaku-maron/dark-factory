@@ -29,7 +29,7 @@ The Automation runs with `--results-to none`, so the final message of a run it s
 
 ## 0. Check why you woke
 
-1. If `state/moody-blues/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put the stop reason (`message`) on the stop's item with Needs you, asking whether the cause is fixed. Run `python3 S/state.py ack-stop`, and finish.
+1. If `state/moody-blues/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put the stop reason (`message`) on the stop's item with Needs you, asking whether the cause is fixed. When its `kind` is `status`, say that only the commit status cannot be written and that verification goes on. Run `python3 S/state.py ack-stop`, and finish.
 2. If `pending.json` does not exist (for example after a manual run), run `python3 S/precheck.py --home .` yourself and act on its exit code.
    - `0`: go to step 1.
    - `1`: nothing to do. Finish.

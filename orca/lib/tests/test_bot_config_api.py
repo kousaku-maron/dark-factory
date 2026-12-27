@@ -1772,6 +1772,8 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
                 "artifacts_dir": "state/results",
                 "crazy_diamond_outlook": "state/crazy-diamond/outlook.json",
                 "publish_pr_artifact": True,
+                "publish_commit_status": True,
+                "commit_status": "bot / verification",
             },
         )
         self.assertEqual(code, 0, res)
@@ -1790,6 +1792,8 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
         self.assertEqual(cfg.artifacts_dir, os.path.join(self.bot, "state/results"))
         self.assertEqual(cfg.crazy_diamond_outlook, os.path.join(self.bot, "state/crazy-diamond/outlook.json"))
         self.assertTrue(cfg.publish_pr_artifact)
+        self.assertTrue(cfg.publish_commit_status)
+        self.assertEqual(cfg.commit_status, "bot / verification")
 
         text = _read(self.mb_path)
         self.assertIn("# mb top comment\n", text)

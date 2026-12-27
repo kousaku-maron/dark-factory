@@ -95,6 +95,23 @@ SETTINGS = AutomationSettingsSpec(
             quote_bool=False,
         ),
         SettingFieldSpec(
+            key="publish_commit_status",
+            label="コミットステータスを書く",
+            group="general",
+            field_type="bool",
+            default=moody_blues.DEFAULT_PUBLISH_COMMIT_STATUS,
+            quote_bool=False,
+        ),
+        SettingFieldSpec(
+            key="commit_status",
+            label="コミットステータスの名前",
+            group="general",
+            field_type="string",
+            default=moody_blues.DEFAULT_COMMIT_STATUS,
+            pattern=moody_blues.COMMIT_STATUS_RE.pattern,
+            required=True,
+        ),
+        SettingFieldSpec(
             key="artifacts_dir",
             label="検証結果の保存先",
             group="general",

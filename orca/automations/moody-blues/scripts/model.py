@@ -30,6 +30,7 @@ class PR:
     files: tuple
     files_total: int
     is_fork: bool  # the head branch is in another repository
+    checks: tuple = ()  # the contexts of the head as GitHub gave them, with the marks of Automations
 
     def to_dict(self, review_mode="full", previous_sha=None):
         return {
@@ -166,6 +167,7 @@ def parse_pr(node):
         files=file_paths,
         files_total=files_total,
         is_fork=bool(node.get("isCrossRepository")),
+        checks=tuple(nodes(head_contexts(node))),
     )
 
 

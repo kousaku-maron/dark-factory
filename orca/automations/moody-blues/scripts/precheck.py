@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Finds your open PRs that need read-only verification and writes <state>/pending.json.
+"""Finds the open PRs that need read-only verification and writes <state>/pending.json.
 
     precheck.py [--home DIR] [--agent ID] [--skills-home DIR] [--dry-run]
 
@@ -32,10 +32,17 @@ nobody (exit 1). On subsequent runs, PRs whose head_sha matches <state>/seen.jso
 while new PRs and PRs whose head_sha moved are evaluated normally. --dry-run skips writing or
 removing state files.
 
+With publish_commit_status, the run ends with the commit statuses of the PRs' heads (pr_statuses.py), also when no worker
+can start. --dry-run prints them on stderr.
+
 Exit codes: 0 wrote pending.json (with --dry-run: it would be written); 1 nothing to do, busy, or
-baseline recorded; 2 usage; 10 config; 11 gh auth; 12 GitHub API or gh failure. A stop (10 and up) is
-printed as `stopped (<code> <kind>): <message>` and written to <state>/stop.json.
+baseline recorded; 2 usage; 10 config; 11 gh auth; 12 GitHub API or gh failure; 13 a commit status that
+GitHub refuses or something else writes. A stop (10 and up) is printed as `stopped (<code> <kind>): <message>`
+and written to <state>/stop.json. Code 13 stops nothing: a run that has PRs to start exits 0 and only records it.
 """
+from __future__ import annotations
+
+import contextlib
 import dataclasses
 import datetime
 import json
@@ -52,6 +59,7 @@ import installed_skills
 import model
 import moody_blues
 import pr_authors
+import pr_statuses
 import state_files
 import state_writer
 import turns
@@ -61,7 +69,7 @@ BUSY_PENDING_SECONDS = 15 * 60
 # For all comparisons of one run together. The Automation kills the precheck after 60 seconds, and a killed one starts
 # nothing at all.
 CARRY_OVER_SECONDS = 15
-STOP_CODES = {"config": 10, "auth": 11, "api": 12}
+STOP_CODES = {"config": 10, "auth": 11, "api": 12, "status": 13}
 _MISSING = object()
 
 PR_FIELDS = f"""
@@ -75,11 +83,12 @@ PR_FIELDS = f"""
 
 
 class Stop(Exception):
-    def __init__(self, kind, message):
+    def __init__(self, kind, message, *, cannot_start=False):
         super().__init__(message)
         self.kind = kind
         self.code = STOP_CODES[kind]
         self.message = message
+        self.cannot_start = cannot_start  # what the workers need cannot be resolved
 
 
 def split_repo(repo):
@@ -264,100 +273,139 @@ def check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=False):
     return 0
 
 
-def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
-    """Returns 0 or 1, or raises Stop."""
-    if busy(state):
-        print("busy: a run is about to start workers")
-        return 1
+def read_seen(state):
+    """(baseline_at, {pr_key: head_sha}) of seen.json, or None before the first run."""
     try:
-        worker_launch = moody_blues.resolve_worker_launch(cfg, home, agent=agent, check_quota=False)
-    except moody_blues.ConfigError as e:
-        raise Stop("config", str(e)) from None
-
-    skill_rc = check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=dry_run)
-    if skill_rc is not None:
-        return skill_rc
-
-    try:
-        seen_raw = state_files.read_json(state.seen, default=_MISSING)
+        data = state_files.read_json(state.seen, default=_MISSING)
     except ValueError as e:
         raise Stop("config", f"{state.seen}: invalid JSON: {e}") from None
     except OSError as e:
         raise Stop("config", f"{state.seen}: cannot read: {e}") from None
-    if seen_raw is not _MISSING:
-        baseline_at, seen_prs = parse_seen(seen_raw, state.seen)
-    else:
-        baseline_at, seen_prs = None, None
+    return None if data is _MISSING else parse_seen(data, state.seen)
 
-    now = state_files.utcnow()
-    running = [r for r in (state_files.read_json(state.workers) or {}).values() if r["state"] == state_files.RUNNING]
-    answers = worker_runs.ask_orca(running, now)
-    query, q, aliases = search_query(cfg)
+
+@contextlib.contextmanager
+def github_stops():
+    """What fails on GitHub, or makes no sense in its answer, stops the run."""
     try:
-        data = github.graphql(query, {"q": q}, repo_aliases=aliases)
-        search = data.get("search")
-        if not isinstance(search, dict):
-            raise Stop("api", "GitHub GraphQL response missing search object")
-        pr_nodes = pr_authors.keep_wanted([n for n in search.get("nodes") or [] if n and "number" in n], cfg.authors,
-                                          data["viewer"]["login"])
-        github.complete_contexts(pr_nodes)
-        prs = [model.parse_pr(n) for n in pr_nodes]
-        raw_count = search.get("issueCount")
-        has_count = isinstance(raw_count, int) and not isinstance(raw_count, bool)
-        if has_count and raw_count > github.MAX_PRS:
-            print(
-                f"warning: {raw_count} open PRs; checking the {github.MAX_PRS} most recently updated",
-                file=sys.stderr,
-            )
-        if seen_raw is _MISSING:
-            baseline_prs = {pr.key: pr.head_sha for pr in prs}
-            if not dry_run:
-                with state_writer.locked(state) as writer:
-                    writer.write_seen({"baseline_at": state_files.now_iso(), "prs": baseline_prs})
-                    writer.write_pending(None)
-                print(
-                    f"baseline: recorded {len(baseline_prs)} PRs; "
-                    "only new PRs or new commits from now on wake the agent"
-                )
-            else:
-                print(
-                    f"baseline (dry-run): would record {len(baseline_prs)} PRs; "
-                    "only new PRs or new commits from now on wake the agent"
-                )
-            return 1
-
-        complete = has_count and raw_count <= github.MAX_PRS
-        with state_writer.locked(state, dry_run=dry_run) as writer:
-            workers = check_workers(cfg, state_files.read_json(state.workers) or {}, answers, now)
-            by_key = {pr.key: pr for pr in prs}
-            workers = {key: r for key, r in workers.items() if r["state"] == state_files.RUNNING or (
-                by_key[key].head_sha == r["head_sha"] if key in by_key else not complete)}
-            writer.write_workers(workers)
-        heads = track_heads((state_files.read_json(state.heads) or {}).get("prs") or {}, prs, now)
-        path = cfg.crazy_diamond_outlook
-        crazy, unreadable = track_unreadable(state, turns.read_crazy_diamond(path, now), path, now, dry_run=dry_run)
-        board = take_turns(cfg, prs, seen_prs, workers, heads, crazy, now, carry=not dry_run)
-        ready = [by_key[key] for key in board.ready() if dry_run or heads[key]["needs_worker"]]
+        yield
     except github.GhError as e:
         raise Stop(e.kind, e.message) from None
     except artifact_fields.ArtifactError as e:
         raise Stop("api", str(e)) from None
 
-    pruned_seen = prune_seen(seen_prs, prs, complete=complete)
-    free_slots = cfg.max_parallel_workers - sum(r["state"] == state_files.RUNNING for r in workers.values())
+
+@github_stops()
+def read_prs(cfg):
+    """(the open PRs, whether these are all of them)."""
+    query, q, aliases = search_query(cfg)
+    data = github.graphql(query, {"q": q}, repo_aliases=aliases)
+    search = data.get("search")
+    if not isinstance(search, dict):
+        raise Stop("api", "GitHub GraphQL response missing search object")
+    pr_nodes = pr_authors.keep_wanted([n for n in search.get("nodes") or [] if n and "number" in n], cfg.authors,
+                                      data["viewer"]["login"])
+    github.complete_contexts(pr_nodes)
+    prs = [model.parse_pr(n) for n in pr_nodes]
+    raw_count = search.get("issueCount")
+    has_count = isinstance(raw_count, int) and not isinstance(raw_count, bool)
+    if has_count and raw_count > github.MAX_PRS:
+        print(
+            f"warning: {raw_count} open PRs; checking the {github.MAX_PRS} most recently updated",
+            file=sys.stderr,
+        )
+    return prs, has_count and raw_count <= github.MAX_PRS
+
+
+def record_baseline(cfg, state, *, dry_run):
+    baseline_prs = {pr.key: pr.head_sha for pr in read_prs(cfg)[0]}
+    with state_writer.locked(state, dry_run=dry_run) as writer:
+        writer.write_seen({"baseline_at": state_files.now_iso(), "prs": baseline_prs})
+        writer.write_pending(None)
+    print(
+        f"baseline{' (dry-run): would record' if dry_run else ': recorded'} {len(baseline_prs)} PRs; "
+        "only new PRs or new commits from now on wake the agent"
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Judged:
+    """The open PRs as one run found them."""
+    board: turns.Turns
+    complete: bool  # the board has every open PR
+    unreadable: dict | None  # what track_unreadable has for the owner
+
+
+@github_stops()
+def judge(cfg, state, seen_prs, *, dry_run):
+    """The Judged of now. A PR that can do without a worker got its artifact, and workers.json and outlook_unreadable.json
+    are up to date. With dry_run nothing is saved or compared."""
+    now = state_files.utcnow()
+    running = [r for r in (state_files.read_json(state.workers) or {}).values() if r["state"] == state_files.RUNNING]
+    answers = worker_runs.ask_orca(running, now)
+    prs, complete = read_prs(cfg)
+    with state_writer.locked(state, dry_run=dry_run) as writer:
+        workers = check_workers(cfg, state_files.read_json(state.workers) or {}, answers, now)
+        by_key = {pr.key: pr for pr in prs}
+        workers = {key: r for key, r in workers.items() if r["state"] == state_files.RUNNING or (
+            by_key[key].head_sha == r["head_sha"] if key in by_key else not complete)}
+        writer.write_workers(workers)
+    heads = track_heads((state_files.read_json(state.heads) or {}).get("prs") or {}, prs, now)
+    path = cfg.crazy_diamond_outlook
+    crazy, unreadable = track_unreadable(state, turns.read_crazy_diamond(path, now), path, now, dry_run=dry_run)
+    board = take_turns(cfg, prs, seen_prs, workers, heads, crazy, now, carry=not dry_run)
+    return Judged(board, complete, unreadable)
+
+
+def resolve_launch(cfg, home, agent, *, check_quota):
+    try:
+        return moody_blues.resolve_worker_launch(cfg, home, agent=agent, check_quota=check_quota)
+    except moody_blues.ConfigError as e:
+        raise Stop("config", str(e), cannot_start=True) from None
+
+
+@dataclasses.dataclass(frozen=True)
+class Outcome:
+    """How a run ended that did not stop."""
+    code: int  # 0 or 1
+    board: turns.Turns | None = None  # None: the run did not judge the PRs
+    cannot_start: bool = False  # a skill is missing, so no worker can start
+
+
+def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
+    """Returns the Outcome, or raises Stop."""
+    if busy(state):
+        print("busy: a run is about to start workers")
+        return Outcome(1)
+    worker_launch = resolve_launch(cfg, home, agent, check_quota=False)
+    skill_rc = check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=dry_run)
+    if skill_rc is not None:
+        return Outcome(skill_rc, cannot_start=True)
+
+    seen = read_seen(state)
+    if seen is None:
+        record_baseline(cfg, state, dry_run=dry_run)
+        return Outcome(1)
+    baseline_at, seen_prs = seen
+
+    judged = judge(cfg, state, seen_prs, dry_run=dry_run)
+    board, unreadable = judged.board, judged.unreadable
+    ready = [board.prs[key] for key in board.ready() if dry_run or board.heads[key]["needs_worker"]]
+    pruned_seen = prune_seen(seen_prs, board.prs.values(), complete=judged.complete)
+    free_slots = cfg.max_parallel_workers - sum(r["state"] == state_files.RUNNING for r in board.records.values())
     starting = ready if free_slots > 0 else []
     idle = not starting and not unreadable
     said = board.waiting(free_slots)
     with state_writer.locked(state, dry_run=dry_run) as writer:
-        writer.write_heads({"checked_at": now.isoformat(), "prs": {
-            key: dict(head, waiting=said[key]) for key, head in heads.items()}})
+        writer.write_heads({"checked_at": board.now.isoformat(), "prs": {
+            key: dict(head, waiting=said[key]) for key, head in board.heads.items()}})
         if pruned_seen != seen_prs:
             writer.write_seen({"baseline_at": baseline_at, "prs": pruned_seen})
         if idle:
             writer.write_pending(None)
     if idle:
         print(f"nothing to do: {len(ready)} PRs may be verified, {max(0, free_slots)} worker slots are free")
-        return 1
+        return Outcome(1, board)
 
     prs_payload = []
     for pr in starting:
@@ -365,13 +413,9 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
             cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha
         )
         prs_payload.append(dict(pr.to_dict(review_mode=review_mode, previous_sha=previous_sha),
-                                needs_worker=heads[pr.key]["needs_worker"]))
+                                needs_worker=board.heads[pr.key]["needs_worker"]))
 
-    try:
-        worker_launch = moody_blues.resolve_worker_launch(cfg, home, agent=agent)
-    except moody_blues.ConfigError as e:
-        raise Stop("config", str(e)) from None
-
+    worker_launch = resolve_launch(cfg, home, agent, check_quota=True)
     payload = {
         "generated_at": state_files.now_iso(),
         "prs": prs_payload,
@@ -385,7 +429,7 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
     with state_writer.locked(state, dry_run=dry_run) as writer:
         writer.write_pending(payload)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
-    return 0
+    return Outcome(0, board)
 
 
 def record_stop(state, stop):
@@ -401,7 +445,40 @@ def record_stop(state, stop):
         })
 
 
+def report_stop(state, stop, *, dry_run):
+    """Records and prints the Stop, and returns its exit code."""
+    if not dry_run:
+        record_stop(state, stop)
+    line = f"stopped ({stop.code} {stop.kind}): {stop.message}"
+    print(line)
+    print(line, file=sys.stderr)
+    return stop.code
+
+
+def clear_stop(state, *, keep_status, dry_run):
+    with state_writer.locked(state, dry_run=dry_run) as writer:
+        if not (keep_status and (state_files.read_json(state.stop) or {}).get("kind") == "status"):
+            writer.write_stop(None)
+
+
+def say_cannot_start(cfg, state, started, *, dry_run):
+    """Writes the commit statuses of a run in which no worker can start. That is what the owner hears about, so whatever
+    fails here is only a warning, and no state is saved."""
+    try:
+        seen = read_seen(state)
+        if seen is None:
+            return
+        board = judge(cfg, state, seen[1], dry_run=True).board
+    except Stop as e:
+        problems = [e.message]
+    else:
+        problems, _ = pr_statuses.publish(cfg, board, started, can_start=False, dry_run=dry_run)
+    for problem in problems:
+        print(f"warning: commit statuses: {problem}", file=sys.stderr)
+
+
 def main(argv):
+    started = time.monotonic()
     home, rest = cli_args.home_arg(argv)
     agent, rest = cli_args.agent_arg(rest)
     skills_home, rest = cli_args.skills_home_arg(rest)
@@ -411,14 +488,15 @@ def main(argv):
             "usage: precheck.py [--home DIR] [--agent ID] [--skills-home DIR] [--dry-run]"
         )
     try:
-        return run_and_record(home, agent=agent, skills_home=skills_home, dry_run=dry_run)
+        return run_and_record(home, started, agent=agent, skills_home=skills_home, dry_run=dry_run)
     except state_writer.LockBusy as e:
         print(f"busy: {e}")
         return 1
 
 
-def run_and_record(home, *, agent, skills_home, dry_run):
-    """The exit code of the run. A Stop is in stop.json, which goes away with the next run that has none."""
+def run_and_record(home, started, *, agent, skills_home, dry_run):
+    """The exit code of the run. A Stop is in stop.json, which goes away with the next run that has none. The commit
+    statuses come last, so that nothing waits for them."""
     state = state_files.State.from_dir(os.path.join(home, moody_blues.DEFAULT_STATE_DIR))
     try:
         try:
@@ -426,17 +504,31 @@ def run_and_record(home, *, agent, skills_home, dry_run):
         except moody_blues.ConfigError as e:
             raise Stop("config", str(e)) from None
         state = state_files.State.from_dir(cfg.state_dir)
-        code = run(cfg, state, home, agent=agent, skills_home=skills_home, dry_run=dry_run)
+        outcome = run(cfg, state, home, agent=agent, skills_home=skills_home, dry_run=dry_run)
     except Stop as e:
-        if not dry_run:
-            record_stop(state, e)
-        line = f"stopped ({e.code} {e.kind}): {e.message}"
-        print(line)
-        print(line, file=sys.stderr)
-        return e.code
-    with state_writer.locked(state, dry_run=dry_run) as writer:
-        writer.write_stop(None)
-    return code
+        code = report_stop(state, e, dry_run=dry_run)
+        if e.cannot_start and cfg.publish_commit_status:
+            say_cannot_start(cfg, state, started, dry_run=dry_run)
+        return code
+    if not cfg.publish_commit_status:
+        clear_stop(state, keep_status=False, dry_run=dry_run)
+        return outcome.code
+    problems, judged = [], False
+    if outcome.board:
+        problems, judged = pr_statuses.publish(cfg, outcome.board, started, dry_run=dry_run)
+    if not problems:
+        clear_stop(state, keep_status=not judged, dry_run=dry_run)
+        if outcome.cannot_start:
+            say_cannot_start(cfg, state, started, dry_run=dry_run)
+        return outcome.code
+    stop = Stop("status", "; ".join(problems))
+    if outcome.code == 1:
+        return report_stop(state, stop, dry_run=dry_run)
+    # Workers start all the same. A later run with nothing to start tells the owner.
+    if not dry_run:
+        record_stop(state, stop)
+    print(f"warning: commit statuses: {stop.message}", file=sys.stderr)
+    return outcome.code
 
 
 if __name__ == "__main__":

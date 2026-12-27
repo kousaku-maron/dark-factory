@@ -17,7 +17,7 @@
 
 実線は、流れが進むのに必要なものです。点線は、なくても流れが進むものです。人（You）がチケット（Tickets）と PR を見る（View）線と、crazy-diamond が記録（State）を読む線です。工場（Factory）の中の4つの Automation は、それぞれ決めた時刻に動きます。
 
-- **提案（Proposal）と回答（Answer）。** 提案を出して回答を待つのは、aerosmith、crazy-diamond、harvest です。moody-blues は検証の結果を知らせるだけで、指摘については聞きません。人に聞くのは、検証できないときだけです。提案は、Orca の item に「Needs you」として届きます。回答がないと、その件は進みません。
+- **提案（Proposal）と回答（Answer）。** 提案を出して回答を待つのは、aerosmith、crazy-diamond、harvest です。moody-blues は検証の結果を知らせるだけで、指摘については聞きません。人に聞くのは、検証できないときと、有効にしたコミットステータスを書けないときだけです。提案は、Orca の item に「Needs you」として届きます。回答がないと、その件は進みません。
 - **マージ（You / auto-merge）。** 人と auto-merge のどちらがマージするかは、リポジトリの設定で決まります。auto-merge を設定していれば、条件を満たした PR を GitHub がマージします。Automation 自身はマージしません。aerosmith は PR を draft で開くので、マージの前に人が ready にします。
 - **harvest の紐付けと状態管理（Links and tracks status）。** harvest は、チケット・PR・issue を紐付けて、チケットの状態を管理します。状態の食い違いは、[`fix_status`](./orca/automations/harvest/README.ja.md#設定) で `auto` にした原因のものだけ聞かずに直し、ほかは人に聞きます。
 - **issue からの道。** issue は、CI や人が立てたものです（From CI or people）。harvest は、issue に合うチケットを探して紐付けます。チケットを新しく作るのは、そのための[フック](./orca/automations/harvest/README.ja.md#フック)を設定してあり、人がそう答えたときです。聞かずに作る設定もできます。aerosmith が読む issue は、チケットに書かれたものだけです。
@@ -33,7 +33,7 @@
 | 部品 | すること | 外に書くもの |
 |---|---|---|
 | [`aerosmith`](./orca/automations/aerosmith/README.ja.md) | 自分に割り当てられた Notion のチケットから draft PR を作る | GitHub のブランチと PR、チケット本文への追記 |
-| [`moody-blues`](./orca/automations/moody-blues/README.ja.md) | 自分の open な PR を別の AI に検証させ、結果を残す | 既定では何も書かない。設定すると PR にレポート |
+| [`moody-blues`](./orca/automations/moody-blues/README.ja.md) | 自分の open な PR を別の AI に検証させ、結果を残す | 既定では何も書かない。設定すると PR にレポートとコミットステータス |
 | [`crazy-diamond`](./orca/automations/crazy-diamond/README.ja.md) | コンフリクト、CI の失敗、コメントを直して push する | PR と、その上に積んだ自分の PR のブランチ、返信の下書き、リアクション。設定するとコメントとレポート |
 | [`harvest`](./orca/automations/harvest/README.ja.md) | チケット・PR・issue を紐付けて、チケットの状態を管理する。状態の食い違いは、設定した原因のものだけ自動で直し、ほかは人に聞く | 許したときだけ、チケットのステータスとリンク |
 
@@ -61,7 +61,7 @@
 - **draft を ready にすること。** aerosmith は PR を draft で開きます。crazy-diamond には、ready にすることと、レビューのスレッドを解決済みにすることを禁じています。
 - **Needs you で届く質問。**
   - `aerosmith`: 原因の PR が分からないチケットと、開いている PR に足すかどうか。
-  - `moody-blues`: スキルがない、設定が誤っているなど、検証できない原因だけ。指摘については聞きません。
+  - `moody-blues`: スキルがない、設定が誤っているなど、検証できない原因と、コミットステータスを書けないことだけ。指摘については聞きません。
   - `crazy-diamond`: 方針を決めるコメントや指摘、原因が PR にない CI の失敗、下書きの返信を出すかどうか、直す回数の上限、止まった worker。`blocking` の指摘を見送れるのは人だけです。
   - `harvest`: 食い違いのうち、自動で直すと決めていないもの。
 
