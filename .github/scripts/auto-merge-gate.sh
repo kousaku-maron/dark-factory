@@ -65,6 +65,7 @@ write	orca/automations/harvest/scripts/url_appends.py
 write	orca/automations/harvest/scripts/drift_events.py
 write	orca/automations/harvest/scripts/hook_runs.py
 write	orca/automations/harvest/scripts/ledger.py
+write	orca/automations/harvest/scripts/state_writer.py
 write	orca/automations/crazy-diamond/scripts/*
 write	orca/automations/moody-blues/scripts/pr_statuses.py
 write	orca/lib/commit_status.py

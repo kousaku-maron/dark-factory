@@ -12,39 +12,51 @@ import os
 import sys
 
 import harvest
+import state_writer
 
 USAGE = __doc__.split("\n\n", 1)[1]
 
 
 def claim(state):
-    try:
-        os.replace(state.pending, state.processing)
-    except FileNotFoundError:
-        print("nothing pending", file=sys.stderr)
-        return 1
-    os.utime(state.processing)
-    with open(state.processing, encoding="utf-8") as f:
-        sys.stdout.write(f.read())
+    with state_writer.locked(state) as writer:
+        try:
+            writer.claim_pending()
+        except FileNotFoundError:
+            print("nothing pending", file=sys.stderr)
+            return 1
+        with open(state.processing, encoding="utf-8") as f:
+            events = f.read()
+    sys.stdout.write(events)
     return 0
 
 
 def ack_stop(state):
-    stop = harvest.read_json(state.stop)
-    if not stop:
-        print("no stop to acknowledge")
-        return 0
-    harvest.write_json(state.stop, dict(stop, reported=True))
+    with state_writer.locked(state) as writer:
+        stop = harvest.read_json(state.stop)
+        if not stop:
+            print("no stop to acknowledge")
+            return 0
+        writer.write_stop(dict(stop, reported=True))
     print(f"acknowledged: {stop.get('message')}")
     return 0
 
 
 def main(argv):
+    try:
+        return run_command(argv)
+    except state_writer.LockBusy as e:
+        print(f"nothing was changed: {e}", file=sys.stderr)
+        return 1
+
+
+def run_command(argv):
     home, rest = harvest.home_arg(argv)
     state = harvest.State(harvest.resolve_state_dir(home))
     if rest == ["claim"]:
         return claim(state)
     if rest == ["release"]:
-        harvest.remove(state.processing)
+        with state_writer.locked(state) as writer:
+            writer.write_processing(None)
         return 0
     if rest == ["ack-stop"]:
         return ack_stop(state)

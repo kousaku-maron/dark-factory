@@ -29,6 +29,7 @@ import sys
 
 WRITERS = (
     "orca/automations/crazy-diamond/scripts/state_writer.py",
+    "orca/automations/harvest/scripts/state_writer.py",
     "orca/automations/moody-blues/scripts/state_writer.py",
 )
 SHARED = "orca/lib/locked_files.py"

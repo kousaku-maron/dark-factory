@@ -33,11 +33,11 @@ that found its drift new and recorded by its first hook-start, with the drift an
 the owner's.
 """
 import json
-import os
 import sys
 
 import harvest
 import normalized
+import state_writer
 
 USAGE = __doc__.split("\n\n", 1)[1]
 
@@ -47,7 +47,7 @@ def find(links, key):
     return next((k for k in links if k.lower() == key.lower()), key)
 
 
-def import_links(state, decisions, path):
+def import_links(writer, decisions, path):
     try:
         snap = normalized.read(path)
     except normalized.FormatError as e:
@@ -74,12 +74,12 @@ def import_links(state, decisions, path):
                 links[key]["reason"] = link.reason or "imported"
             counts["imported"] += 1
     if counts["imported"]:
-        harvest.write_json(state.decisions, decisions)
+        writer.write_decisions(decisions)
     print(json.dumps(counts))
     return 0
 
 
-def answer_fix(state, decisions, answer, key):
+def answer_fix(state, writer, decisions, answer, key):
     """Records the owner's answer to an ask event with the drift's occurrence and the status and set_to it asked about
     (from seen.json). The precheck writes on its next run only while that occurrence is there with that status and
     set_to."""
@@ -91,12 +91,12 @@ def answer_fix(state, decisions, answer, key):
     record = {"answer": answer, "status": asked["status"], "set_to": asked["set_to"], "occurrence": seen["occurrence"],
               "at": harvest.now_iso()}
     decisions.setdefault("fixes", {})[key] = record
-    harvest.write_json(state.decisions, decisions)
+    writer.write_decisions(decisions)
     print(json.dumps(dict(record, key=key), ensure_ascii=False))
     return 0
 
 
-def answer_hook(home, state, decisions, target, name, note=""):
+def answer_hook(home, state, writer, decisions, target, name, note=""):
     """Records the owner's choice of a hook: for an answer hook, on an open drift (target is its event key), with
     the drift's occurrence; for an after_hook hook, after the run (target) whose hook's `then` names it, once that
     run is done with ok."""
@@ -137,7 +137,7 @@ def answer_hook(home, state, decisions, target, name, note=""):
                       parent=target, subject=parent["subject"])
     if rid not in runs:
         runs[rid] = dict(record, at=harvest.now_iso(), **({"note": note} if note else {}))
-        harvest.write_json(state.decisions, decisions)
+        writer.write_decisions(decisions)
     print(json.dumps(dict(runs[rid], run=rid), ensure_ascii=False))
     return 0
 
@@ -168,22 +168,14 @@ def parse_result(text):
     return result, ""
 
 
-def still_working(state):
-    """Refreshes processing.json's mtime, so a skill that runs long does not look like an agent that died."""
-    try:
-        os.utime(state.processing)
-    except FileNotFoundError:
-        pass
-
-
 def due_event(state, rid):
     """The run's hook_due event in processing.json, or {}."""
     events = (harvest.read_json(state.processing) or {}).get("events") or []
     return next((e for e in events if e.get("key") == f"hook_due:{rid}"), {})
 
 
-def start_run(state, decisions, rid, run, resume):
-    still_working(state)
+def start_run(state, writer, decisions, rid, run, resume):
+    writer.touch_processing()  # a skill that runs long must not look like an agent that died
     changed = not resume
     if changed:
         run["started_at"] = harvest.now_iso()
@@ -192,19 +184,19 @@ def start_run(state, decisions, rid, run, resume):
         run["view"] = view
         changed = True
     if changed:
-        harvest.write_json(state.decisions, decisions)
+        writer.write_decisions(decisions)
     print(json.dumps({"run": rid, "resume": resume}))
     return 0
 
 
-def report_done(state, decisions, rid, run):
+def report_done(state, writer, decisions, rid, run):
     """An agent that died after hook-done gets the event again: it only updates the Orca item with the result."""
-    still_working(state)
+    writer.touch_processing()
     print(json.dumps({"run": rid, "done": True, "result": run["result"]}, ensure_ascii=False))
     return 0
 
 
-def finish_run(state, decisions, rid, run, text):
+def finish_run(state, writer, decisions, rid, run, text):
     result, why = parse_result(text)
     if result is None:
         print(why, file=sys.stderr)
@@ -214,7 +206,7 @@ def finish_run(state, decisions, rid, run, text):
         links = decisions["links"]
         links[find(links, result["link"]["item"])] = {"ticket": result["link"]["ticket"], "by": "owner", "at": now}
     run.update(done_at=now, result=result)
-    harvest.write_json(state.decisions, decisions)
+    writer.write_decisions(decisions)
     print(json.dumps(dict(run, run=rid), ensure_ascii=False))
     return 0
 
@@ -222,8 +214,8 @@ def finish_run(state, decisions, rid, run, text):
 # What hook-start and hook-done do in each phase of a run: a step, or why they refuse (exit 1).
 HOOK_STEPS = {
     "hook-start": {
-        harvest.ANSWERED: lambda st, d, rid, run: start_run(st, d, rid, run, resume=False),
-        harvest.STARTED: lambda st, d, rid, run: start_run(st, d, rid, run, resume=True),
+        harvest.ANSWERED: lambda st, w, d, rid, run: start_run(st, w, d, rid, run, resume=False),
+        harvest.STARTED: lambda st, w, d, rid, run: start_run(st, w, d, rid, run, resume=True),
         harvest.DONE: report_done,
     },
     "hook-done": {
@@ -247,7 +239,7 @@ def told_run(state, rid):
     return None
 
 
-def hook_step(state, decisions, cmd, rid, *rest):
+def hook_step(state, writer, decisions, cmd, rid, *rest):
     run = (decisions.get("hooks") or {}).get(rid)
     if run is None and cmd == "hook-start":
         run = told_run(state, rid)
@@ -260,7 +252,12 @@ def hook_step(state, decisions, cmd, rid, *rest):
     if isinstance(step, str):
         print(f"{rid}: {step}", file=sys.stderr)
         return 1
-    return step(state, decisions, rid, run, *rest)
+    return step(state, writer, decisions, rid, run, *rest)
+
+
+# How many arguments each command that changes decisions.json takes.
+ARGUMENTS = {"link": (2,), "none": (1,), "unlink": (1,), "ai-link": (3,), "reject-ai": (1,), "import": (1,),
+             "fix": (1,), "keep": (1,), "answer": (2, 3), "hook-start": (1,), "hook-done": (2,)}
 
 
 def main(argv):
@@ -269,27 +266,40 @@ def main(argv):
         return harvest.usage_exit(USAGE)
     cmd, args = rest[0], rest[1:]
     state = harvest.State(harvest.resolve_state_dir(home))
-    decisions = harvest.read_json(state.decisions) or {}
-    links = decisions.setdefault("links", {})
-    rejected = decisions.setdefault("rejected", {})
     if cmd == "show" and not args:
-        print(json.dumps(decisions, ensure_ascii=False, indent=2))
+        print(json.dumps(load(state), ensure_ascii=False, indent=2))
         return 0
-    if cmd == "import" and len(args) == 1:
-        return import_links(state, decisions, args[0])
-    if cmd in ("fix", "keep") and len(args) == 1:
-        return answer_fix(state, decisions, cmd, args[0])
-    if cmd == "answer" and len(args) in (2, 3):
-        return answer_hook(home, state, decisions, *args)
-    if (cmd, len(args)) in (("hook-start", 1), ("hook-done", 2)):
-        return hook_step(state, decisions, cmd, *args)
-    arity = {"link": 2, "none": 1, "unlink": 1, "ai-link": 3, "reject-ai": 1}
-    if arity.get(cmd) != len(args):
+    if len(args) not in ARGUMENTS.get(cmd, ()):
         return harvest.usage_exit(USAGE)
+    try:
+        with state_writer.locked(state) as writer:
+            return change(home, state, writer, load(state), cmd, args)
+    except state_writer.LockBusy as e:
+        print(f"nothing was changed: {e}", file=sys.stderr)
+        return 1
+
+
+def load(state):
+    decisions = harvest.read_json(state.decisions) or {}
+    decisions.setdefault("links", {})
+    decisions.setdefault("rejected", {})
+    return decisions
+
+
+def change(home, state, writer, decisions, cmd, args):
+    if cmd == "import":
+        return import_links(writer, decisions, args[0])
+    if cmd in ("fix", "keep"):
+        return answer_fix(state, writer, decisions, cmd, args[0])
+    if cmd == "answer":
+        return answer_hook(home, state, writer, decisions, *args)
+    if cmd in HOOK_STEPS:
+        return hook_step(state, writer, decisions, cmd, *args)
     item = harvest.parse_item_ref(args[0])
     if not item:
         print(f"{args[0]} is not OWNER/REPO#N or a GitHub issue or PR URL", file=sys.stderr)
         return 2
+    links, rejected = decisions["links"], decisions["rejected"]
     key = find(links, item)
     current = links.get(key)
     now = harvest.now_iso()
@@ -322,7 +332,7 @@ def main(argv):
         del links[key]
         rkey = find(rejected, item)
         rejected[rkey] = sorted(set(rejected.get(rkey, [])) | {current["ticket"]})
-    harvest.write_json(state.decisions, decisions)
+    writer.write_decisions(decisions)
     print(json.dumps({"item": key, "link": links.get(key)}, ensure_ascii=False))
     return 0
 

@@ -321,7 +321,7 @@ The first real run records every drift there is now as already reported, prints 
 | Exit code | Meaning |
 |---|---|
 | 0 | Wrote `state/harvest/pending.json` |
-| 1 | Nothing to do, a run is in progress, or the baseline was recorded |
+| 1 | Nothing to do, a run is in progress, another command holds `state.lock` for over 10 seconds, or the baseline was recorded |
 | 2 | Usage error |
 | 10 | Config error, or a configured repository does not exist or is not readable |
 | 11 | `gh` is not logged in |
@@ -478,19 +478,24 @@ An `after_write` hook's `hook_due` has `writes` and the time they returned (`wri
 
 ## State files
 
-All in `state/harvest/`. Each file has one writer.
+All in `state/harvest/`.
 
 | File | Written by | Holds |
 |---|---|---|
 | `decisions.json` | `ledger.py` only | Your links and `none`s, the AI's links, AI links you rejected, your answers on fixing a status with the drift's `occurrence` and the status and `set_to` you were asked about, and the hook runs (`hooks`: the hook, the drift with its `occurrence` and `subject` (an answer or a `detect` run), or the `writes` of an `after_write` run, your note, the parent run, the drift view it started on (`view`), and when it started, finished, and with what result) |
 | `observed.json` | the precheck only | URL links, a cache of issues and PRs, `find_by_url` results, the GitHub URLs in ticket bodies, the items the AI has tried, the status of each ticket the run saw or wrote, each status write (`writes`), the writes a run has sent but not yet recorded (`pending`), the owner's answers it already said were outdated (`outdated`), the hook runs it told the agent about (`hooks`), the `detect` runs it told, and whether it told their drift after an ok run (`detect`), the done hook runs whose tickets it read again (`reread`), the links written into ticket bodies (`appended`), and the tickets appended to whose bodies the next run reads again (`reread_tickets`) |
-| `precheck.lock` | the precheck only | The lock that keeps a second precheck run from starting |
+| `state.lock` | `state.py`, `ledger.py`, and the precheck | The lock of every file here, held only while a command reads and writes them |
+| `precheck.lock` | the precheck only | The lock that keeps a second precheck run from starting, held for the whole run |
 | `seen.json` | the precheck only | When the run that last wrote it began reading (`saved_at`), the drift there is now, each with its `occurrence` (an id that is new each time the drift appears), the link of its case's Orca item (`subject`), and a status drift's cause with the status and `set_to` it was found with |
 | `pending.json` | the precheck | The events of one run, waiting for the agent |
 | `processing.json` | `state.py claim` | The events the agent is working on |
-| `stop.json` | the precheck | Why it stopped, and whether the agent told you |
+| `stop.json` | the precheck; `state.py ack-stop` marks it reported | Why it stopped, and whether the agent told you |
 | `last-run.json` | the precheck | Counts, API calls, time, and `notes` of the last run |
 | `snapshot.jsonl` | `precheck.py --shadow` only | The links, drift, and API counts of the last shadow run (see [Normalized JSONL](#normalized-jsonl)) |
+
+`scripts/state_writer.py` writes all of them, each under `state.lock`. A command that cannot get `state.lock` for 10 seconds exits 1 with `another process holds <the lock>` and changes nothing more. Run it again. A precheck that already wrote a status then leaves it to the next run, as a run that died does.
+
+A precheck looks once more, before it saves, for an agent that began while it read GitHub and the tracker. When there is one, the precheck leaves the new events in `pending.json`, prints `busy`, and exits 1, so it wakes no second agent. A later run brings them.
 
 ## Tracker adapters
 

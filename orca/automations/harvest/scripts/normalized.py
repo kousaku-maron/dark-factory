@@ -48,14 +48,14 @@ def subject(drift):
     return drift.ticket if drift.kind in TICKET_SUBJECT else drift.items[0]
 
 
-def write(path, links, drifts, run):
-    """links: {item key: model.Link}; drifts: [model.Drift]; run: last-run.json. Writes atomically."""
+def text(links, drifts, run):
+    """The file's text. links: {item key: model.Link}; drifts: [model.Drift]; run: last-run.json."""
     lines = [{"type": "run", "at": run["at"], "github_calls": run["github_calls"],
               "tracker_calls": run["tracker_calls"]}]
     lines += [{"type": "link", "item": k, "ticket": link.ticket, "by": link.by} for k, link in sorted(links.items())]
     lines += sorted(({"type": "drift", "kind": d.kind, "subject": subject(d)} for d in drifts),
                     key=lambda r: (r["kind"], r["subject"]))
-    harvest.write_text(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in lines))
+    return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in lines)
 
 
 def read(path):

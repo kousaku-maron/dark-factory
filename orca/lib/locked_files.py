@@ -33,11 +33,16 @@ class Writer:
 
     def _put(self, path, data):
         """Replaces the whole file, and None deletes it."""
-        self._check_lock(path)
         if data is None:
+            self._check_lock(path)
             _remove(path)
         else:
-            _write_json(path, data)
+            self._put_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+    def _put_text(self, path, text):
+        """Replaces the whole file with the text."""
+        self._check_lock(path)
+        _write_text(path, text)
 
 
 @contextlib.contextmanager
@@ -63,7 +68,7 @@ def _wait_for(f, path, seconds):
             time.sleep(0.02)
 
 
-def _write_json(path, data):
+def _write_text(path, text):
     """Writes atomically: temp file in the same folder with fsync, os.replace, and directory fsync."""
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, exist_ok=True)
@@ -77,8 +82,7 @@ def _write_json(path, data):
             delete=False,
         ) as f:
             tmp = f.name
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
+            f.write(text)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
