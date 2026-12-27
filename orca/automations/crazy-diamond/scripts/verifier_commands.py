@@ -15,6 +15,7 @@ import outlook
 import record_fields
 import standing_triage
 import state_files
+import state_writer
 import triage_report
 import verification_text
 import verifier_findings
@@ -139,8 +140,9 @@ def record_triage(home, state, args, publish_enabled=False, verifier_artifacts_d
                                                        entry["reason"])
         if item_number:
             entry["item"] = follow_up_item.read_open_item(item_number, entry["repo"], pr_number, [fingerprint])
-        with outlook.recording(home, state):
-            recorded = verifier_triage.append_entry(state.verifier_triage, entry)
+        with outlook.recording(home, state) as writer:
+            recorded = verifier_triage.validate_entry(entry)
+            writer.append_triage([recorded])
             logs = read_logs(state) if publish_enabled else None
     except record_fields.TriageError as e:
         return cli_args.usage_exit(f"invalid triage entry: {e}")
@@ -159,16 +161,16 @@ def record_round(home, state, args, publish_enabled, verifier_artifacts_dir):
     except (OSError, ValueError) as e:
         return cli_args.usage_exit(str(e))
     try:
-        with state_files.locked(state) if dry_run else outlook.recording(home, state):
+        with state_writer.locked(state) if dry_run else outlook.recording(home, state) as writer:
             lines, entries = read_logs(state)
             asked, recorded = verifier_questions.plan_round(
                 raw, verifier_artifacts_dir, repo, pr_number, opts["--target-sha"], lines, entries)
             if not dry_run:
                 # A run that dies in between leaves questions without records, which the next round asks again.
                 if asked:
-                    verifier_log.append_jsonl(state.verifier_questions, asked)
+                    writer.append_questions(asked)
                 if recorded:
-                    verifier_log.append_jsonl(state.verifier_triage, recorded)
+                    writer.append_triage(recorded)
     except record_fields.TriageError as e:
         return cli_args.usage_exit(f"invalid round, nothing was recorded: {e}")
 
@@ -200,8 +202,7 @@ def needs_you(state, args, verifier_artifacts_dir):
     comment = verifier_questions.render_needs_you(verifier_artifacts_dir, repo, pr_number, questions)
     path = opts["--comment-file"]
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(comment)
+        state_writer.write_text(path, comment)
     except OSError as e:
         return cli_args.usage_exit(f"cannot write --comment-file: {e}")
     orca_args = ["--comment-file", path]
@@ -247,10 +248,10 @@ def answer_question(home, state, args, publish_enabled, verifier_artifacts_dir):
     try:
         item = None
         if item_number:
-            with state_files.locked(state):
+            with state_writer.locked(state):
                 asked = find_question(read_logs(state), repo, pr_number, opts["--question"])
             item = follow_up_item.read_open_item(item_number, repo, pr_number, verifier_questions.question_findings(asked))
-        with outlook.recording(home, state):
+        with outlook.recording(home, state) as writer:
             lines, entries = read_logs(state)
             question = find_question((lines, entries), repo, pr_number, opts["--question"])
             if actor == verifier_questions.WORKER and question["owner_answered_at"]:
@@ -278,9 +279,9 @@ def answer_question(home, state, args, publish_enabled, verifier_artifacts_dir):
                 "commit_sha": None,
                 "item": item,
             }) for fingerprint in (verifier_questions.question_findings(question) if disposition else [])]
-            verifier_log.append_jsonl(state.verifier_questions, [answered])
+            writer.append_questions([answered])
             if recorded:
-                verifier_log.append_jsonl(state.verifier_triage, recorded)
+                writer.append_triage(recorded)
     except record_fields.TriageError as e:
         return cli_args.usage_exit(f"invalid answer, nothing was recorded: {e}")
     return emit_published(

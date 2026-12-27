@@ -455,6 +455,16 @@ expect_output "check-file-size: cannot read $SIZES"
 # Rule 19: only one file writes what an Automation saves, for the Automations
 # dev/lib/check-state-writers.py names.
 M="orca/automations/moody-blues/scripts"
+C="orca/automations/crazy-diamond/scripts"
+expect fail "rule 19: another file of crazy-diamond appends to a log" add "$C/precheck.py" 'open(STATE.verifier_triage, "ab").close()'
+expect_output "can change a file: open() for writing. Only $C/state_writer.py writes what this Automation saves: give the file a method there"
+expect fail "rule 19: another file of crazy-diamond claims pending.json" add "$C/state.py" 'os.replace(STATE.pending, STATE.processing)'
+expect_output "can change a file: os.replace. Only $C/state_writer.py writes"
+expect fail "rule 19: another file goes around the writer" put "$C/probe.py" 'import locked_files' 'from locked_files import holding' \
+  'import state_writer' 'state_writer.locked_files.Writer()._put("x", {})' 'state_writer._RepliesWriter(S)'
+for n in 1 2 4 5; do expect_output "$C/probe.py:$n can change a file:"; done
+expect fail "rule 19: the shared part is gone" mv orca/lib/locked_files.py orca/lib/locked.py
+expect_output "dev/lib/check-state-writers.py names orca/lib/locked_files.py, which is not here."
 expect fail "rule 19: another file opens a state file to write" add "$M/precheck.py" 'open(STATE.stop, "w").close()'
 expect_output "can change a file: open() for writing. Only $M/state_writer.py writes what this Automation saves: give the file a method there"
 expect fail "rule 19: a new file replaces a state file" put "$M/probe.py" 'import json' 'import os as o' 'def f(tmp, path):' '    o.replace(tmp, path)'

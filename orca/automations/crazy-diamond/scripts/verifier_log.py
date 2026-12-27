@@ -1,10 +1,9 @@
 """What the two verifier logs share, verifier-triage.jsonl and verifier-questions.jsonl: what each line starts with, and
-how lines are read and appended. Python standard library only.
+how lines are read. state_writer.py appends them. Python standard library only.
 """
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 
@@ -71,19 +70,3 @@ def read_jsonl(path, what, parse):
     except FileNotFoundError:
         return []
     return entries
-
-
-def append_jsonl(path, entries):
-    """Appends the entries as JSONL lines in one flushed, fsynced write. A line a crash cut off stays a line of
-    its own, so it does not swallow the first entry."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    text = "".join(json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n"
-                   for entry in entries)
-    with open(path, "ab+") as f:
-        if f.tell():
-            f.seek(-1, os.SEEK_END)
-            if f.read(1) != b"\n":
-                text = "\n" + text
-        f.write(text.encode("utf-8"))
-        f.flush()
-        os.fsync(f.fileno())

@@ -1,11 +1,9 @@
-"""The state files of crazy-diamond: where they are, how a JSON one is read and written, the lock, and the times in
-them. The two JSONL logs are read and written in verifier_log.py. Python standard library only.
+"""The state files of crazy-diamond: where they are, how a JSON one is read, and the times in them. verifier_log.py reads
+the two JSONL logs, and state_writer.py writes them all. Python standard library only.
 """
 from __future__ import annotations
 
-import contextlib
 import datetime
-import fcntl
 import json
 import os
 
@@ -34,15 +32,7 @@ class State:
         for name, filename in FILE_NAMES.items():
             setattr(self, name, os.path.join(state_dir, filename))
         self.lock = os.path.join(state_dir, "state.lock")
-
-
-@contextlib.contextmanager
-def locked(state):
-    """Holds <state>/state.lock exclusively: read-modify-write of workers.json, holds.json, and rounds.json."""
-    os.makedirs(state.dir, exist_ok=True)
-    with open(state.lock, "a", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield
+        self.replies_lock = os.path.join(state_dir, "replies.lock")
 
 
 def read_json(path, default=None):
@@ -51,23 +41,6 @@ def read_json(path, default=None):
             return json.load(f)
     except FileNotFoundError:
         return default
-
-
-def write_json(path, data):
-    """Writes atomically: a temp file in the same folder, then os.replace."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
-
-
-def remove(path):
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
 
 
 def utcnow():
