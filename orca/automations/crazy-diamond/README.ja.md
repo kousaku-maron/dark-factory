@@ -4,11 +4,11 @@
 
 > [English (`README.md`)](./README.md) | **日本語 (`README.ja.md`)**
 
-自分の open な PR を Orca Bot が見張り、起きたことを worker に片付けさせる Automation。
+自分の open な PR と、[`authors` に書いた作者](#誰の-pr-を見張るか)の open な PR を Orca Bot が見張り、起きたことを worker に片付けさせる Automation。
 
 スタンドのクレイジー・ダイヤモンドが壊れたものを直すように、壊れた PR を直す。
 
-- precheck（LLM を使わない）が定期的に GitHub の GraphQL を1回だけ呼ぶ（チェックが 100 件を超える PR があるときだけ、続きも読む）。設定したリポジトリにある自分の open な PR について、4種類の変化を探す。新しいコンフリクト、head コミットでまだ伝えていない CI 失敗、新しいコメントか編集されたコメント、および（`verifier_artifacts_dir` 設定時）head コミットの verifier artifact にある `blocking` 指摘か、まだ判断していない `suggestion` 指摘。
+- precheck（LLM を使わない）が定期的に GitHub の GraphQL を1回だけ呼ぶ（チェックが 100 件を超える PR があるときと、[コミットステータス](#pr-のコミットステータス)を書くときは、続きも読む）。設定したリポジトリにあるそれらの PR について、4種類の変化を探す。新しいコンフリクト、head コミットでまだ伝えていない CI 失敗、新しいコメントか編集されたコメント、および（`verifier_artifacts_dir` 設定時）head コミットの verifier artifact にある `blocking` 指摘か、まだ判断していない `suggestion` 指摘。
 - 変化があるときだけ Automation のエージェントが起き、`skills/crazy-diamond/SKILL.md` に従って、変化をその PR の worker に渡す。worker は PR ごとに1つ。
 - 積み重なった PR は下から順に直す。同じスタックにない PR は並行して直す。[どの PR から始めるか](#どの-pr-から始めるか)を見る。worker は同時に `max_parallel_workers` 個（既定 4）まで動かす。worker が動いている PR の変化は、その worker に渡す。
 - worker は PR 自身の head ブランチ（または変更を連鎖取り込みする自分の open なスタック PR の head ブランチ）にだけ push し、force-push はしない。返信は既定では下書きにし、自分で送るか、[PR の item で認める](#オーナーが決めた後)。ただし、人の同意やお礼だけのコメントには、すぐ thumbs-up のリアクションを付ける。config の `replies` で、一部の返信を普通のコメントとして投稿させられる。レビューの Submit、承認、変更依頼、スレッドの解決はせず、PR を開く、ready にする、マージする、閉じることもしない。
@@ -16,7 +16,7 @@
 
 ## 詳しい流れ
 
-返信は、既定では下書き。直さない理由の返信は、出してよいかを人に聞く。直したという返信は、下書きのまま残るので、人が送る。[`replies`](#設定) で `post` にした種類の返信は、聞かずに投稿する。`publish_pr_artifact` を設定すると、PR にレポートも書く。
+返信は、既定では下書き。直さない理由の返信は、出してよいかを人に聞く。直したという返信は、下書きのまま残るので、人が送る。[`replies`](#設定) で `post` にした種類の返信は、聞かずに投稿する。`publish_pr_artifact` を設定すると PR にレポートも書き、`publish_commit_status` を設定すると、残っているものがあるかをコミットステータスで示す。
 
 色と形の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
 
@@ -359,6 +359,7 @@ orca/automations/crazy-diamond/install.sh ~/.orca/bots/<bot> --bot "<ボット�
 | 設定 | 既定 | 意味 |
 |---|---|---|
 | `repositories` | なし（必須） | 自分の open な PR を見張るリポジトリ（`OWNER/REPO`）。存在しないか読めないリポジトリがあると、precheck は終了コード 10 で止まる |
+| `authors` | `"@me"`（自分） | 誰の PR を見張るかの非空リスト。[誰の PR を見張るか](#誰の-pr-を見張るか) を見る |
 | `exclude.labels` | なし | このラベルのどれかが付いた PR は誰も起こさない |
 | `exclude.branches` | なし | head ブランチがこの glob（`release/*` など）のどれかに合う PR は誰も起こさない |
 | `exclude.drafts` | `"false"` | `"true"` にすると draft の PR は誰も起こさない |
@@ -367,6 +368,8 @@ orca/automations/crazy-diamond/install.sh ~/.orca/bots/<bot> --bot "<ボット�
 | `actions` | [アクション](#アクション)のとおり | 変化の種類ごとのアクション |
 | `verifier_artifacts_dir` | 未設定（無効） | verifier の証跡 Artifact JSON（`<owner>__<repo>__<number>__<head_sha>.json`）を読むディレクトリ（ボットのホームからの相対パス。例: `state/verifications`） |
 | `publish_pr_artifact` | `false` | `true` にすると、`state.py` の `record-round`・`answer-question`・`record-triage` と precheck（PR の head に過去の指摘があるときか、指摘があって worker を待つものがないとき）が Markdown の `verification-triage` レポートを `gh api` で GitHub Pull Request Artifacts に公開する |
+| `publish_commit_status` | `false` | `true` にすると、残っているものがあるかを precheck が PR に出す。[PR のコミットステータス](#pr-のコミットステータス) を見る |
+| `commit_status` | `crazy-diamond` | そのコミットステータスの名前。1 行で書く |
 | `round_limits` | `10 / 10 / 5 / 10 / 2 / 20` | PR ごとの worker の push 回数上限。達すると item で知らせる。[ラウンド上限](#ラウンド上限) を見る |
 | `worker_models` | 引き継ぎ | worker に渡すモデルと `effort` の上書き（全体またはイベント種類ごと）。[worker のモデル設定](#worker-のモデル設定) を見る |
 | `max_parallel_workers` | 4 | 同時に動かす worker の数。安全弁。[どの PR から始めるか](#どの-pr-から始めるか) を見る |
@@ -391,8 +394,52 @@ python3 scripts/crazy-diamond/precheck.py --home .
 | 10 | 設定の誤り、または設定したリポジトリか `replies` のチームが存在しないか読めない |
 | 11 | `gh` がログインしていない |
 | 12 | `gh` がないか失敗した、または GitHub がエラーを返した |
+| 13 | [コミットステータス](#pr-のコミットステータス)を GitHub に断られた、またはほかの何かが同じ名前で書いている。PR の対応は止まらず、扱う変化がある実行は `0` で終わる |
 
 10 以上で止まったときは、理由が `state/crazy-diamond/stop.json` に残る。
+
+### 誰の PR を見張るか
+
+既定では、自分の PR だけを見張る。`authors` を書くと、そこに載せた作者の PR を見張る。自分は `"@me"`、人は GitHub のログイン名、ボットは `[bot]` を付けたログイン名で書く。ワイルドカードは使えない。
+
+```yaml
+authors:
+  - "@me"
+  - "dependabot[bot]"
+```
+
+- **`authors` に載せた相手のコードは、この PC で動く。** worker が、PR のコードを動かして直すため。その PR のブランチへの push も、自分の名前で行う。そうしてよい相手だけを載せる。
+- fork からの PR は、自分のものだけを見張る。
+- どのコメントを数えるかと、worker が何を返信してよいかは、PR の作者によって変わらない。
+- 修正を上に取り込むのは、その PR に積んだ自分の PR だけ。ほかの作者の PR には取り込まない。
+- 作者を後から足すと、その作者の open な PR は新しい PR として扱う。前からあるコンフリクト、CI の失敗、コメントも新しい変化になる。
+- 更新の新しい 20 件までという上限は、全員の PR を合わせて数える。
+- **Dependabot** は、ほかの人が push した PR の rebase をやめる。`@dependabot recreate` とコメントすると、worker のコミットを捨てて作り直す。
+
+## PR のコミットステータス
+
+`publish_commit_status: true` にすると、precheck が PR ごとに、head へ `commit_status` の名前でコミットステータスを書く。その PR に残っているものがあるかが、GitHub に日本語の 1 文で出る。文に入るのは件数だけで、コメントや指摘の中身は書かない。上から見て、最初に当てはまる行で決まる。
+
+| 状態 | いつ |
+|---|---|
+| `pending` | worker が動いている、または誰かが hold している |
+| `failure` | ラウンド上限に達したか、worker が続けて失われて、変化が残っている |
+| `error` | 変化が待っているか、worker の要るものが残っているのに、今の設定では worker を始められない |
+| `pending` | 変化が順番か worker を待っている、または precheck がこの head を初めて見た |
+| `failure` | コンフリクト、失敗したか取り消されたチェック、コメント、指摘のどれかが残っていて、直す worker はもう来ない |
+| `pending` | オーナーへの質問に答えがない、またはアクションが `notify` のものが残っている |
+| `pending` | CI が動いているか、チェックがまだ1つもない、コンフリクトの有無を GitHub が調べている、この head の検証がまだない（`verifier_artifacts_dir` を設定したときだけ）、またはコメントを全部は読めなかった |
+| `success` | 残っているものがない |
+
+- **残っているものに数えないもの:** アクションが `ignore` の種類、`comment_authors` か `replies` で外したコメント、オーナーが見送った指摘、ラウンド上限か `notify` のために worker が見なかった suggestion。その suggestion の件数は、`success` の文に入る。
+- **コメントが終わるとき:** crazy-diamond が返信したか（自分で送る下書きを残したときも含む）、返信しないことがオーナーと決まったとき。スレッドが解決済みか、コメントが非表示のとき。または、最後の編集より後に自分が答えたとき。スレッドでは、後に書いた自分のコメントはどれも答えになる。PR の会話では、相手のコメントの行を引用するか、そのコメントへのリンクを書く。crazy-diamond がオーナーに聞いた質問は、答えるまで残る。
+- **CI:** 同じチェックが何度も動いたときは、いちばん新しいものだけを数える。Automation が書いたコミットステータスは CI に数えない。チェックが1つもない head は `success` にしない。CI の開始が遅れているだけかもしれないため。CI のないリポジトリでは、`actions.ci_failed` を `ignore` にする。
+- **検証:** `verifier_artifacts_dir` を設定すると、moody-blues が検証しない head は `pending` のまま残る。2つの Automation の `authors` と除外の設定をそろえる。moody-blues を入れる前からある head は、次のコミットで検証される。
+- **書かない PR:** `exclude` で外れた PR と、検索で返る 20 件に入っていない PR には書かない。すでに付いているステータスは残る。GitHub では消せないため。ruleset でこのステータスを必須にすると、そうした PR は bypass しないとマージできない。
+- **書く人と時期:** 書くのは precheck だけ。実行の最後に、GitHub に出ている状態か文が違うときだけ書く。そのため、`success` の後に来たコメントは、すぐではなく次の precheck で反映される。baseline を記録する初回は書かない。エージェントが変化を扱っている間は、正しくなくなった `success` を取り消すだけ。複数の PR の head が同じコミットなら、いちばん悪い状態を書く。
+- **precheck が止まったとき**や動いていないときは、ステータスはそのまま残る。
+- **権限:** `gh` のユーザーに、リポジトリへの push 権限が要る。GitHub に断られたとき、またはほかの何かが同じ名前で書いているときは、書かずに終わり（終了コード `13`）、エージェントが `state/crazy-diamond/stop.json` に紐づく item を 1 回だけ Needs you にする。PR の対応は止まらない。
+- **名前を変えるとき:** ruleset でこの名前を必須にしているなら、先に ruleset を、次に `commit_status` を変える。ステータスをやめるときも、先に ruleset から外す。付いている `success` は消えないため。
 
 ## どの PR から始めるか
 
@@ -473,7 +520,7 @@ python3 scripts/crazy-diamond/state.py --home . release example-org/example-app 
 | レビュー | 新しい 30 件 |
 | レビュースレッド | 新しい 30 件、それぞれ新しいコメント 10 件 |
 
-新しいコメントは必ず新しい側にあるので、取りこぼすのは2回の実行の間に上限より多く届いたときだけ。キャンセルされたチェックは失敗に数えない。本文のあるレビューだけをコメントとして数える。行コメントがレビューの本文で `replies` の文字列に当たるのは、そのレビューが新しい 30 件に入っている間だけ。
+新しいコメントは必ず新しい側にあるので、取りこぼすのは2回の実行の間に上限より多く届いたときだけ。`publish_commit_status` を設定すると、毎回、古いコメントも追加の呼び出しで読む。キャンセルされたチェックは失敗に数えない。本文のあるレビューだけをコメントとして数える。行コメントがレビューの本文で `replies` の文字列に当たるのは、そのレビューが新しい 30 件に入っている間だけ。
 
 ## Automation を有効にする
 
@@ -525,7 +572,7 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 
 | ファイル | 書くもの | 中身 |
 |---|---|---|
-| `seen.json` | precheck だけ | open な PR ごとの、最後の mergeable の状態、head コミットで伝えた CI 失敗、見たコメント、処理済みの verifier artifact SHA |
+| `seen.json` | precheck だけ | open な PR ごとの、最後の mergeable の状態、head コミットで伝えた CI 失敗、見たコメント、処理済みの verifier artifact SHA、`publish_commit_status` を設定したときは終わっていないコメント（`open_comments`） |
 | `heads.json` | precheck だけ | open な PR ごとの head コミット、ベースブランチ、ベースのコミット、head ブランチ、`exclude` に当たるか、その head でチェックが途切れずに実行中になった時刻（`checks_since`）、コンフリクトがあるかを GitHub が答えなくなった時刻（`unknown_since`）、そのコンフリクトで worker を始めるか（`may_conflict`）、worker を始める変化が hold の終わりを待っているか（`held_change`）、`due`。`due` は、チェックが実行中で、失敗すれば worker を始めるときに `ci`、もう失敗があって待っているときに `ci_failed`。precheck は `workers.json` と `pending.json` より先に書く |
 | `holds.json` | `state.py hold` と `release`。期限が切れた hold は `route` が外す | hold と、それぞれの終わりの時刻 |
 | `workers.json` | `state.py`。失われた worker と、ほかの人の push で止まった worker の PR は、precheck が待ち行列に戻す | worker のある PR ごとに1件。`queued`、`running`、`moved`（ほかの人が push し、新しい head をまだどの precheck も読んでいない）のどれか、そのイベント、item、`run` と dispatch、`start_head_sha`、Orca に聞いた時刻、失われた worker、`moved` に続けて push で止まった worker |

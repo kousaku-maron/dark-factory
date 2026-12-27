@@ -34,7 +34,7 @@
 |---|---|---|
 | [`aerosmith`](./orca/automations/aerosmith/README.ja.md) | 自分に割り当てられた Notion のチケットから draft PR を作る | GitHub のブランチと PR、チケット本文への追記 |
 | [`moody-blues`](./orca/automations/moody-blues/README.ja.md) | 自分の open な PR を別の AI に検証させ、結果を残す | 既定では何も書かない。設定すると PR にレポートとコミットステータス |
-| [`crazy-diamond`](./orca/automations/crazy-diamond/README.ja.md) | コンフリクト、CI の失敗、コメントを直して push する | PR と、その上に積んだ自分の PR のブランチ、返信の下書き、リアクション。設定するとコメントとレポート |
+| [`crazy-diamond`](./orca/automations/crazy-diamond/README.ja.md) | コンフリクト、CI の失敗、コメントを直して push する | PR と、その上に積んだ自分の PR のブランチ、返信の下書き、リアクション。設定するとコメント、レポート、コミットステータス |
 | [`harvest`](./orca/automations/harvest/README.ja.md) | チケット・PR・issue を紐付けて、チケットの状態を管理する。状態の食い違いは、設定した原因のものだけ自動で直し、ほかは人に聞く | 許したときだけ、チケットのステータスとリンク |
 
 **のぞき窓と操作盤**: 人が PR を調べ、設定を変える道具です。
@@ -62,10 +62,10 @@
 - **Needs you で届く質問。**
   - `aerosmith`: 原因の PR が分からないチケットと、開いている PR に足すかどうか。
   - `moody-blues`: スキルがない、設定が誤っているなど、検証できない原因と、コミットステータスを書けないことだけ。指摘については聞きません。
-  - `crazy-diamond`: 方針を決めるコメントや指摘、原因が PR にない CI の失敗、下書きの返信を出すかどうか、直す回数の上限、止まった worker。`blocking` の指摘を見送れるのは人だけです。
+  - `crazy-diamond`: 方針を決めるコメントや指摘、原因が PR にない CI の失敗、下書きの返信を出すかどうか、直す回数の上限、止まった worker、コミットステータスを書けないこと。`blocking` の指摘を見送れるのは人だけです。
   - `harvest`: 食い違いのうち、自動で直すと決めていないもの。
 
-次のことは、有効にすると聞かずに進みます。draft PR を作る、自分の PR のブランチに push する、返信の下書きを書く、チケットに追記する、人の同意のコメントにリアクションを付ける。
+次のことは、有効にすると聞かずに進みます。draft PR を作る、自分の PR と、設定に載せた作者の PR のブランチに push する、返信の下書きを書く、チケットに追記する、人の同意のコメントにリアクションを付ける。
 
 ## 動かし始める
 

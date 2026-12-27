@@ -4,11 +4,11 @@
 
 > **English (`README.md`)** | [日本語 (`README.ja.md`)](./README.ja.md)
 
-An Automation in which an Orca Bot watches your own open PRs and has workers handle what comes up on them.
+An Automation in which an Orca Bot watches your own open PRs, and those of the [other authors you list](#whose-prs), and has workers handle what comes up on them.
 
 Like the stand Crazy Diamond, which restores what is broken, it fixes your broken PRs.
 
-- A precheck (no LLM) makes one GitHub GraphQL call on a schedule, and further ones only when a PR has more than 100 checks. It looks at the open PRs you authored in the configured repositories for four kinds of change: a new merge conflict, a CI failure not reported yet for the head commit, a new or edited comment, and (when `verifier_artifacts_dir` is set) a verifier artifact for the head commit with `blocking` findings or untriaged `suggestion` findings.
+- A precheck (no LLM) makes one GitHub GraphQL call on a schedule, and further ones only when a PR has more than 100 checks, or for the [commit status](#the-commit-status-on-a-pr). It looks at those PRs in the configured repositories for four kinds of change: a new merge conflict, a CI failure not reported yet for the head commit, a new or edited comment, and (when `verifier_artifacts_dir` is set) a verifier artifact for the head commit with `blocking` findings or untriaged `suggestion` findings.
 - The Automation's agent wakes only when there is a change. It follows `skills/crazy-diamond/SKILL.md` and gives each change to the PR's worker, one worker per PR.
 - PRs stacked on each other are fixed from the bottom up. PRs that are not in one stack are fixed at the same time. See [Which PR starts](#which-pr-starts). At most `max_parallel_workers` workers (default 4) run at once. A change on a PR whose worker is running goes to that worker.
 - Workers push only to the PR's own head branch, or to your own open stacked PR's head branch when propagating a change upward, and never force-push. By default they draft replies, and you send them or [approve them on the PR's item](#when-you-decided), but they put a thumbs-up on a person's comment that only agrees or thanks right away. `replies` in the config lets them post some replies as ordinary comments. They never submit, approve, or request changes on a review, never resolve a review thread, and never open, mark ready, merge, or close a PR.
@@ -16,7 +16,7 @@ Like the stand Crazy Diamond, which restores what is broken, it fixes your broke
 
 ## The flow in detail
 
-Replies are drafts by default. crazy-diamond asks you whether to post a reply that says why it will not fix something. A reply that says it fixed something stays a draft, and you send it. The kinds of reply you set to `post` in [`replies`](#configuration) are posted without asking. With `publish_pr_artifact`, it also writes a report on the pull request.
+Replies are drafts by default. crazy-diamond asks you whether to post a reply that says why it will not fix something. A reply that says it fixed something stays a draft, and you send it. The kinds of reply you set to `post` in [`replies`](#configuration) are posted without asking. With `publish_pr_artifact`, it also writes a report on the pull request, and with `publish_commit_status` a commit status that says whether anything is left on it.
 
 [How to read the figures](../../README.md#how-the-automations-work) explains the colors and shapes.
 
@@ -359,6 +359,7 @@ Edit `<bot home>/config/automations/crazy-diamond.yaml`. The comments in `config
 | Setting | Default | Meaning |
 |---|---|---|
 | `repositories` | none (required) | Watch your open PRs in these repositories (`OWNER/REPO`). A repository that does not exist or that you cannot read stops the precheck with exit code 10 |
+| `authors` | `"@me"` (you) | Non-empty list of whose PRs are watched. See [Whose PRs](#whose-prs) |
 | `exclude.labels` | none | PRs with one of these labels wake nobody |
 | `exclude.branches` | none | PRs whose head branch matches one of these globs (such as `release/*`) wake nobody |
 | `exclude.drafts` | `"false"` | `"true"` makes draft PRs wake nobody |
@@ -367,6 +368,8 @@ Edit `<bot home>/config/automations/crazy-diamond.yaml`. The comments in `config
 | `actions` | as in [Actions](#actions) | The action for each kind of change |
 | `verifier_artifacts_dir` | unset (disabled) | Optional directory relative to the bot's home (for example `state/verifications`) holding verifier artifact JSON files (`<owner>__<repo>__<number>__<head_sha>.json`) |
 | `publish_pr_artifact` | `false` | When `true`, `state.py record-round`, `answer-question`, `record-triage`, and the precheck (for a PR whose head has past findings, or findings but nothing for a worker) publish a Markdown `verification-triage` report to GitHub Pull Request Artifacts via `gh api` |
+| `publish_commit_status` | `false` | When `true`, the precheck shows on each PR whether anything is left on it. See [The commit status on a PR](#the-commit-status-on-a-pr) |
+| `commit_status` | `crazy-diamond` | The name of that commit status, in one line |
 | `round_limits` | `10 / 10 / 5 / 10 / 2 / 20` | Max worker pushes per PR before notifying you on the PR's item. See [Round limits](#round-limits) |
 | `worker_models` | inherit | Optional model and effort overrides for workers, automation-wide or per event kind. See [Worker models](#worker-models) |
 | `max_parallel_workers` | 4 | Workers running at once, as a safety valve. See [Which PR starts](#which-pr-starts) |
@@ -391,8 +394,52 @@ The first run records what is on your PRs now (conflicts, failing checks, commen
 | 10 | Config error, or a configured repository or `replies` team does not exist or is not readable |
 | 11 | `gh` is not logged in |
 | 12 | `gh` is missing or failed, or GitHub returned an error |
+| 13 | GitHub refuses the [commit status](#the-commit-status-on-a-pr), or something else writes one with that name. The work on the PRs goes on: a run with changes to handle exits `0` |
 
 When it stops with 10 or above, the reason stays in `state/crazy-diamond/stop.json`.
+
+### Whose PRs
+
+By default, crazy-diamond watches only your own PRs. `authors` lists whose PRs it takes instead: `"@me"` for you, a GitHub login for a person, and a login with `[bot]` for a bot. There are no wildcards.
+
+```yaml
+authors:
+  - "@me"
+  - "dependabot[bot]"
+```
+
+- **The code of whoever you list in `authors` runs on this computer**, because a worker runs the code of a PR to fix it. The worker also pushes to the branch of that PR as you. List only those you would let do that.
+- A PR from a fork is watched only when it is your own.
+- Which comments count, and what a worker may answer, does not depend on who wrote the PR.
+- A fix goes up only into your own PRs stacked on the PR, never into those of another author.
+- The open PRs of an author you add later count as new, with the conflicts, failing checks, and comments they already have.
+- The limit of the 20 most recently updated PRs is one limit for all authors together.
+- **Dependabot** stops rebasing a PR once someone else pushed to it. A comment `@dependabot recreate` makes it start over, without the commits of the worker.
+
+## The commit status on a PR
+
+With `publish_commit_status: true`, the precheck writes a commit status on the head of each PR, under the name in `commit_status`. GitHub then shows there whether anything is left on the PR, in one Japanese sentence. The sentence has counts, never the text of a comment or a finding. The first row that fits decides:
+
+| State | When |
+|---|---|
+| `pending` | A worker runs on the PR, or somebody holds it |
+| `failure` | The PR is at a round limit, or its workers were lost, and its changes still wait |
+| `error` | A change waits, or something is left that needs a worker, and no worker can start with the current settings |
+| `pending` | A change waits for its turn or for a worker, or the precheck sees this head for the first time |
+| `failure` | A conflict, a failed or cancelled check, a comment, or a finding is left, and no worker will come for it any more |
+| `pending` | A question to you is open, or something is left whose action is `notify` |
+| `pending` | CI runs or has no check yet, GitHub works out whether there is a conflict, the verification of this head is missing (only with `verifier_artifacts_dir`), or the comments could not all be read |
+| `success` | Nothing is left |
+
+- **What does not count as left:** a kind of change whose action is `ignore`, comments that `comment_authors` or `replies` leave out, a finding you declined, and a suggestion that no worker looked at because of a round limit or because the action is `notify`. The sentence of a `success` has the number of those suggestions.
+- **When a comment is finished:** crazy-diamond answered it, also with a draft that it leaves to you, or decided with you that it gets no answer; its thread is resolved, or it is hidden; or you answered it after its last edit. In a thread every later comment of yours is an answer. In the conversation of the PR, yours has to quote a line of the comment or link to it. A question that crazy-diamond asked you stays open until you answer it.
+- **CI:** of several runs of one check only the newest counts. A commit status that an Automation wrote is no CI. A head without any check never gets `success`, because its CI may only be late. For repositories without CI, set `actions.ci_failed` to `ignore`.
+- **Verification:** with `verifier_artifacts_dir`, a head that moody-blues does not verify stays `pending`. Give both Automations the same `authors` and exclusions. A head from before moody-blues gets its verification with the next commit.
+- **No status:** a PR that `exclude` leaves out gets none, nor does one that is not among the 20 PRs of the search. One it already has stays, because GitHub cannot delete a status. A ruleset that requires the status keeps such a PR from merging until you bypass it.
+- **Who writes it, and when:** only the precheck, at the end of a run, and only where GitHub shows another state or sentence. So a new comment changes a `success` with the next precheck, not at once. The first run, which records the baseline, writes none. While an agent handles changes, the precheck only takes back a `success` that is not true any more. When several PRs have the same head, it gets the worst of their states.
+- **When the precheck stops** or does not run, the statuses stay as they are.
+- **Permission:** the `gh` user needs push access to the repository. When GitHub refuses the status, or something else already writes one with that name, the precheck leaves it (exit code `13`), and the agent puts one Needs you item on `state/crazy-diamond/stop.json`. The work on the PRs goes on.
+- **Another name:** when a ruleset requires the status, change the name in the ruleset first and then in `commit_status`. To stop the status, take it out of the ruleset first: a `success` that is on a head stays.
 
 ## Which PR starts
 
@@ -473,7 +520,7 @@ Each run is one GraphQL call that costs about 7 rate-limit points, so a run ever
 | Reviews | the newest 30 |
 | Review threads | the newest 30, with the newest 10 comments each |
 
-A new comment is always among the newest, so the caps miss one only when more than the cap arrive between two runs. A cancelled check is not a failure. A review counts as a comment only when it has a body. A line comment matches `replies` texts through its review's body only while that review is among the newest 30.
+A new comment is always among the newest, so the caps miss one only when more than the cap arrive between two runs. With `publish_commit_status`, further calls read the older ones too, on every run. A cancelled check is not a failure. A review counts as a comment only when it has a body. A line comment matches `replies` texts through its review's body only while that review is among the newest 30.
 
 ## Enable the Automation
 
@@ -525,7 +572,7 @@ All in `state/crazy-diamond/`.
 
 | File | Written by | Holds |
 |---|---|---|
-| `seen.json` | the precheck only | Each open PR's last mergeable state, reported CI failures for its head commit, comments seen, and last processed verifier artifact SHA |
+| `seen.json` | the precheck only | Each open PR's last mergeable state, reported CI failures for its head commit, comments seen, last processed verifier artifact SHA, and, with `publish_commit_status`, the comments that are not finished (`open_comments`) |
 | `heads.json` | the precheck only | Each open PR's head commit, base branch, base commit, and head branch, whether `exclude` matches it, since when checks run on the head without a break (`checks_since`), since when GitHub does not know whether it has a conflict (`unknown_since`), whether that conflict would start a worker (`may_conflict`), whether a change that would start a worker waits for the end of a hold (`held_change`), and `due`: `ci` while checks run and a failure would start a worker, `ci_failed` when one already failed and waits. The precheck writes it before `workers.json` and `pending.json` |
 | `holds.json` | `state.py hold` and `release`; `route` removes a hold that ran out | The holds and their end times |
 | `workers.json` | `state.py`; the precheck queues the PR of a lost worker, or of one that someone else's push stopped, again | One record per PR with a worker: `queued`, `running`, or `moved` (someone else pushed, and no precheck has read the new head yet), its events, its item, its `run` and dispatch, its `start_head_sha`, when Orca was asked about it, its lost workers, and in `moved` the workers in a row that a push stopped |

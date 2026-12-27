@@ -57,8 +57,8 @@ def to_yaml(value, indent=0):
 
 
 def comment(cid, author="bob", at="2026-12-14T01:00:00Z", body="", bot=False, review=None):
-    c = {"id": cid, "author": {"__typename": "Bot" if bot else "User", "login": author}, "body": body, "updatedAt": at,
-         "url": f"https://example.com/comment/{cid}"}
+    c = {"id": cid, "author": {"__typename": "Bot" if bot else "User", "login": author}, "body": body, "createdAt": at,
+         "updatedAt": at, "url": f"https://example.com/comment/{cid}"}
     if review:
         c["pullRequestReview"] = {"id": review}
     return c
@@ -76,6 +76,7 @@ def running(name):
 def pr_node(number, repo=REPO, sha="sha1", mergeable="MERGEABLE", checks=(), comments=(), reviews=(), threads=(),
             labels=(), draft=False, head=None, base="main", base_sha="base1", fork=False):
     return {
+        "id": f"PR_{repo}_{number}",
         "number": number, "url": f"https://github.com/{repo}/pull/{number}", "title": f"PR {number}",
         "isDraft": draft, "isCrossRepository": fork, "mergeable": mergeable, "headRefName": head or f"feature/{number}", "headRefOid": sha,
         "baseRefName": base, "baseRef": {"target": {"oid": base_sha}}, "repository": {"nameWithOwner": repo},

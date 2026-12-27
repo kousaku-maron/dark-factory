@@ -4,6 +4,10 @@
 repositories:                   # Required. Watch your open PRs in these repositories (gh's OWNER/REPO)
   - example-org/example-app
 
+# authors:                      # Optional. Omitted: only you. The code of whoever is listed runs on this computer
+#   - "@me"                     # You, as gh is logged in
+#   - "dependabot[bot]"         # A PR from a fork counts only when it is yours
+
 # exclude:                      # Optional. An excluded PR is still tracked; it only wakes nobody
 #   labels:
 #     - no-crazy-diamond
@@ -52,6 +56,8 @@ actions:                        # What each kind of change makes the bot do. The
 
 # verifier_artifacts_dir: "state/verifications"  # Optional. Relative to bot home; omitted disables verifier events
 publish_pr_artifact: false      # Default false. true publishes verification-triage to GitHub PR Artifacts via gh api
+publish_commit_status: false    # Default false. true shows as a commit status on each PR whether anything is left on it
+commit_status: "crazy-diamond"  # The name of that status. A ruleset that requires it names it too
 max_parallel_workers: 4         # Workers running at once, one per PR. Only a safety valve for the computer and the
                                 # usage quota; which PRs may run together follows from how they are stacked
 state_dir: "state/crazy-diamond"  # Relative to the bot's home

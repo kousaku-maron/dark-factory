@@ -3,6 +3,8 @@
 
 Supports:
   - `gh api graphql -f query=... [-f q=...]`, for the search, the next pages of the checks of a commit, and the rest
+  - the same for the older comments, reviews, and threads of a PR (pr_search.complete_talk)
+  - `gh api --method POST /repos/<owner>/<repo>/statuses/<sha> --input -`, which saves the status in the fixture
   - `gh pr checks <number> --repo <owner>/<repo> --json name,bucket,link`
   - `gh api --method PUT /repos/<owner>/<repo>/pulls/<number>/artifacts/<identifier> --input -`
   - `gh api "/repos/<owner>/<repo>/pulls/<number>/artifacts?commit_oid=<sha>&per_page=100"`, which lists the artifacts
@@ -11,7 +13,10 @@ Supports:
     FAKE_GH_FIXTURE=fixture.json FAKE_GH_LOG=calls.jsonl gh api graphql -f query=... -f q=...
 
 The fixture holds "viewer" (login), "repos" (the repositories that exist), "prs" (search nodes in GraphQL
-shape, each with all its checks; an answer has at most 100 of them), "gone" (heads GitHub no longer has), "omit" (PR keys the search leaves out), "issue_count", "states" ({"o/r#N": "OPEN"|"MERGED"|"CLOSED"}),
+shape, each with all its checks; an answer has at most 100 of them. The author terms of the search count for a node that
+has an "author"), "talk_page" (how many comments, reviews, and threads of a PR one answer has; without it all of them),
+"no_older" (true: GitHub does not give the older ones), "older_after" (a file without which it does not give them), "refuse_statuses" ({"o/r": what gh prints when it does not write
+a status there}), "gone" (heads GitHub no longer has), "omit" (PR keys the search leaves out), "issue_count", "states" ({"o/r#N": "OPEN"|"MERGED"|"CLOSED"}),
 "teams" ({"org/team": [member logins]}; a team not listed does not exist), and "fail" ({"exit", "stdout"?, "stderr"?}, returned for every call) or "fail_put" (the same, for PUT calls only). Each call is
 appended to the log. What replies.py reads and writes is in fake_reviews.py.
 """
@@ -37,6 +42,54 @@ def with_page(commit, start):
 
 def first_page(node):
     return {**node, "commits": {"nodes": [{"commit": with_page(n["commit"], 0)} for n in node["commits"]["nodes"]]}}
+
+
+def talk_page(connection, size, before=None):
+    """The newest entries of the connection before that cursor, size of them."""
+    entries = connection["nodes"][:None if before is None else int(before)]
+    start = max(0, len(entries) - size)
+    return {"nodes": entries[start:], "pageInfo": {"hasPreviousPage": start > 0, "startCursor": str(start)}}
+
+
+def newest_talk(node, size):
+    """The PR node with the newest page of all that was said on it."""
+    threads = talk_page(node["reviewThreads"], size)
+    threads["nodes"] = [{**t, "comments": talk_page(t["comments"], size)} for t in threads["nodes"]]
+    return {**node, "reviewThreads": threads, **{name: talk_page(node[name], size) for name in ("comments", "reviews")}}
+
+
+def older_talk(fx, query):
+    """{alias: a node with one more page of a connection}"""
+    nodes = {n["id"]: n for pr in fx["prs"] for n in (pr, *pr["reviewThreads"]["nodes"])}
+    answer = {}
+    for alias, node, name, before in re.findall(
+            r'(older\d+): node\(id: "([^"]+)"\) \{ \.\.\. on \w+ \{ (\w+)\(last: \d+, before: "(\d+)"\)', query):
+        page = talk_page(nodes[node][name], fx["talk_page"], before)
+        if name == "reviewThreads":
+            page["nodes"] = [{**t, "comments": talk_page(t["comments"], fx["talk_page"])} for t in page["nodes"]]
+        refused = fx.get("no_older") or not os.path.exists(fx.get("older_after", "."))
+        answer[alias] = None if refused else {name: page}
+    return answer
+
+
+def save_status(fx, repo, sha, status):
+    """Puts the status on every PR node of that head, instead of the one with its name."""
+    context = {"__typename": "StatusContext", "context": status["context"], "state": status["state"].upper(),
+               "description": status["description"], "targetUrl": status["target_url"]}
+    for node in fx["prs"]:
+        if (node["repository"]["nameWithOwner"], node["headRefOid"]) == (repo, sha):
+            contexts = node["commits"]["nodes"][-1]["commit"]["statusCheckRollup"]["contexts"]
+            contexts["nodes"] = [*(c for c in contexts["nodes"] if c.get("context") != status["context"]), context]
+    with open(os.environ["FAKE_GH_FIXTURE"], "w", encoding="utf-8") as f:
+        json.dump(fx, f)
+
+
+def is_by(node, terms, viewer):
+    """Whether one of the author: terms of a search finds the node."""
+    if "author" not in node:
+        return True
+    name = node["author"]["login"] + ("[bot]" if node["author"]["__typename"] == "Bot" else "")
+    return name in {viewer if term == "@me" else term for term in terms}
 
 
 def pr_checks(fx, argv):
@@ -84,6 +137,10 @@ def main(argv):
         sys.stderr.write(fail.get("stderr", ""))
         return fail["exit"]
 
+    if "\n  older0: node(id:" in query:
+        print(json.dumps({"data": older_talk(fx, query)}))
+        return 0
+
     if fake_reviews.handles(argv, query):
         return fake_reviews.main(argv, fields)
 
@@ -101,6 +158,16 @@ def main(argv):
                     "type": payload.get("type"),
                 }))
                 return 0
+
+    status = re.fullmatch(r"/repos/([^/]+/[^/]+)/statuses/(\w+)", argv[3] if argv[1:3] == ["--method", "POST"] else "")
+    if status:
+        refusal = fx.get("refuse_statuses", {}).get(status[1])
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
+        save_status(fx, status[1], status[2], json.loads(raw_stdin))
+        print("{}")
+        return 0
 
     listed = re.fullmatch(r"(/repos/[^/]+/[^/]+/pulls/\d+/artifacts)\?commit_oid=([0-9a-f]+)&per_page=100", argv[-1])
     if argv[:1] == ["api"] and listed:
@@ -153,9 +220,12 @@ def main(argv):
     if "viewer" in query:
         data["viewer"] = {"login": fx.get("viewer", "alice")}
     if "search(" in query:
-        repos = re.findall(r"repo:(\S+)", fields.get("q", ""))
+        repos, authors = (re.findall(rf"\b{term}:(\S+)", fields.get("q", "")) for term in ("repo", "author"))
         nodes = [first_page(n) for n in fx.get("prs", []) if n["repository"]["nameWithOwner"] in repos
-                 and f"{n['repository']['nameWithOwner']}#{n['number']}" not in fx.get("omit", [])]
+                 and f"{n['repository']['nameWithOwner']}#{n['number']}" not in fx.get("omit", [])
+                 and is_by(n, authors, fx.get("viewer", "alice"))]
+        if "talk_page" in fx:
+            nodes = [newest_talk(n, fx["talk_page"]) for n in nodes]
         data["search"] = {"issueCount": fx.get("issue_count", len(nodes)), "nodes": nodes}
     print(json.dumps({"data": data, **({"errors": errors} if errors else {})}))
     if errors:

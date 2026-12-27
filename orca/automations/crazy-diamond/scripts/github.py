@@ -46,7 +46,7 @@ def classify(code, out, err, repo_aliases=None, missing_ok=False):
     raise GhError("api", f"gh exited {code}: {lines[-1] if lines else 'no JSON output'}")
 
 
-def graphql(query, variables=None, repo_aliases=None, missing_ok=False):
+def graphql(query, variables=None, repo_aliases=None, missing_ok=False, timeout=120):
     gh = shutil.which("gh")
     if not gh:
         raise GhError("api", "gh is not on PATH; install the GitHub CLI")
@@ -54,7 +54,7 @@ def graphql(query, variables=None, repo_aliases=None, missing_ok=False):
     for key, value in (variables or {}).items():
         cmd += ["-f", f"{key}={value}"]
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise GhError("api", f"cannot run gh: {e}") from None
     return classify(p.returncode, p.stdout, p.stderr, repo_aliases, missing_ok)

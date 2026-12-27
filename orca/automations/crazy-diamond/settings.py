@@ -1,6 +1,8 @@
 """What Bot Config shows and edits of crazy-diamond's config (orca/lib/automation_settings.py)."""
 from automation_settings import AutomationSettingsSpec, SettingFieldSpec, WorkerModelsSpec, reader
+import commit_status
 import crazy_diamond
+import pr_authors
 
 ACTION_FIELDS = {  # kind -> the field's label, and what its standard job does
     "conflict": ("対応: コンフリクト", "ベースブランチを取り込んで、コンフリクトを解消する"),
@@ -89,6 +91,17 @@ SETTINGS = AutomationSettingsSpec(
             item_pattern=f"^{crazy_diamond.REPO_RE}$",
             quote_string=False,
         ),
+        SettingFieldSpec(
+            key="authors",
+            label="対象の作者",
+            hint="@me は自分です。ここに載せた相手の PR のコードは、この PC で動き、そのブランチに push します。fork からの"
+                 "PR は、自分のものだけが対象です。",
+            group="general",
+            field_type="string_list",
+            default=pr_authors.DEFAULT_AUTHORS,
+            item_pattern=pr_authors.AUTHOR_PATTERN,
+            empty_removes_key=True,
+        ),
         *(action_field(kind) for kind in crazy_diamond.KINDS),
         allowed_reply_field(crazy_diamond.HUMAN, "人間"),
         allowed_reply_field(crazy_diamond.MACHINE, "Bot"),
@@ -156,6 +169,23 @@ SETTINGS = AutomationSettingsSpec(
             field_type="bool",
             default=crazy_diamond.DEFAULT_PUBLISH_PR_ARTIFACT,
             quote_bool=False,
+        ),
+        SettingFieldSpec(
+            key="publish_commit_status",
+            label="コミットステータスを書く",
+            group="general",
+            field_type="bool",
+            default=crazy_diamond.DEFAULT_PUBLISH_COMMIT_STATUS,
+            quote_bool=False,
+        ),
+        SettingFieldSpec(
+            key="commit_status",
+            label="コミットステータスの名前",
+            group="general",
+            field_type="string",
+            default=crazy_diamond.DEFAULT_COMMIT_STATUS,
+            pattern=commit_status.NAME_PATTERN,
+            required=True,
         ),
         SettingFieldSpec(
             key="state_dir",

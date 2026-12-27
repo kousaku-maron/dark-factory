@@ -34,7 +34,7 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 |---|---|---|
 | [`aerosmith`](./orca/automations/aerosmith/README.md) | Opens draft pull requests from the Notion tickets assigned to you | GitHub branches and pull requests, and text at the end of a ticket's body |
 | [`moody-blues`](./orca/automations/moody-blues/README.md) | Has another AI verify your open pull requests, and keeps the results | Nothing by default. A report and a commit status on the pull request when you turn them on |
-| [`crazy-diamond`](./orca/automations/crazy-diamond/README.md) | Fixes conflicts, CI failures, and comments, and pushes | The branches of the pull request and of yours stacked on it, draft replies, and reactions. Comments and a report when you turn them on |
+| [`crazy-diamond`](./orca/automations/crazy-diamond/README.md) | Fixes conflicts, CI failures, and comments, and pushes | The branches of the pull request and of yours stacked on it, draft replies, and reactions. Comments, a report, and a commit status when you turn them on |
 | [`harvest`](./orca/automations/harvest/README.md) | Links tickets, pull requests, and issues, and tracks the status of the tickets. It fixes a wrong status on its own only for the causes you set, and asks you about the others | A ticket's status and links, only when you allow it |
 
 **The window and the control panel**: tools for looking at pull requests and changing settings.
@@ -62,10 +62,10 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 - **The questions that arrive as Needs you.**
   - `aerosmith`: a ticket when it cannot tell which pull request caused the problem, and whether to add to an open pull request.
   - `moody-blues`: only what keeps it from verifying, such as a missing skill or a wrong setting, and a commit status it cannot write. It never asks about a finding.
-  - `crazy-diamond`: a comment or finding that sets the direction, a CI failure that the pull request did not cause, whether to post a drafted reply, the limit on rounds of fixes, and a worker that stopped. Only you can decline a `blocking` finding.
+  - `crazy-diamond`: a comment or finding that sets the direction, a CI failure that the pull request did not cause, whether to post a drafted reply, the limit on rounds of fixes, a worker that stopped, and a commit status it cannot write. Only you can decline a `blocking` finding.
   - `harvest`: each disagreement that you have not set to be fixed on its own.
 
-Once you enable them, the bots do these without asking: open a draft pull request, push to the branch of your own pull request, write draft replies, add text to a ticket, and react to a comment in which a person agrees.
+Once you enable them, the bots do these without asking: open a draft pull request, push to the branch of your own pull request or of an author you list, write draft replies, add text to a ticket, and react to a comment in which a person agrees.
 
 ## Start
 

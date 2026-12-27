@@ -8,11 +8,12 @@ import fnmatch
 
 import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
 from commit_status import without_marks
-from pr_checks import head_contexts
+from pr_checks import head_contexts, newest_runs
 
 FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"}
 FAILED_STATES = {"FAILURE", "ERROR"}
 RUNNING_STATES = {"PENDING", "EXPECTED"}
+GOOD_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -26,6 +27,9 @@ class Comment:
     text: str = ""         # what replies include and exclude match: the body, and for a review comment its review's body
     thread_id: str = None
     path: str = None
+    created_at: str = ""
+    closed: bool = False   # its thread is resolved, or it is hidden
+    draft: bool = False    # the viewer's own, in a review not sent yet
 
 
 @dataclasses.dataclass(frozen=True)
@@ -52,6 +56,9 @@ class PR:
     comments: tuple  # Comment
     is_fork: bool    # the head branch is in another repository
     ci_running: bool  # a check on head_sha has not ended
+    unsuccessful: int = 0  # the checks that ended without success, also a canceled one, when no later run replaces them
+    ci_ended: bool = False  # there are checks, and each has ended, also the workflow it is in: that may have more to start
+    checks: tuple = ()  # the contexts of the head as GitHub gave them, with the marks of Automations
 
     def to_dict(self):
         return {"key": self.key, "repo": self.repo, "number": self.number, "url": self.url, "title": self.title,
@@ -68,9 +75,29 @@ def _checks(node):
     return without_marks(head_contexts(node))
 
 
+def _runs(c):
+    return c.get("status") != "COMPLETED" if c.get("__typename") == "CheckRun" else c.get("state") in RUNNING_STATES
+
+
 def _ci_running(node):
-    return any(c.get("status") != "COMPLETED" if c.get("__typename") == "CheckRun" else c.get("state") in RUNNING_STATES
-               for c in _checks(node))
+    return any(map(_runs, _checks(node)))
+
+
+def _unsuccessful(node):
+    def is_good(c):
+        return (c.get("conclusion") in GOOD_CONCLUSIONS if c.get("__typename") == "CheckRun" else
+                c.get("state") == "SUCCESS")
+    return sum(not _runs(c) and not is_good(c) for c in newest_runs(_checks(node)))
+
+
+def _ended(c):
+    suite = c.get("checkSuite") or {}
+    return not _runs(c) and (not suite.get("workflowRun") or suite.get("status") == "COMPLETED")
+
+
+def _ci_ended(node):
+    checks = newest_runs(_checks(node))
+    return bool(checks) and all(map(_ended, checks)) and not _ci_running(node)
 
 
 def _failing(node):
@@ -83,7 +110,8 @@ def _failing(node):
     return tuple(found[name] for name in sorted(found))
 
 
-def _comments(node):
+def comments(node):
+    """The Comments of a PR node, as far as GitHub gave them."""
     def author(c):
         return ((c.get("author") or {}).get("login")) or "ghost"
 
@@ -92,7 +120,8 @@ def _comments(node):
 
     def made(c, kind, text, **extra):
         return Comment(c["id"], kind, author(c), c.get("updatedAt", ""), c.get("url", ""), machine=machine(c),
-                       text=text, **extra)
+                       text=text, created_at=c.get("createdAt") or "", draft=c.get("state") == "PENDING",
+                       **{"closed": bool(c.get("isMinimized")), **extra})
 
     reviews = nodes(node.get("reviews"))
     review_bodies = {r["id"]: r.get("body") or "" for r in reviews}
@@ -103,7 +132,7 @@ def _comments(node):
         for c in nodes(t.get("comments")):
             review = review_bodies.get(((c.get("pullRequestReview") or {}).get("id")), "")
             out.append(made(c, "review_comment", f"{c.get('body') or ''}\n{review}", thread_id=t.get("id"),
-                            path=t.get("path")))
+                            path=t.get("path"), closed=bool(t.get("isResolved") or c.get("isMinimized"))))
     return tuple(out)
 
 
@@ -116,8 +145,9 @@ def parse_pr(node):
               head_sha=node.get("headRefOid", ""), base_ref=node.get("baseRefName", ""),
               base_sha=((node.get("baseRef") or {}).get("target") or {}).get("oid") or "",
               labels=tuple(n.get("name", "") for n in nodes(node.get("labels"))),
-              failing=_failing(node), comments=_comments(node), is_fork=bool(node.get("isCrossRepository")),
-              ci_running=_ci_running(node))
+              failing=_failing(node), comments=comments(node), is_fork=bool(node.get("isCrossRepository")),
+              ci_running=_ci_running(node), unsuccessful=_unsuccessful(node), ci_ended=_ci_ended(node),
+              checks=tuple(head_contexts(node)))
 
 
 def is_excluded(cfg, pr):

@@ -101,11 +101,8 @@ def plan(cfg, viewer, seen_prs, prs, blocked=frozenset(), ci_waits=frozenset(), 
         comments, targets = dict(prev_comments), []
         for c in pr.comments:
             known = prev_comments.get(c.id)
-            author = crazy_diamond.norm_login(c.author)
             author_class = crazy_diamond.MACHINE if c.machine else crazy_diamond.HUMAN
-            wanted = (author != me and (not cfg.comment_authors or author in cfg.comment_authors)
-                      and cfg.replies.classes[author_class].wants(c.text))
-            if wanted and (known is None or c.updated_at > known):
+            if cfg.counts(me, c) and (known is None or c.updated_at > known):
                 entry = {"id": c.id, "type": c.type, "author": c.author, "class": author_class, "url": c.url,
                          "updated_at": c.updated_at, "edited": known is not None}
                 entry.update({k: v for k, v in (("thread_id", c.thread_id), ("path", c.path)) if v})
