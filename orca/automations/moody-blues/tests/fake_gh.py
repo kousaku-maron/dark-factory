@@ -2,7 +2,7 @@
 """A fake `gh` for moody-blues tests.
 
 Supports:
-  - `gh api graphql -f query=... [-f q=...]`
+  - `gh api graphql -f query=... [-f q=...]`, for the search and for the next pages of the checks of a commit
   - `gh api --paginate --slurp repos/<owner>/<repo>/pulls/<number>/files`
   - `gh api repos/<owner>/<repo>/compare/<a>...<b>?per_page=1`, and the same with the diff media type
   - `gh api --method PUT /repos/<owner>/<repo>/pulls/<number>/artifacts/<identifier> --input -`
@@ -10,7 +10,8 @@ Supports:
 The JSON fixture (FAKE_GH_FIXTURE) holds:
   - "viewer": login string
   - "repos": list of existing OWNER/REPO strings
-  - "prs": list of GraphQL PullRequest nodes
+  - "prs": list of GraphQL PullRequest nodes, each with all its checks; an answer has at most 100 of them
+  - "commits": {"<head>": <what the query for its next checks gets instead of the commit>}
   - "pr_files": {"OWNER/REPO#N": ["path1", ...]} for paginated REST file calls
   - "ancestors": {"<commit>": ["<commits it contains>", ...]}
   - "diffs": {"<base>...<head>": "<diff>"}; a pair it lacks is a 404
@@ -23,6 +24,24 @@ import os
 import re
 import sys
 import time
+
+PAGE_SIZE = 100
+
+
+def with_page(commit, start):
+    """The commit with the page of its checks that begins at start."""
+    rollup = commit.get("statusCheckRollup")
+    if not rollup:
+        return commit
+    contexts, end = rollup["contexts"], start + PAGE_SIZE
+    page = {"totalCount": len(contexts["nodes"]), "nodes": contexts["nodes"][start:end],
+            "pageInfo": {"hasNextPage": end < len(contexts["nodes"]), "endCursor": f"after-{end}"}}
+    return {**commit, "statusCheckRollup": {**rollup, "contexts": page}}
+
+
+def first_page(node):
+    commits = [{"commit": with_page(n["commit"], 0)} for n in node["commits"]["nodes"]]
+    return {**node, "commits": {"nodes": commits}}
 
 
 def main(argv):
@@ -63,11 +82,18 @@ def main(argv):
                 )
             elif rest == "nameWithOwner":
                 data[alias] = {"nameWithOwner": repo}
+        for alias, repo_owner, repo_name, oid, start in re.findall(
+            r'(\w+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ object\(oid: "(\w+)"\)'
+            r' \{ \.\.\. on Commit \{ statusCheckRollup \{ contexts\(first: 100, after: "after-(\d+)"\)', query
+        ):
+            commit = next(n["commits"]["nodes"][-1]["commit"] for n in fx["prs"]
+                          if n["headRefOid"] == oid and n["repository"]["nameWithOwner"] == f"{repo_owner}/{repo_name}")
+            data[alias] = {"object": fx.get("commits", {}).get(oid, with_page(commit, int(start)))}
         if "viewer" in query:
             data["viewer"] = {"login": fx.get("viewer", "alice")}
         if "search(" in query:
             repos = re.findall(r"repo:(\S+)", fields.get("q", ""))
-            nodes = [n for n in fx.get("prs", []) if n["repository"]["nameWithOwner"] in repos]
+            nodes = [first_page(n) for n in fx.get("prs", []) if n["repository"]["nameWithOwner"] in repos]
             data["search"] = {"issueCount": fx.get("issue_count", len(nodes)), "nodes": nodes}
         print(json.dumps({"data": data, **({"errors": errors} if errors else {})}))
         if errors:
@@ -111,9 +137,8 @@ def main(argv):
         if m:
             key = f"{m.group(1)}#{m.group(2)}"
             paths = fx.get("pr_files", {}).get(key, [])
-            page_size = 100
             items = [{"filename": p} for p in paths]
-            pages = [items[i:i + page_size] for i in range(0, len(items), page_size)] or [[]]
+            pages = [items[i:i + PAGE_SIZE] for i in range(0, len(items), PAGE_SIZE)] or [[]]
             if "--slurp" in argv:
                 print(json.dumps(pages))
             else:

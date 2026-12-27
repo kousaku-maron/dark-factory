@@ -103,7 +103,8 @@ orca/automations/moody-blues/install.sh ~/.orca/bots/<bot> --bot "<ボットの�
 - **チェック 0 件は green ではない:** コミットなし、`statusCheckRollup` なし、または context が `0` 件の PR は `ci_status` が `"none"` を返すため、`require_ci_green: true` ではスキップされる。
 - `CheckRun`: `status != "COMPLETED"` は `"pending"`。`conclusion` が `{"SUCCESS", "NEUTRAL", "SKIPPED"}` なら green、それ以外（`CANCELLED` や `FAILURE` を含む）は失敗。
 - `StatusContext`: `state == "SUCCESS"` は green、`{"PENDING", "EXPECTED"}` は `"pending"`、それ以外は失敗。
-- `rollup.state`: どれかが pending か `rollup.state` が `PENDING`/`EXPECTED` なら `"pending"`。どれかが失敗か `rollup.state` が `FAILURE`/`ERROR`（または値があり `SUCCESS` 以外）なら `"failed"`。それ以外は `"green"`。
+- **全体の判定:** どれかが pending なら `"pending"`。pending がなく、どれかが失敗なら `"failed"`。それ以外は `"green"`。チェックが 100 件を超える PR では、`precheck.py` が GraphQL を追加で呼び、残りもすべて読む。
+- **Automation が書いたステータスは数えない:** `targetUrl` に `#automation-status=` を含む `StatusContext` は、状態に関係なく、判定の前に除く。GitHub の `rollup.state` にはこれも含まれるため、`ci_status` は `rollup.state` を見ない。
 
 `require_ci_green: false` にすると `"none"`・`"pending"`・`"failed"` の PR も対象になる。
 

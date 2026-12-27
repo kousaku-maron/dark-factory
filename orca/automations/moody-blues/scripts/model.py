@@ -7,9 +7,10 @@ import dataclasses
 import fnmatch
 import re
 
+from commit_status import without_marks
+
 GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 PENDING_STATES = {"PENDING", "EXPECTED"}
-FAILED_STATES = {"FAILURE", "ERROR"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -110,15 +111,17 @@ def nodes(value):
     return [n for n in ((value or {}).get("nodes") or []) if n]
 
 
-def ci_status(node):
-    """Returns 'green', 'pending', 'failed', or 'none' for a PR node's latest commit checks."""
+def head_contexts(node):
+    """The `contexts` connection of a PR node's latest commit, or None when it has no checks."""
     commits = nodes(node.get("commits"))
-    if not commits:
-        return "none"
-    rollup = (commits[-1].get("commit") or {}).get("statusCheckRollup")
-    if not rollup:
-        return "none"
-    contexts = nodes(rollup.get("contexts"))
+    rollup = (commits[-1].get("commit") or {}).get("statusCheckRollup") if commits else None
+    return (rollup or {}).get("contexts")
+
+
+def ci_status(node):
+    """Returns 'green', 'pending', 'failed', or 'none' for a PR node's latest commit checks, without the statuses that
+    Automations wrote. GitHub's own rollup state counts those too, so it is not read."""
+    contexts = without_marks(nodes(head_contexts(node)))
     if not contexts:
         return "none"
     has_pending = False
@@ -136,14 +139,9 @@ def ci_status(node):
                 has_pending = True
             elif state != "SUCCESS":
                 has_failed = True
-    rollup_state = rollup.get("state")
-    if has_pending or rollup_state in PENDING_STATES:
+    if has_pending:
         return "pending"
-    if has_failed or rollup_state in FAILED_STATES:
-        return "failed"
-    if rollup_state is not None and rollup_state != "SUCCESS":
-        return "failed"
-    return "green"
+    return "failed" if has_failed else "green"
 
 
 def parse_pr(node):
