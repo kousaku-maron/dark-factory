@@ -56,6 +56,7 @@ write	orca/automations/harvest/scripts/notion_adapter.py
 write	orca/automations/harvest/scripts/precheck.py
 write	orca/automations/harvest/scripts/ledger.py
 write	orca/automations/crazy-diamond/scripts/*
+write	orca/automations/moody-blues/scripts/pr_statuses.py
 write	orca/lib/commit_status.py
 write	orca/lib/locked_files.py
 write	orca/lib/pr_stack.py
