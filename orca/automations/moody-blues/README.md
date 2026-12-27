@@ -104,7 +104,7 @@ Two separate questions decide when a PR gets its worker. `state.py show` prints 
 | crazy-diamond has not looked at it, at its new head, or at the findings just saved for it yet, has findings, a comment, a conflict, or a failed check to handle, or is fixing it | Waits |
 | Its checks still run, and crazy-diamond would fix a failure | Waits |
 | `crazy_diamond_outlook` is set and [cannot be read](#when-the-state-of-crazy-diamond-cannot-be-read) | Waits, also after 6 hours |
-| It is verified, and only the owner's answer is left | Goes ahead |
+| It is verified, and only a person's decision is left | Goes ahead |
 | Its checks failed and nobody fixes them, or it has no checks | Goes ahead |
 | `exclude` matches it (a draft with `drafts: "true"`, too), `path_globs` does not, or it is in the baseline | Goes ahead |
 | crazy-diamond holds it, is at its round limit, or excludes it | Goes ahead |
@@ -363,7 +363,11 @@ The report is in Japanese (`orca/lib/verification_text.py`). In order, it shows 
 orca automations edit <id> --enabled
 ```
 
-The Automation runs with `--results-to none`, so the agent's final message reaches no one and every run ends with `NO_REPLY`. Updates are written only to each case's Orca item (looked up via `orca bot item list --link <link>`): a `fail` verdict sets the item to Needs you with a question and options, a `pass` verdict adds a comment and parks the item as Waiting (unless another question to you on the item, such as one from crazy-diamond, is still unanswered; it then stays Needs you), and a run with nothing to verify writes nothing.
+The Automation runs with `--results-to none`, so the final message of a run it starts reaches no one, and the run ends with `NO_REPLY`. Updates go on each case's Orca item (looked up via `orca bot item list --link <link>`), and a run with nothing to verify writes nothing.
+
+moody-blues only verifies. Either verdict adds a comment to the PR's item, for a `fail` with the PR's URL and each proven `blocking` finding, and parks the item as Waiting. When a question to you on the item, such as one from crazy-diamond, is still unanswered, the item stays Needs you with that question. After a `fail`, the agent's last message in its conversation in Orca also says that verification failed.
+
+It never asks what to do about a finding. crazy-diamond decides that when its [`verifier_artifacts_dir`](../crazy-diamond/README.md#configuration) names the folder of the results; without it, the finding waits for you. moody-blues asks you something only when it cannot verify: the precheck stopped on an error, a [`pstack` skill is missing](#pstack-skill-availability-precheck), or [the state of crazy-diamond cannot be read](#when-the-state-of-crazy-diamond-cannot-be-read).
 
 ## Tests
 

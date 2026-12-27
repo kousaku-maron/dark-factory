@@ -33,7 +33,7 @@ flowchart TB
   ticket <-->|"every 15 min"| harvest
   pr --> harvest
   aero -->|"Needs you"| you
-  moody -->|"Needs you"| you
+  moody -->|"pass or fail"| you
   crazy -->|"Needs you"| you
   harvest -->|"Needs you"| you
   you ==>|"merge"| main
@@ -137,10 +137,10 @@ flowchart TB
   report[("Report on the PR<br/>GitHub")]:::data
   wait["No verification now"]:::prog
   agent{{"The agent<br/>reads the result"}}:::ai
-  ok[("Comment on the item")]:::data
+  ok[("Comment on the item<br/>asks nothing")]:::data
   pre["precheck, every minute<br/>picks commits to verify"]:::prog
   carry["Carry the last result over"]:::prog
-  you(["You<br/>fix it or accept it"]):::you
+  you(["You<br/>read the result"]):::you
   crazy[["3. crazy-diamond"]]:::part
   worker{{"Verifying worker<br/>up to four at a time<br/>another AI, told not to edit"}}:::ai
   save["state.py write-artifact<br/>makes unproven findings<br/>suggestions, sets verdict"]:::prog
@@ -148,8 +148,8 @@ flowchart TB
   worker --> save
   file -.->|"verifier_artifacts_dir"| crazy
   carry --> file
-  agent -->|"pass"| ok
-  agent -->|"fail"| you
+  agent -->|"pass or fail"| ok
+  ok --> you
   pre -->|"only took in its base,<br/>no undecided findings"| carry
   save -->|"worker's report"| agent
   pre -->|"CI not green, a PR<br/>below still changes,<br/>or already verified"| wait
@@ -200,7 +200,7 @@ flowchart TB
 
 ### 4. Verifying and fixing repeat
 
-When crazy-diamond pushes, the new commit goes back to CI and verification. By default, it pushes to one pull request at most 2 times for moody-blues findings, 5 for comments from bots, 10 each for conflicts, CI failures, and comments from people, and 20 in all. The count starts again from 0 when someone else pushes. A `fail` always reaches you. With the dotted arrow set up, crazy-diamond starts to fix it without waiting for your answer.
+When crazy-diamond pushes, the new commit goes back to CI and verification. By default, it pushes to one pull request at most 2 times for moody-blues findings, 5 for comments from bots, 10 each for conflicts, CI failures, and comments from people, and 20 in all. The count starts again from 0 when someone else pushes. moody-blues tells you about a `pass` and a `fail` on the Orca item, and asks nothing. With the dotted arrow set up, crazy-diamond fixes the findings and asks you about the ones it cannot decide. Without it, you decide what to do about them.
 
 ```mermaid
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
@@ -209,7 +209,7 @@ flowchart TB
   moody{{"2. moody-blues<br/>verifies it"}}:::ai
   file[("Result file")]:::data
   count["3. crazy-diamond<br/>checks its push count"]:::prog
-  ship(["You<br/>on fail, decide on a fix<br/>mark it ready and merge"]):::you
+  ship(["You<br/>read the result<br/>mark it ready and merge"]):::you
   ci["CI"]:::prog
   limit(["You<br/>reset the count,<br/>or take over"]):::you
   fix{{"3. crazy-diamond<br/>a worker fixes it"}}:::ai
@@ -297,7 +297,7 @@ flowchart TB
 - **Marking a draft ready.** aerosmith opens its pull requests as drafts. crazy-diamond is told never to mark one ready and never to resolve a review thread.
 - **The questions that arrive as Needs you.**
   - `aerosmith`: a ticket when it cannot tell which pull request caused the problem, and whether to add to an open pull request.
-  - `moody-blues`: when a verification says `fail`, whether to fix it or accept it as it is.
+  - `moody-blues`: only what keeps it from verifying, such as a missing skill or a wrong setting. It never asks about a finding.
   - `crazy-diamond`: a comment or finding that sets the direction, a CI failure that the pull request did not cause, whether to post a drafted reply, the limit on rounds of fixes, and a worker that stopped. Only you can decline a `blocking` finding.
   - `harvest`: each disagreement that you have not set to be fixed on its own.
 

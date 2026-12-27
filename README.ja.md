@@ -33,7 +33,7 @@ flowchart TB
   ticket <-->|"15分ごと"| harvest
   pr --> harvest
   aero -->|"Needs you"| you
-  moody -->|"Needs you"| you
+  moody -->|"pass か fail"| you
   crazy -->|"Needs you"| you
   harvest -->|"Needs you"| you
   you ==>|"マージ"| main
@@ -137,10 +137,10 @@ flowchart TB
   report[("PR のレポート<br/>GitHub")]:::data
   wait["始めない"]:::prog
   agent{{"エージェント<br/>結果を読む"}}:::ai
-  ok[("item にコメント")]:::data
+  ok[("item にコメント<br/>質問はしない")]:::data
   pre["precheck（1分ごと）<br/>検証する commit を選ぶ"]:::prog
   carry["前の結果を引き継ぐ"]:::prog
-  you(["人<br/>直すか、受け入れるか"]):::you
+  you(["人<br/>結果を読む"]):::you
   crazy[["3. crazy-diamond"]]:::part
   worker{{"検証の worker<br/>同時に4つまで<br/>別の AI、編集は禁止"}}:::ai
   save["state.py write-artifact<br/>証明のない指摘を<br/>提案に下げて判定する"]:::prog
@@ -148,8 +148,8 @@ flowchart TB
   worker --> save
   file -.->|"verifier_artifacts_dir"| crazy
   carry --> file
-  agent -->|"pass"| ok
-  agent -->|"fail"| you
+  agent -->|"pass か fail"| ok
+  ok --> you
   pre -->|"base の取り込みだけ、<br/>未決の指摘なし"| carry
   save -->|"worker の報告"| agent
   pre -->|"CI が通っていない、<br/>下の PR がまだ変わる、<br/>検証済み"| wait
@@ -200,7 +200,7 @@ flowchart TB
 
 ### 4. 検証と修正を繰り返す
 
-crazy-diamond が push すると、新しい commit がまた CI と検証に戻ります。1つの PR に push する回数の上限は、既定では、moody-blues の指摘で2回、ボットのコメントで5回、コンフリクト、CI の失敗、人のコメントでそれぞれ10回、全部で20回です。ほかの誰かが push すると、0から数え直します。`fail` はいつも人に届きます。点線をつなぐと、crazy-diamond は人の答えを待たずに直し始めます。
+crazy-diamond が push すると、新しい commit がまた CI と検証に戻ります。1つの PR に push する回数の上限は、既定では、moody-blues の指摘で2回、ボットのコメントで5回、コンフリクト、CI の失敗、人のコメントでそれぞれ10回、全部で20回です。ほかの誰かが push すると、0から数え直します。moody-blues は、`pass` も `fail` も Orca の item で人に知らせるだけで、質問はしません。点線をつなぐと、crazy-diamond が指摘を直し、決められないものだけを人に聞きます。つながないときは、指摘をどうするかを人が決めます。
 
 ```mermaid
 %%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
@@ -209,7 +209,7 @@ flowchart TB
   moody{{"2. moody-blues<br/>検証する"}}:::ai
   file[("検証結果のファイル")]:::data
   count["3. crazy-diamond<br/>push した回数を見る"]:::prog
-  ship(["人<br/>fail なら直すか決める<br/>ready にして、マージする"]):::you
+  ship(["人<br/>結果を読む<br/>ready にして、マージする"]):::you
   ci["CI"]:::prog
   limit(["人<br/>回数を戻して続けるか、<br/>自分で見るか"]):::you
   fix{{"3. crazy-diamond<br/>worker が直す"}}:::ai
@@ -297,7 +297,7 @@ flowchart TB
 - **draft を ready にすること。** aerosmith は PR を draft で開きます。crazy-diamond には、ready にすることと、レビューのスレッドを解決済みにすることを禁じています。
 - **Needs you で届く質問。**
   - `aerosmith`: 原因の PR が分からないチケットと、開いている PR に足すかどうか。
-  - `moody-blues`: 検証が `fail` のとき、直すか、そのまま受け入れるか。
+  - `moody-blues`: スキルがない、設定が誤っているなど、検証できない原因だけ。指摘については聞きません。
   - `crazy-diamond`: 方針を決めるコメントや指摘、原因が PR にない CI の失敗、下書きの返信を出すかどうか、直す回数の上限、止まった worker。`blocking` の指摘を見送れるのは人だけです。
   - `harvest`: 食い違いのうち、自動で直すと決めていないもの。
 

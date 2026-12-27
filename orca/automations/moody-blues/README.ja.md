@@ -104,7 +104,7 @@ PR に worker が付く時期は、2 つの別々の判断で決まる。`state.
 | crazy-diamond が、その PR か、新しい head か、保存したばかりの指摘をまだ見ていないか、指摘、コメント、コンフリクト、CI の失敗をこれから扱うか、直している最中 | 待つ |
 | CI が実行中で、失敗すれば crazy-diamond が直す | 待つ |
 | `crazy_diamond_outlook` を設定してあるのに、[読めない](#crazy-diamond-の状態が読めないとき) | 6 時間を過ぎても待つ |
-| 検証済みで、残っているのがオーナーの答えだけ | 進む |
+| 検証済みで、残っているのが人の判断だけ | 進む |
 | CI が失敗していて、誰も直さない。または、CI がない | 進む |
 | `exclude` に当たる（`drafts: "true"` のときの draft も）、`path_globs` に合わない、または baseline にある | 進む |
 | crazy-diamond で hold 中、ラウンド上限に達した、または除外されている | 進む |
@@ -363,7 +363,11 @@ python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUM
 orca automations edit <id> --enabled
 ```
 
-`--results-to none` で動かすため、エージェントの最終メッセージは誰にも届かず、各実行は `NO_REPLY` で終わる。結果は各ケースの Orca item（`orca bot item list --link <link>` で検索）にだけ書く。`verdict: "fail"` のときは質問と選択肢つきの Needs you にし、`verdict: "pass"` のときはコメントを残して Waiting にする（crazy-diamond からの質問など、その item にまだ答えていない別の質問があれば、Needs you のままにする）。検証対象がない実行は何も書かない。
+`--results-to none` で動かすため、Automation が始めた実行の最終メッセージは誰にも届かず、その実行は `NO_REPLY` で終わる。結果は各ケースの Orca item（`orca bot item list --link <link>` で検索）に書く。検証対象がない実行は何も書かない。
+
+moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item にコメントを残して Waiting にする。`fail` のコメントには、PR の URL と、証明できた `blocking` の指摘を書く。crazy-diamond からの質問など、その item にまだ答えていない質問があれば、質問を残して Needs you のままにする。`fail` のときは、Orca に残る会話の最後のメッセージでも、不合格だったことを伝える。
+
+指摘をどうするかは聞かない。crazy-diamond の [`verifier_artifacts_dir`](../crazy-diamond/README.ja.md#設定) に結果のフォルダを書いてあれば、crazy-diamond が決める。書いていなければ、指摘は人が決めるまでそのまま残る。moody-blues が人に聞くのは、検証できないときだけ。precheck がエラーで止まったとき、[`pstack` のスキルがないとき](#pstack-スキルの事前実在チェック)、[crazy-diamond の状態が読めないとき](#crazy-diamond-の状態が読めないとき)がこれに当たる。
 
 ## テスト
 
