@@ -14,28 +14,253 @@ You can install one part and use it alone. Every Automation is off right after y
 ## The flow
 
 ```mermaid
-flowchart LR
-  ticket[("Tickets<br/>Notion")]
-  ship(["You<br/>decide and merge"])
-  subgraph line["The line (AI)"]
-    direction LR
-    aero["aerosmith<br/>opens PRs"]
-    pr["Your open PRs"]
-    moody["moody-blues<br/>verifies"]
-    crazy["crazy-diamond<br/>fixes and pushes"]
-    harvest["harvest<br/>compares tickets<br/>and PRs"]
-  end
-  ticket --> aero -->|draft PR| pr
-  pr --> moody -.->|findings,<br/>when set up| crazy
-  pr -->|CI failures<br/>comments<br/>conflicts| crazy -->|push| pr
-  ticket <--> harvest
-  pr --- harvest
-  pr -->|the window| ship
-  aero & moody & crazy & harvest -.->|Needs you| ship
-  ship ==>|merge| main[("main")]
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+flowchart TB
+  ticket[("Tickets<br/>Notion")]:::data
+  aero[["1. aerosmith<br/>opens PRs"]]:::part
+  pr[("Your open PRs<br/>GitHub")]:::data
+  moody[["2. moody-blues<br/>verifies PRs"]]:::part
+  crazy[["3. crazy-diamond<br/>fixes PRs"]]:::part
+  harvest[["5. harvest<br/>compares with tickets"]]:::part
+  you(["You<br/>review PRs<br/>answer Needs you<br/>decide what to merge"]):::you
+  main[("main")]:::data
+  ticket <-->|"every 30 min"| aero
+  aero -->|"draft PR"| pr
+  pr -->|"commits that<br/>pass CI"| moody
+  moody -.->|"results"| crazy
+  pr -->|"conflicts,<br/>CI failures,<br/>comments"| crazy
+  crazy -->|"push"| pr
+  ticket <-->|"every 15 min"| harvest
+  pr --> harvest
+  aero -->|"Needs you"| you
+  moody -->|"Needs you"| you
+  crazy -->|"Needs you"| you
+  harvest -->|"Needs you"| you
+  you ==>|"merge"| main
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
 ```
 
-The dotted "Needs you" is where a bot asks for a decision and hands you an Orca item. To pass moody-blues findings to crazy-diamond, set crazy-diamond's [`verifier_artifacts_dir`](./orca/automations/crazy-diamond/README.md#configuration) to the folder where moody-blues puts its results.
+This is the whole line. The four Automations meet through tickets and pull requests, and each runs on its own schedule. "Needs you" is where a bot asks for a decision and hands you an Orca item.
+
+A dotted arrow works only when you set it up. To pass moody-blues findings to crazy-diamond, set crazy-diamond's [`verifier_artifacts_dir`](./orca/automations/crazy-diamond/README.md#configuration) to the folder where moody-blues puts its results.
+
+The figures below show each number in detail. Colors and shapes mean the same in every figure.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+flowchart LR
+  p["Program"]:::prog
+  a{{"AI"}}:::ai
+  y(["You"]):::you
+  d[("What is read<br/>or written")]:::data
+  b[["Automation<br/>(details below)"]]:::part
+  p -->|"by default"| a
+  a -.->|"only when set up"| d
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
+```
+
+### One run
+
+Every Automation starts with its precheck, on a schedule. The precheck is a program that uses no AI, and the run ends there when there is nothing to do. A worker's report or your answer wakes the agent again. harvest has no workers, and its agent does the work itself.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+flowchart TB
+  pre["precheck, on a schedule<br/>reads Notion or GitHub<br/>and decides"]:::prog
+  agent{{"The agent<br/>sorts the work"}}:::ai
+  next["state.py next<br/>picks one that may start"]:::prog
+  worker{{"A worker<br/>does that work"}}:::ai
+  you(["You<br/>answer on the Orca item"]):::you
+  none["The run ends here<br/>No AI wakes up"]:::prog
+  pre -->|"there is work, or an<br/>error stopped it"| agent
+  pre -->|"nothing to do"| none
+  next -->|"may start"| worker
+  worker -->|"report"| agent
+  agent --> next
+  agent -->|"Needs you"| you
+  you -->|"answer"| agent
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+```
+
+### 1. aerosmith opens pull requests from tickets
+
+When the pull request that caused the problem is your own draft, aerosmith adds the fix to it without asking. It asks you first about one in review, one that is approved, or one of someone else's. With `post_fix_comments`, it comments on the fixed lines, only when it added to an open pull request.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+flowchart TB
+  ticket[("Your tickets<br/>Notion")]:::data
+  pre["precheck, every 30 min<br/>makes tasks of new<br/>bodies and issues"]:::prog
+  agent{{"The agent<br/>labels each task<br/>finds the PR that caused it<br/>bundles the same cause"}}:::ai
+  skip["Only recorded"]:::prog
+  you(["You<br/>which PR caused it<br/>may the fix go in it"]):::you
+  queue["Queue<br/>oldest first, two at a time"]:::prog
+  worker{{"One worker per bundle<br/>reproduces it on screen<br/>fixes it, and checks again"}}:::ai
+  pr[("PR<br/>GitHub")]:::data
+  report{{"The agent<br/>sums up the work"}}:::ai
+  body[("End of the ticket's body<br/>images and the PR link")]:::data
+  lines[("Comment on the PR<br/>the fixed lines and why")]:::data
+  ticket --> pre
+  pre -->|"there is work"| agent
+  agent -->|"features,<br/>verification"| skip
+  agent -->|"bugs,<br/>improvements"| queue
+  agent -->|"cannot decide"| you
+  you -->|"answer"| agent
+  queue --> worker
+  worker -->|"opens a draft PR, or<br/>pushes to an open one"| pr
+  worker -->|"report"| report
+  report -->|"append"| body
+  report -.->|"post_fix_comments"| lines
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+```
+
+### 2. moody-blues verifies pull requests
+
+A stack is verified from the bottom up. While a lower pull request is likely to change without a person, the ones above it wait, for six hours at most. With [`crazy_diamond_outlook`](./orca/automations/moody-blues/README.md#configuration) set, moody-blues also waits for the pull requests that crazy-diamond is about to fix.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+flowchart TB
+  pr[("Your open PRs<br/>drafts too")]:::data
+  pre["precheck, every minute<br/>picks commits to verify"]:::prog
+  wait["No verification now"]:::prog
+  carry["Carry the last result over"]:::prog
+  worker{{"Verifying worker<br/>up to four at a time<br/>another AI, told not to edit"}}:::ai
+  save["state.py write-artifact<br/>makes unproven findings<br/>suggestions, sets verdict"]:::prog
+  file[("Result file<br/>one per commit")]:::data
+  report[("Report on the PR<br/>GitHub")]:::data
+  agent{{"The agent<br/>reads the result"}}:::ai
+  crazy[["3. crazy-diamond"]]:::part
+  ok[("Comment on the item")]:::data
+  you(["You<br/>fix it or accept it"]):::you
+  pr --> pre
+  pre -->|"CI not green, a PR<br/>below still changes,<br/>or already verified"| wait
+  pre -->|"only took in<br/>its base"| carry
+  pre -->|"all others"| worker
+  carry --> file
+  worker --> save
+  save --> file
+  save -.->|"publish_pr_artifact"| report
+  file --> agent
+  file -.->|"verifier_artifacts_dir"| crazy
+  agent -->|"pass"| ok
+  agent -->|"fail"| you
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+```
+
+### 3. crazy-diamond fixes pull requests
+
+Replies are drafts, and crazy-diamond asks you whether to post them. The kinds of reply you set to `post` in [`replies`](./orca/automations/crazy-diamond/README.md#configuration) are posted without asking. With `publish_pr_artifact`, it also writes a report on the pull request.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+flowchart TB
+  pr[("Your open PRs<br/>GitHub")]:::data
+  file[("Result file<br/>written by moody-blues")]:::data
+  pre["precheck, every minute<br/>looks for new changes"]:::prog
+  wait["Not yet"]:::prog
+  queue["Queue<br/>a stack goes bottom up<br/>up to four at a time"]:::prog
+  worker{{"Fixing worker<br/>one per PR<br/>fixes, declines, or asks"}}:::ai
+  push[("Push to the PR's branch<br/>and to PRs stacked on it")]:::data
+  reply[("Draft replies<br/>a reaction to agreement")]:::data
+  out[("Posted replies")]:::data
+  you(["You<br/>design, reply texts,<br/>going on after a limit"]):::you
+  pr -->|"conflicts, CI failures,<br/>comments"| pre
+  file -.->|"findings<br/>verifier_artifacts_dir"| pre
+  pre -->|"on hold, or<br/>CI still runs"| wait
+  pre -->|"a change"| queue
+  pre -->|"round limit"| you
+  queue --> worker
+  worker -->|"fixed"| push
+  worker -->|"answers a comment"| reply
+  reply -.->|"replies: post"| out
+  worker -->|"cannot decide"| you
+  you -->|"you say to post it"| out
+  you -->|"you say to fix it"| worker
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+```
+
+### 4. Verifying and fixing repeat
+
+When crazy-diamond pushes, the new commit goes back to CI and verification. For one pull request it pushes at most 2 times for moody-blues findings, 5 for comments from bots, 10 each for conflicts, CI failures, and comments from people, and 20 in all. Without the dotted arrow, a `fail` goes to you, and you decide whether to fix it.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+flowchart TB
+  commit[("New commit on the PR")]:::data
+  ci["CI"]:::prog
+  moody{{"2. moody-blues<br/>verifies it"}}:::ai
+  file[("Result file")]:::data
+  count["3. crazy-diamond<br/>checks its push count"]:::prog
+  fix{{"3. crazy-diamond<br/>a worker fixes it"}}:::ai
+  limit(["You<br/>reset the count,<br/>or take over"]):::you
+  ship(["You<br/>review, mark it ready,<br/>and merge"]):::you
+  commit --> ci
+  ci -->|"passed"| moody
+  ci -->|"failed"| count
+  moody --> file
+  file -->|"no findings"| ship
+  file -.->|"findings"| count
+  count -->|"under the limit"| fix
+  count -->|"at the limit"| limit
+  limit -->|"reset"| count
+  fix -->|"push"| commit
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+```
+
+### 5. harvest compares tickets and pull requests
+
+The status is written by the next precheck after your answer is recorded, and only if the ticket is still as it was when harvest asked. When you set a cause to `auto` in [`fix_status`](./orca/automations/harvest/README.md#configuration), harvest fixes that kind without asking. Besides hooks that run when you pick them, `hooks` can hold ones that run without asking.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
+flowchart TB
+  src[("Tickets on Notion<br/>issues, PRs on GitHub")]:::data
+  pre["precheck, every 15 min<br/>links and compares them"]:::prog
+  none["Nothing to do"]:::prog
+  agent{{"The agent<br/>looks for a ticket for<br/>issues and PRs<br/>that have none"}}:::ai
+  you(["You<br/>fix it, link it,<br/>or leave it"]):::you
+  ledger["ledger.py<br/>records your answer"]:::prog
+  again["The next precheck<br/>writes what you chose"]:::prog
+  status[("The ticket's status<br/>Notion")]:::data
+  links[("Links in the ticket's body<br/>Notion")]:::data
+  hook{{"A hook skill<br/>such as creating a ticket"}}:::ai
+  src --> pre
+  pre -->|"no difference, or<br/>you already know"| none
+  pre -->|"a new difference"| agent
+  pre -.->|"fix_status: auto"| status
+  agent -->|"Needs you"| you
+  you -->|"answer"| ledger
+  ledger --> again
+  again -->|"if still as asked"| status
+  again -.->|"append_links"| links
+  you -.->|"hooks"| hook
+  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
+  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
+  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
+  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
+```
 
 ## The parts
 
@@ -71,9 +296,9 @@ The dotted "Needs you" is where a bot asks for a decision and hands you an Orca 
 - **Merging.** No Automation holds code that merges a pull request, and the workers of aerosmith, moody-blues, and crazy-diamond are told not to. An instruction is not a lock, though. To make sure, use a GitHub ruleset.
 - **Marking a draft ready.** aerosmith opens its pull requests as drafts. crazy-diamond is told never to mark one ready and never to resolve a review thread.
 - **The questions that arrive as Needs you.**
-  - `aerosmith`: a ticket whose goal it cannot tell, and whether to add to an open pull request.
+  - `aerosmith`: a ticket when it cannot tell which pull request caused the problem, and whether to add to an open pull request.
   - `moody-blues`: when a verification says `fail`, whether to fix it or accept it as it is.
-  - `crazy-diamond`: a comment that sets the direction, the limit on rounds of fixes, and a worker that stopped. Only you can decline a `blocking` finding.
+  - `crazy-diamond`: a comment that sets the direction, whether to post a drafted reply, the limit on rounds of fixes, and a worker that stopped. Only you can decline a `blocking` finding.
   - `harvest`: each disagreement that you have not set to be fixed on its own.
 
 Once you enable them, the bots do these without asking: open a draft pull request, push to the branch of your own pull request, add text to a ticket, and react to a comment in which a person agrees.
