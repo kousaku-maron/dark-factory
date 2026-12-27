@@ -13,7 +13,10 @@ import shutil
 import subprocess
 
 import crazy_diamond
-from crazy_diamond import GhError, TriageError, nodes
+import github
+from github import GhError
+from model import nodes
+from record_fields import TriageError
 from reply_permission import Place, Said
 
 TIMEOUT_SECONDS = 60
@@ -52,7 +55,7 @@ def look(repo, number, threads=()):
     fields = "".join(f"\n  {alias}: node(id: {json.dumps(thread)}) {{ ... on PullRequestReviewThread {{ "
                      "comments(last: 100) { nodes { id state body url author { login } } } } }"
                      for alias, thread in asked.items())
-    data = crazy_diamond.graphql(
+    data = github.graphql(
         f"query {{\n  viewer {{ login }}\n  pr: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) "
         f"{{ pullRequest(number: {int(number)}) {{ id state url reviews(states: PENDING, first: 5) {{ nodes {{ id body "
         f"author {{ login }} comments(first: 100) {{ totalCount nodes {{ id body url }} }} }} }} }} }}{fields}\n}}")
@@ -86,7 +89,7 @@ def read_comments(repo, number, threads):
     fields += "".join(f"\n  t{i}: node(id: {json.dumps(thread)}) {{ ... on PullRequestReviewThread "
                       "{ comments(first: 1) { nodes { fullDatabaseId } } } }"
                       for i, thread in enumerate(threads.values()) if thread)
-    data = crazy_diamond.graphql(f"query {{{fields}\n}}")
+    data = github.graphql(f"query {{{fields}\n}}")
     types = {"PullRequestReviewComment": "review_comment", "PullRequestReview": "review", "IssueComment": "issue_comment"}
     out = {}
     for i, (cid, thread) in enumerate(threads.items()):
@@ -127,7 +130,7 @@ def read_places(threads):
     found, cursors = {}, {thread: None for thread in threads.values() if thread}
     while alone or cursors:
         asked = {f"t{i}": thread for i, thread in enumerate(cursors)}
-        data = crazy_diamond.graphql("query {" + alone + "".join(
+        data = github.graphql("query {" + alone + "".join(
             in_thread(alias, thread, cursors[thread]) for alias, thread in asked.items()) + "\n}", missing_ok=True)
         found.update({cid: [data[f"c{i}"]] for i, cid in enumerate(threads) if data.get(f"c{i}")})
         alone, cursors = "", {}
@@ -142,7 +145,7 @@ def read_places(threads):
 def _mutate(name, answer, **values):
     declared = ", ".join(f"${key}: {'String!' if key == 'body' else 'ID!'}" for key in values)
     given = ", ".join(f"{key}: ${key}" for key in values)
-    data = crazy_diamond.graphql(f"mutation({declared}) {{ {name}(input: {{{given}}}) {{ {answer} }} }}", values)
+    data = github.graphql(f"mutation({declared}) {{ {name}(input: {{{given}}}) {{ {answer} }} }}", values)
     return data.get(name) or {}
 
 
@@ -172,8 +175,8 @@ def delete_review(review_id):
 
 
 def react(comment_id):
-    crazy_diamond.graphql("mutation($id: ID!) { addReaction(input: {subjectId: $id, content: THUMBS_UP}) "
-                          "{ reaction { content } } }", {"id": comment_id})
+    github.graphql("mutation($id: ID!) { addReaction(input: {subjectId: $id, content: THUMBS_UP}) "
+                   "{ reaction { content } } }", {"id": comment_id})
 
 
 def _rest(*args):

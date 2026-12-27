@@ -4,9 +4,11 @@ Python standard library only.
 """
 from __future__ import annotations
 
-from crazy_diamond import TriageError
-
 MAX_FIELD_CHARS = 110
+
+
+class TriageError(Exception):
+    pass
 
 
 def as_object(value, where, required, optional=()):

@@ -11,6 +11,7 @@ from test_crazy_diamond import OTHER_REPO, REPO, pr_node
 
 sys.path.insert(0, base.SCRIPTS)
 import standing_triage  # noqa: E402
+import state_files  # noqa: E402
 
 SHA1, SHA2, SHA3 = "1" * 40, "2" * 40, "3" * 40
 PUSHED = "c" * 40
@@ -475,7 +476,7 @@ class QuestionTests(QuestionHome):
                 self.verify_later(SHA3, 22, self.past(SPLIT, "remains"))
             bodies.append(body)
 
-        state = standing_triage.crazy_diamond.State(self.state)
+        state = state_files.State(self.state)
         with mock.patch.object(standing_triage, "publish_pr_artifact", slow_put), \
                 mock.patch.object(standing_triage, "read_pr_artifact", lambda *a, **k: bodies[-1] if bodies else None):
             result, _ = standing_triage.publish(state, os.path.join(self.home, ARTIFACTS), REPO, 1, SHA2, seconds=9)
@@ -489,7 +490,7 @@ class QuestionTests(QuestionHome):
         [newest] = self.on(SHA2)
         for repair in (self.assert_quiet, self.publish_triage):
             # The older report lands last, and then its command ends.
-            standing_triage.record_command_published(standing_triage.crazy_diamond.State(self.state), REPO, 1)
+            standing_triage.record_command_published(state_files.State(self.state), REPO, 1)
             with open(self.log, "a", encoding="utf-8") as f:
                 f.write(json.dumps({"argv": [], "failed": False, "full_argv": [f"/repos/{REPO}/pulls/1/artifacts/verification-triage"],
                                     "stdin": json.dumps({"commit_oid": SHA2, "body": "older"})}) + "\n")
@@ -517,7 +518,7 @@ class QuestionTests(QuestionHome):
             given.append(timeout)
             clock[0] += min(timeout, 6)
 
-        state = standing_triage.crazy_diamond.State(self.state)
+        state = state_files.State(self.state)
         with mock.patch.object(standing_triage, "publish_pr_artifact", slow), \
                 mock.patch.object(standing_triage, "read_pr_artifact", slow), \
                 mock.patch.object(standing_triage.time, "monotonic", lambda: clock[0]):

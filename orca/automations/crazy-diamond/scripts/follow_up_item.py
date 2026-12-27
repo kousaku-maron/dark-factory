@@ -9,8 +9,7 @@ import json
 import re
 
 import orca_item
-from crazy_diamond import TriageError
-from record_fields import as_count, as_line, as_object
+from record_fields import TriageError, as_count, as_line, as_object
 
 
 def parse_saved(raw):

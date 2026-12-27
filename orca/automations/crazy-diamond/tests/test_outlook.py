@@ -18,6 +18,7 @@ from test_verifier_questions import CRASH, RENAME, SHA1, SHA2, QuestionHome, fp,
 sys.path.insert(0, SCRIPTS)
 import crazy_diamond  # noqa: E402
 import outlook  # noqa: E402
+import state_files  # noqa: E402
 
 LINT_FAILED = {"checks": [check("lint")]}
 
@@ -112,7 +113,7 @@ class EveryCommandWritesItsAnswer(OutlookCase):
         ends = self.state_file("holds.json")["holds"][f"{REPO} feature/1"]["until"]
         entry = self.outlook()["prs"][key(1)]
         self.assertIsNone(entry["work"])
-        self.assertEqual(crazy_diamond.parse_iso(entry["work_from"]), crazy_diamond.parse_iso(ends))
+        self.assertEqual(state_files.parse_iso(entry["work_from"]), state_files.parse_iso(ends))
         self.assertNotIn("work_from", self.outlook()["prs"][key(2)])  # nothing waits for the end of its hold
 
     def test_a_held_pr_says_so_too_of_a_change_that_came_during_the_hold(self):
@@ -127,7 +128,7 @@ class EveryCommandWritesItsAnswer(OutlookCase):
                     entry = self.outlook()["prs"][key(1)]
                     self.assertIsNone(entry["work"])
                     until = self.state_file("holds.json")["holds"][f"{REPO} 1"]["until"]
-                    self.assertEqual(crazy_diamond.parse_iso(entry["work_from"]), crazy_diamond.parse_iso(until))
+                    self.assertEqual(state_files.parse_iso(entry["work_from"]), state_files.parse_iso(until))
                     if end == "release":
                         self.state_py("release", REPO, "1")
                     else:
@@ -170,12 +171,12 @@ class AnAnswerReadLater(OutlookCase):
                         self.state_py("next")
                     for length in lengths:
                         self.state_py("hold", REPO, "1", "--for", length, code=3 if name == "running" else 0)
-                    now = crazy_diamond.utcnow()
+                    now = state_files.utcnow()
                     read = self.answer(now)
                     for minutes in self.MINUTES:
                         later = now + datetime.timedelta(minutes=minutes)
                         if self.answer(later)["work"]:
-                            says = read["work"] or crazy_diamond.parse_iso(read["work_from"]) <= later
+                            says = read["work"] or state_files.parse_iso(read["work_from"]) <= later
                             self.assertTrue(says, f"{minutes} minutes later")
                             if not read["work"]:
                                 came.add((name, held))
@@ -183,7 +184,7 @@ class AnAnswerReadLater(OutlookCase):
 
     def answer(self, now):
         cfg = crazy_diamond.load_config(self.home)
-        return outlook.report(cfg, crazy_diamond.State(cfg.state_dir), now)["prs"][key(1)]
+        return outlook.report(cfg, state_files.State(cfg.state_dir), now)["prs"][key(1)]
 
 
 class TriageCommandsWriteWhatIsDecided(QuestionHome):

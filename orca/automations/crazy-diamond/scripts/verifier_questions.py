@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import re
 
-import crazy_diamond
 import decline_grounds
+import state_files
 import verification_text
+import verifier_findings
+import verifier_log
 import verifier_triage
+from record_fields import TriageError, as_line, as_list, as_object, as_text, as_texts, too_long
 from verification_artifacts import parse_iso_timestamp
-from crazy_diamond import FOLLOW_UP, NEEDS_HUMAN, NOT_TRIAGED, TriageError
-from record_fields import as_line, as_list, as_object, as_text, as_texts, too_long
+from verifier_triage import FOLLOW_UP, NEEDS_HUMAN, NOT_TRIAGED
 
 ASKED, ANSWERED_LINE = "asked", "answered"
 OPEN, ANSWERED, SETTLED = "open", "answered", "settled"
@@ -41,7 +43,7 @@ ID_RE = re.compile(r"Q[1-9][0-9]*")
 
 def _fingerprint(value, where):
     fingerprint = as_text(value, where).lower()
-    if not crazy_diamond.FINGERPRINT_RE.fullmatch(fingerprint):
+    if not verifier_log.FINGERPRINT_RE.fullmatch(fingerprint):
         raise TriageError(f"{where}: must be the fingerprint of a finding, got {value!r}")
     return fingerprint
 
@@ -147,12 +149,12 @@ def _parse_line(raw):
     missing = [key for key in keys if key not in raw]
     if missing:
         raise TriageError(f"missing required key(s): {', '.join(missing)}")
-    crazy_diamond.check_log_head(raw)
+    verifier_log.check_log_head(raw)
     if not isinstance(raw["id"], str) or not ID_RE.fullmatch(raw["id"]):
         raise TriageError(f"id must be Q and a number, got {raw['id']!r}")
     line = {key: raw[key] for key in keys}
     if asked:
-        crazy_diamond.check_log_source(raw)
+        verifier_log.check_log_source(raw)
         fields = {key: raw[key] for key in SAVED_QUESTION_KEYS + QUESTION_OPTIONAL_KEYS if key in raw}
         happens = {"happens": _happens(raw["happens"], "question.happens")} if "happens" in raw else {}
         return {**line, **_parse_saved_question(fields, "question"), **happens}
@@ -188,7 +190,7 @@ def read_log(path):
             raise TriageError(f"{line['id']} has no option {line['option']}")
         return line
 
-    return crazy_diamond.read_jsonl(path, "verifier question line", parse)
+    return verifier_log.read_jsonl(path, "verifier question line", parse)
 
 
 def _decided_after(question, entries):
@@ -247,8 +249,8 @@ def open_questions(questions, repo, pr_number):
 
 def render_needs_you(artifacts_dir, repo, pr_number, questions):
     """The comment for these questions. It leaves out the folded background when Orca would refuse the length."""
-    verified = crazy_diamond.read_verified_pr(artifacts_dir, repo, pr_number)
-    with_context = [(q, crazy_diamond.question_context(artifacts_dir, q, verified.numbers)) for q in questions]
+    verified = verifier_findings.read_verified_pr(artifacts_dir, repo, pr_number)
+    with_context = [(q, verifier_findings.question_context(artifacts_dir, q, verified.numbers)) for q in questions]
     comment = verification_text.render_needs_you(repo, pr_number, with_context, verified.title)
     if len(comment) > MAX_COMMENT:
         comment = verification_text.render_needs_you(repo, pr_number, with_context, verified.title, background=False)
@@ -315,22 +317,22 @@ def plan_round(raw, artifacts_dir, repo, pr_number, target_sha, lines, entries):
     not_landed = [_fingerprint(fp, f"not_landed[{i}]")
                   for i, fp in enumerate(as_list(raw.get("not_landed", []), "not_landed"))]
 
-    found = crazy_diamond.read_verifier_artifact(artifacts_dir, repo, pr_number, target_sha) if artifacts_dir else None
+    found = verifier_findings.read_verifier_artifact(artifacts_dir, repo, pr_number, target_sha) if artifacts_dir else None
     if found is None:
         raise TriageError(f"no valid verifier artifact for {repo}#{pr_number} at {target_sha}")
     artifact, _, blocking, suggestions = found
     source = {"repo": repo, "pr_number": pr_number, "target_sha": target_sha, "artifact": artifact}
-    context = crazy_diamond.question_context(artifacts_dir, source, {})
+    context = verifier_findings.question_context(artifacts_dir, source, {})
 
     recorded = {e["fingerprint"] for e in entries if e["disposition"] != NOT_TRIAGED
                 and (e["repo"], e["pr_number"], e["target_sha"]) == (repo, pr_number, target_sha)}
     left = [f["fingerprint"] for found_left in
-            crazy_diamond.left_to_handle(repo, pr_number, blocking, suggestions, entries)
+            verifier_findings.left_to_handle(repo, pr_number, blocking, suggestions, entries)
             for f in found_left if f["fingerprint"] not in recorded]
     used = [fp for q in questions for fp in question_findings(q)] + [r["fingerprint"] for r in records] + not_landed
     _check_coverage(used, context["findings"], left)
 
-    head = {"schema_version": crazy_diamond.TRIAGE_SCHEMA_VERSION, "recorded_at": crazy_diamond.now_iso(), **source}
+    head = {"schema_version": verifier_log.TRIAGE_SCHEMA_VERSION, "recorded_at": state_files.now_iso(), **source}
     last_id = max((int(line["id"][1:]) for line in lines if (line["repo"], line["pr_number"]) == (repo, pr_number)),
                   default=0)
     asked, waiting = [], []
@@ -350,7 +352,7 @@ def plan_round(raw, artifacts_dir, repo, pr_number, target_sha, lines, entries):
                      "commit_sha": None} for fp in question_findings(line)]
 
     severity = {f["fingerprint"]: name for name, findings in
-                ((crazy_diamond.SUGGESTION, suggestions), (crazy_diamond.BLOCKING, blocking)) for f in findings}
+                ((verifier_log.SUGGESTION, suggestions), (verifier_log.BLOCKING, blocking)) for f in findings}
     new_entries = []
     for record in waiting + records:
         try:

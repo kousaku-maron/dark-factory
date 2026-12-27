@@ -18,7 +18,7 @@
 (*                   it), merge, push, release, and go to the next         *)
 (*   Done            state.py done                                         *)
 (*   Dies, GiveUp    a worker ends without a report; worker_runs.check and *)
-(*                   precheck.check_workers queue its PR again             *)
+(*                   worker_queue.check_workers queue its PR again         *)
 (*   HeadMoves       someone pushes to the PR of a worker: it stops,       *)
 (*                   state.py done --moved, and the next precheck queues   *)
 (*                   the PR again when some of its work still stands       *)

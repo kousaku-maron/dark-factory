@@ -6,24 +6,17 @@ from __future__ import annotations
 
 import decline_grounds
 import follow_up_item
-from crazy_diamond import (
-    BLOCKING,
-    FINGERPRINT_RE,
-    FOLLOW_UP,
-    NEEDS_HUMAN,
-    NOT_TRIAGED,
-    PRECHECK,
-    SUGGESTION,
-    SUPPRESSING_DISPOSITIONS,
-    TriageError,
-    append_jsonl,
-    check_log_head,
-    check_log_source,
-    read_jsonl,
-    safe_path_part,
+from record_fields import TriageError
+from verifier_log import (
+    BLOCKING, FINGERPRINT_RE, SUGGESTION, append_jsonl, check_log_head, check_log_source, read_jsonl, safe_path_part,
 )
 
 FIXED = "fixed"
+NEEDS_HUMAN = "needs_human"  # state.py record-round's: the finding is in a question to the owner
+NOT_TRIAGED = "not_triaged"  # the precheck's: a round limit was reached before a worker looked at the suggestion
+FOLLOW_UP = "follow_up"  # the owner's: another PR fixes the finding, and an Orca item holds the work
+SUPPRESSING_DISPOSITIONS = ("wontfix", "false_positive", FOLLOW_UP)
+PRECHECK = "precheck"
 DISPOSITIONS = (FIXED, NEEDS_HUMAN, "wontfix", "false_positive", FOLLOW_UP, NOT_TRIAGED)
 ACTORS = ("worker", "owner", PRECHECK)
 REQUIRED_KEYS = (
@@ -129,3 +122,24 @@ def append_entry(path, entry):
     validated = validate_entry(entry)
     append_jsonl(path, [validated])
     return validated
+
+
+def is_suppressing_triage_entry(entry):
+    """True when the owner declined the finding or sent it to another PR, as a blocking one or before its severity was
+    known."""
+    return (entry.get("actor") == "owner" and entry.get("disposition") in SUPPRESSING_DISPOSITIONS
+            and entry.get("severity") != SUGGESTION)
+
+
+def suppressed_verifier_fingerprints(entries):
+    """Returns {(repo, pr_number, fingerprint)} for owner-approved suppressing triage entries."""
+    return {
+        (e["repo"], e["pr_number"], e["fingerprint"])
+        for e in entries
+        if is_suppressing_triage_entry(e)
+    }
+
+
+def triaged_verifier_fingerprints(entries):
+    """Returns {(repo, pr_number, fingerprint)} for findings a worker or the owner has decided on or taken up."""
+    return {(e["repo"], e["pr_number"], e["fingerprint"]) for e in entries if e["disposition"] != NOT_TRIAGED}

@@ -15,7 +15,8 @@ KILLED = 99
 
 def main(n, script, *args):
     sys.path.insert(0, test_crazy_diamond.SCRIPTS)
-    import crazy_diamond
+    import state_files
+    import verifier_log
     left = int(n)
 
     def counted(write):
@@ -27,8 +28,8 @@ def main(n, script, *args):
             return write(*a)
         return write_or_die
 
-    for name in ("write_json", "remove", "append_jsonl"):
-        setattr(crazy_diamond, name, counted(getattr(crazy_diamond, name)))
+    for module, name in ((state_files, "write_json"), (state_files, "remove"), (verifier_log, "append_jsonl")):
+        setattr(module, name, counted(getattr(module, name)))
     sys.argv = [script, *args]
     runpy.run_path(os.path.join(test_crazy_diamond.SCRIPTS, script), run_name="__main__")
 

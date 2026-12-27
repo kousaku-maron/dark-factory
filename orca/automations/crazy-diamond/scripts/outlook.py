@@ -14,9 +14,14 @@ import dataclasses
 import datetime
 
 import crazy_diamond
+import pr_holds
 import pr_stack
+import round_counts
+import state_files
+import verifier_findings
 import verifier_questions
 import verifier_triage
+import worker_queue
 
 
 # heads.json entry["due"]: checks run and a failure would start a worker, or one already failed and waits.
@@ -27,7 +32,7 @@ MAX_MOVED_STOPS = 3  # workers in a row that stopped because someone else pushed
 
 def round_limit(cfg, rounds_entry, bucket="total"):
     """Why the PR gets no more rounds, or None."""
-    count = crazy_diamond.bucket_count((rounds_entry or {}).get("rounds") or {}, bucket)
+    count = round_counts.bucket_count((rounds_entry or {}).get("rounds") or {}, bucket)
     limit = cfg.round_limits.limit_for(bucket)
     return f"limited: {bucket} {count}/{limit}" if count >= limit else None
 
@@ -35,7 +40,7 @@ def round_limit(cfg, rounds_entry, bucket="total"):
 def given_up(cfg, record, rounds_entry):
     """Why no further worker takes over from the lost ones of this record, or None. The owner has to hear of it: what
     the last one pushed may not be in the PRs above yet."""
-    if record["state"] != crazy_diamond.QUEUED or not record.get("lost"):
+    if record["state"] != worker_queue.QUEUED or not record.get("lost"):
         return None
     if len(record["lost"]) >= MAX_LOST_WORKERS:
         return f"lost: {MAX_LOST_WORKERS} workers in a row ended without a report"
@@ -48,8 +53,8 @@ def starts_worker(event):
 
 def unrouted_events(state):
     """The events a precheck wrote that no agent has routed yet."""
-    pending = (crazy_diamond.read_json(state.pending) or {}).get("events", [])
-    claimed = (crazy_diamond.read_json(state.processing) or {}).get("events", [])
+    pending = (state_files.read_json(state.pending) or {}).get("events", [])
+    claimed = (state_files.read_json(state.processing) or {}).get("events", [])
     return [*pending, *(e for e in claimed if not e.get("routed"))]
 
 
@@ -73,15 +78,15 @@ class Outlook:
         object.__setattr__(self, "with_events", {e["pr"]["key"] for e in self.events if starts_worker(e)})
 
     def _recent(self, since):
-        return self.now < crazy_diamond.parse_iso(since) + pr_stack.WAIT_LIMIT
+        return self.now < state_files.parse_iso(since) + pr_stack.WAIT_LIMIT
 
     def _worker_on(self, key):
         """True while a worker runs on the PR, unless it has run for so long that nobody should wait for it."""
         record = self.workers.get(key) or {}
-        return record.get("state") == crazy_diamond.RUNNING and self._recent(record["started_at"])
+        return record.get("state") == worker_queue.RUNNING and self._recent(record["started_at"])
 
     def _blocked(self, key, head_ref):
-        return crazy_diamond.blocked(key, head_ref, self.holds, self.now)
+        return pr_holds.blocked(key, head_ref, self.holds, self.now)
 
     def _limited(self, key, bucket="total"):
         return round_limit(self.cfg, self.rounds.get(key), bucket)
@@ -93,15 +98,15 @@ class Outlook:
                 or cfg.actions["verifier"] in (crazy_diamond.NOTIFY, crazy_diamond.IGNORE)
                 or ((self.seen.get(key) or {}).get("verifier") or {}).get("sha") == head["head_sha"]):
             return False
-        found = crazy_diamond.read_verifier_artifact(cfg.verifier_artifacts_dir, repo, int(number), head["head_sha"])
+        found = verifier_findings.read_verifier_artifact(cfg.verifier_artifacts_dir, repo, int(number), head["head_sha"])
         return found is not None and any(
-            crazy_diamond.left_to_handle(repo, int(number), found[2], found[3], self.triage))
+            verifier_findings.left_to_handle(repo, int(number), found[2], found[3], self.triage))
 
     def coming_work(self, key):
         """Why crazy-diamond will work on this PR without anyone doing anything, or None. A PR someone holds or one at
         its round limit waits for a person, and so does a finding the owner was asked about."""
         record, head = self.workers.get(key), self.heads.get(key) or {}
-        if record and record["state"] == crazy_diamond.RUNNING:
+        if record and record["state"] == worker_queue.RUNNING:
             return "a worker runs on it" if self._worker_on(key) else None
         head_ref = record["head_ref"] if record else head.get("head_ref") or ""
         if self._blocked(key, head_ref) or self._limited(key):
@@ -132,8 +137,8 @@ class Outlook:
         """When the PR has work left although it has none now and no record changes until then, or None. Only the end of
         a hold does that. Every other answer that depends on the time turns from work to none."""
         head_ref = (self.workers.get(key) or self.heads.get(key) or {}).get("head_ref") or ""
-        ends = [crazy_diamond.parse_iso(hold["until"]) for hold in self.holds.values()
-                if crazy_diamond.hold_matches(hold, *key.rsplit("#", 1), head_ref)]
+        ends = [state_files.parse_iso(hold["until"]) for hold in self.holds.values()
+                if pr_holds.hold_matches(hold, *key.rsplit("#", 1), head_ref)]
         if not ends or self.now >= max(ends) or self.work_left(key):
             return None
         return max(ends) if dataclasses.replace(self, now=max(ends)).work_left(key) else None
@@ -162,17 +167,17 @@ class Outlook:
         for upper in sorted(self.workers):
             if self._worker_on(upper) and key in self.below.get(upper, ()):
                 return f"stacked: waits for the worker on {upper} above it, so that its fix can go up"
-            if self.workers[upper]["state"] == crazy_diamond.RUNNING and self._same_branch(key, upper):
+            if self.workers[upper]["state"] == worker_queue.RUNNING and self._same_branch(key, upper):
                 return f"same branch: waits for the worker on {upper}"
         return None
 
     def queue(self):
         """[(key, why it may not start or None)] of the queued PRs, oldest first."""
-        queued = [k for k, r in self.workers.items() if r["state"] == crazy_diamond.QUEUED]
+        queued = [k for k, r in self.workers.items() if r["state"] == worker_queue.QUEUED]
         return [(k, self.start_blocker(k)) for k in sorted(queued, key=lambda k: self.workers[k]["seq"])]
 
     def running(self):
-        return sum(1 for r in self.workers.values() if r["state"] == crazy_diamond.RUNNING)
+        return sum(1 for r in self.workers.values() if r["state"] == worker_queue.RUNNING)
 
     def waiting(self):
         """{key: why} of the queued PRs: what each waits for, or that only the limit on workers keeps it."""
@@ -185,12 +190,12 @@ class Outlook:
 def load(cfg, state, now):
     """The Outlook of the state files as they are."""
     def prs(path):
-        return (crazy_diamond.read_json(path) or {}).get("prs") or {}
+        return (state_files.read_json(path) or {}).get("prs") or {}
 
     seen = prs(state.seen)
     return Outlook(
-        cfg=cfg, workers=crazy_diamond.live_workers(crazy_diamond.read_json(state.workers, {}) or {}, seen),
-        heads=prs(state.heads), seen=seen, holds=(crazy_diamond.read_json(state.holds) or {}).get("holds") or {},
+        cfg=cfg, workers=worker_queue.live_workers(state_files.read_json(state.workers, {}) or {}, seen),
+        heads=prs(state.heads), seen=seen, holds=(state_files.read_json(state.holds) or {}).get("holds") or {},
         rounds=prs(state.rounds), events=unrouted_events(state),
         triage=verifier_triage.read_log(state.verifier_triage), now=now)
 
@@ -221,33 +226,33 @@ def report(cfg, state, now):
 
 def _write(cfg, state, written_at):
     """Writes outlook.json from the state files as they are. Call it under state.lock."""
-    crazy_diamond.write_json(state.outlook, {"written_at": written_at, **report(cfg, state, crazy_diamond.utcnow())})
+    state_files.write_json(state.outlook, {"written_at": written_at, **report(cfg, state, state_files.utcnow())})
 
 
 def create(cfg, state, began):
     """For a precheck that read GitHub and wrote all its files. began is from before it read anything, so that whatever
     it did not see yet is newer than written_at."""
-    with crazy_diamond.locked(state):
+    with state_files.locked(state):
         _write(cfg, state, began.isoformat())
 
 
 def withdraw(state):
     """For a precheck that is about to write its first file."""
-    with crazy_diamond.locked(state):
-        crazy_diamond.remove(state.outlook)
+    with state_files.locked(state):
+        state_files.remove(state.outlook)
 
 
 @contextlib.contextmanager
 def recording(home, state):
-    """Holds state.lock, as crazy_diamond.locked does, while a command changes a record that outlook.json is made from. A
+    """Holds state.lock, as state_files.locked does, while a command changes a record that outlook.json is made from. A
     file that was there comes back at the end, also after an exception, but not when the config cannot be read. It keeps
     its written_at: a command says nothing about whether the precheck still runs."""
-    with crazy_diamond.locked(state):
+    with state_files.locked(state):
         try:
-            written_at = (crazy_diamond.read_json(state.outlook) or {}).get("written_at")
+            written_at = (state_files.read_json(state.outlook) or {}).get("written_at")
         except ValueError:
             written_at = None
-        crazy_diamond.remove(state.outlook)
+        state_files.remove(state.outlook)
         try:
             yield
         finally:

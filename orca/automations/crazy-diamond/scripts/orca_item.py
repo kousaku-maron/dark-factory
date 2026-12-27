@@ -5,7 +5,7 @@ import json
 import shutil
 import subprocess
 
-from crazy_diamond import TriageError
+from record_fields import TriageError
 
 TIMEOUT_SECONDS = 30
 

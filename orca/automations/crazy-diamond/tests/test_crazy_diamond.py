@@ -2464,9 +2464,10 @@ class VerifierTriageTests(BotHome):
 
     def test_finding_fingerprint_invariants_and_sensitivities(self):
         sys.path.insert(0, SCRIPTS)
-        import crazy_diamond
+        import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
+        import verification_artifacts
 
-        a = crazy_diamond.finding_fingerprint({
+        a = verification_artifacts.finding_fingerprint({
             "id": "F1",
             "skill": "  Interrogate ",
             "file": "./src\\sub//app.py",
@@ -2475,7 +2476,7 @@ class VerifierTriageTests(BotHome):
             "summary": "  Missing   Null Check\t",
             "failure_path": "a -> b",
         })
-        b = crazy_diamond.finding_fingerprint({
+        b = verification_artifacts.finding_fingerprint({
             "id": "F999",
             "source": "interrogate",
             "path": "src/sub/app.py",
@@ -2487,16 +2488,16 @@ class VerifierTriageTests(BotHome):
         self.assertEqual(a, b)
         self.assertEqual(a, expected_fingerprint("interrogate", "src/sub/app.py", "missing null check"))
 
-        diff_skill = crazy_diamond.finding_fingerprint({
+        diff_skill = verification_artifacts.finding_fingerprint({
             "skill": "thermos", "file": "src/sub/app.py", "summary": "missing null check"
         })
-        diff_file = crazy_diamond.finding_fingerprint({
+        diff_file = verification_artifacts.finding_fingerprint({
             "skill": "interrogate", "file": "src/sub/other.py", "summary": "missing null check"
         })
-        diff_case_file = crazy_diamond.finding_fingerprint({
+        diff_case_file = verification_artifacts.finding_fingerprint({
             "skill": "interrogate", "file": "src/sub/App.py", "summary": "missing null check"
         })
-        diff_summary = crazy_diamond.finding_fingerprint({
+        diff_summary = verification_artifacts.finding_fingerprint({
             "skill": "interrogate", "file": "src/sub/app.py", "summary": "different summary"
         })
         for other in (diff_skill, diff_file, diff_case_file, diff_summary):
