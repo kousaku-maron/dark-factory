@@ -12,6 +12,8 @@ import sys
 
 SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(SCRIPTS_DIR, "..", "..", "..", "lib")))
+from commit_status import parse_name  # noqa: E402
+from pr_authors import DEFAULT_AUTHORS, parse_authors  # noqa: E402
 from worker_model import (  # noqa: E402
     ALLOWED_ENTRY_KEYS,
     BOT_JSON_REL,
@@ -48,6 +50,8 @@ SKILL_PREFIX = "skill:"
 SKILL_ACTION_RE = SKILL_PREFIX + r"[A-Za-z0-9_.:-]+"
 
 DEFAULT_PUBLISH_PR_ARTIFACT = False
+DEFAULT_PUBLISH_COMMIT_STATUS = False
+DEFAULT_COMMIT_STATUS = "crazy-diamond"
 
 # How a worker answers a comment, by author class (machine: a GitHub Bot account; human: anyone else).
 # Most cautious first: a reply that covers several findings follows the first kind among them.
@@ -84,6 +88,16 @@ class Config:
     verifier_artifacts_dir: str | None = None
     verifier_artifacts_dir_rel: str | None = None
     publish_pr_artifact: bool = DEFAULT_PUBLISH_PR_ARTIFACT
+    publish_commit_status: bool = DEFAULT_PUBLISH_COMMIT_STATUS
+    commit_status: str = DEFAULT_COMMIT_STATUS  # the name GitHub shows
+    authors: tuple = DEFAULT_AUTHORS
+
+    def counts(self, me, comment):
+        """Whether a comment (model.Comment) is one for a worker. me is the normalized login of the viewer. Who wrote the PR
+        plays no part in it."""
+        author = norm_login(comment.author)
+        return (author != me and (not self.comment_authors or author in self.comment_authors)
+                and self.replies.classes[MACHINE if comment.machine else HUMAN].wants(comment.text))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -164,7 +178,8 @@ class Replies:
 
 
 _KNOWN = {"repositories", "exclude", "comment_authors", "actions", "max_parallel_workers", "state_dir",
-          "replies", "worker_models", "round_limits", "verifier_artifacts_dir", "publish_pr_artifact"}
+          "replies", "worker_models", "round_limits", "verifier_artifacts_dir", "publish_pr_artifact",
+          "publish_commit_status", "commit_status", "authors"}
 REPO_RE = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 
 
@@ -236,17 +251,18 @@ def parse_config(data, home):
     round_limits = parse_round_limits(data.get("round_limits"), problems)
     verifier_dir, verifier_dir_rel = parse_verifier_artifacts_dir(data.get("verifier_artifacts_dir"), home, problems)
 
-    if "publish_pr_artifact" not in data:
-        publish_pr_artifact = DEFAULT_PUBLISH_PR_ARTIFACT
-    else:
-        raw_publish = data["publish_pr_artifact"]
-        if isinstance(raw_publish, bool):
-            publish_pr_artifact = raw_publish
-        elif raw_publish in ("true", "false"):
-            publish_pr_artifact = raw_publish == "true"
-        else:
-            problems.append(f"publish_pr_artifact: must be true or false, not {raw_publish!r}")
-            publish_pr_artifact = DEFAULT_PUBLISH_PR_ARTIFACT
+    def boolean(name, default):
+        value = data.get(name, default)
+        if isinstance(value, bool):
+            return value
+        if value not in ("true", "false"):
+            problems.append(f"{name}: must be true or false, not {value!r}")
+        return value == "true"
+
+    publish_pr_artifact = boolean("publish_pr_artifact", DEFAULT_PUBLISH_PR_ARTIFACT)
+    publish_commit_status = boolean("publish_commit_status", DEFAULT_PUBLISH_COMMIT_STATUS)
+    commit_status = parse_name(data.get("commit_status", DEFAULT_COMMIT_STATUS), problems)
+    authors = parse_authors(data.get("authors"), problems)
 
     if problems:
         raise ConfigError("; ".join(problems))
@@ -265,6 +281,9 @@ def parse_config(data, home):
         verifier_artifacts_dir=verifier_dir,
         verifier_artifacts_dir_rel=verifier_dir_rel,
         publish_pr_artifact=publish_pr_artifact,
+        publish_commit_status=publish_commit_status,
+        commit_status=commit_status,
+        authors=authors,
     )
 
 

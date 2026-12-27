@@ -1,6 +1,6 @@
 ---
 name: crazy-diamond
-description: 自分の open な PR のコンフリクト、CI 失敗、新しいコメント、verifier の指摘（blocking と suggestion）を受け取り、PR ごとのワーカーに解消させる。Orca Bot の Automation が起こしたときに使う。
+description: 見張っている open な PR のコンフリクト、CI 失敗、新しいコメント、verifier の指摘（blocking と suggestion）を受け取り、PR ごとのワーカーに解消させる。Orca Bot の Automation が起こしたときに使う。
 disable-model-invocation: true
 ---
 
@@ -32,7 +32,7 @@ The Automation runs with `--results-to none`, so your final message reaches no o
 
 ## 0. Check why you woke
 
-1. If `state/crazy-diamond/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put the stop reason (`message`) on the stop's item with Needs you, asking whether the owner fixed the cause. Run `python3 S/state.py ack-stop`. It marks the newest stop as reported and prints its reason. When that is another reason than the one you put on the item, a precheck stopped again meanwhile: put this one there too. Then finish.
+1. If `state/crazy-diamond/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put the stop reason (`message`) on the stop's item with Needs you, asking whether the owner fixed the cause. When its `kind` is `status`, say that only the commit status cannot be written and that the work on the PRs goes on. Run `python3 S/state.py ack-stop`. It marks the newest stop as reported and prints its reason. When that is another reason than the one you put on the item, a precheck stopped again meanwhile: put this one there too. Then finish.
 2. If `pending.json` does not exist (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .` yourself and act on its exit code.
    - `0`: go to "1. Claim".
    - `1`: nothing to do. Finish.

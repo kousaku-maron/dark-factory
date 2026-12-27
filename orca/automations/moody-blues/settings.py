@@ -1,6 +1,7 @@
 """What Bot Config shows and edits of moody-blues' config (orca/lib/automation_settings.py)."""
 from automation_settings import AutomationSettingsSpec, SettingFieldSpec, WorkerModelsSpec, reader
 import moody_blues
+import commit_status
 import pr_authors
 
 SETTINGS = AutomationSettingsSpec(
@@ -108,7 +109,7 @@ SETTINGS = AutomationSettingsSpec(
             group="general",
             field_type="string",
             default=moody_blues.DEFAULT_COMMIT_STATUS,
-            pattern=moody_blues.COMMIT_STATUS_RE.pattern,
+            pattern=commit_status.NAME_PATTERN,
             required=True,
         ),
         SettingFieldSpec(

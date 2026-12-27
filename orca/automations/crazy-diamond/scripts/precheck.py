@@ -3,13 +3,14 @@
 
     precheck.py [--home DIR] [--agent ID]
 
-One `gh api graphql` call reads the newest open PRs you authored in the configured repositories. When a PR has more
-than 100 checks, further calls read the rest. A commit status that an Automation wrote is no check here. A conflict,
-a CI failure not reported yet for the head commit, a new or edited comment, and (when `verifier_artifacts_dir`
-is configured) a verifier artifact for the head commit with blocking findings or suggestions left to triage each
-become an event with the action the config names. Only comments that replies' include and exclude let through
-count, and each carries the replies its worker may make; a second call checks team membership only when an
-org/team override needs it. The first run records what is there now and wakes nobody.
+One `gh api graphql` call reads the newest open PRs of the configured `authors` (default: you) in the configured
+repositories. A PR from a fork counts only when it is yours. When a PR has more than 100 checks, further calls read the
+rest. A commit status that an Automation wrote is no check here. A conflict, a CI failure not reported yet for the head
+commit, a new or edited comment, and (when `verifier_artifacts_dir` is configured) a verifier artifact for the head
+commit with blocking findings or suggestions left to triage each become an event with the action the config names.
+Only comments that replies' include and exclude let through count, and each carries the replies its worker may make; a
+second call checks team membership only when an org/team override needs it. The first run records what is there now and
+wakes nobody.
 
 At a round limit the owner is told once, except when only suggestions are waiting: those go to
 verifier-triage.jsonl as not_triaged. When a verified head has past findings, or has findings but nothing for a
@@ -29,10 +30,16 @@ worker that stopped because someone else pushed is queued again too, with the ch
 
 It writes outlook.json for moody-blues once all its other files are written (outlook.py).
 
+With `publish_commit_status`, the last thing it does is to write a commit status on the head of each PR where GitHub has
+another one (pr_statuses.py). It reads all comments of the PRs for that, in further calls when there are many, and saves the
+unfinished ones as `open_comments` in seen.json. While an agent run keeps the precheck busy, it still reads GitHub, and only takes back
+a success that no longer holds.
+
 Exit codes: 0 wrote pending.json; 1 nothing to do, busy, or baseline recorded; 2 usage; 10 config;
-11 gh auth; 12 GitHub API or gh failure. A stop (10 and up) is printed as `stopped (<code> <kind>): <message>`
-and written to <state>/stop.json.
+11 gh auth; 12 GitHub API or gh failure; 13 a commit status cannot be written, and nothing else is to do. A stop
+(10 and up) is printed as `stopped (<code> <kind>): <message>` and written to <state>/stop.json.
 """
+import dataclasses
 import os
 import random
 import sys
@@ -47,6 +54,7 @@ import pr_events
 import pr_heads
 import pr_holds
 import pr_search
+import pr_statuses
 import reply_ledger
 import reply_leftovers
 import round_counts
@@ -62,15 +70,24 @@ import worker_runs
 BUSY_PROCESSING_SECONDS = 60 * 60
 BUSY_PENDING_SECONDS = 15 * 60
 PUBLISH_TIMEOUT_SECONDS = 10
-STOP_CODES = {"config": 10, "auth": 11, "api": 12}
+STOP_CODES = {"config": 10, "auth": 11, "api": 12, "status": 13}
 
 
 class Stop(Exception):
-    def __init__(self, kind, message):
+    def __init__(self, kind, message, *, cannot_start=False):
         super().__init__(message)
         self.kind = kind
         self.code = STOP_CODES[kind]
         self.message = message
+        self.cannot_start = cannot_start  # no worker can start with this config
+
+
+@dataclasses.dataclass(frozen=True)
+class Outcome:
+    """How a run ended that did not stop."""
+    code: int  # 0 or 1
+    busy: bool = False
+    judged: pr_statuses.Judged | None = None  # when the run judged the PRs
 
 
 def record_leftovers(cfg, state, writer, artifacts, prs, leftovers, rounds_prs):
@@ -148,27 +165,21 @@ def busy(state):
 
 
 def run(cfg, state, home, agent=None):
-    """Returns 0 or 1, or raises Stop."""
+    """Returns the Outcome, or raises Stop."""
     if busy(state):
         print("busy: a run is in progress or about to start")
-        return 1
+        return Outcome(1, busy=True)
     try:
         crazy_diamond.resolve_worker_launch(cfg, home, (), agent=agent, check_quota=False)
     except crazy_diamond.ConfigError as e:
-        raise Stop("config", str(e)) from None
+        raise Stop("config", str(e), cannot_start=True) from None
     now = state_files.utcnow()
     running_records = [r for r in (state_files.read_json(state.workers, {}) or {}).values()
                        if r["state"] == worker_queue.RUNNING]
     answers = worker_runs.ask_orca(running_records, now)
-    query, q, aliases = pr_search.search_query(cfg)
     try:
-        data = github.graphql(query, {"q": q}, repo_aliases=aliases)
-        search = data.get("search") or {}
-        pr_nodes = [n for n in search.get("nodes") or [] if n and "number" in n]
-        github.complete_contexts(pr_nodes)
-        prs = [model.parse_pr(n) for n in pr_nodes]
-        if (search.get("issueCount") or 0) > pr_search.MAX_PRS:
-            print(f"warning: {search['issueCount']} open PRs; watching the {pr_search.MAX_PRS} most recently updated")
+        read = pr_search.read_open(cfg)
+        prs = read.prs
         seen = state_files.read_json(state.seen)
         prev_heads = (state_files.read_json(state.heads) or {}).get("prs") or {}
         heads = pr_heads.track_heads(prev_heads, prs, now)
@@ -176,14 +187,14 @@ def run(cfg, state, home, agent=None):
         triage_entries = verifier_triage.read_log(state.verifier_triage)
         verifier_artifacts = verifier_findings.load_verifier_artifacts(cfg, prs, triage_entries)
         if seen is None:
-            _, new_seen, _, _ = pr_events.plan(cfg, data["viewer"]["login"], {}, prs, verifier_artifacts=verifier_artifacts)
+            _, new_seen, _, _ = pr_events.plan(cfg, read.viewer, {}, prs, verifier_artifacts=verifier_artifacts)
             with state_writer.locked(state) as writer:
                 writer.write_outlook(None)
                 write_heads(writer, heads, new_seen)
                 writer.write_seen({"baseline_at": now.isoformat(), "prs": new_seen})
                 outlook.create(writer, cfg, state, now)
             print(f"baseline: recorded {len(new_seen)} PRs; only changes from now on wake the agent")
-            return 1
+            return Outcome(1)
         with state_writer.locked(state):
             workers_now = state_files.read_json(state.workers, {}) or {}
             rounds_now = (state_files.read_json(state.rounds) or {}).get("prs") or {}
@@ -199,7 +210,7 @@ def run(cfg, state, home, agent=None):
         ci_waits = pr_events.ci_failures_wait(cfg, prs, heads, workers_now, answers, now)
 
         def planned(blocked):
-            return pr_events.plan(cfg, data["viewer"]["login"], seen.get("prs") or {}, prs, blocked, ci_waits,
+            return pr_events.plan(cfg, read.viewer, seen.get("prs") or {}, prs, blocked, ci_waits,
                                   round_limits=cfg.round_limits, rounds_prs=reconciled_snapshot,
                                   verifier_artifacts=verifier_artifacts)
 
@@ -296,6 +307,7 @@ def run(cfg, state, home, agent=None):
     board = outlook.Outlook(
         cfg=cfg, workers=workers, heads=heads, seen=new_seen, holds=holds, rounds=reconciled_prs, events=events,
         triage=triage_entries, now=now)
+    judged = pr_statuses.Judged(board, read, prev_heads)
     running, ready = board.running(), [key for key, blocker in board.queue() if blocker is None]
     startable = min(len(ready), max(0, cfg.max_parallel_workers - running))
     seen = dict(seen, prs=new_seen)
@@ -307,7 +319,7 @@ def run(cfg, state, home, agent=None):
             outlook.create(writer, cfg, state, now)
         publish_standing(cfg, state, prs, new_seen)
         print("nothing to do")
-        return 1
+        return Outcome(1, judged=judged)
     queued_kinds = {k: [e["kind"] for e in r.get("events", [])] for k, r in queued.items()}
     pending_kinds = {}
     for ev in events:
@@ -319,7 +331,7 @@ def run(cfg, state, home, agent=None):
             for pr_key, kinds in pending_kinds.items()
         }
     except crazy_diamond.ConfigError as e:
-        raise Stop("config", str(e)) from None
+        raise Stop("config", str(e), cannot_start=True) from None
     events = [
         {
             **{k: v for k, v in ev.items() if k not in ("worker_model", "worker_start_args")},
@@ -342,7 +354,7 @@ def run(cfg, state, home, agent=None):
         outlook.create(writer, cfg, state, now)
     publish_standing(cfg, state, prs, new_seen)
     print(f"pending: {len(events)} events, {startable} queued to start -> {state.pending}")
-    return 0
+    return Outcome(0, judged=judged)
 
 
 def write_heads(writer, heads, new_seen):
@@ -359,19 +371,36 @@ def record_stop(state, stop):
 
 
 def main(argv):
+    started = time.monotonic()
     home, rest = cli_args.home_arg(argv)
     agent, rest = cli_args.agent_arg(rest)
     if rest:
         return cli_args.usage_exit("usage: precheck.py [--home DIR] [--agent ID]")
     try:
-        return run_and_record(home, agent)
+        return run_and_record(home, agent, started)
     except state_writer.LockBusy as e:
         print(f"busy: {e}")
         return 1
 
 
-def run_and_record(home, agent):
-    """The exit code of the run. A Stop is in stop.json, which goes away with the next run that has none."""
+def report_stop(state, stop):
+    """Records and prints the Stop, and returns its exit code."""
+    record_stop(state, stop)
+    line = f"stopped ({stop.code} {stop.kind}): {stop.message}"
+    print(line)
+    print(line, file=sys.stderr)
+    return stop.code
+
+
+def clear_stop(state, *, keep_status):
+    with state_writer.locked(state) as writer:
+        if not (keep_status and (state_files.read_json(state.stop) or {}).get("kind") == "status"):
+            writer.write_stop(None)
+
+
+def run_and_record(home, agent, started):
+    """The exit code of the run. A Stop is in stop.json, which goes away with the next run that has none. The commit
+    statuses come last, so that nothing waits for them."""
     state = state_files.State(os.path.join(home, crazy_diamond.DEFAULT_STATE_DIR))
     try:
         try:
@@ -379,16 +408,31 @@ def run_and_record(home, agent):
         except crazy_diamond.ConfigError as e:
             raise Stop("config", str(e)) from None
         state = state_files.State(cfg.state_dir)
-        code = run(cfg, state, home, agent=agent)
+        outcome = run(cfg, state, home, agent=agent)
     except Stop as e:
-        record_stop(state, e)
-        line = f"stopped ({e.code} {e.kind}): {e.message}"
-        print(line)
-        print(line, file=sys.stderr)
-        return e.code
-    with state_writer.locked(state) as writer:
-        writer.write_stop(None)
-    return code
+        code = report_stop(state, e)
+        if e.cannot_start and cfg.publish_commit_status:
+            for problem in pr_statuses.publish_from_saved(cfg, state, started, can_start=False)[0]:
+                print(f"warning: commit statuses: {problem}", file=sys.stderr)
+        return code
+    if not cfg.publish_commit_status:
+        clear_stop(state, keep_status=False)
+        return outcome.code
+    problems, judged = [], False
+    if outcome.busy:
+        problems, _ = pr_statuses.publish_from_saved(cfg, state, started, only_lower=True)
+    elif outcome.judged:
+        problems, judged = pr_statuses.publish_judged(cfg, state, outcome.judged, started)
+    if not problems:
+        clear_stop(state, keep_status=not judged)
+        return outcome.code
+    stop = Stop("status", "; ".join(problems))
+    if outcome.code == 1 and not outcome.busy:
+        return report_stop(state, stop)
+    # The agent of this run goes on all the same. A later run with nothing to do tells the owner.
+    record_stop(state, stop)
+    print(f"warning: commit statuses: {stop.message}", file=sys.stderr)
+    return outcome.code
 
 
 if __name__ == "__main__":

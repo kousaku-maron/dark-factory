@@ -12,6 +12,7 @@ from test_authors import BOT, by
 from test_moody_blues import (OTHER_REPO, REPO, SHA1, SHA2, SHA3, check_run, make_artifact, make_finding, make_past, model,
                               moody_blues, pr_node, status_ctx)
 from test_refusals import CONFIG, KEY, ScriptCase
+import commit_status
 import pr_statuses
 import state_files
 import status_text
@@ -432,7 +433,7 @@ class Time(unittest.TestCase):
             timeouts.append(timeout)
             clock[0] += write_seconds
         with mock.patch.object(time, "monotonic", lambda: clock[0]), \
-                mock.patch.object(pr_statuses, "write_commit_status", write), mock.patch("sys.stderr"):
+                mock.patch.object(commit_status, "write_commit_status", write), mock.patch("sys.stderr"):
             return timeouts, pr_statuses.publish(cfg, board, 100.0)
 
     def test_each_write_gets_the_rest_of_ten_seconds(self):

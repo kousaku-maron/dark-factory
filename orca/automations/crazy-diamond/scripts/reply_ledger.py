@@ -53,8 +53,11 @@ def load(state):
     return state_files.read_json(state.replies) or {"prs": {}}
 
 
+MARK = "<!-- crazy-diamond reply:"
+
+
 def marker(comment_id):
-    return f"<!-- crazy-diamond reply:{comment_id} -->"
+    return f"{MARK}{comment_id} -->"
 
 
 def body(record):
@@ -66,6 +69,10 @@ def body(record):
 def has_marker(text, comment_id):
     """True for a reply of crazy-diamond to this comment, also when the owner wrote more below the mark."""
     return any(line.strip().startswith(marker(comment_id)) for line in text.splitlines())
+
+
+def has_any_marker(text):
+    return any(line.strip().startswith(MARK) for line in text.splitlines())
 
 
 def same_text(a, b):
