@@ -386,7 +386,7 @@ The first run records what is on your PRs now (conflicts, failing checks, commen
 | Exit code | Meaning |
 |---|---|
 | 0 | Wrote `state/crazy-diamond/pending.json` |
-| 1 | Nothing to do, a run is in progress, or the baseline was recorded |
+| 1 | Nothing to do, a run is in progress, another command holds `state.lock` for over 10 seconds, or the baseline was recorded |
 | 2 | Usage error |
 | 10 | Config error, or a configured repository or `replies` team does not exist or is not readable |
 | 11 | `gh` is not logged in |
@@ -530,14 +530,17 @@ All in `state/crazy-diamond/`.
 | `rounds.json` | `state.py` and the precheck | Per-PR worker push counts by bucket, `total`, `last_worker_head_sha`, `limit_notified`, and any unresolved `pending_round` |
 | `pending.json` | the precheck | The events of one run, waiting for the agent |
 | `processing.json` | `state.py claim` | The events the agent is working on, each marked `routed` once it is. The precheck gives the others of a run that died to the next run |
-| `stop.json` | the precheck | Why it stopped, and whether the agent told you |
+| `stop.json` | the precheck; `state.py ack-stop` marks it reported | Why it stopped, and whether the agent told you |
 | `verifier-questions.jsonl` | `state.py record-round` and `answer-question` | Append-only questions to the owner and their answers |
 | `verifier-triage.jsonl` | `state.py record-round`, `answer-question`, and `record-triage`; the precheck adds `not_triaged` entries | Append-only verifier finding dispositions; owner-approved `wontfix`, `false_positive`, and `follow_up` entries suppress matching blocking findings, and any entry but `not_triaged` stops a suggestion, in `precheck.py` |
 | `triage-reports.json` | the precheck and `state.py publish-triage` | Per PR, the commit the last report without a worker is on and a hash of the logs it was made from |
-| `replies.json` | `replies.py`, under `replies.lock` | Per PR and comment, the findings and text of the reply, your answers about them with the Orca event each came from, and what of it is on GitHub |
+| `replies.json` | `replies.py` | Per PR and comment, the findings and text of the reply, your answers about them with the Orca event each came from, and what of it is on GitHub |
 | `reply-notices.json` | the precheck and `state.py route` | Which replies were looked up as left, and which of them you were told about |
 | `outlook.json` | the precheck; the commands of `state.py` that change one of the other files write it again | For [moody-blues](../moody-blues/README.md): when the precheck that last read GitHub for it began (`written_at`); per open PR its head commit, what crazy-diamond will still do on it by itself (`work`, or `null`), whether a failure of its running checks would start a worker (`ci`), and, only when it has no work yet, from when on it will have some (`work_from`); and per PR the findings somebody declined or asked you about (`decided`) |
-| `state.lock` | `state.py` and the precheck | A lock that serializes updates to `workers.json`, `holds.json`, `rounds.json`, `verifier-questions.jsonl`, `verifier-triage.jsonl`, `triage-reports.json`, `reply-notices.json`, and `outlook.json` |
+| `state.lock` | `state.py` and the precheck | The lock of every file here but `replies.json` |
+| `replies.lock` | `replies.py` | The lock of `replies.json`, held while a reply goes to GitHub |
+
+`scripts/state_writer.py` writes all of them, each under its lock. A command that cannot get `state.lock` for 10 seconds, or `replies.lock` for 5 minutes, exits 1 with `another process holds <the lock>` and changes nothing more. Run it again.
 
 When a worker finishes, run `python3 scripts/crazy-diamond/state.py --home . done <OWNER/REPO#N> --run <run> --head-sha <ending head sha>` to record the outcome and free its slot. Leave out `--head-sha` only when the worker ended without a report: the next precheck then queues its PR again. To free a slot by hand and drop the record, leave out both.
 

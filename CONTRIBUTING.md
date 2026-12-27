@@ -50,11 +50,11 @@ The files that were longer are in `dev/file-size-exceptions.txt`, each with the 
 
 ## Who writes the state of an Automation
 
-One file of an Automation writes what it saves (rule 19). In moody-blues, it is `scripts/state_writer.py`. The precheck, the agent, and several workers run commands of the same bot at the same time. When each command wrote a file on its own, one could overwrite what another had just saved: `ack-stop` marked a new stop as reported before the owner had heard of it.
+One file of an Automation writes what it saves (rule 19). In crazy-diamond and moody-blues, it is `scripts/state_writer.py`. The precheck, the agent, and several workers run commands of the same bot at the same time. When each command wrote a file on its own, one could overwrite what another had just saved: `ack-stop` marked a new stop as reported before the owner had heard of it.
 
-`with locked(state) as writer` is the only way to get something that writes, so nobody can forget the lock. Read what a write depends on inside the block, and do nothing there that waits for a network or another process. A command that cannot get the lock for 10 seconds gives up with exit code 1 and changes nothing more.
+`with locked(state) as writer` is the only way to get something that writes, so nobody can forget the lock. Read what a write depends on inside the block, and do nothing there that waits for a network or another process. A command that cannot get the lock for 10 seconds gives up with exit code 1 and changes nothing more. The replies of crazy-diamond have a lock of their own with a longer wait, because its holder talks to GitHub.
 
-To save something new, add a method for its file to the writer. To put another Automation under the rule, move its writes into one file and add that file to `WRITERS` in `dev/lib/check-state-writers.py`. The top of that file says what the check finds and what it misses.
+To save something new, add a method for its file to the writer. To put another Automation under the rule, move its writes into one file, build it on `orca/lib/locked_files.py`, which has the lock and the atomic write, and add that file to `WRITERS` in `dev/lib/check-state-writers.py`. The top of that file says what the check finds and what it misses.
 
 ## After you open a pull request
 

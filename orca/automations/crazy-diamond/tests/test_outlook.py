@@ -293,11 +293,8 @@ class KilledAtAnyPoint(OutlookCase):
         return found
 
     def die_before(self, n, script, *args):
-        env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"], "FAKE_GH_FIXTURE": self.fixture,
-               "FAKE_GH_LOG": self.log, "FAKE_ORCA": os.path.join(self.home, "orca.json"),
-               "FAKE_ORCA_LOCK": os.path.join(self.state, "state.lock")}
         return subprocess.run([sys.executable, os.path.join(HERE, "die_before.py"), str(n), script, "--home", self.home,
-                               *args], capture_output=True, text=True, env=env, timeout=60)
+                               *args], capture_output=True, text=True, env=self.script_env(), timeout=60)
 
     def assert_no_kill_hides_the_work(self, script, *args, code):
         saved = os.path.join(self.home, "saved")

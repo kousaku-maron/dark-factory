@@ -386,7 +386,7 @@ python3 scripts/crazy-diamond/precheck.py --home .
 | 終了コード | 意味 |
 |---|---|
 | 0 | `state/crazy-diamond/pending.json` を書いた |
-| 1 | やることがない、実行中のものがある、またはベースラインを記録した |
+| 1 | やることがない、実行中のものがある、ほかのコマンドが 10 秒を超えて `state.lock` を持っている、またはベースラインを記録した |
 | 2 | 使い方の誤り |
 | 10 | 設定の誤り、または設定したリポジトリか `replies` のチームが存在しないか読めない |
 | 11 | `gh` がログインしていない |
@@ -530,14 +530,17 @@ precheck は変化ごとに1つのイベントを書く。`workers` は、いま
 | `rounds.json` | `state.py` と precheck | PR ごとのバケット別 push 回数、`total`、`last_worker_head_sha`、`limit_notified`、未確定の `pending_round` |
 | `pending.json` | precheck | 1回分のイベント。エージェントを待つ |
 | `processing.json` | `state.py claim` | エージェントが扱っているイベント。渡し終えたものには `routed` が付く。落ちた実行の残りは、precheck が次の実行に渡す |
-| `stop.json` | precheck | 止まった理由と、エージェントが伝えたかどうか |
+| `stop.json` | precheck。伝えた印は `state.py ack-stop` が付ける | 止まった理由と、エージェントが伝えたかどうか |
 | `verifier-questions.jsonl` | `state.py` の `record-round` と `answer-question` | オーナーへの質問と答え（追記専用） |
 | `verifier-triage.jsonl` | `state.py` の `record-round`・`answer-question`・`record-triage`。`not_triaged` の行は precheck | verifier 指摘の判断結果（追記専用）。`precheck.py` では、オーナー承認済みの `wontfix`、`false_positive`、`follow_up` が該当する `blocking` 指摘を抑制し、`not_triaged` 以外のどの行も該当する `suggestion` 指摘を止める |
 | `triage-reports.json` | precheck と `state.py publish-triage` | PR ごとに、worker なしで最後に公開したレポートのコミットと、もとにしたログのハッシュ |
-| `replies.json` | `replies.py`（`replies.lock` の下で） | PR とコメントごとの、指摘と返信の文面、それについてのオーナーの答えと元の Orca のイベント、GitHub にあるもの |
+| `replies.json` | `replies.py` | PR とコメントごとの、指摘と返信の文面、それについてのオーナーの答えと元の Orca のイベント、GitHub にあるもの |
 | `reply-notices.json` | precheck と `state.py route` | 残っていないかを調べた返信と、オーナーに知らせた返信 |
 | `outlook.json` | precheck。ほかのファイルを変える `state.py` のコマンドも書き直す | [moody-blues](../moody-blues/README.ja.md) が読む。このファイルのために最後に GitHub を読んだ precheck の開始時刻（`written_at`）、open な PR ごとの head コミットと、crazy-diamond がこのあと自分で行うこと（`work`。なければ `null`）と、実行中のチェックが失敗したら worker を始めるか（`ci`）、今は仕事がなくても後で始まる PR だけ、その時刻（`work_from`）、PR ごとの、見送ったかオーナーに質問した指摘（`decided`） |
-| `state.lock` | `state.py` と precheck | `workers.json`、`holds.json`、`rounds.json`、`verifier-questions.jsonl`、`verifier-triage.jsonl`、`triage-reports.json`、`reply-notices.json`、`outlook.json` の更新を直列化するロック |
+| `state.lock` | `state.py` と precheck | `replies.json` を除く、ここにあるすべてのファイルのロック |
+| `replies.lock` | `replies.py` | `replies.json` のロック。返信を GitHub に書く間も持ち続ける |
+
+どれも `scripts/state_writer.py` が、それぞれのロックを取って書く。`state.lock` を 10 秒、`replies.lock` を 5 分待っても取れないコマンドは、`another process holds <ロック>` と出して終了コード 1 で終わり、それ以上何も変えない。そのときは、もう一度実行する。
 
 worker が終わったら、`python3 scripts/crazy-diamond/state.py --home . done <OWNER/REPO#N> --run <run> --head-sha <ending head sha>` で結果を記録して枠を空ける。`--head-sha` を省くのは、worker が報告せずに終わったときだけ。その PR は、次の precheck が待ち行列に戻す。手で枠を空けて記録を消すときは、両方を省く。
 

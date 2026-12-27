@@ -8,21 +8,11 @@ only.
 from __future__ import annotations
 
 import contextlib
-import fcntl
-import json
 import os
-import tempfile
-import time
 
+import moody_blues  # noqa: F401  (puts orca/lib on sys.path)
 from artifact_fields import ArtifactExistsError
-
-# Every block under the lock takes milliseconds, and the lock of a process that dies is free. So whoever waits longer
-# than this waits for a process that hangs. The Automation kills the precheck after 60 seconds.
-LOCK_SECONDS = 10
-
-
-class LockBusy(Exception):
-    """Another process kept the lock for LOCK_SECONDS. Nothing was written in this block."""
+from locked_files import LOCK_SECONDS, LockBusy, Writer, holding  # noqa: F401  (callers catch LockBusy)
 
 
 @contextlib.contextmanager
@@ -33,34 +23,16 @@ def locked(state, *, dry_run=False):
     if dry_run:
         yield _Writer(state, dry_run=True)
         return
-    os.makedirs(state.dir, exist_ok=True)
-    with open(state.lock, "a", encoding="utf-8") as f:
-        _wait_for(f, state.lock)
-        writer = _Writer(state)
-        try:
-            yield writer
-        finally:
-            writer.released = True
+    with holding(state.lock, _Writer(state), LOCK_SECONDS) as writer:
+        yield writer
 
 
-def _wait_for(f, path):
-    stop_at = time.monotonic() + LOCK_SECONDS
-    while True:
-        try:
-            return fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            if time.monotonic() >= stop_at:
-                raise LockBusy(f"another process holds {path} for over {LOCK_SECONDS} seconds") from None
-            time.sleep(0.02)
-
-
-class _Writer:
+class _Writer(Writer):
     """One method per saved file. Each replaces the whole file, and None deletes it."""
 
     def __init__(self, state, *, dry_run=False):
         self._state = state
         self._dry_run = dry_run
-        self.released = False
 
     def write_seen(self, data):
         self._put(self._state.seen, data)
@@ -90,52 +62,5 @@ class _Writer:
         self._put(path, artifact)
 
     def _put(self, path, data):
-        if self.released:
-            raise RuntimeError(f"{path}: written after the lock was released")
-        if self._dry_run:
-            return
-        if data is None:
-            _remove(path)
-        else:
-            _write_json(path, data)
-
-
-def _write_json(path, data):
-    """Writes atomically: temp file in the same folder with fsync, os.replace, and directory fsync."""
-    parent = os.path.dirname(os.path.abspath(path))
-    os.makedirs(parent, exist_ok=True)
-    tmp = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=parent,
-            prefix=".tmp-",
-            delete=False,
-        ) as f:
-            tmp = f.name
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-        tmp = None
-        _fsync_dir(parent)
-    finally:
-        if tmp is not None:
-            _remove(tmp)
-
-
-def _fsync_dir(path):
-    dir_fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(dir_fd)
-    finally:
-        os.close(dir_fd)
-
-
-def _remove(path):
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
+        if not self._dry_run:
+            super()._put(path, data)
