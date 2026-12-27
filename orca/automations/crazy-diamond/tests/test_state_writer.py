@@ -130,6 +130,51 @@ class Events(Race):
         self.assertEqual(list(self.state_file("workers.json")), [KEY])
         self.assertEqual(self.pending(), ["comment"])
 
+    def precheck_while(self, act, *, then="read_open"):
+        """(exit code, stdout) of a precheck in which act runs once, while it reads GitHub or later the quota."""
+        module, name = {"read_open": (precheck.pr_search, "read_open"),
+                        "quota": (precheck.crazy_diamond, "resolve_worker_launch")}[then]
+        real, todo, out = getattr(module, name), [act], io.StringIO()
+
+        def slow(*args, **more):
+            if todo and more.get("check_quota", True):
+                todo.pop()()
+            return real(*args, **more)
+        with mock.patch.object(module, name, slow), mock.patch.dict(os.environ, self.script_env()), \
+                contextlib.redirect_stdout(out):
+            return precheck.main(["--home", self.home]), out.getvalue()
+
+    def claim(self):
+        self.assertEqual(self.run_script("state.py", "claim").returncode, 0)
+
+    def test_a_precheck_leaves_the_events_of_an_agent_that_claims_while_it_reads(self):
+        for then in ("read_open", "quota"):
+            with self.subTest(then=then):
+                self.tearDown()
+                self.setUp()
+                self.age("pending.json")
+                code, out = self.precheck_while(self.claim, then=then)
+                self.assertEqual((code, out.split(":")[0]), (1, "busy"))
+                self.assertEqual([e["kind"] for e in self.state_file("processing.json")["events"]], ["conflict"])
+                self.assertEqual(self.pending(), ["comment"])
+                self.assertEqual(self.run_script("state.py", "route", self.event["key"]).returncode, 0)
+                self.run_script("state.py", "finish")
+                self.age("pending.json")
+                self.assertEqual((self.precheck().returncode, self.pending()), (0, ["comment"]))
+
+    def test_a_precheck_with_nothing_new_leaves_the_file_of_an_agent_that_starts_the_queued_worker(self):
+        self.set_prs(CONFLICT, pr_node(2))
+        self.route_all()
+        self.assertEqual((self.precheck().returncode, self.pending()), (0, []))
+        self.age("pending.json")
+
+        def start():
+            self.claim()
+            self.assertEqual(self.run_script("state.py", "next").returncode, 0)
+        self.assertEqual(self.precheck_while(start)[0], 1)
+        self.assertIsNotNone(self.state_file("processing.json"))
+        self.assertIsNone(self.state_file("pending.json"))
+
     def test_a_precheck_keeps_what_an_agent_routes(self):
         self.run_script("state.py", "claim")
         self.age("processing.json")
