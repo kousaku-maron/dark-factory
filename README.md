@@ -67,7 +67,7 @@ flowchart LR
 
 ### One run
 
-Every Automation starts with its precheck, on a schedule. The precheck is a program that uses no AI, and the run ends there when there is nothing to do. A worker's report or your answer wakes the agent again. harvest has no workers, and its agent does the work itself.
+Every Automation starts with its precheck, on a schedule. The precheck is a program that uses no AI by default, and the run ends there when there is nothing to do. A worker's report or your answer wakes the agent again. harvest has no workers, and its agent does the work itself.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
@@ -92,17 +92,17 @@ flowchart TB
 
 ### 1. aerosmith opens pull requests from tickets
 
-When the pull request that caused the problem is your own draft, aerosmith adds the fix to it without asking. It asks you first about one in review, one that is approved, or one of someone else's. With `post_fix_comments`, it comments on the fixed lines, only when it added to an open pull request.
+When the pull request that caused the problem is your own draft, aerosmith adds the fix to it without asking. It asks you first about one in review, one that is approved, or one of someone else's. With [`jev.enabled`](./orca/automations/aerosmith/README.md#configuration) set, the precheck sends the title and body of new tickets to an outside AI service to label them.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
 flowchart TB
   ticket[("Your tickets<br/>Notion")]:::data
   pre["precheck, every 30 min<br/>makes tasks of new<br/>bodies and issues"]:::prog
-  agent{{"The agent<br/>labels each task<br/>finds the PR that caused it<br/>bundles the same cause"}}:::ai
+  agent{{"The agent<br/>labels each task<br/>finds the PR that caused it"}}:::ai
   skip["Only recorded"]:::prog
   you(["You<br/>which PR caused it<br/>may the fix go in it"]):::you
-  queue["Queue<br/>oldest first, two at a time"]:::prog
+  queue["Queue<br/>one bundle per cause<br/>oldest first, two at a time"]:::prog
   worker{{"One worker per bundle<br/>reproduces it on screen<br/>fixes it, and checks again"}}:::ai
   pr[("PR<br/>GitHub")]:::data
   report{{"The agent<br/>sums up the work"}}:::ai
@@ -127,7 +127,7 @@ flowchart TB
 
 ### 2. moody-blues verifies pull requests
 
-A stack is verified from the bottom up. While a lower pull request is likely to change without a person, the ones above it wait, for six hours at most. With [`crazy_diamond_outlook`](./orca/automations/moody-blues/README.md#configuration) set, moody-blues also waits for the pull requests that crazy-diamond is about to fix.
+A stack is verified from the bottom up. While a lower pull request is likely to change without a person, the ones above it wait, for six hours at most. With [`crazy_diamond_outlook`](./orca/automations/moody-blues/README.md#configuration) set, they also wait while crazy-diamond is about to fix a lower one.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
@@ -146,13 +146,13 @@ flowchart TB
   you(["You<br/>fix it or accept it"]):::you
   pr --> pre
   pre -->|"CI not green, a PR<br/>below still changes,<br/>or already verified"| wait
-  pre -->|"only took in<br/>its base"| carry
+  pre -->|"only took in its base,<br/>no undecided findings"| carry
   pre -->|"all others"| worker
   carry --> file
   worker --> save
   save --> file
   save -.->|"publish_pr_artifact"| report
-  file --> agent
+  save -->|"worker's report"| agent
   file -.->|"verifier_artifacts_dir"| crazy
   agent -->|"pass"| ok
   agent -->|"fail"| you
@@ -165,7 +165,7 @@ flowchart TB
 
 ### 3. crazy-diamond fixes pull requests
 
-Replies are drafts, and crazy-diamond asks you whether to post them. The kinds of reply you set to `post` in [`replies`](./orca/automations/crazy-diamond/README.md#configuration) are posted without asking. With `publish_pr_artifact`, it also writes a report on the pull request.
+Replies are drafts by default. crazy-diamond asks you whether to post a reply that says why it will not fix something. A reply that says it fixed something stays a draft, and you send it. The kinds of reply you set to `post` in [`replies`](./orca/automations/crazy-diamond/README.md#configuration) are posted without asking. With `publish_pr_artifact`, it also writes a report on the pull request.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
@@ -182,7 +182,7 @@ flowchart TB
   you(["You<br/>design, reply texts,<br/>going on after a limit"]):::you
   pr -->|"conflicts, CI failures,<br/>comments"| pre
   file -.->|"findings<br/>verifier_artifacts_dir"| pre
-  pre -->|"on hold, or<br/>CI still runs"| wait
+  pre -->|"on hold, or a<br/>CI failure while<br/>CI still runs"| wait
   pre -->|"a change"| queue
   pre -->|"round limit"| you
   queue --> worker
@@ -200,7 +200,7 @@ flowchart TB
 
 ### 4. Verifying and fixing repeat
 
-When crazy-diamond pushes, the new commit goes back to CI and verification. For one pull request it pushes at most 2 times for moody-blues findings, 5 for comments from bots, 10 each for conflicts, CI failures, and comments from people, and 20 in all. Without the dotted arrow, a `fail` goes to you, and you decide whether to fix it.
+When crazy-diamond pushes, the new commit goes back to CI and verification. By default, it pushes to one pull request at most 2 times for moody-blues findings, 5 for comments from bots, 10 each for conflicts, CI failures, and comments from people, and 20 in all. The count starts again from 0 when someone else pushes. A `fail` always reaches you. With the dotted arrow set up, crazy-diamond starts to fix it without waiting for your answer.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
@@ -212,12 +212,12 @@ flowchart TB
   count["3. crazy-diamond<br/>checks its push count"]:::prog
   fix{{"3. crazy-diamond<br/>a worker fixes it"}}:::ai
   limit(["You<br/>reset the count,<br/>or take over"]):::you
-  ship(["You<br/>review, mark it ready,<br/>and merge"]):::you
+  ship(["You<br/>on fail, decide on a fix<br/>mark it ready and merge"]):::you
   commit --> ci
   ci -->|"passed"| moody
   ci -->|"failed"| count
   moody --> file
-  file -->|"no findings"| ship
+  file -->|"pass or fail"| ship
   file -.->|"findings"| count
   count -->|"under the limit"| fix
   count -->|"at the limit"| limit
@@ -231,7 +231,7 @@ flowchart TB
 
 ### 5. harvest compares tickets and pull requests
 
-The status is written by the next precheck after your answer is recorded, and only if the ticket is still as it was when harvest asked. When you set a cause to `auto` in [`fix_status`](./orca/automations/harvest/README.md#configuration), harvest fixes that kind without asking. Besides hooks that run when you pick them, `hooks` can hold ones that run without asking.
+The status is written by the next precheck after your answer is recorded, and only if the ticket is still as it was when harvest asked. When you set a cause to `auto` in [`fix_status`](./orca/automations/harvest/README.md#configuration), harvest fixes new differences with that cause without asking. Besides hooks that run when you pick them, `hooks` can hold ones that run without asking.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 36}}}%%
@@ -298,10 +298,10 @@ flowchart TB
 - **The questions that arrive as Needs you.**
   - `aerosmith`: a ticket when it cannot tell which pull request caused the problem, and whether to add to an open pull request.
   - `moody-blues`: when a verification says `fail`, whether to fix it or accept it as it is.
-  - `crazy-diamond`: a comment that sets the direction, whether to post a drafted reply, the limit on rounds of fixes, and a worker that stopped. Only you can decline a `blocking` finding.
+  - `crazy-diamond`: a comment or finding that sets the direction, a CI failure that the pull request did not cause, whether to post a drafted reply, the limit on rounds of fixes, and a worker that stopped. Only you can decline a `blocking` finding.
   - `harvest`: each disagreement that you have not set to be fixed on its own.
 
-Once you enable them, the bots do these without asking: open a draft pull request, push to the branch of your own pull request, add text to a ticket, and react to a comment in which a person agrees.
+Once you enable them, the bots do these without asking: open a draft pull request, push to the branch of your own pull request, write draft replies, add text to a ticket, and react to a comment in which a person agrees.
 
 ## Start
 
