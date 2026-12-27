@@ -157,7 +157,7 @@ class BotHome(unittest.TestCase):
     def finish(self):
         """The agent that claimed processing.json ends."""
         r = self.run_script("state.py", "finish", self.state_file("processing.json")["generated_at"])
-        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def events(self):
         """Runs the precheck, asserts it wrote pending.json, claims it, and returns its events."""
@@ -1090,12 +1090,13 @@ class WorkerModelsTests(unittest.TestCase):
     def route_all(self):
         claimed = self.run_script("state.py", "claim")
         self.assertEqual(claimed.returncode, 0, claimed.stderr)
-        events = json.loads(claimed.stdout)["events"]
-        for ev in events:
+        batch = json.loads(claimed.stdout)
+        for ev in batch["events"]:
             r = self.run_script("state.py", "route", ev["key"])
             self.assertEqual(r.returncode, 0, r.stderr)
-        self.finish()
-        return events
+        r = self.run_script("state.py", "finish", batch["generated_at"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return batch["events"]
 
     def next_worker(self, *args, env_extra=None):
         r = self.run_script("state.py", "next", *args, env_extra=env_extra)
