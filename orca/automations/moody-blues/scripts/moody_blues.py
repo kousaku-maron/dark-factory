@@ -12,6 +12,7 @@ import sys
 
 SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(SCRIPTS_DIR, "..", "..", "..", "lib")))
+from commit_status import parse_name  # noqa: E402
 from pr_authors import DEFAULT_AUTHORS, parse_authors  # noqa: E402
 from worker_model import (  # noqa: E402
     ALLOWED_ENTRY_KEYS,
@@ -46,8 +47,6 @@ DEFAULT_PUBLISH_COMMIT_STATUS = False
 DEFAULT_COMMIT_STATUS = "moody-blues"
 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-# One line without a space at either end. A bool is a mistaken publish_commit_status.
-COMMIT_STATUS_RE = re.compile(r"^(?!(?:true|false)$)\S(?:[^\r\n]*\S)?$")
 
 _KNOWN = {
     "repositories",
@@ -315,9 +314,7 @@ def parse_config(data, home):
     else:
         publish_commit_status = _parse_bool(data["publish_commit_status"], "publish_commit_status", problems)
 
-    commit_status = data.get("commit_status", DEFAULT_COMMIT_STATUS)
-    if not isinstance(commit_status, str) or not COMMIT_STATUS_RE.fullmatch(commit_status):
-        problems.append(f"commit_status: must be a name in one line, and not true or false, not {commit_status!r}")
+    commit_status = parse_name(data.get("commit_status", DEFAULT_COMMIT_STATUS), problems)
 
     worker_models = parse_worker_models(data.get("worker_models"), problems)
     crazy_diamond_outlook = parse_crazy_diamond_outlook(data.get("crazy_diamond_outlook"), home, problems)

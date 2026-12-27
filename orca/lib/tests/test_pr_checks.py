@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pr_checks import ChecksUnread, complete_contexts, head_contexts  # noqa: E402
+from pr_checks import ChecksUnread, complete_contexts, head_contexts, newest_runs  # noqa: E402
 
 REPO = "example-org/example-app"
 
@@ -54,6 +54,31 @@ class CompleteContextsTest(unittest.TestCase):
     def test_a_missing_rest_is_an_error(self):
         with self.assertRaisesRegex(ChecksUnread, f"the rest of the checks of https://github.com/{REPO}/pull/1"):
             complete_contexts([pr("a", checks(101))], GitHub({}))
+
+
+class NewestRunsTest(unittest.TestCase):
+    def run_of(self, name="ci", at="05", app="github-actions", workflow="CI", event="push"):
+        return {"__typename": "CheckRun", "name": name, "startedAt": at and f"2026-12-14T{at}:00:00Z", "checkSuite": {
+            "app": {"slug": app}, "workflowRun": workflow and {"event": event, "workflow": {"name": workflow}}}}
+
+    def test_a_later_run_of_the_same_check_replaces_an_earlier_one(self):
+        old, new = self.run_of(at="04"), self.run_of()
+        self.assertEqual(newest_runs([old, new]), [new])
+        self.assertEqual(newest_runs([new, old]), [new])
+
+    def test_another_check_replaces_nothing(self):
+        old = self.run_of(at="04")
+        for other in ({"name": "lint"}, {"app": "other"}, {"workflow": "Nightly"}, {"workflow": None}, {"event": "pull_request"}):
+            with self.subTest(other):
+                contexts = [old, self.run_of(**other)]
+                self.assertEqual(newest_runs(contexts), contexts)
+
+    def test_when_nobody_can_tell_which_is_newer_both_stay(self):
+        for at in ("05", None):
+            contexts = [self.run_of(at=at), self.run_of(at=at)]
+            self.assertEqual(newest_runs(contexts), contexts)
+        statuses = [{"__typename": "StatusContext", "context": "a"}] * 2
+        self.assertEqual(newest_runs(statuses), statuses)
 
 
 if __name__ == "__main__":

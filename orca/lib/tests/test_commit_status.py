@@ -4,14 +4,19 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import commit_status  # noqa: E402
 from commit_status import (  # noqa: E402
     CommitStatus,
     CommitStatusError,
+    Head,
     automation_of,
     find_status,
     marked_url,
+    parse_name,
+    publish,
     without_marks,
     write_commit_status,
 )
@@ -119,6 +124,46 @@ class WriteTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.dir, "called")))
         write(**good)
         self.assertTrue(os.path.exists(os.path.join(self.dir, "called")))
+
+
+class PublishTest(unittest.TestCase):
+    def head(self, state, known=None, number=7, sha=SHA, writer="example-bot"):
+        contexts = [] if known is None else [{
+            **status_context("fixes", marked_url(PR_URL, writer)), "state": known.upper(), "description": known}]
+        return Head(REPO, number, PR_URL, sha, tuple(contexts), state, state)
+
+    def publish(self, *heads, **how):
+        """(What publish returned, the (sha, state) it wrote)."""
+        written = []
+        with mock.patch.object(commit_status, "write_commit_status",
+                               lambda repo, sha, name, status, timeout: written.append((sha, status.state))):
+            return publish("example-bot", "fixes", heads, float("inf"), **how), written
+
+    def test_only_what_github_lacks_is_written(self):
+        for known, state, written in ((None, "success", 1), ("success", "success", 0), ("pending", "success", 1)):
+            with self.subTest(known=known, state=state):
+                self.assertEqual(self.publish(self.head(state, known)), (([], True), [(SHA, state)] * written))
+
+    def test_only_lower_takes_back_a_success_and_writes_nothing_else(self):
+        for known, state, written in (("success", "pending", 1), ("success", "error", 1), ("success", "success", 0),
+                                      ("pending", "failure", 0), ("failure", "success", 0), (None, "pending", 0)):
+            with self.subTest(known=known, state=state):
+                self.assertEqual(self.publish(self.head(state, known), only_lower=True), (([], True), [(SHA, state)] * written))
+
+    def test_the_worst_one_of_a_head_that_pull_requests_share(self):
+        states = ("success", "error", "failure", "pending")
+        self.assertEqual(self.publish(*(self.head(s, number=i) for i, s in enumerate(states)))[1], [(SHA, "failure")])
+
+    def test_the_status_of_another_automation_stays(self):
+        (problems, judged), written = self.publish(self.head("pending", "success", writer="other-bot"))
+        self.assertEqual((len(problems), judged, written), (1, True, []))
+
+    def test_parse_name(self):
+        for name, wrong in (("fixes", 0), ("CI / 修正", 0), ("", 1), (" a", 1), ("a\nb", 1), ("true", 1), (True, 1), (None, 1)):
+            with self.subTest(name=name):
+                problems = []
+                self.assertEqual(parse_name(name, problems), name)
+                self.assertEqual(len(problems), wrong)
 
 
 if __name__ == "__main__":

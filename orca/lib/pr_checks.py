@@ -12,7 +12,8 @@ from __future__ import annotations
 
 PAGE = 100
 CONTEXTS = """pageInfo { hasNextPage endCursor } nodes { __typename
-          ... on CheckRun { name conclusion status detailsUrl }
+          ... on CheckRun { name conclusion status startedAt detailsUrl
+            checkSuite { status app { slug } workflowRun { event workflow { name } } } }
           ... on StatusContext { context state description targetUrl } }"""
 ROLLUP_FIELDS = f"statusCheckRollup {{ contexts(first: {PAGE}) {{ {CONTEXTS} }} }}"
 
@@ -30,6 +31,22 @@ def _connection(node):
 def head_contexts(node):
     """The checks of a PR node's latest commit, with the marks of Automations."""
     return [c for c in (_connection(node) or {}).get("nodes") or [] if c]
+
+
+def newest_runs(contexts):
+    """The contexts without the check runs that a later one replaces, as GitHub's own page shows them: a check of the same
+    name, app, and workflow, for the same event. Of two that began at once, or without a time, both stay."""
+    began = {}
+
+    def check_of(c):
+        suite = c.get("checkSuite") or {}
+        run = suite.get("workflowRun") or {}
+        return c.get("name"), (suite.get("app") or {}).get("slug"), (run.get("workflow") or {}).get("name"), run.get("event")
+
+    runs = [c for c in contexts if c.get("__typename") == "CheckRun"]
+    for c in runs:
+        began[check_of(c)] = max(began.get(check_of(c), ""), c.get("startedAt") or "")
+    return [c for c in contexts if c.get("__typename") != "CheckRun" or (c.get("startedAt") or "") == began[check_of(c)]]
 
 
 def complete_contexts(pr_nodes, graphql):

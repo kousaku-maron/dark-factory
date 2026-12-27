@@ -5,14 +5,12 @@ is made good by the next run. Python standard library only.
 """
 from __future__ import annotations
 
-import sys
 import time
 
+import commit_status
 import model
 import status_text
 import turns
-from commit_status import (REFUSED_RE, STATES, CommitStatus, CommitStatusError, automation_of, find_status, marked_url,
-                           write_commit_status)
 from verification_artifacts import earlier_findings, list_pr_artifacts, standing_findings
 
 AUTOMATION = "moody-blues"
@@ -64,56 +62,13 @@ def _wanted(cfg, pr, standing, record, can_start):
     return "pending", PENDING[standing]
 
 
-def _by_head(cfg, board, can_start):
-    """(PR, state, description) for each head, with the worst status when PRs share it, in the order to write them."""
-    heads = {}
+def publish(cfg, board, started, *, can_start=True, dry_run=False):
+    """What commit_status.publish returns for the statuses of the board. started is the time.monotonic() at which the
+    precheck began."""
+    heads = []
     for key, pr in board.prs.items():
         wanted = _wanted(cfg, pr, board.standings[key], board.records.get(key), can_start)
         if wanted:
-            heads.setdefault((pr.repo, pr.head_sha), []).append((pr, *wanted))
-
-    def worst_first(entry):
-        pr, state, _ = entry
-        return STATES.index(state), pr.repo, pr.number
-
-    return sorted((min(entries, key=worst_first) for entries in heads.values()), key=worst_first)
-
-
-def publish(cfg, board, started, *, can_start=True, dry_run=False):
-    """Writes the statuses that GitHub lacks, and returns (what the owner has to hear, whether every status was judged).
-    A write that may work in the next run is only a warning. started is the time.monotonic() at which the precheck began.
-    A problem has the same words in every run, so it names no commit."""
-    name, problems, refused, judged = cfg.commit_status, set(), set(), True
+            heads.append(commit_status.Head(pr.repo, pr.number, pr.url, pr.head_sha, pr.checks, *wanted))
     stop_at = min(time.monotonic() + WRITE_SECONDS, started + LAST_WRITE_AT)
-    due = []
-    for pr, state, description in _by_head(cfg, board, can_start):
-        known = find_status(pr.checks, name)
-        if known and automation_of(known) != AUTOMATION:
-            problems.add(f'something else writes the commit status "{name}" on {pr.repo}, so moody-blues leaves it alone; '
-                         "set another name in commit_status")
-        elif not known or (known["state"].lower(), known["description"]) != (state, description):
-            due.append((pr, state, description))
-    for pr, state, description in due:
-        if pr.repo in refused:
-            continue
-        if dry_run:
-            print(f'would write the commit status "{name}" of {pr.key}: {state}: {description}', file=sys.stderr)
-            continue
-        left = stop_at - time.monotonic()
-        if left <= 0:
-            print("warning: no time is left for the other commit statuses; the next run writes them", file=sys.stderr)
-            judged = False
-            break
-        try:
-            write_commit_status(pr.repo, pr.head_sha, name,
-                                CommitStatus(state, description, marked_url(pr.url, AUTOMATION)), timeout=left)
-        except CommitStatusError as e:
-            print(f"warning: the commit status of {pr.key} was not written: {e}", file=sys.stderr)
-            if not e.refused:
-                judged = False
-                continue
-            refused.add(pr.repo)
-            code = REFUSED_RE.search(str(e))
-            problems.add(f'GitHub refuses the commit status "{name}" on {pr.repo}{f" ({code.group()})" if code else ""}; '
-                         "with 403 or 404, gh has no push access there")
-    return sorted(problems), judged
+    return commit_status.publish(AUTOMATION, cfg.commit_status, heads, stop_at, dry_run=dry_run)
