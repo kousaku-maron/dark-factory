@@ -77,6 +77,10 @@ jobs:
           ./dev/select-tests.sh --event "$EVENT" --ubuntu-shard "$K" | tee -a "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.needs_shellcheck == 'yes'
         run: .github/scripts/install-shellcheck.sh
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.plan.outputs.shard != ''
+        with:
+          node-version: 26
       - if: steps.plan.outputs.shard != ''
         env:
           SHARD: ${{ steps.plan.outputs.shard }}
@@ -99,6 +103,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
       - run: .github/scripts/install-shellcheck.sh
       - env:
           SHARD: ${{ matrix.shard }}

@@ -246,6 +246,8 @@ If it says `orca` was not found, put the output of `which orca` on WSL in `revie
 
 ## Development
 
+Development needs Node.js 24.5 or later, the minimum of `@vscode/test-electron`.
+
 ```sh
 cd apps/vscode-extension-review-desk  # from the dark-factory root
 npm ci
