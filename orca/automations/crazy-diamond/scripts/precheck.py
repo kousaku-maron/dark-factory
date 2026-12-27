@@ -155,10 +155,15 @@ def age(path):
         return None
 
 
-def busy(state):
-    """True while a run holds processing.json or is about to claim pending.json."""
+def agent_works(state):
+    """True while an agent works on processing.json. One that did not touch it for an hour is dead."""
     processing = age(state.processing)
-    if processing is not None and processing < BUSY_PROCESSING_SECONDS:
+    return processing is not None and processing < BUSY_PROCESSING_SECONDS
+
+
+def busy(state):
+    """True while an agent works on processing.json or is about to claim pending.json."""
+    if agent_works(state):
         return True
     pending = age(state.pending)
     return pending is not None and pending < BUSY_PENDING_SECONDS
@@ -313,13 +318,15 @@ def run(cfg, state, home, agent=None):
     seen = dict(seen, prs=new_seen)
     if not events and not startable:
         with state_writer.locked(state) as writer:
+            began = agent_works(state)
             writer.write_seen(seen)
             writer.write_pending(None)
-            writer.write_processing(None)
+            if not began:
+                writer.write_processing(None)
             outlook.create(writer, cfg, state, now)
         publish_standing(cfg, state, prs, new_seen)
         print("nothing to do")
-        return Outcome(1, judged=judged)
+        return Outcome(1, busy=began, judged=judged)
     queued_kinds = {k: [e["kind"] for e in r.get("events", [])] for k, r in queued.items()}
     pending_kinds = {}
     for ev in events:
@@ -340,19 +347,27 @@ def run(cfg, state, home, agent=None):
         for ev in events
     ]
     with state_writer.locked(state) as writer:
-        # An agent that began before this run may have routed some of the stale ones meanwhile.
-        routed = {e["key"] for e in stale} - {e["key"] for e in outlook.unrouted_events(state)} - keys
-        events = [e for e in events if e["key"] not in routed]
+        # An agent may have claimed or routed some of the stale ones since this run looked. One that works now keeps its
+        # processing.json, and routes the rest of it.
+        began = agent_works(state)
+        left = outlook.pending_events(state) if began else outlook.unrouted_events(state)
+        taken = {e["key"] for e in stale} - {e["key"] for e in left} - keys
+        events = [e for e in events if e["key"] not in taken]
         writer.write_pending({"generated_at": state_files.now_iso(), "events": events,
                               "workers": {"running": running, "queued": len(queued),
-                                          "max": cfg.max_parallel_workers, "startable": startable}})
+                                          "max": cfg.max_parallel_workers, "startable": startable}}
+                             if events or not began else None)
         writer.write_seen(seen)  # after pending.json: a crash in between repeats events, never loses them
-        writer.write_processing(None)
+        if not began:
+            writer.write_processing(None)
         if given_up:
             kept = state_files.read_json(state.workers, {})
             writer.write_workers({k: r for k, r in kept.items() if not (k in given_up and r == workers[k])})
         outlook.create(writer, cfg, state, now)
     publish_standing(cfg, state, prs, new_seen)
+    if began:
+        print(f"busy: an agent began while this run read; {len(events)} events wait in {state.pending} for a later run")
+        return Outcome(1, busy=True)
     print(f"pending: {len(events)} events, {startable} queued to start -> {state.pending}")
     return Outcome(0, judged=judged)
 

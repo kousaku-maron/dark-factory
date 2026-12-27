@@ -52,11 +52,15 @@ def starts_worker(event):
     return "pr" in event and event["action"] != crazy_diamond.NOTIFY
 
 
+def pending_events(state):
+    """The events a precheck wrote that no agent has claimed yet."""
+    return (state_files.read_json(state.pending) or {}).get("events", [])
+
+
 def unrouted_events(state):
     """The events a precheck wrote that no agent has routed yet."""
-    pending = (state_files.read_json(state.pending) or {}).get("events", [])
     claimed = (state_files.read_json(state.processing) or {}).get("events", [])
-    return [*pending, *(e for e in claimed if not e.get("routed"))]
+    return [*pending_events(state), *(e for e in claimed if not e.get("routed"))]
 
 
 @dataclasses.dataclass(frozen=True)
