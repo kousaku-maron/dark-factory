@@ -8,7 +8,7 @@ import decline_grounds
 import follow_up_item
 from record_fields import TriageError
 from verifier_log import (
-    BLOCKING, FINGERPRINT_RE, SUGGESTION, append_jsonl, check_log_head, check_log_source, read_jsonl, safe_path_part,
+    BLOCKING, FINGERPRINT_RE, SUGGESTION, check_log_head, check_log_source, read_jsonl, safe_path_part,
 )
 
 FIXED = "fixed"
@@ -115,13 +115,6 @@ def validate_entry(raw):
 
 def read_log(path):
     return read_jsonl(path, "verifier triage entry", validate_entry)
-
-
-def append_entry(path, entry):
-    """Validates and appends one triage entry."""
-    validated = validate_entry(entry)
-    append_jsonl(path, [validated])
-    return validated
 
 
 def is_suppressing_triage_entry(entry):

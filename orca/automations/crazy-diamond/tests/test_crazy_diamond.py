@@ -120,13 +120,16 @@ class BotHome(unittest.TestCase):
     def set_prs(self, *nodes, **extra):
         self.write_fixture(dict(self.fx, prs=list(nodes), **extra))
 
+    def script_env(self, **more):
+        return {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"], "FAKE_GH_FIXTURE": self.fixture,
+                "FAKE_GH_LOG": self.log, "FAKE_ORCA": os.path.join(self.home, "orca.json"),
+                "FAKE_ORCA_LOCK": os.path.join(self.state, "state.lock"), **more}
+
     def run_script(self, name, *args, cwd=None, **env):
-        env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"], "FAKE_GH_FIXTURE": self.fixture,
-               "FAKE_GH_LOG": self.log, "FAKE_ORCA": os.path.join(self.home, "orca.json"),
-               "FAKE_ORCA_LOCK": os.path.join(self.state, "state.lock"), **env}
         cmd = ([os.path.join(SCRIPTS, name)] if name.endswith(".sh")
                else [sys.executable, os.path.join(SCRIPTS, name), "--home", self.home])
-        return subprocess.run(cmd + list(args), capture_output=True, text=True, env=env, timeout=60, cwd=cwd)
+        return subprocess.run(cmd + list(args), capture_output=True, text=True, env=self.script_env(**env), timeout=60,
+                              cwd=cwd)
 
     def precheck(self):
         return self.run_script("precheck.py")

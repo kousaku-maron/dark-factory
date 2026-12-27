@@ -21,9 +21,9 @@ class Settler:
     """Makes GitHub match the records of one PR. It saves the ledger after each write and reads the state again after
     each group of them, so that it may be killed anywhere and run again."""
 
-    def __init__(self, state, ledger, repo, number, closed_ok=False, held=()):
+    def __init__(self, writer, ledger, repo, number, closed_ok=False, held=()):
         """held has the ids of comments whose replies stay as they are in this run."""
-        self.state, self.ledger, self.repo, self.number, self.closed_ok = state, ledger, repo, number, closed_ok
+        self.writer, self.ledger, self.repo, self.number, self.closed_ok = writer, ledger, repo, number, closed_ok
         self.pr = ledger["prs"][f"{repo}#{number}"]
         self.todo = [r for r in self.pr["comments"].values()
                      if not is_final(r) and (not matches(r) or (r["written"] or {}).get("as") == DRAFT
@@ -33,7 +33,7 @@ class Settler:
         self.edited = set()  # comment ids whose draft the owner changed
 
     def save(self):
-        state_files.write_json(self.state.replies, self.ledger)
+        self.writer.write_replies(self.ledger)
 
     def run(self):
         for record in self.todo:

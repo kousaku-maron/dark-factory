@@ -152,10 +152,7 @@ class ReplyHome(BotHome):
         """Runs replies.py on PR 1, killed right before its n-th write to the state, and returns the exit code."""
         r = subprocess.run(
             [sys.executable, os.path.join(base.HERE, "die_before.py"), str(n), "replies.py", "--home", self.home, args[0],
-             "--repo", REPO, "--pr", "1", *args[1:]], capture_output=True, text=True, timeout=60,
-            env={**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"], "FAKE_GH_FIXTURE": self.fixture,
-                 "FAKE_GH_LOG": self.log, "FAKE_ORCA": os.path.join(self.home, "orca.json"),
-                 "FAKE_ORCA_LOCK": os.path.join(self.state, "state.lock")})
+             "--repo", REPO, "--pr", "1", *args[1:]], capture_output=True, text=True, timeout=60, env=self.script_env())
         self.assertIn(r.returncode, (0, KILLED), r.stderr)
         return r.returncode
 

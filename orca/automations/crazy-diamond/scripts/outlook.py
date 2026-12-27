@@ -18,6 +18,7 @@ import pr_holds
 import pr_stack
 import round_counts
 import state_files
+import state_writer
 import verifier_findings
 import verifier_questions
 import verifier_triage
@@ -224,38 +225,31 @@ def report(cfg, state, now):
     return {"prs": prs, "decided": decided}
 
 
-def _write(cfg, state, written_at):
-    """Writes outlook.json from the state files as they are. Call it under state.lock."""
-    state_files.write_json(state.outlook, {"written_at": written_at, **report(cfg, state, state_files.utcnow())})
+def _write(writer, cfg, state, written_at):
+    """Writes outlook.json from the state files as they are."""
+    writer.write_outlook({"written_at": written_at, **report(cfg, state, state_files.utcnow())})
 
 
-def create(cfg, state, began):
-    """For a precheck that read GitHub and wrote all its files. began is from before it read anything, so that whatever
-    it did not see yet is newer than written_at."""
-    with state_files.locked(state):
-        _write(cfg, state, began.isoformat())
-
-
-def withdraw(state):
-    """For a precheck that is about to write its first file."""
-    with state_files.locked(state):
-        state_files.remove(state.outlook)
+def create(writer, cfg, state, began):
+    """For a precheck that read GitHub, deleted outlook.json before it wrote its first file, and wrote the last. began is
+    from before it read anything, so that whatever it did not see yet is newer than written_at."""
+    _write(writer, cfg, state, began.isoformat())
 
 
 @contextlib.contextmanager
 def recording(home, state):
-    """Holds state.lock, as state_files.locked does, while a command changes a record that outlook.json is made from. A
-    file that was there comes back at the end, also after an exception, but not when the config cannot be read. It keeps
-    its written_at: a command says nothing about whether the precheck still runs."""
-    with state_files.locked(state):
+    """state_writer.locked for a command that changes a record outlook.json is made from. An outlook.json that was there
+    comes back at the end, also after an exception, but not when the config cannot be read. It keeps its written_at: a
+    command says nothing about whether the precheck still runs."""
+    with state_writer.locked(state) as writer:
         try:
             written_at = (state_files.read_json(state.outlook) or {}).get("written_at")
         except ValueError:
             written_at = None
-        state_files.remove(state.outlook)
+        writer.write_outlook(None)
         try:
-            yield
+            yield writer
         finally:
             if written_at:
                 with contextlib.suppress(crazy_diamond.ConfigError):
-                    _write(crazy_diamond.load_config(home), state, written_at)
+                    _write(writer, crazy_diamond.load_config(home), state, written_at)

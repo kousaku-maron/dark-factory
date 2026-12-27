@@ -7,6 +7,7 @@ what the logs already say, with no agent and no new decision. Python standard li
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import sys
@@ -14,6 +15,7 @@ import time
 import uuid
 
 import state_files
+import state_writer
 import triage_report
 import verifier_findings
 import verifier_questions
@@ -59,8 +61,8 @@ def _published(state):
     return (state_files.read_json(state.triage_reports) or {}).get("prs") or {}
 
 
-def _remember(state, key, value):
-    state_files.write_json(state.triage_reports, {"prs": {**_published(state), key: value}})
+def _remember(writer, state, key, value):
+    writer.write_triage_reports({"prs": {**_published(state), key: value}})
 
 
 def publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github=False):
@@ -71,10 +73,17 @@ def publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github=Fals
 
     triage-reports.json remembers the logs the report of a PR was made from, so a run every minute asks GitHub once.
     ask_github does not trust it."""
+    try:
+        return _publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github)
+    except state_writer.LockBusy as e:
+        return FAILED, str(e)  # what it may have published by then is compared again by the next call
+
+
+def _publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github):
     stop_at = time.monotonic() + seconds
     key, result = f"{repo}#{pr_number}", None
     for _ in range(MAX_ROUNDS):
-        with state_files.locked(state):
+        with state_writer.locked(state):
             lines, entries = ([x for x in log if (x["repo"], x["pr_number"]) == (repo, pr_number)] for log in (
                 verifier_questions.read_log(state.verifier_questions),
                 verifier_triage.read_log(state.verifier_triage)))
@@ -101,9 +110,9 @@ def publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github=Fals
         except PrArtifactError as e:
             print(f"warning: failed to publish PR artifact: {e}", file=sys.stderr)
             return FAILED, str(e)
-        with state_files.locked(state):
+        with state_writer.locked(state) as writer:
             if _published(state).get(key) == before:  # else a record command published meanwhile: look again
-                _remember(state, key, made_from)
+                _remember(writer, state, key, made_from)
     return FAILED, f"the logs changed {MAX_ROUNDS} times meanwhile; run it again"
 
 
@@ -114,17 +123,26 @@ def _left(stop_at):
     return left
 
 
+@contextlib.contextmanager
+def _or_warn():
+    try:
+        yield
+    except state_writer.LockBusy as e:
+        print(f"warning: triage-reports.json stays as it is: {e}", file=sys.stderr)
+
+
 def record_command_published(state, repo, pr_number):
     """Makes the next publish ask GitHub again. Call it after a record command's own publish: that one may have been
-    slow and have landed over a newer report."""
-    with state_files.locked(state):
-        _remember(state, f"{repo}#{pr_number}", {"ask_again": uuid.uuid4().hex})
+    slow and have landed over a newer report. The records of the command are saved by then, so a busy lock is no failure of
+    the command."""
+    with _or_warn(), state_writer.locked(state) as writer:
+        _remember(writer, state, f"{repo}#{pr_number}", {"ask_again": uuid.uuid4().hex})
 
 
 def forget(state, open_prs):
     """Drops the PRs that are no longer open from triage-reports.json."""
-    with state_files.locked(state):
+    with _or_warn(), state_writer.locked(state) as writer:
         published = _published(state)
         kept = {key: value for key, value in published.items() if key in open_prs}
         if kept != published:
-            state_files.write_json(state.triage_reports, {"prs": kept})
+            writer.write_triage_reports({"prs": kept})

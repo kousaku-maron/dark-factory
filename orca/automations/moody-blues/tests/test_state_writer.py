@@ -1,14 +1,12 @@
 """What two commands of moody-blues save when they run at the same time, and what one does when it cannot get the lock.
 
-Each race runs the real scripts through tests/paused.py: the first stops right before it writes a file, the second runs
-until it ends or waits for the lock, and then the first goes on. So the order is the same in every run.
+orca/lib/tests/races.py runs the real scripts in an order that is the same in every run.
 """
 import contextlib
 import fcntl
 import io
 import json
 import os
-import subprocess
 import sys
 import time
 import unittest
@@ -21,14 +19,15 @@ import state as state_command
 import state_files
 import state_writer
 
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "lib", "tests"))
+import races
+
 LONG_AGO = "2026-01-01T00:00:00+00:00"
 
 
 class RaceCase(ScriptCase):
     def setUp(self):
         super().setUp()
-        self.marks = os.path.join(self.home, "marks")
-        os.makedirs(self.marks)
         self.seed_seen()
         self.github(pr_node(1))
 
@@ -44,46 +43,15 @@ class RaceCase(ScriptCase):
         with open(path, encoding="utf-8") as f:
             return json.load(f)
 
-    def start(self, command, **env):
-        script, *args = command
-        stdin_text = args.pop() if script == "state.py" and args[0] == "write-artifact" else ""
-        process = subprocess.Popen(
-            [sys.executable, os.path.join(HERE, "paused.py"), os.path.join(SCRIPTS, script), "--home", self.home,
-             *args],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            env=dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_GH_FIXTURE=self.fixture,
-                     FAKE_GH_LOG=self.log, ORCA_BOTS_ROOT=self.bots_root.name, PAUSE_DIR=self.marks, **env))
-        self.addCleanup(process.communicate)
-        self.addCleanup(process.kill)
-        process.stdin.write(stdin_text)
-        process.stdin.close()
-        process.stdin = None
-        return process
-
-    def until(self, process, mark):
-        """Waits until the process ends or leaves the mark. True when it left the mark."""
-        stop_at = time.monotonic() + 30
-        while time.monotonic() < stop_at:
-            if os.path.exists(os.path.join(self.marks, mark)):
-                return True
-            if process.poll() is not None:
-                return False
-            time.sleep(0.01)
-        self.fail(f"the process neither ended nor left the mark {mark!r}")
-
     def race(self, first, file, second):
         """Runs second while first is about to write the file. Returns the exit code of each."""
-        a = self.start(first, PAUSE_AT=file)
-        if not self.until(a, "paused"):
-            self.fail(f"{first} never wrote {file}: {a.communicate()}")
-        b = self.start(second)
-        self.until(b, "waiting")
-        with open(os.path.join(self.marks, "go"), "w", encoding="utf-8"):
-            pass
-        for process in (a, b):
-            _, err = process.communicate(timeout=30)
-            self.assertNotIn("Traceback", err)
-        return a.returncode, b.returncode
+        def command(script, *args):
+            stdin = [{"stdin": args[-1]}] if args[:1] == ("write-artifact",) else []
+            return [os.path.join(SCRIPTS, script), "--home", self.home, *args[:len(args) - len(stdin)], *stdin]
+
+        env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_GH_FIXTURE=self.fixture,
+                   FAKE_GH_LOG=self.log, ORCA_BOTS_ROOT=self.bots_root.name)
+        return tuple(p.returncode for p in races.race(self, command(*first), file, command(*second), env=env))
 
 
 def stop(message, **more):
