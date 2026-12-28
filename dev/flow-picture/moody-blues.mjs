@@ -4,7 +4,7 @@ import { AI, COLUMNS, FOCUS, FRAMES, FRAME_W, HEAD, MARGIN, PAD, PROGRAM, QUIET,
 export const file = "orca/automations/moody-blues/assets/flow.svg";
 export const height = 860;
 export const title = "The flow of moody-blues";
-export const description = "The precheck, a program, looks every minute for commits to verify on your open pull requests, drafts too, and on those of the authors you list. It verifies nothing now when CI is not green, when a pull request below in the stack still changes, or when the commit is already verified. When the commit only took in its base and no finding is undecided, a program carries the last result over to the result file. All others go to a verifying worker, another AI that is told not to edit; at most four work at once. state.py write-artifact, a program, turns unproven findings into suggestions, sets the verdict, and saves the result file, one per commit. With publish_pr_artifact set, it also writes a report on the pull request. The agent, an AI, reads the result after the worker's report and comments pass or fail on the Orca item. It asks nothing, and you read it. With verifier_artifacts_dir set, crazy-diamond reads the result file.";
+export const description = "The precheck, a program, looks every minute for commits to verify on your open pull requests, drafts too, and on those of the authors you list. It verifies nothing now when CI is not green, when a pull request below in the stack still changes, or when the commit is already verified. When the commit only took in its base and no finding is undecided, a program carries the last result over to the result file. All others go to a verifying worker, another AI that is told not to edit; at most four work at once. state.py write-artifact, a program, turns unproven findings into suggestions, sets the verdict, and saves the result file, one per commit. With report_to set, a program also writes a report, on the pull request or as a page in Notion. The agent, an AI, reads the result after the worker's report and comments pass or fail on the Orca item. It asks nothing, and you read it. With verifier_artifacts_dir set, crazy-diamond reads the result file.";
 
 export function draw(p) {
   const [left, main, side] = COLUMNS;
@@ -22,7 +22,7 @@ export function draw(p) {
   p.frame(FRAMES[1], lastTop, p.width - MARGIN - FRAMES[1], HEAD + heightOf(2) + PAD, "You", "user");
 
   const pr = p.card(main, outside, "Your open PRs", ["Drafts too", "And of authors you list"], "git-pull-request", FOCUS);
-  const report = p.card(side, level(outside + 8, 1), "PR report", "", "message-square-text");
+  const report = p.card(side, outside, "PR report", "Or a page in Notion", "message-square-text");
   const carry = p.card(left, level(row1, 2), "Carry over", ["Took in only its base,", "no undecided finding"], "terminal", PROGRAM);
   const precheck = p.card(main, level(row1, 2), "precheck", ["Looks every minute", "for new commits"], "terminal", PROGRAM);
   const wait = p.card(side, level(row1, 3), "Not now", ["CI is not green, a PR", "below still changes, or", "already verified"], "clock", QUIET);
@@ -47,7 +47,7 @@ export function draw(p) {
   p.work([[carry.center, carry.bottom], [carry.center, result.top - 3]]);
   p.work([[verdict.left, verdict.middle], [result.right + 3, verdict.middle]]);
   p.optional([[verdict.right - 25, verdict.top], [verdict.right - 25, reportLane], [outer, reportLane], [outer, report.middle], [report.right + 3, report.middle]]);
-  p.label(agent.center, reportLane, { text: "publish_pr_artifact" });
+  p.label(agent.center, reportLane, { text: "report_to" });
   p.work([[verdict.right, verdict.middle], [agent.left - 3, verdict.middle]]);
   p.label((verdict.right + agent.left) / 2, verdict.middle, { text: "Report" });
 

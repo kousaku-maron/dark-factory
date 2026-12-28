@@ -23,13 +23,14 @@ A stack is verified from the bottom up. While a lower pull request is likely to 
 
 [How to read the pictures](../../README.md#how-the-automations-work) explains the tags and the lines.
 
-![The precheck, a program, looks every minute for commits to verify on your open pull requests, drafts too, and on those of the authors you list. It verifies nothing now when CI is not green, when a pull request below in the stack still changes, or when the commit is already verified. When the commit only took in its base and no finding is undecided, a program carries the last result over to the result file. All others go to a verifying worker, another AI that is told not to edit; at most four work at once. state.py write-artifact, a program, turns unproven findings into suggestions, sets the verdict, and saves the result file, one per commit. With publish_pr_artifact set, it also writes a report on the pull request. The agent, an AI, reads the result after the worker's report and comments pass or fail on the Orca item. It asks nothing, and you read it. With verifier_artifacts_dir set, crazy-diamond reads the result file.](./assets/flow.svg)
+![The precheck, a program, looks every minute for commits to verify on your open pull requests, drafts too, and on those of the authors you list. It verifies nothing now when CI is not green, when a pull request below in the stack still changes, or when the commit is already verified. When the commit only took in its base and no finding is undecided, a program carries the last result over to the result file. All others go to a verifying worker, another AI that is told not to edit; at most four work at once. state.py write-artifact, a program, turns unproven findings into suggestions, sets the verdict, and saves the result file, one per commit. With report_to set, a program also writes a report, on the pull request or as a page in Notion. The agent, an AI, reads the result after the worker's report and comments pass or fail on the Orca item. It asks nothing, and you read it. With verifier_artifacts_dir set, crazy-diamond reads the result file.](./assets/flow.svg)
 
 ## Requirements
 
 - Python 3 (standard library only)
 - The GitHub CLI (`gh`), logged in with `gh auth login` as you
 - The Orca CLI (`orca`)
+- For `report_to: notion` only: Codex with a Notion connector
 
 ## Install
 
@@ -62,7 +63,9 @@ Edit `<bot home>/config/automations/moody-blues.yaml`.
 | `state_dir` | `state/moody-blues` | State directory relative to the bot home |
 | `artifacts_dir` | `state/verifications` | Directory for immutable verification JSON files, relative to the bot home |
 | `crazy_diamond_outlook` | unset (moody-blues works alone) | Path of the `outlook.json` of a [crazy-diamond](../crazy-diamond/README.md#what-moody-blues-reads) that works on the same PRs, relative to the bot home (for example `state/crazy-diamond/outlook.json`). See [Which PR is verified next](#which-pr-is-verified-next) |
-| `publish_pr_artifact` | `false` | When `true`, `state.py write-artifact` publishes a Markdown `verification-report` to GitHub Pull Request Artifacts via `gh api`. In a public repository, nothing is published |
+| `report_to` | `none` | Where the report of a verification goes: `none`, `github` (on the PR, in private repositories only), or `notion` (a page in Notion). See [The report](#the-report) |
+| `notion.link_name` | none | The name of Codex's Notion connector. Required with `report_to: notion` |
+| `notion.data_source` | none | The Notion data source of the pages, as `collection://<UUID>` or its UUID. Required with `report_to: notion` |
 | `publish_commit_status` | `false` | When `true`, the precheck shows the state of the verification on each PR. See [The commit status on a PR](#the-commit-status-on-a-pr) |
 | `commit_status` | `moody-blues` | The name of that commit status, in one line |
 | `worker_models` | inherit | Optional `default`-only worker model overrides (same structure as `aerosmith`) |
@@ -167,11 +170,11 @@ A PR that takes in its base branch gets a new head with nothing new to verify. T
 - The PR's own diff (`<base>...<head>`, from GitHub) is the same byte for byte at both heads, line numbers included, and names as many files as the PR has.
 - For every finding that may still be wrong at the previous head, also one of an older run that no later run saw solved, the newest decision in crazy-diamond's records declines it or asks the owner about it. `fixed` is no such decision, because only a verification can tell. A decision on a suggestion does not cover the same finding raised as `blocking`. Without crazy-diamond, a PR with such findings is never carried over. While its state cannot be read, a PR waits when only this rule is open.
 
-In every other case, also when GitHub does not answer, a worker verifies the head. `needs_worker` in `heads.json` says why. The artifact is the one a worker writes for a clean base-branch merge (`"skills_run": []`), with every earlier finding as `not_checked`, and it is published the same way. One run spends at most 15 seconds on comparing and goes on in the next one.
+In every other case, also when GitHub does not answer, a worker verifies the head. `needs_worker` in `heads.json` says why. The artifact is the one a worker writes for a clean base-branch merge (`"skills_run": []`), with every earlier finding as `not_checked`, and its [report](#the-report) goes the same way. One run spends at most 15 seconds on comparing and goes on in the next one.
 
 ## The commit status on a PR
 
-With `publish_commit_status: true`, the precheck writes a commit status on the head of each PR, under the name in `commit_status`. GitHub then shows there how far the verification is, in one Japanese sentence. The sentence has counts, never the text of a finding.
+With `publish_commit_status: true`, the precheck writes a commit status on the head of each PR, under the name in `commit_status`. GitHub then shows there how far the verification is, in one Japanese sentence. The sentence has counts, never the text of a finding. The status opens the PR, and with `report_to: notion` the page of the report once there is one.
 
 | State | When |
 |---|---|
@@ -181,7 +184,7 @@ With `publish_commit_status: true`, the precheck writes a commit status on the h
 | `error` | Verification cannot start, three or more workers in a row ended without a result, or the saved result cannot be read |
 
 - **No status:** a PR that `exclude` or `path_globs` leaves out gets none. One it already has stays, because GitHub cannot delete a status. A PR with more than 100 changed files gets none until it is known whether `path_globs` takes it.
-- **Who writes it, and when:** only the precheck, at the end of a run, and only where GitHub shows another state or sentence. The first run, which records the baseline, writes none. When several PRs have the same head, it gets the worst of their states.
+- **Who writes it, and when:** only the precheck, at the end of a run, and only where GitHub shows another state, sentence, or link. The first run, which records the baseline, writes none. When several PRs have the same head, it gets the worst of their states.
 - **Permission:** the `gh` user needs push access to the repository. When GitHub refuses the status, or something else already writes one with that name, the precheck leaves it (exit code `13`), and the agent puts one Needs you item on `state/moody-blues/stop.json`. Verification goes on.
 - **A finding you declined:** the head stays `failure`, because the status says what the verification found and not what you decided.
 - **With crazy-diamond:** these statuses are no CI to it, so it starts no worker for one that is `failure`.
@@ -371,7 +374,7 @@ When `state/moody-blues/seen.json` does not exist, the first run records the cur
 | 0 | Found PRs to verify and a free slot, or has to tell you about a missing skill or an unreadable `outlook.json`, and wrote `state/moody-blues/pending.json` (with `--dry-run`, it would be written) |
 | 1 | Nothing to do, no free slot, busy (`pending.json` is younger than 15 minutes, or another command holds `state.lock` for over 10 seconds), or baseline recorded |
 | 2 | Usage error |
-| 10 | Config error, invalid `seen.json`, or repository not found / inaccessible |
+| 10 | Config error (also `report_to: github` with a public repository), invalid `seen.json`, or repository not found / inaccessible |
 | 11 | `gh` is not logged in |
 | 12 | `gh` missing, failed, or returned a GitHub API error |
 | 13 | GitHub refuses the [commit status](#the-commit-status-on-a-pr), or something else writes one with that name. Verification goes on: a run with PRs to verify exits `0` |
@@ -400,9 +403,17 @@ python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUM
 
 `write-artifact` reads JSON from `--input-file` or stdin, normalizes and writes it atomically, and prints the final artifact JSON. It exits `0` on success, `3` if the artifact already exists, `1` on validation/path/IO error, and `2` on usage error.
 
-When `publish_pr_artifact: true`, `write-artifact` saves the local JSON first and then calls `orca/lib/pr_artifact.py` to `PUT /repos/{owner}/{repo}/pulls/{pr_number}/artifacts/verification-report` via `gh api` with the report below. It asks GitHub first, and publishes only to a repository that GitHub says is private or internal, because anybody can read the report on a public one. A refusal counts as a failure. Publishing never deletes or rolls back the local artifact. On success the output JSON adds `"pr_artifact_published": true`. On failure it warns on stderr, keeps the local JSON, adds `"pr_artifact_published": false` and `"pr_artifact_error"`, and still exits `0`. When `false`, `gh` is not called.
+## The report
 
-The report is in Japanese (`orca/lib/verification_text.py`). In order, it shows the result, the impact on production, what to check before the release, every way users of the product lose money by design, what the PR makes possible with one example, the findings, with the ones that block the merge first, every past finding by number [as it was found](#past-findings), and a table of this and every past verification. The first line counts the past findings, and warns when one that blocks the merge remains or was not checked. The money lines are the `spec.exceptions` rows with a `money_loss`, each as its `when` and its `money_loss`; they are no findings, so the verdict and the counts leave them out. A crazy-diamond that reads the artifacts publishes [its own report](../crazy-diamond/README.md#the-published-report) on the same commit. The place and the reproduction of each finding are folded. The report does not show the rest of `spec.exceptions` and `spec.decisions`, `checked`, or `unchecked`.
+`report_to` says where the report goes. A program makes it from the saved JSON, without an LLM, and the JSON stays as it is.
+
+**With `none`**, there is no report outside this computer, and `write-artifact` does not call `gh`.
+
+**With `notion`**, each verified commit gets a page in Notion, and nothing of the report goes to GitHub. [Reports in Notion](../../README.md#reports-in-notion) says how to set it up. `write-artifact` and the [carry over](#carrying-a-result-over) only note in `state/moody-blues/reports.json` that a page is due. The next precheck starts `send_reports.py`, which writes it, and does not wait for it. A page that could not be written holds up neither the commit status nor a merge. The precheck names it on stderr, and the next run tries again.
+
+**With `github`**, `write-artifact` saves the local JSON first and then calls `orca/lib/pr_artifact.py` to `PUT /repos/{owner}/{repo}/pulls/{pr_number}/artifacts/verification-report` via `gh api` with the report below. It asks GitHub first, and publishes only to a repository that GitHub says is private or internal, because anybody can read the report on a public one. A refusal counts as a failure. When one of the `repositories` is public, the precheck stops with exit code `10`. Publishing never deletes or rolls back the local artifact. On success the output JSON adds `"pr_artifact_published": true`. On failure it warns on stderr, keeps the local JSON, adds `"pr_artifact_published": false` and `"pr_artifact_error"`, and still exits `0`.
+
+The report is in Japanese (`orca/lib/verification_text.py`). In order, it shows the result, the impact on production, what to check before the release, every way users of the product lose money by design, what the PR makes possible with one example, the findings, with the ones that block the merge first, every past finding by number [as it was found](#past-findings), and a table of this and every past verification. The first line counts the past findings, and warns when one that blocks the merge remains or was not checked. The money lines are the `spec.exceptions` rows with a `money_loss`, each as its `when` and its `money_loss`; they are no findings, so the verdict and the counts leave them out. In Notion, a page lists the verifications up to its own commit. A crazy-diamond that reads the artifacts publishes [its own report](../crazy-diamond/README.md#the-published-report) on the same commit. The place and the reproduction of each finding are folded. The report does not show the rest of `spec.exceptions` and `spec.decisions`, `checked`, or `unchecked`.
 
 ## Enable the Automation
 
@@ -422,4 +433,4 @@ It never asks what to do about a finding. crazy-diamond decides that when its [`
 ./orca/automations/moody-blues/tests/test-moody-blues.sh
 ```
 
-Tests run against `tests/fake_gh.py` inside isolated temporary directories and never call GitHub.
+Tests run against `tests/fake_gh.py` inside isolated temporary directories and never call GitHub, Codex, or Notion.
