@@ -1,5 +1,6 @@
 """Tests for orca/lib/report_sender.py against a fake codex app-server (fake_codex.py)."""
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -58,6 +59,12 @@ class SendWaitingTest(unittest.TestCase):
                 os.kill(pid, 0)
         return time.monotonic() - started
 
+    def ten_minutes_pass(self):
+        for entry in self.reports.values():
+            if entry["tried_at"]:
+                tried_at = datetime.datetime.fromisoformat(entry["tried_at"]) - datetime.timedelta(minutes=10)
+                entry["tried_at"] = tried_at.isoformat()
+
     def state(self, *keys):
         """[(still due, has a page, error)] of the reports."""
         return [(bool(e["due"]), bool(e["page"]), e["error"]) for e in (self.reports[key] for key in keys or KEYS)]
@@ -101,6 +108,7 @@ class SendWaitingTest(unittest.TestCase):
                          ((True, False), (True, False, "KeyError: 'findings'"), (False, True, None)))
         self.assertIn("Notion refuses this", first[2])
         self.notion.no_trouble()
+        self.ten_minutes_pass()
         self.send()
         self.assertEqual(self.state(), [(False, True, None)] * 3)
 
@@ -133,9 +141,38 @@ class SendWaitingTest(unittest.TestCase):
         self.assertEqual([self.reports[key]["error"] is None for key in KEYS[:2]], [False, True])
         self.assertEqual(report_queue.waiting(self.reports), [KEYS[1], KEYS[0]])
         self.notion.no_trouble()
+        self.ten_minutes_pass()
         self.send()
         self.assertEqual(sorted(self.contents()), ["# レポート 1\n", "# レポート 2\n"])
         self.assertEqual(self.state(*KEYS[:2]), [(False, True, None)] * 2)
+
+    def test_a_page_that_notion_makes_after_the_run_stays_the_only_one(self):
+        self.add(KEYS[0])
+        self.notion.trouble(CREATE_PAGES, "hang")
+        self.send(seconds=3)
+        self.assertEqual((self.notion.pages, self.state(KEYS[0])[0][:2]), ([], (True, False)))
+        self.notion.no_trouble()
+        self.send()
+        self.assertEqual((self.notion.pages, len(self.notion.starts)), ([], 1))
+
+        asked = self.notion.calls[-1][1]["pages"][0]
+        self.notion.change(pages=[{"id": "d" * 32, **asked}])
+        self.ten_minutes_pass()
+        self.send()
+        self.assertEqual((self.contents(), self.state(KEYS[0])), (["# レポート 1\n"], [(False, True, None)]))
+
+    def test_a_run_that_is_killed_leaves_the_same_wait(self):
+        def killed(*_):
+            raise KeyboardInterrupt  # nothing after the write runs
+
+        self.add(KEYS[0])
+        with mock.patch.object(report_sender.ReportPages, "put", killed), self.assertRaises(KeyboardInterrupt):
+            self.send()
+        self.send()
+        self.assertEqual((self.notion.pages, self.state(KEYS[0])), ([], [(True, False, None)]))
+        self.ten_minutes_pass()
+        self.send()
+        self.assertEqual(self.state(KEYS[0]), [(False, True, None)])
 
     def test_a_page_a_failed_update_may_have_changed_is_written_again_for_the_old_text(self):
         self.add(KEYS[0])
@@ -177,8 +214,34 @@ class SendWaitingTest(unittest.TestCase):
                 self.assertIn(f"no end after {seconds} seconds, so it is unknown whether Notion has the page", first[2])
                 self.assertEqual(others, [(True, False, None)] * 2)
         self.notion.no_trouble()
+        self.ten_minutes_pass()
         self.send()
         self.assertEqual(sorted(self.contents()), list(self.texts.values()))
+
+    def test_a_codex_behind_another_process_that_reads_no_more_does_not_hold_the_run(self):
+        """The pipe holds a part of the page, and the frozen codex outlives the process that was started."""
+        wrapper = os.path.join(os.path.dirname(self.notion.path), "codex")
+        with open(wrapper, "w", encoding="utf-8") as f:
+            f.write(f"#!{sys.executable}\nimport subprocess, sys\n"
+                    f"sys.exit(subprocess.run([sys.executable, {fake_codex.__file__!r}, *sys.argv[1:]]).returncode)\n")
+        os.chmod(wrapper, 0o755)
+
+        def end_codex():
+            for pid in self.notion.starts:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+
+        self.addCleanup(end_codex)
+        self.notion.trouble(QUERY, "freeze")
+        self.texts[KEYS[0]] = "x" * 70_000
+        self.add(KEYS[0])
+        started = time.monotonic()
+        with mock.patch.dict(os.environ, {**self.notion.env, "CODEX_BIN": wrapper}):
+            report_sender.send_waiting(ReportTo(NOTION, "Work", fake_codex.DATA_SOURCE_ID), "example-bot",
+                                       lambda: self.reports, self.render, self.change, seconds=4)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual([tool for tool, _ in self.notion.calls], [QUERY])
+        self.assertIn("no end after 4 seconds", self.state(KEYS[0])[0][2])
 
 
 class StartTest(unittest.TestCase):

@@ -44,13 +44,13 @@ def send_waiting(report_to, client_name, read, render, change, *, seconds=SECOND
 
     read() gives the reports of report_queue. render(key) gives the Report, or None when nothing is saved for it any more.
     change(fn) saves fn(reports) under the lock of the bot. Codex starts only when a page needs another text. A report that
-    fails is saved with its error, and the next one follows. Without Codex or its connector, or after seconds, the run
-    ends."""
+    fails is saved with its error, and the next one follows. A later run tries it again, 10 minutes later when it has no
+    page yet (report_queue.ready). Without Codex or its connector, or after seconds, the run ends."""
     pages = None
     # Codex is closed when the alarm is off again.
     with contextlib.ExitStack() as codex, contextlib.suppress(OutOfTime), _alarm(seconds):
         reports = read()
-        for key in report_queue.waiting(reports):
+        for key in report_queue.ready(reports, _now()):
             entry = reports[key]
             due, page = entry["due"], entry["page"]
             try:
@@ -63,6 +63,7 @@ def send_waiting(report_to, client_name, read, render, change, *, seconds=SECOND
                     if pages is None:
                         server = codex.enter_context(AppServer(client_name=client_name))
                         pages = ReportPages(server, report_to.link_name, report_to.data_source_id)
+                    change(lambda saved: report_queue.tried(saved, key, _now()))
                     page = pages.put(report)
                 change(lambda saved: report_queue.sent(saved, key, due, page, digest, _now()))
             except Exception as e:
@@ -83,7 +84,7 @@ def _ends_the_run(error):
 def _alarm(seconds):
     """Raises OutOfTime in the main thread after seconds, wherever it is."""
     def ring(*_):
-        raise OutOfTime(f"no end after {seconds} seconds, so it is unknown whether Notion has the page; the next run looks")
+        raise OutOfTime(f"no end after {seconds} seconds, so it is unknown whether Notion has the page; a later run looks")
 
     before = signal.signal(signal.SIGALRM, ring)
     signal.setitimer(signal.ITIMER_REAL, seconds)
