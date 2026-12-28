@@ -39,8 +39,8 @@ DEPENDABOT="dependabot[bot]"
 #   for every agent on the machine once merged, except Markdown and tests.
 # - write: the code and agent instructions that write to the team's Notion,
 #   GitHub, or Slack as the owner: the connector transport, each write
-#   adapter, aerosmith's PR comments, the commit statuses, the code the
-#   harvest-status-writes and crazy-diamond-dispatch models check,
+#   adapter, the report pages, aerosmith's PR comments, the commit statuses,
+#   the code the harvest-status-writes and crazy-diamond-dispatch models check,
 #   hierophant-green's post gate, and every bot skill. Also the part that
 #   decides whose pull requests a worker takes, and so whose code runs on the
 #   owner's computer. And the parts that decide whether a report about a pull
@@ -81,6 +81,7 @@ write	orca/lib/pr_artifact.py
 write	orca/lib/pr_authors.py
 write	orca/lib/pr_stack.py
 write	orca/lib/repo_visibility.py
+write	orca/lib/report_pages.py
 write	orca/lib/report_to.py
 write	orca/lib/worker_runs.py
 write	orca/automations/hierophant-green/scripts/slack_codex.py

@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""A fake `codex app-server` whose Notion has one data source, for the tests of report_pages.py and of the bots that use it.
+
+    notion = FakeNotion(tmp_dir)
+    env = dict(os.environ, **notion.env)     # CODEX_BIN and FAKE_NOTION
+    notion.trouble("notion.notion-create-pages", "die")
+    notion.pages, notion.calls, notion.starts
+
+It answers the three tools that write a report, and any other call, unknown argument, column, or value of a wrong type is
+a tool error, as Notion would answer. A query gives only the rows that its filter lets through.
+
+trouble(on, how, text="") makes what is on, a tool or a JSON-RPC method, go wrong. With text, only a call that has that
+text in its arguments. how is one of
+  refuse  a tool error, and nothing is done
+  die     it is done, and the process ends without an answer
+  silent  it is done, and no answer ever comes
+  async   it is done, and the answer is a task that still runs
+  vague   it is done, and the answer names no page
+  hang    nothing is done, and no answer ever comes
+"""
+import json
+import os
+import sys
+import time
+import uuid
+
+QUERY, CREATE, UPDATE = "notion.query-data-sources", "notion.notion-create-pages", "notion.notion-update-page"
+TOOLS = (QUERY, CREATE, UPDATE)
+LINK = {"link_id": "link-1", "link_name": "Work", "profile_workspace_name": "Example"}
+DATA_SOURCE_ID = "1234abcd-0000-4000-8000-00000000000f"
+COLUMNS = {"タイトル": "title", "リポジトリ": "text", "PR の URL": "url", "コミット": "text", "種類": "select", "結果": "select",
+           "マージを止める指摘": "number"}
+PAGE_SIZE = 2
+
+
+class FakeNotion:
+    """What a test sees of it. The state is one JSON file, so it outlives each codex process."""
+
+    def __init__(self, directory):
+        self.path = os.path.join(directory, "notion.json")
+        self.env = {"CODEX_BIN": os.path.abspath(__file__), "FAKE_NOTION": self.path}
+        if not os.path.exists(self.path):
+            self._save({"links": [LINK], "columns": COLUMNS, "pages": [], "troubles": []})
+
+    def _load(self):
+        with open(self.path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def _save(self, state):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+
+    def change(self, **fields):
+        self._save({**self._load(), **fields})
+
+    def trouble(self, on, how, text=""):
+        self.change(troubles=[*self._load()["troubles"], {"on": on, "how": how, "text": text}])
+
+    def no_trouble(self):
+        self.change(troubles=[])
+
+    @property
+    def pages(self):
+        """[{"id", "properties", "content"}] in the order they were made."""
+        return self._load()["pages"]
+
+    def _log(self):
+        if not os.path.exists(self.path + ".log"):
+            return []
+        with open(self.path + ".log", encoding="utf-8") as f:
+            return [json.loads(line) for line in f]
+
+    @property
+    def calls(self):
+        """[(tool, arguments)] of every call, those that went wrong too."""
+        return [(entry["tool"], entry["arguments"]) for entry in self._log() if "tool" in entry]
+
+    @property
+    def starts(self):
+        """The process id of every codex that was started."""
+        return [entry["started"] for entry in self._log() if "started" in entry]
+
+
+class ToolError(Exception):
+    pass
+
+
+def check(condition, message):
+    if not condition:
+        raise ToolError(f"validation_error: {message}")
+
+
+def check_keys(args, required, optional=()):
+    check(set(required) <= set(args) <= {*required, *optional}, f"arguments {sorted(args)}, not {sorted(required)}")
+
+
+def check_properties(state, properties):
+    for name, value in properties.items():
+        check(name in state["columns"], f"no property named {name}")
+        wanted = int if state["columns"][name] == "number" else str
+        check(type(value) is wanted, f"{name} is a {state['columns'][name]}, not {value!r}")
+
+
+def lets_through(state, item, page):
+    """Whether an item of a filter lets the page through."""
+    if item["type"] == "group":
+        check_keys(item, ("type", "operator", "filters"))
+        check(item["operator"] in ("and", "or"), "operator of a group")
+        found = [lets_through(state, inner, page) for inner in item["filters"]]
+        return all(found) if item["operator"] == "and" else any(found)
+    check_keys(item, ("type", "property", "propertyType", "operator", "value"))
+    check(state["columns"].get(item["property"]) == item["propertyType"], f"{item['property']} is no {item['propertyType']}")
+    check(item["propertyType"] in ("title", "text", "url") and item["operator"] == "string_is", "operator")
+    check(item["value"].get("type") == "exact" and isinstance(item["value"].get("value"), str), "value")
+    return page["properties"].get(item["property"]) == item["value"]["value"]
+
+
+def page_url(page):
+    return f"https://app.notion.com/p/{page['id']}"
+
+
+def query(state, args):
+    check_keys(args, ("data",))
+    data = args["data"]
+    check_keys(data, ("mode", "data_source_url"), ("filter", "filter_properties", "limit", "sort", "start_cursor"))
+    check(data["mode"] == "rows", "mode")
+    check(data["data_source_url"] == f"collection://{DATA_SOURCE_ID}", "no such data source")
+    shown = data.get("filter_properties", list(state["columns"]))
+    check(set(shown) <= set(state["columns"]), "filter_properties")
+    rows = [{"url": page_url(p), **{name: p["properties"].get(name) for name in shown}} for p in state["pages"]
+            if "filter" not in data or lets_through(state, data["filter"], p)]
+    start = int(data.get("start_cursor", 0))
+    end = start + PAGE_SIZE
+    more = end < len(rows)
+    return {"results": rows[start:end], "has_more": more, **({"next_cursor": str(end)} if more else {})}
+
+
+def create(state, args):
+    check_keys(args, ("parent", "pages"), ("allow_async",))
+    check(args["parent"] == {"type": "data_source_id", "data_source_id": DATA_SOURCE_ID}, "parent")
+    made = []
+    for page in args["pages"]:
+        check_keys(page, ("properties", "content"))
+        check_properties(state, page["properties"])
+        made.append({"id": uuid.uuid4().hex, **page})
+    state["pages"] += made
+    return {"pages": [{"id": str(uuid.UUID(p["id"])), "url": page_url(p), "properties": p["properties"]} for p in made]}
+
+
+def update(state, args):
+    page = next((p for p in state["pages"] if p["id"] == args.get("page_id", "").replace("-", "")), None)
+    check(page, "Could not find page")
+    if args.get("command") == "update_properties":
+        check_keys(args, ("page_id", "command", "properties"), ("allow_async",))
+        check_properties(state, args["properties"])
+        page["properties"].update(args["properties"])
+    else:
+        check(args.get("command") == "replace_content", "command")
+        check_keys(args, ("page_id", "command", "new_str"), ("allow_async",))
+        page["content"] = args["new_str"]
+    return {"page_id": args["page_id"]}
+
+
+def answer_call(notion, state, tool, args, how):
+    """The answer of the tool. What it changes is saved before."""
+    if how == "refuse":
+        raise ToolError("Notion refuses this")
+    check(tool in TOOLS, f"{tool} is not for reports")
+    args = dict(args)
+    check(args.pop("link_id", None) in [link["link_id"] for link in state["links"]], "unknown link_id")
+    answer = {QUERY: query, CREATE: create, UPDATE: update}[tool](state, args)
+    notion.change(pages=state["pages"])
+    return {"async": {"async_task": {"id": "task-1", "status": "running"}}, "vague": {"pages": []}}.get(how, answer)
+
+
+def silence():
+    while True:
+        time.sleep(60)
+
+
+def handle(notion, method, params):
+    """The result of a JSON-RPC request."""
+    state, on = notion._load(), params.get("tool", method)
+    said = json.dumps(params, ensure_ascii=False)
+    how = next((t["how"] for t in state["troubles"] if t["on"] == on and t["text"] in said), None)
+    if how == "hang":
+        silence()
+    if method == "mcpServerStatus/list":
+        described = {"description": "The account to use. One of: " + json.dumps(state["links"])}
+        tools = {name: {"name": name, "inputSchema": {"properties": {"link_id": described}}} for name in TOOLS}
+        return {"data": [{"name": "codex_apps", "tools": tools}]}
+    if method == "thread/start":
+        return {"thread": {"id": "thread-1"}}
+    if method != "mcpServer/tool/call":
+        return {}
+    try:
+        text, error = json.dumps(answer_call(notion, state, on, params["arguments"], how), ensure_ascii=False), False
+    except ToolError as e:
+        text, error = str(e), True
+    if how == "die":
+        sys.exit(1)
+    if how == "silent":
+        silence()
+    return {"content": [{"type": "text", "text": text}], "isError": error}
+
+
+def main():
+    notion = FakeNotion(os.path.dirname(os.environ["FAKE_NOTION"]))
+
+    def log(entry):
+        with open(notion.path + ".log", "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    log({"started": os.getpid()})
+    for line in sys.stdin:
+        message = json.loads(line)
+        if "id" not in message:
+            continue
+        params = message.get("params") or {}
+        if "tool" in params:
+            log({"tool": params["tool"], "arguments": params["arguments"]})
+        result = handle(notion, message["method"], params)
+        print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()

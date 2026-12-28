@@ -16,6 +16,7 @@ from codex_connector import ToolError, resolve_link
 FETCH = "notion.fetch"
 QUERY = "notion.query-data-sources"
 HISTORY = "notion.notion-get-version-changes"
+CREATE_PAGES = "notion.notion-create-pages"
 UPDATE_PAGE = "notion.notion-update-page"
 SELF = "notion.notion-get-self"
 FILE_UPLOAD = "notion.notion-create-file-upload"
