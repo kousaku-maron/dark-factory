@@ -189,7 +189,7 @@ python3 scripts/aerosmith/precheck.py --home .
 | Exit code | Meaning |
 |---|---|
 | 0 | Wrote `state/aerosmith/pending.json` |
-| 1 | Nothing to do, or a run is in progress |
+| 1 | Nothing to do, a run is in progress, the state changed while the precheck read, or another command holds `state.lock` for over 10 seconds |
 | 10 | Config error |
 | 11 | Codex has no Notion connector, or its name or workspace differs |
 | 12 | The data source lacks a property, or a property has the wrong type |
@@ -199,6 +199,10 @@ python3 scripts/aerosmith/precheck.py --home .
 | 16 | The data source has no `last_edited_time` property. Add one; the precheck starts on its own once it is there |
 
 When it stops with 10 or above, the reason stays in `state/aerosmith/stop.json`. While it is stopped, the precheck writes nothing to `state.json` and starts no new work. `state.py next` does not look at the stop, so when a running worker finishes, the agent still starts the next waiting bundle.
+
+`scripts/state_writer.py` writes every file in `state/aerosmith/`, each under `state.lock`. A command that cannot get `state.lock` for 10 seconds exits 1 with `another process holds <the lock>` and changes nothing. Run it again. After an `append` that ends this way, the text is on the ticket, so do not append it again.
+
+The precheck does not hold the lock while it reads Notion and GitHub. When the agent changes `state.json` or claims `pending.json` in that time, the precheck writes nothing of what it found, and the next run finds it again.
 
 ### Settings
 

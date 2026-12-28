@@ -460,6 +460,9 @@ expect fail "rule 19: another file of crazy-diamond appends to a log" add "$C/pr
 expect_output "can change a file: open() for writing. Only $C/state_writer.py writes what this Automation saves: give the file a method there"
 expect fail "rule 19: another file of crazy-diamond claims pending.json" add "$C/state.py" 'os.replace(STATE.pending, STATE.processing)'
 expect_output "can change a file: os.replace. Only $C/state_writer.py writes"
+AERO="orca/automations/aerosmith/scripts"
+expect fail "rule 19: another file of aerosmith writes the ledger" add "$AERO/work_ledger.py" 'open("state.json", "w").close()'
+expect_output "can change a file: open() for writing. Only $AERO/state_writer.py writes"
 H="orca/automations/harvest/scripts"
 expect fail "rule 19: another file of harvest changes the state" put "$H/probe.py" 'import os' 'from locked_files import holding' \
   'os.replace(STATE.pending, STATE.processing)' 'open(STATE.decisions, "w").close()' 'state_writer._Writer(S).write_seen({})'

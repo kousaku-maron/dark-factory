@@ -50,7 +50,7 @@ Automation の設定項目（型、既定値、検証、Bot Config に出る日�
 
 ## Automation の状態を書く場所
 
-Automation が保存するものは、1つのファイルだけが書きます（ルール 19）。crazy-diamond、harvest、moody-blues では `scripts/state_writer.py` です。同じ bot のコマンドは、precheck、agent、複数の worker から同時に動きます。コマンドがそれぞれ自分でファイルを書くと、ほかのコマンドが保存したばかりの内容を上書きすることがあります。実際に `ack-stop` は、オーナーがまだ聞いていない新しい停止を、報告済みにできてしまいました。
+Automation が保存するものは、1つのファイルだけが書きます（ルール 19）。aerosmith、crazy-diamond、harvest、moody-blues では `scripts/state_writer.py` です。同じ bot のコマンドは、precheck、agent、複数の worker から同時に動きます。コマンドがそれぞれ自分でファイルを書くと、ほかのコマンドが保存したばかりの内容を上書きすることがあります。実際に `ack-stop` は、オーナーがまだ聞いていない新しい停止を、報告済みにできてしまいました。
 
 書くためのものは `with locked(state) as writer` でしか手に入らないので、ロックの取り忘れは起きません。書く内容のもとになる値は、このブロックの中で読んでください。ネットワークやほかのプロセスを待つ処理は、中に置かないでください。10 秒たってもロックを取れないコマンドは、それ以上何も変えずに終了コード 1 で終わります。crazy-diamond の返信だけは別のロックで、もっと長く待ちます。ロックを持つ側が、その間に GitHub とやり取りするからです。
 

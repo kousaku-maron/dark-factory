@@ -19,6 +19,7 @@ import aerosmith
 import codex_connector  # aerosmith puts orca/lib on sys.path
 import notion_tickets
 import state_files
+import state_writer
 import work_ledger
 from codex_connector import AppServer, ConnectorError, ToolError
 from notion_codex import (FETCH, FILE_UPLOAD, HISTORY, QUERY, UPDATE_PAGE, Failure, NotionSession, Refused,
@@ -191,12 +192,13 @@ def mark_appended(notion, page_id, heading, bundle_id=None):
         edited = notion_tickets.edit_time(notion.fetch_json(page_id).get("page_last_edited_at"))
     except (ToolError, ConnectorError):
         edited = ""
-    ledger, bid, bundle = running_bundle(notion.cfg, page_id, bundle_id)
-    bundle["appended_runs"].append([bundle["run"], page_id])
-    ticket = ledger["tickets"][page_id]
-    ticket["own_writes"] = ticket.get("own_writes", []) + [{"at": edited, "heading": " ".join(heading.split()),
-                                                            "bundle": bid, "written": state_files.now_iso()}]
-    state_files.write_json(state_files.State(notion.cfg.state_dir).ledger, ledger)
+    with state_writer.locked(state_files.State(notion.cfg.state_dir)) as writer:
+        ledger, bid, bundle = running_bundle(notion.cfg, page_id, bundle_id)
+        bundle["appended_runs"].append([bundle["run"], page_id])
+        ticket = ledger["tickets"][page_id]
+        ticket["own_writes"] = ticket.get("own_writes", []) + [{"at": edited, "heading": " ".join(heading.split()),
+                                                                "bundle": bid, "written": state_files.now_iso()}]
+        writer.write_ledger(ledger)
 
 
 def raw(home, cfg, argv):
@@ -237,6 +239,14 @@ def raw(home, cfg, argv):
 
 
 def main(argv):
+    try:
+        return run_command(argv)
+    except state_writer.LockBusy as e:  # only mark_appended takes the lock
+        return emit_error("state", f"The section is on the ticket, but state.json has no record of it: {e}. Do not "
+                                   "append it again", 1)
+
+
+def run_command(argv):
     home, rest = aerosmith.home_arg(argv)
     ops = ("accounts", "schema", "query", "get", "fetch", "bodies", "history", "append", "raw")
     if not rest or rest[0] not in ops:

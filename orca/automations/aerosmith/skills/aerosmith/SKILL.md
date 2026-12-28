@@ -39,20 +39,21 @@ The Automation runs with `--results-to none`, so your final message reaches no o
 
 ## 0. Check why you woke
 
-1. If `state/aerosmith/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put it once on the stop's item with Needs you, then run `python3 S/state.py ack-stop` and finish. By `code`:
+1. If `state/aerosmith/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put it once on the stop's item with Needs you, then run `python3 S/state.py ack-stop <since>` with the `since` that you read together with that `message`, and finish. When it exits 1 and says `stop.json is about another stop`, a precheck stopped again meanwhile: read `stop.json` again, put that one on its item too, and run `ack-stop` with its `since`. By `code`:
    - `16` (the data source has no last edited time property): ask the owner to add a "Last edited time" property to the ticket database. It may stay hidden in every view. Say that the bot does nothing until it is added and starts on its own once it is (`--option` that it was added, `--option` to wait). `ack-stop` records that you asked; the precheck clears the record when the property is there.
    - `14` (no baseline yet): see step 3.
    - Any other: put the reason (`message`) and ask whether the owner fixed the cause.
 2. If `pending.json` does not exist (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .` yourself and act on its exit code.
    - `0`: go to "1. Claim".
    - `1`: nothing to do. Finish.
-   - `10` or above: as in step 1, put it on the stop's item, run `ack-stop`, and finish.
+   - `10` or above: read `stop.json`, and as in step 1, put it on the stop's item, run `ack-stop <since>`, and finish.
 3. On `14` (no baseline yet), from step 1 or 2, still do not run `--baseline` yourself. Deciding not to process the tickets assigned now is the owner's call: the stop's item asks whether to record the baseline (`--option` to record it, `--option` to wait). Run `python3 S/precheck.py --home . --baseline` only after the owner answers to record it.
 
 ## 1. Claim
 
-Run `python3 S/state.py claim`. Its JSON output has:
+Run `python3 S/state.py claim`. When it exits 1 and says `processing.json holds the events of another claim`, an agent works on them or died there: run `python3 S/precheck.py --home .` and act on its exit code as in step 2 of "0. Check why you woke". Otherwise, its JSON output has:
 
+- `generated_at`: names this claim in "8. Finish".
 - `triage`: tickets with tasks that need a label or a goal, each as `{"ticket", "tasks": [{"id", "kind", "ref", "title", "needs"}]}`. `needs` holds `label`, `target`, or both. An issue task also carries `candidates` (goal PR numbers the precheck found) and `retarget` (a worker's reason when it sent the task back).
 - `route`: goals with open tasks to put in a bundle.
 - `changed`: status, assignee, or membership changes of tickets with an open bundle (`reason`, `before`, `ticket`, `bundles`).
@@ -169,4 +170,4 @@ The precheck follows each PR: when it merges, its tasks are merged; when it clos
 
 ## 8. Finish
 
-When every claimed task is labeled, stopped, or routed, and every startable bundle has a worker, run `python3 S/state.py release` and end with `NO_REPLY`.
+When every claimed task is labeled, stopped, or routed, and every startable bundle has a worker, run `python3 S/state.py release <generated_at>`, with the `generated_at` that `claim` printed, and end with `NO_REPLY`. When it exits 1, your run took over an hour and another agent has claimed since: `processing.json` is that agent's, so leave it.

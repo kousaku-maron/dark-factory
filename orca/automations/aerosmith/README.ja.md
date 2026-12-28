@@ -189,7 +189,7 @@ python3 scripts/aerosmith/precheck.py --home .
 | 終了コード | 意味 |
 |---|---|
 | 0 | `state/aerosmith/pending.json` を書いた |
-| 1 | やることがない、または実行中 |
+| 1 | やることがない、実行中、precheck が読んでいる間に状態が変わった、またはほかのコマンドが 10 秒を超えて `state.lock` を持っている |
 | 10 | 設定の誤り |
 | 11 | Codex の Notion 連携がない、名前かワークスペースが違う |
 | 12 | データソースにプロパティがない、または型が違う |
@@ -199,6 +199,10 @@ python3 scripts/aerosmith/precheck.py --home .
 | 16 | データソースに `last_edited_time` 型の列がない。列を足せば、precheck はひとりでに動き出す |
 
 10 以上で止まったときは、理由が `state/aerosmith/stop.json` に残る。止まっている間、precheck は `state.json` に何も書かず、新しい作業も始めない。ただし `state.py next` は停止を見ない。動いていた worker が終わると、エージェントは待っている次の作業束を始める。
+
+`state/aerosmith/` のファイルは、どれも `scripts/state_writer.py` が、`state.lock` を取って書く。10 秒待っても取れないコマンドは、`another process holds <ロック>` と出して終了コード 1 で終わり、何も変えない。そのときは、もう一度実行する。`append` がこう終わったときは、文章はもうチケットに載っているので、もう一度は追記しない。
+
+precheck は、Notion と GitHub を読んでいる間はロックを持たない。その間にエージェントが `state.json` を変えるか `pending.json` を受け取ると、precheck は見つけたものを何も書かず、次の実行がもう一度見つける。
 
 ### 設定
 

@@ -12,19 +12,20 @@ import time
 import unittest
 from unittest import mock
 
-from test_aerosmith import HERE, SCRIPTS, A, D, E, BotHome, base_config, body, issue, key, row
+from test_aerosmith import HERE, SCRIPTS, A, D, E, BotHome, base_config, body, issue, key, pr, row
 
 sys.path.insert(0, SCRIPTS)
 import notion_codex_adapter  # noqa: E402
 import precheck  # noqa: E402
 import state as state_command  # noqa: E402
 import state_files  # noqa: E402
+import state_writer  # noqa: E402
 
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "lib", "tests"))
 import races  # noqa: E402
 
 LONG_AGO = "2026-01-01T00:00:00+00:00"
-PR = "https://github.com/example-org/example-app/pull/11"
+PR = pr(11)
 PRECHECK = ("precheck.py",)
 BEFORE_THE_LOCK_AND_THE_WRITE = ("state.lock", "stop.json")
 
@@ -135,7 +136,7 @@ class Goals(Race):
     def setUp(self):
         super().setUp()
         self.write_fixture(dict(self.fx, rows=[row(A, text=issue(1)), row(D)]))
-        self.edit_pr("https://github.com/example-org/example-app/pull/100", state="OPEN")
+        self.edit_pr(pr(100), state="OPEN")
         self.assertEqual(self.precheck().returncode, 0)
 
     def test_a_goal_does_not_undo_what_is_recorded_while_github_is_read(self):
@@ -149,7 +150,7 @@ class Goals(Race):
         self.assertEqual(code, 0, err)
         found = self.ledger()
         self.assertEqual((found["tasks"][body(D)]["label"], found["tasks"][key(1)]["goal"]["key"]), ("bug", "pr#100"))
-        self.assertEqual(found["targets"]["100"]["state"], "draft" if self.gh["prs"].popitem()[1].get("isDraft") else "review")
+        self.assertEqual(found["targets"]["100"]["state"], "review")
 
     def test_a_goal_is_refused_when_the_task_moved_on_while_github_is_read(self):
         read_target = state_command.github.read_target
@@ -273,7 +274,7 @@ class HeldLock(Race):
 
     def setUp(self):
         super().setUp()
-        wait = mock.patch.object(sys.modules["state_writer"], "LOCK_SECONDS", 0.1)
+        wait = mock.patch.object(state_writer, "LOCK_SECONDS", 0.1)
         wait.start()
         self.addCleanup(wait.stop)
 
@@ -350,7 +351,6 @@ class HeldLock(Race):
         self.assertIsNotNone(self.read("pending"))
 
     def test_a_writer_is_of_no_use_after_its_lock(self):
-        state_writer = sys.modules["state_writer"]
         with state_writer.locked(state_files.State(self.state)) as writer:
             pass
         for write in (lambda: writer.write_ledger({}), lambda: writer.write_stop(None), lambda: writer.write_pending(None),

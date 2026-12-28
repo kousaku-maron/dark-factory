@@ -1,5 +1,5 @@
-"""The state files of aerosmith: where they are, how a JSON one is read and written, and the times in them. Python
-standard library only.
+"""The state files of aerosmith: where they are, how a JSON one is read, and the times in them. state_writer.py writes them.
+Python standard library only.
 """
 import datetime
 import json
@@ -13,6 +13,7 @@ class State:
         self.pending = os.path.join(state_dir, "pending.json")
         self.processing = os.path.join(state_dir, "processing.json")
         self.stop = os.path.join(state_dir, "stop.json")
+        self.lock = os.path.join(state_dir, "state.lock")
 
 
 def read_json(path, default=None):
@@ -21,23 +22,6 @@ def read_json(path, default=None):
             return json.load(f)
     except FileNotFoundError:
         return default
-
-
-def write_json(path, data):
-    """Writes atomically: a temp file in the same folder, then os.replace."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
-
-
-def remove(path):
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
 
 
 def now_iso():
