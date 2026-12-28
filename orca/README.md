@@ -117,7 +117,7 @@ To set up `notion`:
 
 - **A page is overwritten when its report changes**, so do not write on it. The report is made by a program from the JSON in the bot's home, which stays the source.
 - **Writing a page holds nothing up.** The precheck starts a process of its own for it and does not wait. That process ends after 120 seconds, and the next run writes what is left. Until the page is there, the commit status opens the pull request.
-- **When Notion fails**, the commit status is written all the same, and the report does not go to GitHub instead. The precheck names the report and the error on stderr, and the next run tries again.
+- **When Notion fails**, the commit status is written all the same, and the report does not go to GitHub instead. The precheck names the report and the error on stderr, and the next run tries again. A report that has no page yet is tried again after 10 minutes, because Notion may still make the page that the failed run asked for. One that comes even later stays as a second page.
 - **What this does not prevent:** in a public repository, the diff of a fix still lets a reader infer what was wrong. And that the AI keeps a finding out of its commit messages, pull request descriptions, and replies is only an instruction, not a lock.
 
 ## Worker models

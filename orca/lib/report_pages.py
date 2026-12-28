@@ -79,8 +79,9 @@ class ReportPages(NotionSession):
 
     def put(self, report):
         """Writes the page of the report, and returns its id. It looks for the page first, so a write whose answer was
-        lost is found again and never makes a second page. Raises Failure("unknown") when Notion does not say that the
-        page is written, and Refused before anything is sent when the text would move a page of Notion."""
+        lost is found again and makes no second page, once Notion shows the page: report_queue.ready waits for that. Raises
+        Failure("unknown") when Notion does not say that the page is written, or whether there is one, and Refused before
+        anything is sent when the text would move a page of Notion."""
         properties, content = report.properties(), report.content()
         refusal = content_refusal(content)
         if refusal:
@@ -93,7 +94,7 @@ class ReportPages(NotionSession):
         return page_id
 
     def _find(self, report):
-        """The id of the report's page, or None. When there are several, always the same one."""
+        """The id of the report's page, or None when Notion has none. When there are several, always the same one."""
         rows = self.query_rows({
             "mode": "rows",
             "data_source_url": f"collection://{self.data_source_id}",
@@ -101,7 +102,21 @@ class ReportPages(NotionSession):
                 _is(PR_URL, "url", report.pr_url), _is(COMMIT, "text", report.sha.lower())]},
             # Compared here, because a filter would have to know whether the column is a select or a text.
             "filter_properties": [KIND]})
-        return min((normalize_id(row["url"]) for row in rows if property_values(row.get(KIND)) == [report.kind]), default=None)
+        kinds = {normalize_id(row["url"]): property_values(row.get(KIND)) for row in rows}
+        if None in kinds:
+            raise _unknown(QUERY, "has a page without an id")
+        found = [page_id for page_id, kind in kinds.items() if kind == [report.kind]]
+        without = [page_id for page_id, kind in kinds.items() if not kind]
+        if without and not found:
+            raise Failure("unknown", f"page {without[0]} of {report.pr_url} has no {KIND}, so it may be the page of this report")
+        return min(found, default=None)
+
+    def query_answer(self, data):
+        """An answer without a list of rows does not say that there is no page."""
+        answer = _answer(QUERY, self.call(QUERY, {"data": data}))
+        if not isinstance(answer.get("results"), list):
+            raise _unknown(QUERY, "lists no pages")
+        return answer
 
     def _create(self, properties, content):
         answer = self._write(CREATE_PAGES, {
@@ -115,15 +130,20 @@ class ReportPages(NotionSession):
 
     def _write(self, tool, args):
         """The answer of a write that Notion has carried out when it answers."""
-        try:
-            answer = json.loads(self.call(tool, dict(args, allow_async=False)))
-        except ValueError:
-            raise _unknown(tool, "is no JSON") from None
-        if not isinstance(answer, dict):
-            raise _unknown(tool, "is no JSON object")
-        if answer.get("async_task"):
-            raise _unknown(tool, "is a task that still runs")
-        return answer
+        return _answer(tool, self.call(tool, dict(args, allow_async=False)))
+
+
+def _answer(tool, text):
+    """The JSON object that a tool answered when it was done."""
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        raise _unknown(tool, "is no JSON") from None
+    if not isinstance(answer, dict):
+        raise _unknown(tool, "is no JSON object")
+    if answer.get("async_task"):
+        raise _unknown(tool, "is a task that still runs")
+    return answer
 
 
 def _is(column, kind, value):
@@ -132,4 +152,4 @@ def _is(column, kind, value):
 
 
 def _unknown(tool, what):
-    return Failure("unknown", f"the answer of {tool} {what}, so it is unknown whether Notion has the page; the next run looks")
+    return Failure("unknown", f"the answer of {tool} {what}, so it is unknown whether Notion has the page; a later run looks")

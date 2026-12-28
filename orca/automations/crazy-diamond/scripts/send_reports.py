@@ -4,7 +4,7 @@
     send_reports.py [--home DIR]
 
 The precheck starts it with start_if_due and never waits for it, and so does `state.py publish-triage`. Each page is made
-from what is saved when it is sent, without AI. What fails stays due in reports.json for the next run. Exit codes: 0 done;
+from what is saved when it is sent, without AI. What fails stays due in reports.json for a later run. Exit codes: 0 done;
 1 busy, because another one sends or a command keeps state.lock; 2 usage; 10 config.
 """
 import sys

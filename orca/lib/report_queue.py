@@ -4,15 +4,19 @@
                                      "tried_at": ISO time or null, "error": text or null}}
 
 A report is due while "due" is set. add gives it a new token, so what becomes due while the page is on its way stays due
-when that write ends. A closed PR keeps its entries, because its owner can still answer, or open it again. Each function
-returns a new dict, and saving it is up to the caller.
+when that write ends. ready says which of them a run may write now. A closed PR keeps its entries, because its owner can
+still answer, or open it again. Each function returns a new dict, and saving it is up to the caller.
 Python standard library only.
 """
 from __future__ import annotations
 
+import datetime
 import uuid
 
 from notion_codex import page_url
+
+# Notion may still make a page after the run that asked for it ended, and nobody has measured how long that takes.
+WAIT_FOR_PAGE = datetime.timedelta(minutes=10)
 
 
 def key_of(repo, number, sha):
@@ -37,6 +41,19 @@ def waiting(reports):
     return sorted((key for key, entry in reports.items() if entry["due"]), key=lambda key: reports[key]["tried_at"] or "")
 
 
+def ready(reports, now):
+    """The keys of waiting that may be written now. One that was tried and has no page is left alone for a while: its page
+    may still come, and a run that does not find it would make a second one."""
+    return [key for key in waiting(reports) if reports[key]["page"] or not _just_tried(reports[key]["tried_at"], now)]
+
+
+def _just_tried(tried_at, now):
+    if not tried_at:
+        return False
+    age = datetime.datetime.fromisoformat(now) - datetime.datetime.fromisoformat(tried_at)
+    return datetime.timedelta(0) <= age < WAIT_FOR_PAGE  # less than 0 when the clock was wrong
+
+
 def link_of(reports, key):
     """The URL of the report's page, or None while it has none."""
     page = reports.get(key, {}).get("page")
@@ -46,6 +63,11 @@ def link_of(reports, key):
 def of_pr(reports, repo, number):
     """The keys of that PR."""
     return [key for key in reports if split_key(key)[:2] == (repo, number)]
+
+
+def tried(reports, key, now):
+    """A write starts. Saved before it, so that a run that is killed leaves the same as one that fails."""
+    return _with(reports, key, digest=None, tried_at=now)
 
 
 def sent(reports, key, due, page, digest, now):

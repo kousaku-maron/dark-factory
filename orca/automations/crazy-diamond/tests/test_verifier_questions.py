@@ -483,6 +483,53 @@ class QuestionTests(QuestionHome):
         self.assertEqual((result, len(bodies)), ("published", 2))
         self.assertIn("**誤検知**（オーナーの判断）", bodies[-1])
 
+    def precheck_asked(self, warned):
+        """What one precheck asks GitHub for the report: "read", "visibility", or "put"."""
+        before = len(self.calls())
+        r = self.run_script("precheck.py")
+        self.assertEqual((r.returncode, "failed to publish PR artifact" in r.stderr), (1, warned), r.stderr)
+        asked = [" ".join(c["full_argv"]) for c in self.calls()[before:]]
+        of_config, *of_report = ["put" if "PUT" in a else "visibility" if "{ visibility }" in a else "read"
+                                 for a in asked if "/artifacts" in a or "{ visibility }" in a]
+        self.assertEqual(of_config, "visibility")  # report_to: github stops when a repository is public
+        return of_report
+
+    def test_a_repository_that_is_not_private_is_asked_about_a_report_once_a_day(self):
+        self.decline()
+        self.verify_later(SHA2, 21, self.past(SPLIT, "remains"))
+        private = dict(self.fx)
+        self.write_fixture(dict(self.fx, visibility={REPO: "NEW_WORD"}))  # with PUBLIC the precheck stops before
+        self.assertEqual(self.precheck_asked(warned=True), ["read", "visibility"])
+        for _ in range(2):
+            self.assertEqual(self.precheck_asked(warned=False), [])
+
+        # What changes the report, a person who asks for it, and another day bring the question back.
+        self.record_as_owner(SPLIT, "false_positive")
+        self.assertEqual(self.precheck_asked(warned=True), ["read", "visibility"])
+        self.assertEqual(self.precheck_asked(warned=False), [])
+        self.assertEqual(self.publish_triage(code=1)["result"], "failed")
+        path = os.path.join(self.state, "triage-reports.json")
+        remembered = self.state_file("triage-reports.json")
+        remembered["prs"][f"{REPO}#1"]["refused_on"] = "2026-01-01"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(remembered, f)
+        self.write_fixture(private)
+        self.assertEqual(self.precheck_asked(warned=False), ["read", "visibility", "put"])
+        self.assertIn("**誤検知**", self.on(SHA2)[-1])
+        self.assertEqual(self.precheck_asked(warned=False), [])
+
+    def test_a_report_that_may_be_allowed_a_minute_later_is_tried_again(self):
+        self.decline()
+        self.verify_later(SHA2, 21, self.past(SPLIT, "remains"))
+        fx = dict(self.fx)
+        for more, asked in (({"fail_visibility": {"exit": 1, "stderr": "HTTP 503"}}, ["read", "visibility"]),
+                            ({"fail_put": {"exit": 1, "stderr": "HTTP 503"}}, ["read", "visibility", "put"])):
+            self.write_fixture({**fx, **more})
+            for _ in range(2):
+                self.assertEqual(self.precheck_asked(warned=True), asked)
+        self.write_fixture(fx)
+        self.assertEqual(self.precheck_asked(warned=False), ["read", "visibility", "put"])
+
     def test_a_slow_report_of_a_record_command_does_not_stay_over_a_newer_one(self):
         self.decline()
         self.verify_later(SHA2, 21, self.past(SPLIT, "remains"))

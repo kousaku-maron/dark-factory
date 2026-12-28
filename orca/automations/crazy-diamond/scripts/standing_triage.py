@@ -23,7 +23,7 @@ import triage_report
 import verifier_findings
 import verifier_questions
 import verifier_triage
-from pr_artifact import PrArtifactError, publish_pr_artifact, read_pr_artifact
+from pr_artifact import NotPrivateError, PrArtifactError, publish_pr_artifact, read_pr_artifact
 from report_to import GITHUB, NOTION
 from verification_artifacts import artifact_findings, list_pr_artifacts, past_findings, standing_findings
 
@@ -69,6 +69,13 @@ def _remember(writer, state, key, value):
     writer.write_triage_reports({"prs": {**_published(state), key: value}})
 
 
+def _remember_unless_changed(state, key, before, value):
+    """A record command that published meanwhile has changed what was there before, and the next look has to see that."""
+    with state_writer.locked(state) as writer:
+        if _published(state).get(key) == before:
+            _remember(writer, state, key, value)
+
+
 def _saved(state, to, repo, pr_number, sha):
     """(the lines about questions and the triage records of the PR, what triage-reports.json remembers of its report, and
     what it would remember of one made now). A report that went elsewhere before is none where reports go to now."""
@@ -108,8 +115,8 @@ def publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github=Fals
     Returns (PUBLISHED, CURRENT, NOTHING, or FAILED, why). The report GitHub has is replaced only when its
     text differs from what the logs say.
 
-    triage-reports.json remembers the logs the report of a PR was made from, so a run every minute asks GitHub once.
-    ask_github does not trust it."""
+    triage-reports.json remembers the logs the report of a PR was made from, so a run every minute asks GitHub once. It also
+    remembers for the rest of the day that the repository is not private. ask_github does not trust it."""
     try:
         return _publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github)
     except state_writer.LockBusy as e:
@@ -123,6 +130,9 @@ def _publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github):
         lines, entries, before, made_from = _saved(state, GITHUB, repo, pr_number, sha)
         if before == made_from and (result or not ask_github):
             return result or CURRENT, f"the report on {sha} says all the logs do"
+        refused = {**made_from, "refused_on": state_files.now_iso()[:10]}
+        if before == refused and not ask_github:
+            return NOTHING, f"{repo} is not private, and it is asked about again tomorrow"
         # What this call may have sent over a newer text is put right, whatever else changed meanwhile.
         why = None if result else _why_nothing(artifacts_dir, repo, pr_number, sha, entries,
                                                trust_records=not ask_github and before is None)
@@ -140,10 +150,10 @@ def _publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github):
                 result = PUBLISHED
         except PrArtifactError as e:
             print(f"warning: failed to publish PR artifact: {e}", file=sys.stderr)
+            if isinstance(e, NotPrivateError):
+                _remember_unless_changed(state, key, before, refused)
             return FAILED, str(e)
-        with state_writer.locked(state) as writer:
-            if _published(state).get(key) == before:  # else a record command published meanwhile: look again
-                _remember(writer, state, key, made_from)
+        _remember_unless_changed(state, key, before, made_from)
     return FAILED, f"the logs changed {MAX_ROUNDS} times meanwhile; run it again"
 
 

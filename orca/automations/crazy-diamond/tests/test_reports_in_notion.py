@@ -4,6 +4,7 @@ the links of the commit statuses, and what a Notion that fails does to them.
 The scripts run against tests/fake_gh.py and orca/lib/tests/fake_codex.py. The precheck starts send_reports.py as it does
 for a real bot, and each test waits for that process to end.
 """
+import datetime
 import json
 import os
 import subprocess
@@ -94,6 +95,17 @@ class ReportHome(QuestionHome):
     def entry(self, sha=SHA1):
         return self.reports_file()[report_queue.key_of(REPO, 1, sha)]
 
+    def ten_minutes_pass(self):
+        """Until then a report without a page is not tried again (report_queue.ready)."""
+        def earlier(reports):
+            for entry in reports.values():
+                if entry["tried_at"]:
+                    tried_at = datetime.datetime.fromisoformat(entry["tried_at"]) - datetime.timedelta(minutes=10)
+                    entry["tried_at"] = tried_at.isoformat()
+
+        if self.reports_file():
+            self.edit_state("reports.json", earlier)
+
     def pages(self):
         """[(commit, result, blocking findings, content)]"""
         return [(p["properties"]["コミット"], p["properties"]["結果"], p["properties"]["マージを止める指摘"], p["content"])
@@ -112,6 +124,11 @@ class ReportHome(QuestionHome):
 
 class WhatReachesGitHub(ReportHome):
     """Every way a report is made, with each report_to and each state of the repository and of Notion."""
+
+    def tick(self):
+        """Later than the wait of a report that failed, so that each one is tried again."""
+        self.ten_minutes_pass()
+        return super().tick()
 
     def every_way(self):
         """A round with a question, the answer, a decision of the owner outside of it, the report of the precheck on a later
@@ -213,7 +230,7 @@ class WhatReachesGitHub(ReportHome):
         self.assert_nothing_leaked()
 
     def test_a_notion_whose_answers_are_lost(self):
-        """The page is there, and nobody knows its id, so the link stays the PR. The next run finds it, and that update fails."""
+        """The page is there, and nobody knows its id, so the link stays the PR. A later run finds it, and that update fails."""
         self.notion.trouble(fake_codex.CREATE, "die")
         self.notion.trouble(fake_codex.UPDATE, "die")
         self.every_way()
@@ -266,6 +283,7 @@ class Pages(ReportHome):
         self.tick()
         self.assertEqual((len(self.pages()), self.entry()["page"]), (1, None))
         self.notion.no_trouble()
+        self.ten_minutes_pass()
         r = self.tick()
         self.assertIn(f"warning: the report of {REPO}#1@{SHA1} could not be written to Notion and is tried again: ", r.stderr)
         self.assertEqual((len(self.pages()), self.entry()["due"], self.entry()["error"]), (1, None, None))
@@ -302,6 +320,7 @@ class Pages(ReportHome):
         self.assertEqual(len(self.notion.starts), 1)
         # The lock of the dead process is free.
         self.notion.no_trouble()
+        self.ten_minutes_pass()
         self.tick()
         self.assertEqual(len(self.pages()), 1)
 

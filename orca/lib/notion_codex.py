@@ -181,12 +181,16 @@ class NotionSession:
         props = state.get("schema") or {}
         return {"properties": {p.get("name", name): p.get("type") for name, p in props.items()}}
 
+    def query_answer(self, data):
+        """The answer to one notion-query-data-sources request."""
+        return json.loads(self.call(QUERY, {"data": data}))
+
     def query_pages(self, data):
         """Yields (rows, more) for each page of a notion-query-data-sources request, following next_cursor, its only
         way to page; `more` says another page follows. More rows without a cursor raise Failure rather than end."""
         read = 0
         while True:
-            result = json.loads(self.call(QUERY, {"data": data}))
+            result = self.query_answer(data)
             rows = result.get("results", [])
             read += len(rows)
             if not result.get("has_more"):
