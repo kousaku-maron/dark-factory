@@ -192,7 +192,7 @@ class Dies(OneReply):
         self.fail_op("post_reply", kind="adapter", message="timed out")
         lost = self.run_script("slack.py", "post", ID, "--text-file", self.reply("Friday"), "--follow-up", FIRST["ts"])
         self.assertEqual(lost.returncode, 1)
-        self.assertIn("no run posts a follow-up again, so tell the owner", lost.stderr)
+        self.assertIn("no run posts a follow-up again, so say it on the thread's Orca item", lost.stderr)
         self.later(minutes=11)
         self.assertEqual(self.precheck().returncode, 1)
         self.assertNotIn("posting", self.state("progress.json")[ID])

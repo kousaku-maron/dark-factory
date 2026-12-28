@@ -57,7 +57,7 @@ Write the reply to a file, then run `python3 S/slack.py post <id> --text-file <f
 - `the reply is in the thread`: do not post it again. Run the `state.py handled` command it names, and when that fails, run it again a minute later, up to three times.
 - Anything else: post nothing else for that thread; the next run tries again.
 
-When the owner gives you the answer to a question that you answered with `確認して後ほど回答します`, read the thread again and post it with `python3 S/slack.py post <id> --text-file <file> --follow-up <ts>`, with the `ts` of the message that asked. Use `--follow-up` for nothing else: it posts a second reply. No later run repeats it, so when it fails, tell the owner on the thread's Orca item what it said.
+When the owner gives you the answer to a question that you answered with `確認して後ほど回答します`, read the thread again and post it with `python3 S/slack.py post <id> --text-file <file> --follow-up <ts>`, with the `ts` of the message that asked. Use `--follow-up` for nothing else: it posts a second reply. No later run repeats it, so when it fails, run `orca bot item set <n> --status needs-you --comment '<what the command said, with the thread link>'` on the thread's Orca item.
 
 ## 5. Finish
 
