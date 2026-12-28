@@ -32,11 +32,14 @@ def reading(home, seconds):
 
 
 def write_attachment(path, data):
-    """Writes the bytes of an attachment to the path an adapter was given. No other command writes there, so it needs
-    no lock."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
+    """Writes the bytes of an attachment to the path an adapter was given. It needs no lock: another run writes only the
+    same bytes there, and replacing the whole file never shows a reader half of it."""
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    tmp = os.path.join(folder, f".tmp-{os.getpid()}")
+    with open(tmp, "wb") as f:
         f.write(data)
+    os.replace(tmp, path)
 
 
 class _Writer(Writer):
@@ -75,8 +78,8 @@ class _Writer(Writer):
         with contextlib.suppress(FileNotFoundError):
             os.utime(path)
 
-    def delete_files(self, reg_id=None):
-        """Deletes the attachments saved for one registration, or for all."""
-        folder = hierophant.files_dir(self._home, reg_id)
+    def delete_files(self):
+        """Deletes the attachments saved for all registrations."""
+        folder = hierophant.files_dir(self._home)
         self._check_lock(folder)
         shutil.rmtree(folder, ignore_errors=True)

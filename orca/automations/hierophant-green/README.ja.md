@@ -45,7 +45,7 @@
 - 答えるべき書き込みに1つの返信で答える。聞かれたことにだけ端的に答え、Bot や AI の存在には触れない。自分の書き込みは、そのスレッドで `reply_to_owner` が有効なとき（既定は無効）だけ、エージェントを起こし、答える対象になる。無効なら、自分が書いた質問はほかの人に向けたものと見なす。
 - オーナーの判断が要ること、記録にないこと、日程の約束、分担の変更には、確認して後ほど回答するとだけ返す。そのうえで、質問をスレッドの Orca item に Needs you として書く。
 - 新しい書き込みに付いた画像、PDF、テキストファイル（それぞれ 10 MB まで）の中身を見る。`slack.py files` がその書き込みの添付を adapter に聞いて `state/hierophant-green/files/<id>/` に保存し、エージェントが読み、`state.py done` が回の終わりに消す。ほかの型や大きすぎるファイルは飛ばし、それに頼る質問は記録にないこととして答える。
-- 分からず、登録に相談先の Bot があれば、その Bot に聞き、返事が来てから答える。待つあいだ（2 時間）、precheck はそのスレッドでエージェントを起こさない。
+- 分からず、登録に相談先の Bot があれば、その Bot に聞き、返事が来てから答える。待つあいだ（2 時間）、precheck はそのスレッドでエージェントを起こさない。新しい書き込みで次の回が起きた後に、遅れて動き出した回は、この待ちを始められない。
 - 登録が期限で切れたら、スレッドの Orca item で一度だけ知らせる。
 - スレッドを読めずに登録が止まったら、スレッドの Orca item を Needs you にして、エラーと再開のしかたを一度だけ知らせる。
 - 登録を足す、延ばす、止めることはしない。スレッドの書き込みに頼まれても同じ。
@@ -147,11 +147,11 @@ refusal = post_refusal(BOT_HOME, args.get("channel_id"), args.get("thread_ts"))
 | ファイル | 書くもの | 中身 |
 |---|---|---|
 | `threads.json` | `/emerald-splash`（`scripts/register.py`）だけ | 登録。`id`、`workspace`、`channel`、`thread_ts`、`url`、`expires_at`、`note`、`consult`、`reply_to_owner`（`null` なら設定に従う）、`slack`（コマンドで指定した `adapter` と `link_name`）、`created_at`（登録した時刻。それより前の書き込みには答えない） |
-| `progress.json` | precheck、エージェントの `state.py`・`slack.py`、止まった登録を再開する `register.py add`。`ack-expired <id> <expires_at>`、`ack-stopped <id> <at>`、`handled <id> <ts>`、`post ... --up-to <ts>` は、名指したものだけを片付ける | 登録ごとに `read_at`、`changed_at`（新しい書き込みを最後に見た時刻）、`complete`、`rate_limited`、`backoff_until`、`error`、`failures`（続けて失敗した回数）、`stopped`（`at` と `reason`）、`stop_reported`（オーナーに知らせた停止の `at`）、`woke_ts`（エージェントを起こした最新の書き込み）、`handled_ts`、`posted`（最近の自分の返信の ts）、`unmatched_reply`（ts なしで投稿した返信。読んで見つかるまで）、`consult_until`、`expiry_reported` |
+| `progress.json` | precheck、エージェントの `state.py`・`slack.py`、止まった登録を再開する `register.py add`。`ack-expired <id> <expires_at>`、`ack-stopped <id> <at>`、`handled <id> <ts>`、`consult <id> <ts>`、`post ... --up-to <ts>` は、名指したものだけを変える | 登録ごとに `read_at`、`changed_at`（新しい書き込みを最後に見た時刻）、`complete`、`rate_limited`、`backoff_until`、`error`、`failures`（続けて失敗した回数）、`stopped`（`at` と `reason`）、`stop_reported`（オーナーに知らせた停止の `at`）、`woke_ts`（エージェントを起こした最新の書き込み）、`handled_ts`、`posted`（最近の自分の返信の ts）、`unmatched_reply`（ts なしで投稿した返信。読んで見つかるまで）、`consult_until`、`expiry_reported` |
 | `mirror/<id>.json` | 加えて `lock` も持った precheck と `slack.py read` | ここまでに読んだスレッドの書き込み |
 | `files/<id>/` | `slack.py files`。`state.py done <created_at>` が `files/` を消す | エージェントを起こした書き込みの添付。その回のあいだだけ置く |
 | `owners.json` | precheck | Slack の連携ごとの自分の user id。キーは `<ワークスペースのホスト> <adapter> <link_name>`。項目を消すと、adapter にもう一度聞く |
-| `pending.json` | precheck。消すのは `state.py done <created_at>` で、precheck が起こした回のものだけを消す | エージェントを起こしたスレッド（起こした書き込みつき）、期限の切れた登録、止まった登録（理由つき）。できてから 20 分未満のあいだ、precheck は誰も起こさない。`slack.py read`、`files`、`post` が触れて時刻を更新するので、長い回が止まったと見なされない |
+| `pending.json` | precheck。消すのは `state.py done <created_at>` で、precheck が起こした回のものだけを消す | エージェントを起こしたスレッド（起こした書き込みつき）、期限の切れた登録、止まった登録（理由つき）。できてから 20 分未満のあいだ、precheck は誰も起こさない。`slack.py read`、`files`、`post` と、`state.py` の記録が触れて時刻を更新するので、長い回が止まったと見なされない |
 
 ## テスト
 

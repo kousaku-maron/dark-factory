@@ -8,6 +8,8 @@ import fcntl
 import io
 import json
 import os
+import shlex
+import shutil
 import sys
 import threading
 import time
@@ -36,6 +38,12 @@ class Race(Home):
     def setUp(self):
         super().setUp()
         self.ok("register.py", "add", LINK)
+
+    def start_over(self, *links):
+        """The registrations of a new bot, for the next case of a test."""
+        shutil.rmtree(os.path.join(self.home, STATE))
+        for url in (LINK, *links):
+            self.ok("register.py", "add", url)
 
     def slack_env(self):
         return dict(os.environ, FAKE_SLACK_FIXTURE=self.fixture, FAKE_SLACK_LOG=self.log)
@@ -162,12 +170,61 @@ class Runs(Race):
         self.wake(FIRST)
         self.sit_still()
         self.wake(FIRST, SECOND)
-        self.ok("state.py", "consult", ID)
+        self.ok("state.py", "consult", ID, SECOND["ts"])
         self.end_run()
         self.ok("state.py", "handled", ID, FIRST["ts"])
         self.assertEqual(self.precheck().returncode, 1, "nobody else answers what the second run waits to answer")
         self.ok("state.py", "handled", ID, SECOND["ts"])
         self.assertNotIn("consult_until", self.state("progress.json")[ID])
+
+    def test_its_consult_wait_does_not_hide_a_newer_message(self):
+        for second_run_answers in (True, False):
+            with self.subTest(second_run_answers=second_run_answers):
+                self.start_over()
+                self.wake(FIRST)
+                self.sit_still()
+                self.wake(FIRST, SECOND)
+                if second_run_answers:
+                    self.ok("state.py", "handled", ID, SECOND["ts"])
+                self.end_run()
+                late = self.run_script("state.py", "consult", ID, FIRST["ts"])
+                self.assertEqual((late.returncode, late.stderr), (
+                    1, f"refused: {ID}: a newer message, {SECOND['ts']}, woke another run meanwhile; no wait was "
+                       "recorded\n"))
+                self.ok("slack.py", "post", ID, "--text-file", self.fixture, "--up-to", FIRST["ts"])
+                self.wake(FIRST, SECOND, msg(9, ALICE, "a third question?"))
+                self.assertIn("a third question?", self.new_texts())
+                self.end_run()
+
+    def test_it_does_not_delete_the_attachments_of_the_next_run(self):
+        def attached(message, file_id):
+            return dict(message, files=[{"id": file_id, "name": "a.txt", "mime_type": "text/plain", "size": 5}])
+        first, second = attached(FIRST, "F1"), attached(SECOND, "F2")
+        self.wake(first)
+        self.sit_still()
+        self.threads({ID: [PARENT, first, second]}, files={"F1": "one", "F2": "two"})
+        self.assertEqual(self.precheck().returncode, 0)
+        saved = [f["path"] for f in json.loads(self.ok("slack.py", "files", ID).stdout)["files"]]
+        self.fail_op("list_files", kind="rate_limited", message="ratelimited")
+        self.assertEqual(self.run_script("slack.py", "files", ID).returncode, 1)
+        self.assertEqual([os.path.exists(path) for path in saved], [True, True])
+
+    def test_a_precheck_wakes_no_second_run_when_it_records_something_meanwhile(self):
+        other = f"{link(1).split('/')[-2]}-1700000000.000101"
+        for command in (("handled", ID, FIRST["ts"]), ("consult", ID, FIRST["ts"]),
+                        ("ack-expired", ID, LONG_AGO), ("ack-stopped", ID, LONG_AGO)):
+            with self.subTest(command=command[0]):
+                self.start_over(link(1))
+                self.threads({ID: [PARENT, FIRST], other: [PARENT, FIRST]})
+                self.assertEqual(self.precheck().returncode, 0)
+                self.assertEqual(len(self.state("pending.json")["threads"]), 2)
+                self.save("pending.json", dict(self.state("pending.json"), created_at=LONG_AGO), minutes_old=30)
+                for reg_id in (ID, other):
+                    self.age(reg_id, changed_at=30, read_at=30)
+                code, out, _ = self.precheck_while(lambda c=command: self.run_script("state.py", *c))
+                self.assertEqual((code, out.split(":")[0], self.state("pending.json")["created_at"]),
+                                 (1, "busy", LONG_AGO))
+                self.end_run()
 
     def test_a_message_that_woke_no_run_is_never_marked_handled(self):
         self.wake(FIRST)
@@ -265,7 +322,7 @@ class WhileThePrecheckReads(Race):
         ended = [r for r in self.registered() if r["id"] == other][0]["expires_at"]
 
         def record():
-            self.ok("state.py", "consult", ID)
+            self.ok("state.py", "consult", ID, FIRST["ts"])
             self.ok("state.py", "ack-expired", other, ended)
             self.ok("register.py", "add", link(2))
         code, _, _ = self.precheck_while(record)
@@ -312,7 +369,7 @@ class HeldLock(Race):
         before = self.saved()
         with self.held():
             for script, *args in (
-                    (precheck,), (state_command, "handled", ID, FIRST["ts"]), (state_command, "consult", ID),
+                    (precheck,), (state_command, "handled", ID, FIRST["ts"]), (state_command, "consult", ID, FIRST["ts"]),
                     (state_command, "ack-expired", ID, LONG_AGO), (state_command, "ack-stopped", ID, LONG_AGO),
                     (state_command, "done", LONG_AGO), (slack, "read", ID), (slack, "files", ID),
                     (slack, "post", ID, "--text-file", self.fixture, "--up-to", FIRST["ts"]),
@@ -328,27 +385,47 @@ class HeldLock(Race):
         self.assertEqual({k: saved[k] for k in before}, before)
         self.assertEqual(self.calls("post_reply"), [])
 
+    @contextlib.contextmanager
+    def full_disk(self):
+        with mock.patch.object(state_writer._Writer, "write_progress", side_effect=OSError(28, "No space left")):
+            yield
+
     def test_a_reply_that_cannot_be_recorded_says_that_it_is_in_the_thread(self):
-        self.wake(FIRST)
-        path = os.path.join(self.home, "reply.txt")
+        path = os.path.join(self.home, "the reply.txt")
         with open(path, "w", encoding="utf-8") as f:
             f.write("answer")
+        for failing in (self.held, self.full_disk):
+            for no_ts in (False, True):
+                with self.subTest(failing=failing.__name__, no_ts=no_ts):
+                    self.start_over()
+                    self.threads({ID: [PARENT, FIRST]}, no_ts=no_ts)
+                    self.assertEqual(self.precheck().returncode, 0)
+                    self.records_it_later(path, failing)
+
+    def records_it_later(self, path, failing):
+        posts = len(self.calls("post_reply"))
         with contextlib.ExitStack() as after:
             run_adapter = hierophant.run_adapter
 
-            def post_then_hold(*args):
+            def post_then_fail(*args):
                 out = run_adapter(*args)
-                after.enter_context(self.held())
+                after.enter_context(failing())
                 return out
-            with mock.patch.object(hierophant, "run_adapter", post_then_hold):
+            with mock.patch.object(hierophant, "run_adapter", post_then_fail):
                 code, _, err = self.main(slack, "post", ID, "--text-file", path, "--up-to", FIRST["ts"])
-        self.assertEqual((code, len(self.calls("post_reply"))), (1, 1))
+        self.assertEqual((code, len(self.calls("post_reply")) - posts), (1, 1))
         self.assertIn("the reply is in the thread, but progress.json has no record of it", err)
-        command = err.strip().split("run state.py ")[1].split()
-        self.ok("state.py", *command)
+        command = shlex.split(err.strip().split("run state.py ")[1])
         self.assertEqual(command[:3], ["handled", ID, FIRST["ts"]])
+        self.ok("state.py", *command)
         self.end_run()
+        self.age(changed_at=30, read_at=30)
         self.assertEqual(self.precheck().returncode, 1, "neither the message nor the reply wakes the agent")
+        [last] = [m for m in self.mirror() if m["text"] == "answer"]
+        self.assertIn(last["ts"], self.state("progress.json")[ID]["posted"])
+
+    def mirror(self):
+        return self.state(os.path.join("mirror", f"{ID}.json"))["messages"]
 
     def test_a_writer_is_of_no_use_after_its_lock(self):
         with state_writer.locked(self.home) as writer:

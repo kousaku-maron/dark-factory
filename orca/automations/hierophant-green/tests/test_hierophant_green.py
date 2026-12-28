@@ -382,7 +382,7 @@ print(json.dumps({{"user": "UOWNER"}} if sys.argv[-1] == "own_user" else
     def test_does_not_wake_again_while_consulting(self):
         self.threads({ID: [PARENT, msg(1, ALICE, "question?")]})
         self.assertTrue(self.woke()[0])
-        self.ok("state.py", "consult", ID)
+        self.ok("state.py", "consult", ID, self.woke_ts())
         self.end_run()
         self.threads({ID: [PARENT, msg(1, ALICE, "question?"), msg(2, ALICE, "any news?")]})
         woke, r = self.woke()

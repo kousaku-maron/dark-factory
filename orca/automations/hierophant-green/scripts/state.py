@@ -6,18 +6,22 @@
                                                  nothing to post: the messages that woke you need no reply. <ts>
                                                  is that of the last one (pending `new`). <reply ts> is that of a
                                                  reply slack.py post could not record, as it says
-    state.py [--home DIR] consult <id> [<hours>] do not wake for this thread while you wait on the consult
-                                                 bot (default 2 hours); slack.py post or handled ends it
+    state.py [--home DIR] handled <id> <ts> --text-file <path> --posted-at <when>
+                                                 the same for a reply whose ts Slack did not tell
+    state.py [--home DIR] consult <id> <ts> [<hours>]
+                                                 do not wake for this thread while you wait on the consult bot
+                                                 (default 2 hours); slack.py post or handled ends it. <ts> is that
+                                                 of the last message that woke you, as for handled
     state.py [--home DIR] ack-expired <id> <expires_at>
                                                  the owner has been told this registration expired at <expires_at>
     state.py [--home DIR] ack-stopped <id> <at>  the owner has been told why reading this thread stopped at <at>
     state.py [--home DIR] done <created_at>      deletes the pending.json with this created_at, and the attachments
                                                  slack.py files saved, at the end of a run
 """
+import contextlib
 import datetime
 import json
 import sys
-import time
 
 import hierophant
 import state_writer
@@ -33,12 +37,30 @@ def checked_ts(text):
     return text
 
 
-def mark_handled(home, reg_id, up_to, posted_ts=None, text=""):
+def reply_text(path):
+    with open(path, encoding="utf-8") as f:
+        text = f.read().strip()
+    if not text:
+        raise Problem(f"{path} is empty")
+    return text
+
+
+@contextlib.contextmanager
+def recording(home):
+    """locked() for what a run records, which also tells the precheck that the run is still working, so that it wakes no
+    second one."""
+    with state_writer.locked(home) as writer:
+        writer.touch_pending()
+        yield writer
+
+
+def mark_handled(home, reg_id, up_to, posted_ts=None, text="", posted_at=""):
     """Everything up to up_to is handled, the last of the messages that woke the agent, and any consult wait ends. When
     a newer message (woke_ts) woke another run meanwhile, that message and that run's wait stay. After a reply, its ts
-    never wakes the agent. With a reply but no ts from the adapter, everything up to now is handled, and the reply's
-    text is kept so that the precheck can tell the reply apart when it reads it (unmatched_reply)."""
-    with state_writer.locked(home) as writer:
+    never wakes the agent. With a reply but no ts from the adapter ("" as posted_ts), everything up to posted_at is
+    handled, and the reply's text is kept so that the precheck can tell the reply apart when it reads it
+    (unmatched_reply)."""
+    with recording(home) as writer:
         p = hierophant.load_progress(home).get(reg_id, {})
         woke = float(p.get("woke_ts") or 0)
         handled = max(min(float(up_to), woke), float(p.get("handled_ts") or 0))
@@ -46,19 +68,25 @@ def mark_handled(home, reg_id, up_to, posted_ts=None, text=""):
         if posted_ts:
             fields["posted"] = ((p.get("posted") or []) + [posted_ts])[-hierophant.POSTED_KEPT:]
         elif posted_ts == "":
-            handled = max(handled, time.time())
-            fields["unmatched_reply"] = {"text": text, "at": hierophant.iso(hierophant.now())}
+            handled = max(handled, float(posted_at))
+            at = datetime.datetime.fromtimestamp(float(posted_at), datetime.timezone.utc)
+            fields["unmatched_reply"] = {"text": text, "at": hierophant.iso(at)}
         return hierophant.update_progress(writer, home, reg_id, handled_ts=f"{handled:.6f}", **fields)
 
 
-def wait_for_consult(home, reg_id, hours):
+def wait_for_consult(home, reg_id, up_to, hours):
+    """Only the run that the newest message woke may keep the precheck from waking another, because only its answer ends
+    the wait (mark_handled)."""
     until = hierophant.now() + datetime.timedelta(hours=hours)
-    with state_writer.locked(home) as writer:
+    with recording(home) as writer:
+        woke = hierophant.load_progress(home).get(reg_id, {}).get("woke_ts") or "0"
+        if float(up_to) < float(woke):
+            raise Problem(f"{reg_id}: a newer message, {woke}, woke another run meanwhile; no wait was recorded")
         return hierophant.update_progress(writer, home, reg_id, consult_until=hierophant.iso(until))
 
 
 def ack_expired(home, reg_id, expires_at):
-    with state_writer.locked(home) as writer:
+    with recording(home) as writer:
         reg = registration(home, reg_id)
         if reg["expires_at"] != expires_at:
             raise Problem(f"{reg_id}: registered again, until {reg['expires_at']}; nothing was acknowledged")
@@ -66,7 +94,7 @@ def ack_expired(home, reg_id, expires_at):
 
 
 def ack_stopped(home, reg_id, at):
-    with state_writer.locked(home) as writer:
+    with recording(home) as writer:
         registration(home, reg_id)
         stopped = hierophant.load_progress(home).get(reg_id, {}).get("stopped")
         if not stopped:
@@ -106,10 +134,15 @@ def main(argv):
             registration(home, rest[1])
             print(json.dumps(mark_handled(home, rest[1], *map(checked_ts, rest[2:]))))
             return 0
-        if len(rest) in (2, 3) and rest[0] == "consult":
+        if len(rest) == 7 and rest[0] == "handled" and rest[3] == "--text-file" and rest[5] == "--posted-at":
             registration(home, rest[1])
-            hours = float(rest[2]) if len(rest) == 3 else CONSULT_HOURS
-            print(json.dumps(wait_for_consult(home, rest[1], hours)))
+            print(json.dumps(mark_handled(home, rest[1], checked_ts(rest[2]), "", reply_text(rest[4]),
+                                          checked_ts(rest[6]))))
+            return 0
+        if len(rest) in (3, 4) and rest[0] == "consult":
+            registration(home, rest[1])
+            hours = float(rest[3]) if len(rest) == 4 else CONSULT_HOURS
+            print(json.dumps(wait_for_consult(home, rest[1], checked_ts(rest[2]), hours)))
             return 0
         if len(rest) == 3 and rest[0] in ("ack-expired", "ack-stopped"):
             ack = ack_expired if rest[0] == "ack-expired" else ack_stopped
@@ -118,7 +151,7 @@ def main(argv):
         if len(rest) == 2 and rest[0] == "done":
             done(home, rest[1])
             return 0
-    except (Problem, ValueError, state_writer.LockBusy) as e:
+    except (Problem, ValueError, OSError, state_writer.LockBusy) as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
     return hierophant.usage_exit(USAGE)

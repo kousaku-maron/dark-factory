@@ -24,7 +24,9 @@ Exit 0 done; 1 refused or failed (nothing is marked handled), or posted with no 
 import json
 import os
 import re
+import shlex
 import sys
+import time
 
 import hierophant
 import state
@@ -106,10 +108,8 @@ def woke_messages(home, reg_id):
 
 def save_files(home, reg, messages):
     """Saves each attachment of these messages that the agent can read, as the adapter's list_files names them,
-    through its read_file, into a folder emptied first."""
+    through its read_file. It deletes nothing first: another run may be reading what it saved for the same thread."""
     folder = hierophant.files_dir(home, reg["id"])
-    with state_writer.locked(home) as writer:
-        writer.delete_files(reg["id"])
     cfg = hierophant.load_config(home)
     saved, skipped = [], []
     listed = hierophant.attachments(home, cfg, reg, messages) if messages else {}
@@ -162,17 +162,15 @@ def main(argv):
             refusal = hierophant.post_refusal(home, reg["channel"], reg["thread_ts"])
             if refusal:
                 raise Problem(refusal)
-            with open(rest[3], encoding="utf-8") as f:
-                text = f.read().strip()
-            if not text:
-                raise Problem(f"{rest[3]} is empty")
+            text = state.reply_text(rest[3])
             out = hierophant.run_adapter(home, hierophant.load_config(home), reg, "post_reply", {"text": text})
-            posted_ts = str(out.get("ts") or "")
+            posted_ts, posted_at = str(out.get("ts") or ""), f"{time.time():.6f}"
             try:
-                state.mark_handled(home, reg["id"], up_to, posted_ts, text)
-            except state_writer.LockBusy as e:
+                state.mark_handled(home, reg["id"], up_to, posted_ts, text, posted_at)
+            except Exception as e:  # whatever failed, "refused" would make the next run post a second reply
+                reply = posted_ts or f"--text-file {shlex.quote(rest[3])} --posted-at {posted_at}"
                 print(f"the reply is in the thread, but progress.json has no record of it: {e}. Do not post it again; run "
-                      f"state.py handled {reg['id']} {up_to} {posted_ts}".rstrip(), file=sys.stderr)
+                      f"state.py handled {reg['id']} {up_to} {reply}", file=sys.stderr)
                 return 1
             print(json.dumps(out, ensure_ascii=False))
             return 0
