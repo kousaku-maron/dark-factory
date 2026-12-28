@@ -10,35 +10,52 @@ Read this to find out which tests CI runs, or which pull requests merge on their
 
 ## Tests in a pull request
 
-A pull request never runs macOS. On Ubuntu it runs `dev/check-repo.sh` and only the tests of the components it changes. Some changes also run the same tests in a `bash:3.2` container (`.github/scripts/run-bash32.sh`), because macOS ships Bash 3.2. That container skips the tests under `orca/` and `apps/bot-network/`: the relay's tests start workerd, which does not run there. `dev/select-tests.sh` decides:
+A pull request never runs macOS. On Ubuntu it runs `dev/check-repo.sh`, `dev/test-selection-size.sh`, and only the tests that its files need. Some changes also run the same tests in a `bash:3.2` container (`.github/scripts/run-bash32.sh`), because macOS ships Bash 3.2. That container skips the tests under `orca/` and `apps/bot-network/`: the relay's tests start workerd, which does not run there. `dev/select-tests.sh` decides, for CI and for `./dev/run-all.sh --changed`:
+
+| A pull request that changes | Runs, with the tests of what uses the file | Bash 3.2 |
+|---|---|---|
+| `orca/automations/<bot>/` | that bot's tests | skipped |
+| `orca/automations/<bot>/settings.py` | none of the bot's own: no test there loads it | skipped |
+| a module or package in `orca/lib/`, `orca/lib/tests/` | `orca/lib/tests/` | skipped |
+| `orca/plugins/<plugin>/` | that plugin's tests | skipped |
+| a test in `orca/automations/tests/` or `dev/` | itself | skipped, but runs for `dev/` |
+| a script or workflow in `dev/` or `.github/` | nothing more | runs |
+| a `README.md` or `README.ja.md`, or a picture in `assets/` | nothing more: only the tests that read it | skipped |
+
+These rows do not look for what uses the file:
 
 | A pull request that changes | Runs | Bash 3.2 |
 |---|---|---|
-| `orca/automations/<bot>/` | that bot's tests, `orca/automations/tests/`, `orca/lib/tests/`, and the tests of what uses the bot | skipped |
-| `orca/automations/tests/` | its tests, `orca/lib/tests/`, and the tests of the plugins, which count as using everything | skipped |
-| a module or package in `orca/lib/` | `orca/lib/tests/` and the tests of what uses it | skipped |
-| `orca/plugins/<plugin>/` | that plugin's tests and the tests of what uses it | skipped |
-| `orca/README.md`, `orca/README.ja.md` | `dev/check-repo.sh` only | skipped |
-| a deleted or renamed file in `orca/lib/`, a deleted bot or plugin, or anything else under `orca/` | every test under `orca/` | skipped |
-| any deleted or renamed file under `orca/` | the tests above, `plugins/mstack/tests/test-add-formal-verification-oracle.sh`, and `dev/test-auto-merge.sh`, which check that the files they name exist | skipped |
 | a project skill in `.agents/skills/` or `.claude/skills/` | the tests of the bot its name starts with, as `harvest-status-writes` does, and `plugins/mstack/tests/test-add-formal-verification-oracle.sh` | skipped |
-| `apps/pstack-out-of-tree/` | its tests | runs, except for Markdown |
+| `apps/pstack-out-of-tree/` | its tests, and `dev/test-check-repo.sh` for `scripts/lib/cleanliness.sh` | runs, except for Markdown |
 | `plugins/mstack/` | its tests and `dev/test-marketplace.sh` | runs, except for Markdown |
-| `plugins/README.md`, `plugins/README.ja.md`, `.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | skipped |
-| `apps/vscode-extension-review-desk/` | `dev/check-repo.sh` only | skipped |
+| `.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | skipped |
 | `apps/bot-network/` | its tests | skipped |
-| `dev/new-automation.sh`, `dev/lib/automation-template.sh`, `dev/automation-template/` | `orca/automations/tests/test-new-automation.sh` and `dev/test-check-repo.sh`, which both create an Automation | runs `dev/test-check-repo.sh` |
-| `dev/japanese-allowlist.txt` | `dev/test-check-repo.sh` | skipped |
-| any other Markdown file, `.agents/capture/` | `dev/check-repo.sh` only | skipped |
-| any other file, such as `dev/`, `.github/`, or a file at the root | every entry point | runs |
+| `apps/vscode-extension-review-desk/`, `dev/flow-picture.mjs`, `dev/flow-picture/`, `.github/dependabot.yml`, `.agents/capture/`, any other Markdown file | nothing more: no test reads them | skipped |
+| `dev/run-all.sh`, and what CI starts the tests with: `check.yml` in `.github/workflows/`, `run-bash32.sh` and `install-shellcheck.sh` in `.github/scripts/` | every entry point | runs |
+| any other file, such as one at the root | every entry point | runs |
 
-### How the users of a part are found
+A file that no test reaches runs every entry point, or every test under `orca/` when it is there. So does a deleted or renamed file in `dev/`, `.github/`, or `orca/`, except one of a bot or a plugin that is still there, and a README. Any deleted file also runs `dev/test-auto-merge.sh`, `dev/test-check-repo.sh` when that test has the name of the file, and, under `orca/`, `plugins/mstack/tests/test-add-formal-verification-oracle.sh`. They need the files they name.
 
-`dev/lib/orca-users.awk` finds what uses a bot, a plugin, or a module in `orca/lib/`. A file uses it when the file has its name as a whole word, in code, a path, or a shell call. Users of users count too. Markdown, images, and comment lines do not count. A file that builds a module name at run time, such as one with `importlib` or `f"{name}.py"`, counts as using everything. The search does not see:
+### How the users of a file are found
+
+`dev/lib/test-users.awk` finds what uses a file. A bot, a plugin, and a module of `orca/lib/` each count as one. A file uses another when it has its name as a whole word, in code, a path, or a shell call, and users of users count too. A test in `dev/` uses what it opens as `"$ROOT/<path>"`. Markdown, workflows, pictures, and comment lines use nothing. The top of that file has all the rules.
+
+A file that builds a module name at run time, such as one with `importlib` or `f"{name}.py"`, counts as using everything, and so does a shared test that lists the bots. Write what it really reads in a comment on the line above, and only that counts:
+
+```python
+# test-reads: orca/automations/<bot>/settings.py
+spec = importlib.util.spec_from_file_location("settings", path)
+```
+
+`dev/test-selection-size.sh` runs in every pull request. It holds the tests that a few common changes run in this repository, and fails when one of them starts to run another. Its message says why each was picked.
+
+The search does not see:
 
 - a name built at run time without one of the signs that `COMPUTED` in that file lists
-- a file that lists a folder and reads what it finds
-- a name that is only in Markdown
+- a file that lists a folder and reads what it finds, outside the shared tests
+- a README that a test opens without its folder's name, as a bot's own test would. Check the examples of a bot's README in `orca/automations/tests/test_bot_config_forms.py` instead
+- a comment `test-reads:` that names too little
 - a use through a symlink, or in a file whose name has a tab, a quote, or a backslash
 
 A test missed that way runs on `main` after the merge, and in the daily run. To see the reason for each picked test, run `./dev/select-tests.sh --branch --why`.
