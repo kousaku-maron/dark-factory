@@ -1,0 +1,54 @@
+// The logos of the services that bots run on.
+import fs from "node:fs";
+import path from "node:path";
+
+const LOBE = { source: "Lobe Icons", copyright: "Copyright (c) 2023 LobeHub", width: 24, height: 24 };
+
+// The place and the size of each logo are those in its source. Orca is on no npm package, so its path is here, as it is
+// in resources/logo.svg of the version that its source names.
+export const LOGOS = {
+  orca: {
+    label: "Orca", source: "stablyai/orca v1.4.324", copyright: "Copyright (c) 2026 Lovecast Inc.",
+    left: 6.667, top: 70.667, width: 318.602, height: 202.667,
+    d: "m 177.81311,248.33334 c 23.82304,-41.29793 40.54045,-66.84626 49.51207,-75.66667 6.81685,-6.70196 10.07373,-8.7374 20.07265,-12.54475 34.57822,-13.16655 61.04674,-26.78733 72.37222,-37.24295 9.62924,-8.88966 9.34286,-9.01142 -23.43671,-9.964 -35.71756,-1.03796 -43.72989,0.42119 -62.17546,11.323 -16.72118,9.88265 -34.20103,30.11225 -42.74704,49.47157 -2.57353,5.82985 -14.81294,44.3056 -27.96399,87.90747 -2.86036,9.48343 -3.02466,11.71633 -0.86213,11.71633 0.44382,0 7.29659,-11.25 15.22839,-25 z m -65.14644,-8.32267 C 120,239.3326 130.5,237.50979 136,235.95998 c 5.5,-1.5498 12.25,-3.13783 15,-3.52895 2.75,-0.39111 5,-0.95485 5,-1.25275 0,-0.29789 2.15135,-7.58487 4.78078,-16.19328 8.49209,-27.80201 12.21334,-40.41629 21.13747,-71.65166 4.81891,-16.86667 11.23502,-39.185 14.25802,-49.596301 5.12803,-17.66103 5.74763,-23.07037 2.64253,-23.07037 -1.84887,0 -4.07048,6.908293 -16.72243,52.000001 -21.78975,77.65896 -20.80806,74.74393 -26.84794,79.72251 -7.5925,6.25838 -25.03916,14.82524 -36.10856,17.73044 -17.0947,4.48656 -33.410599,3.86724 -53.116765,-2.01622 -18.569242,-5.54403 -23.142662,-5.80284 -33.639754,-1.9037 -5.875424,2.18242 -9.864152,5.04363 -16.716684,11.99127 -4.95,5.0187 -9.0000001,10.02884 -9.0000001,11.13364 0,1.75174 5.9276921,2.00299 46.3333351,1.96383 25.483334,-0.0247 52.333338,-0.59969 59.666668,-1.27777 z M 252.69513,104.63708 c 12.18267,-3.48651 15.77304,-7.895503 9.63821,-11.835773 -10.19296,-6.546726 -36.19849,-1.77301 -41.19436,7.561863 -1.2556,2.3461 -0.98698,3.2037 1.68353,5.375 2.69471,2.19098 4.59991,2.47691 12.53928,1.88189 5.14899,-0.3859 12.94899,-1.72824 17.33334,-2.98298 z",
+  },
+  grok: { label: "Grok", left: 0, top: 0, ...LOBE },
+  muse: { label: "Muse", left: 0, top: 0, ...LOBE },
+};
+
+const MIT = `Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
+
+const outline = (modules, name) => LOGOS[name].d
+  ?? fs.readFileSync(path.join(modules, `@lobehub/icons-static-svg/icons/${name}.svg`), "utf8").match(/ d="([^"]+)"/)[1];
+
+// A logo as wide as a square of this size at x,y, and in the middle of its height.
+export function logo(modules, name, x, y, size, color) {
+  const { left, top, width, height } = LOGOS[name];
+  const scale = size / width;
+  const place = [x - left * scale, y + (size - height * scale) / 2 - top * scale].map((n) => +n.toFixed(2)).join(" ");
+  return `<path transform="translate(${place}) scale(${+scale.toFixed(4)})" d="${outline(modules, name)}" fill="${color}" fill-rule="evenodd"/>`;
+}
+
+// Where these logos come from, and their license. Empty without a logo.
+export function logoCredits(names) {
+  if (!names.length) return "";
+  const list = names.map((name) => `${LOGOS[name].label} logo: ${LOGOS[name].source} (MIT).`);
+  const copyrights = new Set(names.map((name) => LOGOS[name].copyright));
+  return `${list.join(" ")}\n\nMIT License\n\n${[...copyrights].join("\n")}\n\n${MIT}`;
+}
