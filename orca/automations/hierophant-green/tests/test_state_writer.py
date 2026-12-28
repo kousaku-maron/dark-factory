@@ -4,6 +4,7 @@ lock.
 orca/lib/tests/races.py runs the real scripts in an order that is the same in every run.
 """
 import contextlib
+import datetime
 import fcntl
 import io
 import json
@@ -209,21 +210,77 @@ class Runs(Race):
         self.assertEqual(self.run_script("slack.py", "files", ID).returncode, 1)
         self.assertEqual([os.path.exists(path) for path in saved], [True, True])
 
+    def test_its_consult_wait_is_refused_once_another_run_answered(self):
+        self.wake(FIRST)
+        self.sit_still()
+        self.wake(FIRST)
+        self.ok("state.py", "handled", ID, FIRST["ts"])
+        self.end_run()
+        self.starts_no_wait(FIRST["ts"])
+        self.age(read_at=30)
+        self.wake(FIRST, SECOND)
+        self.assertEqual(self.new_texts(), ["another question?"])
+
+    def test_its_consult_wait_is_refused_once_the_thread_is_registered_again(self):
+        for precheck_between in (True, False):  # a precheck forgets the progress of a thread that is not registered
+            with self.subTest(precheck_between=precheck_between):
+                self.start_over()
+                self.registered_ago(minutes=10)
+                old = dict(FIRST, ts=f"{time.time() - 300:.6f}")
+                self.wake(old)
+                self.end_run()
+                self.ok("register.py", "stop", LINK)
+                if precheck_between:
+                    self.assertEqual(self.precheck().returncode, 1)
+                self.ok("register.py", "add", LINK)
+                self.starts_no_wait(old["ts"])
+                self.wake(old, SECOND)
+                self.assertEqual(self.new_texts(), ["another question?"])
+
+    def registered_ago(self, minutes):
+        [reg] = self.registered()
+        at = hierophant.now() - datetime.timedelta(minutes=minutes)
+        self.save("threads.json", {"threads": [dict(reg, created_at=hierophant.iso(at))]})
+
+    def starts_no_wait(self, ts):
+        late = self.run_script("state.py", "consult", ID, ts)
+        self.assertEqual((late.returncode, late.stderr), (
+            1, f"refused: {ID}: {ts} was answered meanwhile, or is from before the thread was registered again; no "
+               "wait was recorded\n"))
+
     def test_a_precheck_wakes_no_second_run_when_it_records_something_meanwhile(self):
         other = f"{link(1).split('/')[-2]}-1700000000.000101"
+        for command in ("handled", "consult", "ack-expired", "ack-stopped"):
+            with self.subTest(command=command):
+                self.start_over(link(1))
+                self.threads({ID: [PARENT, FIRST], other: [PARENT, FIRST]})
+                if command == "ack-expired":
+                    self.expire(other)
+                if command == "ack-stopped":
+                    self.save("progress.json", {other: {"stopped": {"at": LONG_AGO, "reason": "gone"}}})
+                self.assertEqual(self.precheck().returncode, 0)
+                pending = self.state("pending.json")
+                self.assertEqual(sum(len(pending[k]) for k in ("threads", "expired", "stopped")), 2)
+                self.sit_still()
+                named = {"ack-expired": lambda: pending["expired"][0]["expires_at"],
+                         "ack-stopped": lambda: LONG_AGO}.get(command, lambda: FIRST["ts"])()
+                code, out, _ = self.precheck_while(lambda: self.ok("state.py", command, other, named))
+                self.assertEqual((code, out.split(":")[0], self.state("pending.json")["created_at"]),
+                                 (1, "busy", LONG_AGO))
+                self.end_run()
+
+    def test_its_record_does_not_make_the_next_run_look_alive(self):
         for command in (("handled", ID, FIRST["ts"]), ("consult", ID, FIRST["ts"]),
                         ("ack-expired", ID, LONG_AGO), ("ack-stopped", ID, LONG_AGO)):
             with self.subTest(command=command[0]):
-                self.start_over(link(1))
-                self.threads({ID: [PARENT, FIRST], other: [PARENT, FIRST]})
-                self.assertEqual(self.precheck().returncode, 0)
-                self.assertEqual(len(self.state("pending.json")["threads"]), 2)
-                self.save("pending.json", dict(self.state("pending.json"), created_at=LONG_AGO), minutes_old=30)
-                for reg_id in (ID, other):
-                    self.age(reg_id, changed_at=30, read_at=30)
-                code, out, _ = self.precheck_while(lambda c=command: self.run_script("state.py", *c))
-                self.assertEqual((code, out.split(":")[0], self.state("pending.json")["created_at"]),
-                                 (1, "busy", LONG_AGO))
+                self.start_over()
+                self.wake(FIRST)
+                self.sit_still()
+                self.wake(FIRST, SECOND)
+                self.sit_still()
+                self.run_script("state.py", *command)
+                self.assertEqual(self.precheck().returncode, 0, "the next run died too")
+                self.assertIn("another question?", self.new_texts())
                 self.end_run()
 
     def test_a_message_that_woke_no_run_is_never_marked_handled(self):

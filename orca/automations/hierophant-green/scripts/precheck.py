@@ -62,7 +62,7 @@ def new_messages(cfg, reg, owner, messages, p):
     """The messages the agent has not answered: after the registration and the last handled message, and
     neither a reply it posted, nor from an ignored user, nor from the owner unless the agent replies to the owner
     in this thread."""
-    since = max(hierophant.parse_iso(reg["created_at"]).timestamp(), float(p.get("handled_ts") or 0))
+    since = hierophant.settled_until(reg, p)
     posted = set(p.get("posted") or ())
     skip = cfg.ignore_users if hierophant.reply_to_owner(cfg, reg) else cfg.ignore_users | {owner}
     return [m for m in messages if float(m["ts"]) > since and m["ts"] not in posted and m.get("user") not in skip]

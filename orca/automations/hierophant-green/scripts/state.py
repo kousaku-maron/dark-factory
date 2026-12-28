@@ -29,6 +29,7 @@ from hierophant import Problem
 
 USAGE = __doc__.split("\n\n", 1)[1]
 CONSULT_HOURS = 2
+TOLD = {"threads": lambda e: e["new"][-1]["ts"], "expired": lambda e: e["expires_at"], "stopped": lambda e: e["at"]}
 
 
 def checked_ts(text):
@@ -46,11 +47,15 @@ def reply_text(path):
 
 
 @contextlib.contextmanager
-def recording(home):
+def recording(home, part, reg_id, named):
     """locked() for what a run records, which also tells the precheck that the run is still working, so that it wakes no
-    second one."""
+    second one. named is what the run was told of reg_id in that part of its pending.json (TOLD). When pending.json says
+    something else there, it is of another run, and says nothing new about whether that one still works."""
     with state_writer.locked(home) as writer:
-        writer.touch_pending()
+        pending = hierophant.read_json(hierophant.state_path(home, "pending.json")) or {}
+        entry = hierophant.find(pending.get(part) or [], reg_id)
+        if entry and TOLD[part](entry) == named:
+            writer.touch_pending()
         yield writer
 
 
@@ -60,7 +65,7 @@ def mark_handled(home, reg_id, up_to, posted_ts=None, text="", posted_at=""):
     never wakes the agent. With a reply but no ts from the adapter ("" as posted_ts), everything up to posted_at is
     handled, and the reply's text is kept so that the precheck can tell the reply apart when it reads it
     (unmatched_reply)."""
-    with recording(home) as writer:
+    with recording(home, "threads", reg_id, up_to) as writer:
         p = hierophant.load_progress(home).get(reg_id, {})
         woke = float(p.get("woke_ts") or 0)
         handled = max(min(float(up_to), woke), float(p.get("handled_ts") or 0))
@@ -76,17 +81,21 @@ def mark_handled(home, reg_id, up_to, posted_ts=None, text="", posted_at=""):
 
 def wait_for_consult(home, reg_id, up_to, hours):
     """Only the run that the newest message woke may keep the precheck from waking another, because only its answer ends
-    the wait (mark_handled)."""
+    the wait (mark_handled), and only while that message is still to be answered."""
     until = hierophant.now() + datetime.timedelta(hours=hours)
-    with recording(home) as writer:
-        woke = hierophant.load_progress(home).get(reg_id, {}).get("woke_ts") or "0"
+    with recording(home, "threads", reg_id, up_to) as writer:
+        p = hierophant.load_progress(home).get(reg_id, {})
+        woke = p.get("woke_ts") or "0"
         if float(up_to) < float(woke):
             raise Problem(f"{reg_id}: a newer message, {woke}, woke another run meanwhile; no wait was recorded")
+        if float(up_to) <= hierophant.settled_until(registration(home, reg_id), p):
+            raise Problem(f"{reg_id}: {up_to} was answered meanwhile, or is from before the thread was registered "
+                          "again; no wait was recorded")
         return hierophant.update_progress(writer, home, reg_id, consult_until=hierophant.iso(until))
 
 
 def ack_expired(home, reg_id, expires_at):
-    with recording(home) as writer:
+    with recording(home, "expired", reg_id, expires_at) as writer:
         reg = registration(home, reg_id)
         if reg["expires_at"] != expires_at:
             raise Problem(f"{reg_id}: registered again, until {reg['expires_at']}; nothing was acknowledged")
@@ -94,7 +103,7 @@ def ack_expired(home, reg_id, expires_at):
 
 
 def ack_stopped(home, reg_id, at):
-    with recording(home) as writer:
+    with recording(home, "stopped", reg_id, at) as writer:
         registration(home, reg_id)
         stopped = hierophant.load_progress(home).get(reg_id, {}).get("stopped")
         if not stopped:

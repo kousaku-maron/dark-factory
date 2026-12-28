@@ -442,6 +442,12 @@ def with_fields(p, fields):
     return {k: v for k, v in dict(p, **fields).items() if v is not None}
 
 
+def settled_until(reg, p):
+    """The time up to which no message of a registration wakes the agent: it was handled, or posted before the thread
+    was registered."""
+    return max(parse_iso(reg["created_at"]).timestamp(), float(p.get("handled_ts") or 0))
+
+
 def update_progress(writer, home, reg_id, **fields):
     """Sets fields of one registration's progress, with the writer of state_writer.locked()."""
     progress = load_progress(home)
