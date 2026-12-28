@@ -9,7 +9,7 @@ const SERVICE = dirname(import.meta.dirname);
 // Neither the deployed code nor this deploy reads these. They are the "pass" lines of .github/scripts/auto-merge-gate.sh,
 // so a change to them may merge with Auto-merge, which starts no deploy. If it counted as a newer version, the run
 // before it would leave the deploy to a run that never comes.
-const NOT_DEPLOYED = ["tests/*", "*.md", "scripts/bots.ts", "scripts/printable.ts", "scripts/webhook-input.ts", "tsconfig.node.json"];
+const NOT_DEPLOYED = ["tests/*", "assets/*", "*.md", "scripts/bots.ts", "scripts/printable.ts", "scripts/webhook-input.ts", "tsconfig.node.json"];
 const { CLOUDFLARE_API_TOKEN: token = "", CLOUDFLARE_ACCOUNT_ID: account = "", GITHUB_OUTPUT, ...rest } = process.env;
 
 function main(): void | null {

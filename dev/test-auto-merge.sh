@@ -151,7 +151,7 @@ FREE="$(f modified README.md; f modified README.ja.md; f modified AGENTS.md; f m
   f modified orca/automations/crazy-diamond/tests/test_commit_statuses.py; f modified orca/lib/tests/test_pr_authors.py
   f renamed orca/lib/notion_free.py orca/lib/notion_codex.py
   f modified apps/bot-network/README.md; f modified apps/bot-network/README.ja.md; f modified apps/bot-network/tests/deploy.test.ts
-  f added apps/bot-network/tests/fixtures/new.json; f modified apps/bot-network/tsconfig.node.json
+  f modified apps/bot-network/assets/hero.svg; f added apps/bot-network/tests/fixtures/new.json; f modified apps/bot-network/tsconfig.node.json
   f modified apps/bot-network/scripts/bots.ts; f modified apps/bot-network/scripts/printable.ts
   f modified apps/bot-network/scripts/webhook-input.ts
   f modified orca/automations/harvest/README.md; f modified orca/automations/harvest/config.example.yaml
@@ -159,6 +159,7 @@ FREE="$(f modified README.md; f modified README.ja.md; f modified AGENTS.md; f m
   f removed dev/test-old.sh; f renamed plugins/mstack/b.mjs plugins/mstack/a.mjs; f changed dev/select-tests.sh)"
 held on "a pull request of 1000 files with no held file" "$(i=0; while [ "$i" -lt 970 ]; do f added "plugins/mstack/gen/$i.md"; i=$((i + 1)); done; printf '%s\n' "$FREE")"
 held on "agent rules, checks, dependencies, plugins, bots and their skills, and the Markdown and tests of the framework and the relay" "$FREE"
+held on "only an image of the relay's README" "$(f modified apps/bot-network/assets/hero.svg)"
 held off "no files" ""
 COUNT=3001 held off "a file list cut short by GitHub" "$FREE"
 # hold <group> <description> <files> [<held path>]: the free files plus <files>
@@ -195,6 +196,7 @@ hold deploy "the relay's packages and settings" "$(f modified apps/bot-network/p
 hold deploy "the scripts of the deploy" "$(f modified apps/bot-network/scripts/deploy.ts; f modified apps/bot-network/scripts/check-deployed.ts)"
 hold deploy "a new file that npm or wrangler reads" "$(f added apps/bot-network/.npmrc; f added apps/bot-network/.env)"
 hold deploy "the relay's code moved into its tests" "$(f renamed apps/bot-network/tests/relay.ts apps/bot-network/src/relay.ts)" apps/bot-network/src/relay.ts
+hold deploy "the relay's code moved into its images" "$(f renamed apps/bot-network/assets/relay.ts apps/bot-network/src/relay.ts)" apps/bot-network/src/relay.ts
 hold deploy "a file moved out of the relay" "$(f renamed dev/relay.ts apps/bot-network/src/relay.ts)" apps/bot-network/src/relay.ts
 hold deploy "the workflow that deploys the relay" "$(f modified .github/workflows/deploy-bot-network.yml)"
 hold github "a workflow" "$(f modified .github/workflows/check.yml)"

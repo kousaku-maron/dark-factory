@@ -102,7 +102,7 @@ test("deploy without a secret fails and names what is missing", async (t) => {
 test("a commit that main has moved past is not deployed, unless the relay is the same", async (t) => {
   const main = checkout(t);
   main.push("README.md", "another part of the repository\n");
-  for (const path of ["tests/new.test.ts", "tests/deep/er.ts", "README.ja.md", "scripts/bots.ts", "tsconfig.node.json"]) {
+  for (const path of ["tests/new.test.ts", "tests/deep/er.ts", "assets/hero.svg", "README.ja.md", "scripts/bots.ts", "tsconfig.node.json"]) {
     main.push(`apps/bot-network/${path}`, "// not deployed\n");
   }
   assert.equal((await main.deploy()).output, `url=https://${HOST}\n`);

@@ -251,7 +251,7 @@ The relay URL is public, but the relay refuses tool and owner calls without a ke
 
 Merge the change to `main`. When it touches `apps/bot-network/` or `.github/workflows/deploy-bot-network.yml`, GitHub Actions checks the types, runs the tests, deploys the relay, and checks that it answers and refuses calls without a key. The keys, the bots, and the requests stay. If a step fails, the run fails, and GitHub tells you.
 
-Because a merge deploys, a pull request that changes the deployed code or how it is deployed is never merged on its own, Dependabot's updates included. It waits for you to read and merge it. A pull request that changes only the tests, the README, or the `bot-network` command may merge on its own, and then nothing is deployed.
+Because a merge deploys, a pull request that changes the deployed code or how it is deployed is never merged on its own, Dependabot's updates included. It waits for you to read and merge it. A pull request that changes only the tests, the README and its images, or the `bot-network` command may merge on its own, and then nothing is deployed.
 
 ### Go back
 

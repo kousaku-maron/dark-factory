@@ -65,6 +65,7 @@ mark	orca/lib/pr_authors.py
 mark	orca/automations/crazy-diamond/scripts/pr_statuses.py
 mark	orca/automations/moody-blues/scripts/pr_statuses.py
 pass	apps/bot-network/tests/*
+pass	apps/bot-network/assets/*
 pass	apps/bot-network/*.md
 pass	apps/bot-network/scripts/bots.ts
 pass	apps/bot-network/scripts/printable.ts
