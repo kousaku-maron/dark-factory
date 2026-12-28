@@ -1,4 +1,4 @@
-"""The saved verification artifacts of moody-blues: one immutable file per PR head, and its report on the PR.
+"""The saved verification artifacts of moody-blues: one immutable file per PR head, and where its report goes.
 Python standard library only.
 """
 from __future__ import annotations
@@ -6,9 +6,12 @@ from __future__ import annotations
 import os
 import sys
 
+import state_files
 from artifact_fields import ArtifactError, validate_pr_number, validate_repo, validate_sha
 from artifact_input import normalize_artifact
 from pr_artifact import PrArtifactError, publish_pr_artifact
+from report_queue import add, key_of
+from report_to import NOTION
 from verification_artifacts import earlier_findings, list_pr_artifacts, standing_findings
 from verification_text import render_verification_report
 
@@ -64,12 +67,17 @@ def standing_severities(artifacts):
     return [e.finding.get("severity") for e in earlier_findings(artifacts) if e.fingerprint in standing]
 
 
-def save_artifact(writer, artifacts_dir, raw, *, base_sha):
+def save_artifact(writer, state, artifacts_dir, raw, *, base_sha, report_to):
     """Normalizes and saves an artifact, and returns it. Its finding numbers depend on the artifacts saved so far, so both
-    happen under the lock of the writer."""
+    happen under the lock of the writer. When reports go to Notion, its page is due from now on."""
     artifact = normalize_artifact(raw, artifacts_dir, base_sha)
-    writer.write_artifact(
-        artifact_path(artifacts_dir, artifact["repo"], artifact["pr_number"], artifact["target_sha"]), artifact)
+    repo, pr_number, sha = artifact["repo"], artifact["pr_number"], artifact["target_sha"]
+    path = artifact_path(artifacts_dir, repo, pr_number, sha)
+    if report_to.to == NOTION:
+        # Before the artifact: a run that dies in between leaves a report of nothing, which is dropped, and none is lost.
+        reports = state_files.read_json(state.reports) or {}
+        writer.write_reports(add(reports, key_of(repo, pr_number, sha)))
+    writer.write_artifact(path, artifact)
     return artifact
 
 

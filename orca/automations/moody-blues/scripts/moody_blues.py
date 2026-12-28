@@ -14,6 +14,7 @@ SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(SCRIPTS_DIR, "..", "..", "..", "lib")))
 from commit_status import parse_name  # noqa: E402
 from pr_authors import DEFAULT_AUTHORS, parse_authors  # noqa: E402
+from report_to import ReportTo, parse as parse_report_to  # noqa: E402
 from worker_model import (  # noqa: E402
     ALLOWED_ENTRY_KEYS,
     BOT_JSON_REL,
@@ -42,7 +43,6 @@ DEFAULT_REQUIRE_CI_GREEN = True
 DEFAULT_MAX_PARALLEL_WORKERS = 4
 DEFAULT_STATE_DIR = "state/moody-blues"
 DEFAULT_ARTIFACTS_DIR = "state/verifications"
-DEFAULT_PUBLISH_PR_ARTIFACT = False
 DEFAULT_PUBLISH_COMMIT_STATUS = False
 DEFAULT_COMMIT_STATUS = "moody-blues"
 
@@ -58,7 +58,8 @@ _KNOWN = {
     "max_parallel_workers",
     "state_dir",
     "artifacts_dir",
-    "publish_pr_artifact",
+    "report_to",
+    "notion",
     "publish_commit_status",
     "commit_status",
     "worker_models",
@@ -83,7 +84,7 @@ class Config:
     state_dir: str
     artifacts_dir: str
     worker_models: dict[str, ModelSpec]
-    publish_pr_artifact: bool = DEFAULT_PUBLISH_PR_ARTIFACT
+    report_to: ReportTo = ReportTo()
     publish_commit_status: bool = DEFAULT_PUBLISH_COMMIT_STATUS
     commit_status: str = DEFAULT_COMMIT_STATUS  # the name GitHub shows
     authors: tuple = DEFAULT_AUTHORS
@@ -304,10 +305,7 @@ def parse_config(data, home):
         else:
             artifacts_dir = raw_artifacts
 
-    if "publish_pr_artifact" not in data:
-        publish_pr_artifact = DEFAULT_PUBLISH_PR_ARTIFACT
-    else:
-        publish_pr_artifact = _parse_bool(data["publish_pr_artifact"], "publish_pr_artifact", problems)
+    report_to = parse_report_to(data, problems)
 
     if "publish_commit_status" not in data:
         publish_commit_status = DEFAULT_PUBLISH_COMMIT_STATUS
@@ -333,7 +331,7 @@ def parse_config(data, home):
         state_dir=os.path.join(home, state_dir),
         artifacts_dir=os.path.join(home, artifacts_dir),
         worker_models=worker_models,
-        publish_pr_artifact=publish_pr_artifact,
+        report_to=report_to,
         publish_commit_status=publish_commit_status,
         commit_status=commit_status,
         authors=authors,
@@ -394,11 +392,11 @@ def resolve_artifacts_dir(home):
         return os.path.join(home, DEFAULT_ARTIFACTS_DIR)
 
 
-def resolve_publish_pr_artifact(home):
-    """Whether PR Artifact publishing is enabled, or False when the config cannot be read."""
+def resolve_report_to(home):
+    """Where the reports go, or nowhere when the config cannot be read."""
     try:
-        return load_config(home).publish_pr_artifact
+        return load_config(home).report_to
     except ConfigError as e:
         if os.path.exists(os.path.join(home, CONFIG_REL)):
-            print(f"warning: disabling PR artifact publish due to config error: {e}", file=sys.stderr)
-        return DEFAULT_PUBLISH_PR_ARTIFACT
+            print(f"warning: the report goes nowhere because of a config error: {e}", file=sys.stderr)
+        return ReportTo()

@@ -3,6 +3,13 @@ from automation_settings import AutomationSettingsSpec, SettingFieldSpec, Worker
 import moody_blues
 import commit_status
 import pr_authors
+import report_to
+
+REPORT_TO_LABELS = {
+    report_to.NONE: "出さない (none)",
+    report_to.GITHUB: "PR に出す (github)",
+    report_to.NOTION: "Notion のページにする (notion)",
+}
 
 SETTINGS = AutomationSettingsSpec(
     fields=(
@@ -88,12 +95,33 @@ SETTINGS = AutomationSettingsSpec(
             empty_removes_key=True,
         ),
         SettingFieldSpec(
-            key="publish_pr_artifact",
-            label="PR Artifact を公開",
+            key="report_to",
+            label="レポートの出し先",
+            hint="github は private のリポジトリだけで使えます。public のリポジトリがあると、検証が止まります。notion では、"
+                 "下の2つも設定します。",
             group="general",
-            field_type="bool",
-            default=moody_blues.DEFAULT_PUBLISH_PR_ARTIFACT,
-            quote_bool=False,
+            field_type="enum",
+            default=report_to.NONE,
+            options=report_to.VALUES,
+            option_labels=REPORT_TO_LABELS,
+            quote_string=False,
+        ),
+        SettingFieldSpec(
+            key="notion.link_name",
+            label="Codex の Notion コネクタの名前",
+            group="general",
+            field_type="string",
+            default="",
+            empty_removes_key=True,
+        ),
+        SettingFieldSpec(
+            key="notion.data_source",
+            label="レポートを置く Notion の data source",
+            hint="collection://<UUID> か、その UUID です。",
+            group="general",
+            field_type="string",
+            default="",
+            empty_removes_key=True,
         ),
         SettingFieldSpec(
             key="publish_commit_status",

@@ -75,6 +75,7 @@ write	orca/automations/harvest/scripts/ledger.py
 write	orca/automations/harvest/scripts/state_writer.py
 write	orca/automations/crazy-diamond/scripts/*
 write	orca/automations/moody-blues/scripts/pr_statuses.py
+write	orca/automations/moody-blues/scripts/send_reports.py
 write	orca/lib/commit_status.py
 write	orca/lib/locked_files.py
 write	orca/lib/pr_artifact.py

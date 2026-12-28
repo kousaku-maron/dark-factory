@@ -33,6 +33,7 @@ import state_files
 import state_writer
 import verification_artifacts
 import worker_runs
+from report_to import GITHUB
 
 USAGE = __doc__.split("\n\n", 1)[1]
 
@@ -161,7 +162,7 @@ def record_of_run(state, raw, run):
     return record if record.get("run") == run and record["head_sha"] == raw.get("target_sha") else None
 
 
-def write_artifact(state, artifacts_dir, args, publish_enabled=False):
+def write_artifact(state, artifacts_dir, args, report_to):
     usage = "usage: state.py write-artifact [--run R] [--input-file PATH] [--review-mode MODE] [--previous-sha SHA]"
     run = None
     input_file = None
@@ -224,8 +225,9 @@ def write_artifact(state, artifacts_dir, args, publish_enabled=False):
                     print(f"run {run} is not the worker of this head; nothing was saved", file=sys.stderr)
                     return 1
                 base_sha = record["base_sha"]
-            artifact = artifact_store.save_artifact(writer, artifacts_dir, raw, base_sha=base_sha)
-        return emit(artifact_store.publish_artifact(artifacts_dir, artifact) if publish_enabled else artifact)
+            artifact = artifact_store.save_artifact(writer, state, artifacts_dir, raw, base_sha=base_sha,
+                                                    report_to=report_to)
+        return emit(artifact_store.publish_artifact(artifacts_dir, artifact) if report_to.to == GITHUB else artifact)
     except artifact_fields.ArtifactExistsError as e:
         print(str(e), file=sys.stderr)
         return 3
@@ -370,12 +372,7 @@ def run_command(argv):
             }
         )
     if cmd == "write-artifact":
-        return write_artifact(
-            state,
-            artifacts_dir,
-            args,
-            publish_enabled=moody_blues.resolve_publish_pr_artifact(home),
-        )
+        return write_artifact(state, artifacts_dir, args, moody_blues.resolve_report_to(home))
     if cmd == "list-artifacts":
         return list_artifacts(artifacts_dir, args)
     if cmd == "earlier-findings":

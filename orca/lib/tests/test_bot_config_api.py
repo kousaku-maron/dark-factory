@@ -1630,7 +1630,7 @@ require_ci_green: true
 max_parallel_workers: 1
 state_dir: "state/moody-blues"
 artifacts_dir: "state/verifications"
-publish_pr_artifact: false
+report_to: none
 
 worker_models:
   default:
@@ -1771,7 +1771,9 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
                 "state_dir": "state/mb",
                 "artifacts_dir": "state/results",
                 "crazy_diamond_outlook": "state/crazy-diamond/outlook.json",
-                "publish_pr_artifact": True,
+                "report_to": "notion",
+                "notion.link_name": "Work",
+                "notion.data_source": "collection://00000000-0000-4000-8000-000000000001",
                 "publish_commit_status": True,
                 "commit_status": "bot / verification",
             },
@@ -1791,7 +1793,8 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
         self.assertEqual(cfg.state_dir, os.path.join(self.bot, "state/mb"))
         self.assertEqual(cfg.artifacts_dir, os.path.join(self.bot, "state/results"))
         self.assertEqual(cfg.crazy_diamond_outlook, os.path.join(self.bot, "state/crazy-diamond/outlook.json"))
-        self.assertTrue(cfg.publish_pr_artifact)
+        self.assertEqual((cfg.report_to.to, cfg.report_to.link_name, cfg.report_to.data_source_id),
+                         ("notion", "Work", "00000000-0000-4000-8000-000000000001"))
         self.assertTrue(cfg.publish_commit_status)
         self.assertEqual(cfg.commit_status, "bot / verification")
 
@@ -1856,7 +1859,9 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
             {"artifacts_dir": " "},
             {"crazy_diamond_outlook": "/srv/outlook.json"},
             {"crazy_diamond_outlook": "../other-bot/state/crazy-diamond/outlook.json"},
-            {"publish_pr_artifact": "true"},
+            {"report_to": "pull_request"},
+            {"report_to": "notion"},  # without the connector and the data source
+            {"notion.data_source": "https://example.com/reports"},
             {"checks.unknown": True},
         ):
             with self.subTest(patch=patch):
