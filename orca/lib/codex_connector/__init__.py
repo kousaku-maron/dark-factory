@@ -141,7 +141,9 @@ class AppServer:
             except subprocess.TimeoutExpired:
                 self._p.kill()
                 self._p.wait()
-        with contextlib.suppress(OSError):  # what the process did not read any more
+        # A child of codex may still have the pipe and read nothing: what does not fit is dropped, not waited for.
+        os.set_blocking(self._p.stdin.fileno(), False)
+        with contextlib.suppress(OSError):
             self._p.stdin.close()
         self._reader.join(timeout=1)
         if not self._reader.is_alive():  # else a child of codex still has the pipe

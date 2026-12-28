@@ -90,6 +90,34 @@ class ReportPagesTest(unittest.TestCase):
                 self.assertEqual(self.put(REPORT), page["id"])
                 self.assertEqual(len(self.notion.pages), 1)
 
+    def test_an_answer_that_does_not_say_which_pages_there_are_makes_no_second_page(self):
+        self.put(REPORT)
+        for how in ("empty", "async"):
+            with self.subTest(how=how):
+                self.notion.trouble(QUERY, how)
+                with self.assertRaises(Failure) as e:
+                    self.put(REPORT)
+                self.assertEqual(e.exception.kind, "unknown")
+                self.notion.no_trouble()
+        [page] = self.notion.pages
+        self.notion.change(pages=[{**page, "id": "no-id"}])
+        with self.assertRaisesRegex(Failure, "without an id"):
+            self.put(REPORT)
+        self.notion.change(pages=[page])
+        # A person emptied the column. Another kind of report cannot tell whose page it is either.
+        self.notion.change(pages=[{**page, "properties": {**page["properties"], "種類": None}}])
+        for report in (REPORT, dataclasses.replace(REPORT, kind="判断")):
+            with self.subTest(kind=report.kind), self.assertRaisesRegex(Failure, f"{page['id']}.*種類"):
+                self.put(report)
+        self.assertEqual(len(self.notion.pages), 1)
+        self.assertEqual(self.tools().count(CREATE_PAGES), 1)
+
+    def test_a_page_without_a_kind_does_not_hide_the_page_of_the_report(self):
+        page_id = self.put(REPORT)
+        [page] = self.notion.pages
+        self.notion.change(pages=[{"id": "0" * 32, "properties": {**page["properties"], "種類": None}, "content": ""}, page])
+        self.assertEqual(self.put(REPORT), page_id)
+
     def test_an_update_that_still_runs_is_not_taken_for_done(self):
         self.put(REPORT)
         self.notion.trouble(UPDATE_PAGE, "async")
