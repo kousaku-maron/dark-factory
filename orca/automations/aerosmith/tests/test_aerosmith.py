@@ -203,7 +203,7 @@ class BotHome(unittest.TestCase):
                     else:
                         self.ok("target", t["id"], goal, "--source", "inferred", "--evidence", "a test")
         routes = self.ok("route")["routes"]
-        self.ok("release")
+        self.ok("release", batch["generated_at"])
         return batch, routes
 
     def start(self, item=1):
@@ -502,8 +502,7 @@ class Merging(BotHome):
         self.assertEqual((q["bundle"], q["pr"], q["answer"]), (f"{A}-b1", self.PR, None))
         self.precheck()
         self.assertNotIn(A, self.state_file("pending.json")["route"], "asked: nothing to wake for")
-        self.ok("claim")
-        self.ok("release")
+        self.ok("release", self.ok("claim")["generated_at"])
         self.assertEqual(self.ok("answer", A, "merge")["answer"], "merge")
         [r] = self.routes_for_a()
         self.assertEqual((r["to"], r["bundle"]), ("reopen", f"{A}-b1"))
@@ -674,8 +673,7 @@ class Goals(BotHome):
         pending = self.state_file("pending.json")
         self.assertEqual((pending["triage"], pending["route"]), ([], []),
                          "a task the owner is asked about wakes nothing")
-        self.ok("claim")
-        self.ok("release")
+        self.ok("release", self.ok("claim")["generated_at"])
         self.ok("target", key(1), "100", "--source", "owner", "--evidence", "the owner said so")
         self.assertEqual(self.precheck().returncode, 0)
         _, routes = self.agent_run()
@@ -710,8 +708,7 @@ class Goals(BotHome):
         self.ok("target", key(1), "100", "--source", "candidates", "--evidence", "the issue names it",
                 "--before", "107")
         self.ok("route")
-        self.ok("release")
-        self.assertTrue(claimed)
+        self.ok("release", claimed["generated_at"])
         self.assertEqual(self.ledger()["bundles"]["pr#100-b1"]["before"], [107])
         while (b := self.start())["bundle"] != "pr#100-b1":
             pass
@@ -725,8 +722,7 @@ class Goals(BotHome):
         [e] = self.state_file("pending.json")["events"]
         self.assertEqual((e["kind"], e["bundle"], e["pr"], e["before"]),
                          ("order_broken", "pr#100-b1", pr(120), pr(107)))
-        self.ok("claim")
-        self.ok("release")
+        self.ok("release", self.ok("claim")["generated_at"])
         self.precheck()
         self.assertEqual((self.state_file("pending.json") or {}).get("events", []), [])
 
@@ -738,8 +734,7 @@ class Goals(BotHome):
         self.assertEqual(self.precheck().returncode, 0)
         [e] = self.state_file("pending.json")["events"]
         self.assertEqual((e["kind"], e["goal"], e["tasks"]), ("target_closed", "pr#100", [key(1)]))
-        self.ok("claim")
-        self.ok("release")
+        self.ok("release", self.ok("claim")["generated_at"])
         self.precheck()
         self.assertEqual(self.state_file("pending.json")["events"], [])
 
@@ -780,8 +775,7 @@ class Goals(BotHome):
         self.add_issues(A, 1)
         self.goal_routes(**{key(1): 100})
         self.precheck()
-        self.ok("claim")
-        self.ok("release")
+        self.ok("release", self.ok("claim")["generated_at"])
         self.add_issues(A, 1, 2, edited="2026-12-03T00:00:00.000Z")
         self.goal_routes(**{key(2): 100})
         self.precheck()
@@ -896,8 +890,7 @@ class Changes(BotHome):
                          ("status changed", "Todo", [f"{A}-b1"]))
         self.assertEqual(changed[D]["reason"], "assignees changed")
         self.assertEqual(changed[E]["reason"], "assignee removed")
-        self.ok("claim")
-        self.ok("release")
+        self.ok("release", self.ok("claim")["generated_at"])
         self.precheck()
         self.assertEqual(self.changed(), {})
 
@@ -940,7 +933,7 @@ class EditedColumn(BotHome):
         self.assertIsNone(self.state_file("pending.json"))
         wake = lambda: self.run_script("automation-precheck.sh", self.home).returncode  # noqa: E731
         self.assertEqual(wake(), 0, "wakes the agent to ask the owner")
-        self.ok("ack-stop")
+        self.ok("ack-stop", self.state_file("stop.json")["since"])
         self.assertEqual(wake(), 1, "asked once")
         self.assertEqual(self.state_file("stop.json")["kind"], "edited_column", "the ask stays recorded")
         self.write_fixture(base_fixture())
@@ -1158,7 +1151,7 @@ class Stops(BotHome):
         fx["links"] = []
         self.write_fixture(fx)
         first = self.assert_stop(11, "account", "log in")
-        self.assertEqual(self.run_script("state.py", "ack-stop").returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", first["since"]).returncode, 0)
         self.precheck()
         again = self.state_file("stop.json")
         self.assertEqual(again["since"], first["since"])
@@ -1183,7 +1176,7 @@ class AutomationPrecheck(BotHome):
         self.write_config(cfg)
         self.assertEqual(self.wake(), 0)
         self.assertEqual(self.wake(), 0, "not reported yet: wake again")
-        self.run_script("state.py", "ack-stop")
+        self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"])
         self.assertEqual(self.wake(), 1)
         cfg["codex"]["link_name"] = "Another"
         self.write_config(cfg)
@@ -1660,7 +1653,7 @@ class WorkerModels(unittest.TestCase):
                     r = self.run_script("state.py", "label", t["id"], "bug")
                     self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.run_script("state.py", "route").returncode, 0)
-        self.assertEqual(self.run_script("state.py", "release").returncode, 0)
+        self.assertEqual(self.run_script("state.py", "release", batch["generated_at"]).returncode, 0)
         return pending
 
     def clear_logs(self):

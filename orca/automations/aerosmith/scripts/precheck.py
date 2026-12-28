@@ -20,6 +20,7 @@ Exit codes: 0 wrote pending.json (or recorded the baseline); 1 nothing to do or 
 API key, 16 the data source has no last_edited_time property. A stop (10 and up) is printed as
 `stopped (<code> <kind>): <message>` and written to <state>/stop.json.
 """
+import copy
 import os
 import sys
 import time
@@ -31,6 +32,7 @@ import jev
 import notion_tickets
 import routing
 import state_files
+import state_writer
 import work_ledger
 from notion_codex import normalize_id  # aerosmith puts orca/lib on sys.path
 
@@ -319,15 +321,24 @@ def age(path):
         return None
 
 
-def busy(state):
+def busy(state, writer):
     """True while a run holds processing.json or is about to claim pending.json; drops stale files."""
     processing = age(state.processing)
     if processing is not None:
         if processing < BUSY_PROCESSING_SECONDS:
             return True
-        state_files.remove(state.processing)
+        writer.write_processing(None)
     pending = age(state.pending)
     return pending is not None and pending < BUSY_PENDING_SECONDS
+
+
+def overtaken(state, writer, saved):
+    """Whether an agent or another precheck went on from the ledger `saved` while this run read Notion and GitHub. What
+    this run found is then about an old ledger. It is dropped as a whole, and a later run finds it again."""
+    if not busy(state, writer) and work_ledger.read_ledger(state) == saved:
+        return False
+    print("busy: the state changed while this run read; a later run reads again")
+    return True
 
 
 def label_body_tasks(home, cfg, key, ledger, added, bodies):
@@ -378,11 +389,14 @@ def carried(state, key, fresh, id_key):
     return [e for e in old if e.get(id_key) not in ids] + fresh
 
 
-def baseline(home, cfg, state, ledger, wanted, now):
-    ledger = ledger or work_ledger.empty_ledger()
+def baseline(home, cfg, state, saved, wanted, now):
+    ledger = copy.deepcopy(saved) or work_ledger.empty_ledger()
     new = [t for t in wanted if t.id not in ledger["tickets"]]
     read_changed(home, cfg, ledger, new, work_ledger.BASELINE, now)
-    state_files.write_json(state.ledger, ledger)
+    with state_writer.locked(state) as writer:
+        if overtaken(state, writer, saved):
+            return 1
+        writer.write_ledger(ledger)
     print(f"baseline: recorded {len(new)} tickets; only tickets and issues that appear from now on are worked")
     return 0
 
@@ -403,11 +417,13 @@ def run(home, cfg, state, take_baseline=False, agent=None):
             raise Stop("jev_key", str(e)) from None
     check_account(cfg, adapter(home, cfg, "accounts").get("accounts", []))
     edited = check_schema(cfg, adapter(home, cfg, "schema").get("properties", {}))
-    ledger = work_ledger.read_ledger(state)
-    if ledger is None and not take_baseline:
-        raise Stop("baseline", "no baseline yet; run `precheck.py --home <bot home> --baseline` first, so the "
-                               "tickets already assigned are not all picked at once")
-    if busy(state):
+    with state_writer.locked(state) as writer:
+        saved = work_ledger.read_ledger(state)
+        if saved is None and not take_baseline:
+            raise Stop("baseline", "no baseline yet; run `precheck.py --home <bot home> --baseline` first, so the "
+                                   "tickets already assigned are not all picked at once")
+        is_busy = busy(state, writer)
+    if is_busy:
         print("busy: a run is in progress or about to start")
         return 1
     now = state_files.now_iso()
@@ -415,7 +431,8 @@ def run(home, cfg, state, take_baseline=False, agent=None):
                for t in adapter(home, cfg, "query", {"edited_property": edited}).get("tickets", [])]
     wanted = [t for t in queried if notion_tickets.is_wanted(cfg, t)]
     if take_baseline:
-        return baseline(home, cfg, state, ledger, wanted, now)
+        return baseline(home, cfg, state, saved, wanted, now)
+    ledger = copy.deepcopy(saved)
     bodies, added = read_changed(home, cfg, ledger, wanted, "new", now)
     wanted_ids = {t.id for t in wanted}
     for tid, record in ledger["tickets"].items():
@@ -430,38 +447,62 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     events = check_prs(cfg, ledger) + closed_targets(ledger)
     requeue_unstarted(ledger)
     label_body_tasks(home, cfg, key, ledger, added, bodies)
-    state_files.write_json(state.ledger, ledger)
 
     triage = triage_view(ledger)
     route = [p["goal"] for p in routing.route_plans(cfg, ledger) if p["to"] not in routing.QUIET_ROUTES]
-    changed = carried(state, "changed", changed, "id")
-    events = carried(state, "events", events, "id")
     running = len(work_ledger.bundles(ledger, (work_ledger.RUNNING,)))
     queued = len(work_ledger.bundles(ledger, (work_ledger.QUEUED,)))
     startable = min(queued, max(0, cfg.max_parallel_workers - running))
-    if not (triage or route or changed or events or startable):
-        state_files.remove(state.pending)
+    labels = [{"name": lab.name, "description": lab.description, "action": lab.action} for lab in cfg.labels]
+    with state_writer.locked(state) as writer:
+        if overtaken(state, writer, saved):
+            return 1
+        changed = carried(state, "changed", changed, "id")
+        events = carried(state, "events", events, "id")
+        wakes = bool(triage or route or changed or events or startable)
+        writer.write_ledger(ledger)
+        writer.write_pending({
+            "generated_at": now, "triage": triage, "route": route, "changed": changed, "events": events,
+            "workers": {"running": running, "queued": queued, "max": cfg.max_parallel_workers, "startable": startable},
+            "labels": labels, **worker_launch} if wakes else None)
+    if not wakes:
         print("nothing to do")
         return 1
-    labels = [{"name": lab.name, "description": lab.description, "action": lab.action} for lab in cfg.labels]
-    state_files.write_json(state.pending, {
-        "generated_at": now, "triage": triage, "route": route, "changed": changed, "events": events,
-        "workers": {"running": running, "queued": queued, "max": cfg.max_parallel_workers, "startable": startable},
-        "labels": labels, **worker_launch})
     print(f"pending: {sum(len(t['tasks']) for t in triage)} tasks to triage, {len(route)} goals to route, "
           f"{len(changed)} changed, {len(events)} events, {startable} bundles to start -> {state.pending}")
     return 0
 
 
 def record_stop(state, stop):
-    previous = state_files.read_json(state.stop) or {}
-    same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    state_files.write_json(state.stop, {"code": stop.code, "kind": stop.kind, "message": stop.message,
-                                        "since": previous["since"] if same else state_files.now_iso(),
-                                        "reported": bool(previous.get("reported")) if same else False})
+    """The since names the stop, so it is exact enough that no two stops share it. A stop for the same reason as the one
+    there is that stop, and keeps its since."""
+    with state_writer.locked(state) as writer:
+        previous = state_files.read_json(state.stop) or {}
+        same = previous.get("code") == stop.code and previous.get("message") == stop.message
+        writer.write_stop({"code": stop.code, "kind": stop.kind, "message": stop.message,
+                           "since": previous["since"] if same else state_files.now_iso("microseconds"),
+                           "reported": bool(previous.get("reported")) if same else False})
+
+
+def stopped_since(state):
+    try:
+        return (state_files.read_json(state.stop) or {}).get("since")
+    except ValueError:  # no JSON, which a good run clears too
+        return None
 
 
 def main(argv):
+    try:
+        return run_and_record(argv)
+    except state_writer.LockBusy as e:
+        print(f"busy: {e}")
+        return 1
+
+
+def run_and_record(argv):
+    """The exit code of the run. Its Stop is in stop.json, which goes away with the next run that has none, unless
+    another precheck stopped for another reason after that run started. When the stop there at the start came back
+    meanwhile, it goes away too, and is told again when a later run stops for it."""
     home, rest = aerosmith.home_arg(argv)
     agent, rest = aerosmith.agent_arg(rest)
     take_baseline = rest == ["--baseline"]
@@ -474,14 +515,20 @@ def main(argv):
         except aerosmith.ConfigError as e:
             raise Stop("config", str(e)) from None
         state = state_files.State(cfg.state_dir)
+        over = stopped_since(state)
         code = run(home, cfg, state, take_baseline, agent=agent)
     except Stop as e:
-        record_stop(state, e)
         line = f"stopped ({e.code} {e.kind}): {e.message}"
         print(line)
         print(line, file=sys.stderr)
+        record_stop(state, e)
         return e.code
-    state_files.remove(state.stop)
+    try:
+        with state_writer.locked(state) as writer:
+            if stopped_since(state) == over:
+                writer.write_stop(None)
+    except state_writer.LockBusy as e:  # pending.json is saved, and must wake the agent
+        print(f"stop.json stays as it is: {e}", file=sys.stderr)
     return code
 
 

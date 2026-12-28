@@ -28,6 +28,7 @@ import re
 import sys
 
 WRITERS = (
+    "orca/automations/aerosmith/scripts/state_writer.py",
     "orca/automations/crazy-diamond/scripts/state_writer.py",
     "orca/automations/harvest/scripts/state_writer.py",
     "orca/automations/moody-blues/scripts/state_writer.py",
