@@ -117,7 +117,23 @@ class Home(unittest.TestCase):
         path = os.path.join(self.home, "reply.txt")
         with open(path, "w") as f:
             f.write(text)
-        return self.run_script("slack.py", "post", reg_id, "--text-file", path)
+        return self.run_script("slack.py", "post", reg_id, "--text-file", path, "--up-to", self.woke_ts(reg_id))
+
+    def woke_ts(self, reg_id=ID):
+        """The ts of the last message that woke the agent, as pending `new` told it."""
+        return (self.state("progress.json") or {}).get(reg_id, {}).get("woke_ts", TS)
+
+    def handled(self):
+        self.ok("state.py", "handled", ID, self.woke_ts())
+
+    def ack_expired(self):
+        self.ok("state.py", "ack-expired", ID, self.registered()[0]["expires_at"])
+
+    def ack_stopped(self):
+        self.ok("state.py", "ack-stopped", ID, self.state("progress.json")[ID]["stopped"]["at"])
+
+    def end_run(self):
+        self.ok("state.py", "done", self.state("pending.json")["created_at"])
 
 
 class Register(Home):
@@ -229,7 +245,7 @@ class Precheck(Home):
         self.assertFalse(woke)
         self.assertIn("busy", r.stdout)
         self.assertEqual(self.post().returncode, 0)
-        self.ok("state.py", "done")
+        self.end_run()
         self.assertFalse(self.woke()[0])
         self.threads({ID: self.fixture_thread() + [msg(5, ALICE, "and another?")]})
         self.assertTrue(self.woke()[0])
@@ -250,7 +266,7 @@ class Precheck(Home):
         self.assertEqual(reply["user"], OWNER)  # posted as the owner: the user id cannot tell it apart
         p = self.state("progress.json")[ID]
         self.assertEqual((p["handled_ts"], p["posted"]), (msg(1, ALICE)["ts"], [reply["ts"]]))
-        self.ok("state.py", "done")
+        self.end_run()
         for _ in range(3):
             woke, r = self.woke()
             self.assertFalse(woke, r.stdout)
@@ -264,7 +280,7 @@ class Precheck(Home):
         self.assertTrue(self.woke()[0])
         self.assertEqual(self.post().returncode, 0)
         self.assertNotIn("posted", self.state("progress.json")[ID])
-        self.ok("state.py", "done")
+        self.end_run()
         self.assertFalse(self.woke()[0])
 
     def test_a_reply_with_no_ts_is_told_apart_by_its_text_when_slacks_clock_runs_ahead(self):
@@ -282,7 +298,7 @@ class Precheck(Home):
         fx["threads"][ID][-1].update(ts=f"{NOW + 600}.000100", text=slack_text)
         with open(self.fixture, "w") as f:
             json.dump(fx, f)
-        self.ok("state.py", "done")
+        self.end_run()
         for _ in range(2):
             woke, r = self.woke()
             self.assertFalse(woke, r.stdout)
@@ -292,15 +308,15 @@ class Precheck(Home):
     def test_nothing_to_post_is_marked_handled_and_does_not_wake_again(self):
         self.threads({ID: [PARENT, msg(1, ALICE, "thanks")]})
         self.assertTrue(self.woke()[0])
-        self.ok("state.py", "handled", ID)
-        self.ok("state.py", "done")
+        self.handled()
+        self.end_run()
         self.assertFalse(self.woke()[0])
 
     def test_the_owners_own_question_wakes_it_and_once_handled_with_no_reply_stays_quiet(self):
         self.threads({ID: [PARENT, msg(1, OWNER, "@alice, can you check the numbers?")]})
         self.assertTrue(self.woke()[0])
-        self.ok("state.py", "handled", ID)
-        self.ok("state.py", "done")
+        self.handled()
+        self.end_run()
         for _ in range(2):
             self.assertFalse(self.woke()[0])
         self.assertEqual(self.calls("post_reply"), [])
@@ -367,7 +383,7 @@ print(json.dumps({{"user": "UOWNER"}} if sys.argv[-1] == "own_user" else
         self.threads({ID: [PARENT, msg(1, ALICE, "question?")]})
         self.assertTrue(self.woke()[0])
         self.ok("state.py", "consult", ID)
-        self.ok("state.py", "done")
+        self.end_run()
         self.threads({ID: [PARENT, msg(1, ALICE, "question?"), msg(2, ALICE, "any news?")]})
         woke, r = self.woke()
         self.assertFalse(woke)
@@ -388,8 +404,8 @@ print(json.dumps({{"user": "UOWNER"}} if sys.argv[-1] == "own_user" else
         self.assertEqual(r.returncode, 1)
         self.assertIn("expired", r.stderr)
         self.assertEqual(self.calls("post_reply"), [])
-        self.ok("state.py", "ack-expired", ID)
-        self.ok("state.py", "done")
+        self.ack_expired()
+        self.end_run()
         self.assertFalse(self.woke()[0])
 
     def test_refuses_a_post_to_a_thread_that_is_not_registered(self):
@@ -422,7 +438,7 @@ print(json.dumps({{"user": "UOWNER"}} if sys.argv[-1] == "own_user" else
         self.expire()
         expired = self.state("threads.json")
         self.woke()
-        self.ok("state.py", "ack-expired", ID)
+        self.ack_expired()
         self.assertEqual(self.state("threads.json"), expired)
         self.assertNotEqual(before, expired)
 
@@ -466,8 +482,8 @@ class Attachments(Home):
         self.threads({ID: [PARENT, self.attach(1, ("F0OLD", "old.png", "image/png", 10)), msg(2, ALICE, "question?")]},
                      files={"F0OLD": "old"})
         self.assertTrue(self.precheck().returncode == 0)
-        self.ok("state.py", "handled", ID)
-        self.ok("state.py", "done")
+        self.handled()
+        self.end_run()
         self.threads({ID: [PARENT, self.attach(1, ("F0OLD", "old.png", "image/png", 10)), msg(2, ALICE, "question?"),
                            msg(3, ALICE, "another?")]}, files={"F0OLD": "old"})
         r = self.run_script("slack.py", "files", ID)
@@ -486,7 +502,7 @@ class Attachments(Home):
         self.ok("slack.py", "files", ID)  # again: the same files, not a second copy
         self.assertEqual(len(os.listdir(os.path.join(self.home, "state", "hierophant-green", "files", ID))), 1)
         self.assertEqual(self.post().returncode, 0)
-        self.ok("state.py", "done")
+        self.end_run()
         self.assertFalse(os.path.exists(os.path.join(self.home, "state", "hierophant-green", "files")))
 
     def test_lists_the_attachments_from_the_message_before_the_new_ones_across_pages(self):
@@ -494,8 +510,8 @@ class Attachments(Home):
         self.threads({ID: [PARENT] + old + [self.attach(30, ("F0SHOT", "shot.png", "image/png", 10))]},
                      files={"F0SHOT": "PNG bytes"})
         self.assertTrue(self.precheck().returncode == 0)
-        self.ok("state.py", "handled", ID)
-        self.ok("state.py", "done")
+        self.handled()
+        self.end_run()
         self.threads({ID: [PARENT] + old + [self.attach(30, ("F0SHOT", "shot.png", "image/png", 10))] +
                       [self.attach(31 + i, (f"F0N{i}", f"n{i}.txt", "text/plain", 5)) for i in range(16)]},
                      files=dict({"F0SHOT": "PNG bytes"}, **{f"F0N{i}": "notes" for i in range(16)}))
@@ -582,8 +598,8 @@ class Owner(Home):
         [ask] = self.calls("own_user")
         self.assertEqual((ask["payload"]["channel"], ask["payload"]["link_name"]), (CH, ""))
         self.assertEqual(list(self.state("owners.json").values()), ["UME"])
-        self.ok("state.py", "handled", ID)
-        self.ok("state.py", "done")
+        self.handled()
+        self.end_run()
         self.precheck()
         self.assertEqual(len(self.calls("own_user")), 1)  # kept, never asked again
 
@@ -601,8 +617,8 @@ class Owner(Home):
                 self.assertIn("the owner's Slack user id", stop["reason"])
                 self.assertEqual(self.calls("read_thread"), [])
                 self.assertIsNone(self.state("owners.json"))
-                self.ok("state.py", "ack-stopped", ID)
-                self.ok("state.py", "done")
+                self.ack_stopped()
+                self.end_run()
                 self.threads({ID: [PARENT, msg(1, ALICE, "question?")]})
                 self.ok("register.py", "add", LINK)
 
@@ -695,12 +711,9 @@ class Polling(Home):
 
     def test_a_running_precheck_holds_off_another(self):
         sys.path.insert(0, SCRIPTS)
-        import hierophant
-        held = hierophant.lock(self.home, wait=False)
-        try:
+        import state_writer
+        with state_writer.reading(self.home, 0):
             r = self.precheck()
-        finally:
-            held.close()
         self.assertEqual(r.returncode, 1)
         self.assertIn("another precheck", r.stdout)
         self.assertEqual(self.reads(), 0)
@@ -892,8 +905,8 @@ class Stops(Home):
         self.assertIn("channel_not_found", self.state("progress.json")[ID]["stopped"]["reason"])
         listed = self.ok("register.py", "list").stdout
         self.assertRegex(listed, r"STOPPED at \S+: .*channel_not_found")
-        self.ok("state.py", "ack-stopped", ID)
-        self.ok("state.py", "done")
+        self.ack_stopped()
+        self.end_run()
         reads = len(self.calls("read_thread"))
         for _ in range(3):
             self.assertEqual(self.precheck().returncode, 1)
@@ -907,8 +920,8 @@ class Stops(Home):
         self.config(max_active=1)
         self.fail_op("read_thread", message="not_in_channel")
         self.precheck()
-        self.ok("state.py", "ack-stopped", ID)
-        self.ok("state.py", "done")
+        self.ack_stopped()
+        self.end_run()
         self.expire()
         self.assertEqual(self.precheck().returncode, 1)
         self.ok("register.py", "add", link(1))
@@ -916,8 +929,8 @@ class Stops(Home):
     def test_registering_again_starts_it_again(self):
         self.fail_op("read_thread", message="invalid_auth", times=1)
         self.precheck()
-        self.ok("state.py", "ack-stopped", ID)
-        self.ok("state.py", "done")
+        self.ack_stopped()
+        self.end_run()
         self.ok("register.py", "add", LINK)
         p = self.state("progress.json")[ID]
         self.assertFalse({"stopped", "stop_reported", "failures", "error"} & set(p), p)
@@ -933,8 +946,8 @@ class Stops(Home):
         self.assertEqual(self.state("progress.json")[ID]["failures"], 4)
         self.assertEqual(self.precheck().returncode, 0)  # the 5th read works
         self.assertNotIn("failures", self.state("progress.json")[ID])
-        self.ok("state.py", "handled", ID)
-        self.ok("state.py", "done")
+        self.handled()
+        self.end_run()
         self.fail_op("read_thread", message="timed out")
         for _ in range(4):
             self.age(changed_at=10, read_at=10)  # quiet, and due on every run
@@ -947,11 +960,12 @@ class Stops(Home):
     def test_an_ack_from_before_registering_again_does_not_hide_the_next_stop(self):
         self.fail_op("read_thread", message="channel_not_found", times=1)
         self.precheck()
+        at = self.state("progress.json")[ID]["stopped"]["at"]
         self.ok("register.py", "add", LINK)  # the owner registers again before the agent acks
-        r = self.run_script("state.py", "ack-stopped", ID)
+        r = self.run_script("state.py", "ack-stopped", ID, at)
         self.assertEqual(r.returncode, 1)
         self.assertIn("not stopped", r.stderr)
-        self.ok("state.py", "done")
+        self.end_run()
         self.fail_op("read_thread", message="channel_not_found", times=1)
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual([s["id"] for s in self.state("pending.json")["stopped"]], [ID])

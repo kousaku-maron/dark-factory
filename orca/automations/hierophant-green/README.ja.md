@@ -56,7 +56,8 @@ precheck は登録したスレッドごとに、写しを `state/hierophant-gree
 
 - **動きのあるときと静かなとき。** 直近の `poll.quiet_after`（5 分）に新しい書き込み（誰のものでも）を見たスレッドは、毎回読む。そのあとは `poll.quiet_every`（5 分）に1回だけ読み、そのあいだの回は Slack を読まず、Codex も起動しない。新しい書き込みを見たら、また毎回読む。
 - **回数制限。** Slack が回数制限で読み取りを断ったら、precheck は `progress.json` に記録し、その回はもう読まない。次の回が、止まったところから続ける。最後に読んでから長いスレッドが先。同じスレッドで、回の最初の読み取りが2回続けて断られたら、そのスレッドは間隔を延ばす。`poll.quiet_every` から、断られるたびに倍にし、最長 30 分。読めたら元に戻す。
-- **重ならない。** precheck は `state/hierophant-green/lock` を取り、ほかが持っていればすぐ終える。ロックはプロセスが終わると外れる。
+- **重ならない。** precheck は `state/hierophant-green/lock` を取り、ほかが持っていればすぐ終える。ロックはプロセスが終わると外れる。`slack.py read` は 5 分まで待つ。ほかのコマンドは、読み終わるのを待たない。
+- **読んでいる間の変化に従う。** precheck は Slack を読み終えてから、そのときの状態に自分の結果を足す。その間に止めたスレッドや、エージェントが答えたスレッドでは起こさない。`pending.json` に答えている回がその間に動き出したら、読んだ分だけを残し、2つ目の回は起こさない。
 - **読みかけでは起こさない。** スレッドの写しを最後まで読んでから、エージェントを起こす。
 - **自分の user id。** Slack の連携で初めて読む前に、precheck はその連携の adapter に `own_user` で自分の user id を聞き、ワークスペースのホスト・adapter・`link_name` の組ごとに `owners.json` に覚える。調べられなければ、下の読み取りの失敗と同じに扱う。答えに user id がなければ、その場で登録を止める。分かるまでは、そのスレッドでエージェントを起こさない。
 - **失敗が続けば止める。** ほかの読み取りの失敗は `progress.json` の `error` に記録する。続けても直らない失敗では、その場で登録を止める。kind が `permanent` の adapter のエラー、`channel_not_found`、`not_in_channel`、`is_archived`、`invalid_auth`、`token_revoked`、`missing_scope` などの Slack のエラーを名指すメッセージ、設定から消えたワークスペースがこれにあたる。タイムアウトなどほかの失敗は、5回続けて失敗した回で止める。読めたら数え直す。回数制限では止めない。止めた登録は読まず、投稿もせず、`max_active` の枠も空け、一度だけエージェントを起こして知らせる。`/emerald-splash <リンク>` で再開する。
@@ -141,16 +142,16 @@ refusal = post_refusal(BOT_HOME, args.get("channel_id"), args.get("thread_ts"))
 
 ## 状態ファイル
 
-すべて `<bot home>/state/hierophant-green/` にある。
+すべて `<bot home>/state/hierophant-green/` にある。どれも `scripts/state_writer.py` が、`state.lock` を取って書く。添付だけは adapter が書く。10 秒待っても `state.lock` を取れないコマンドは、`another process holds <ロック>` と出して終了コード 1 で終わる。そのときは、もう一度実行する。投稿がこう終わったときは、返信はもうスレッドに載っているので、もう一度は投稿しない。
 
 | ファイル | 書くもの | 中身 |
 |---|---|---|
 | `threads.json` | `/emerald-splash`（`scripts/register.py`）だけ | 登録。`id`、`workspace`、`channel`、`thread_ts`、`url`、`expires_at`、`note`、`consult`、`reply_to_owner`（`null` なら設定に従う）、`slack`（コマンドで指定した `adapter` と `link_name`）、`created_at`（登録した時刻。それより前の書き込みには答えない） |
-| `progress.json` | `lock` を持った precheck と、エージェントの `state.py`・`slack.py` | 登録ごとに `read_at`、`changed_at`（新しい書き込みを最後に見た時刻）、`complete`、`rate_limited`、`backoff_until`、`error`、`failures`（続けて失敗した回数）、`stopped`（`at` と `reason`）、`stop_reported`（オーナーに知らせた停止の `at`）、`woke_ts`（エージェントを起こした最新の書き込み）、`handled_ts`、`posted`（最近の自分の返信の ts）、`unmatched_reply`（ts なしで投稿した返信。読んで見つかるまで）、`consult_until`、`expiry_reported` |
-| `mirror/<id>.json` | `lock` を持った precheck と `slack.py read` | ここまでに読んだスレッドの書き込み |
-| `files/<id>/` | `slack.py files`。`state.py done` が `files/` を消す | エージェントを起こした書き込みの添付。その回のあいだだけ置く |
-| `owners.json` | `lock` を持った precheck | Slack の連携ごとの自分の user id。キーは `<ワークスペースのホスト> <adapter> <link_name>`。項目を消すと、adapter にもう一度聞く |
-| `pending.json` | precheck。`state.py done` が消す | エージェントを起こしたスレッド（起こした書き込みつき）、期限の切れた登録、止まった登録（理由つき）。できてから 20 分未満のあいだ、precheck は誰も起こさない。`slack.py read`、`files`、`post` が触れて時刻を更新するので、長い回が止まったと見なされない |
+| `progress.json` | precheck、エージェントの `state.py`・`slack.py`、止まった登録を再開する `register.py add`。`ack-expired <id> <expires_at>`、`ack-stopped <id> <at>`、`handled <id> <ts>`、`post ... --up-to <ts>` は、名指したものだけを片付ける | 登録ごとに `read_at`、`changed_at`（新しい書き込みを最後に見た時刻）、`complete`、`rate_limited`、`backoff_until`、`error`、`failures`（続けて失敗した回数）、`stopped`（`at` と `reason`）、`stop_reported`（オーナーに知らせた停止の `at`）、`woke_ts`（エージェントを起こした最新の書き込み）、`handled_ts`、`posted`（最近の自分の返信の ts）、`unmatched_reply`（ts なしで投稿した返信。読んで見つかるまで）、`consult_until`、`expiry_reported` |
+| `mirror/<id>.json` | 加えて `lock` も持った precheck と `slack.py read` | ここまでに読んだスレッドの書き込み |
+| `files/<id>/` | `slack.py files`。`state.py done <created_at>` が `files/` を消す | エージェントを起こした書き込みの添付。その回のあいだだけ置く |
+| `owners.json` | precheck | Slack の連携ごとの自分の user id。キーは `<ワークスペースのホスト> <adapter> <link_name>`。項目を消すと、adapter にもう一度聞く |
+| `pending.json` | precheck。消すのは `state.py done <created_at>` で、precheck が起こした回のものだけを消す | エージェントを起こしたスレッド（起こした書き込みつき）、期限の切れた登録、止まった登録（理由つき）。できてから 20 分未満のあいだ、precheck は誰も起こさない。`slack.py read`、`files`、`post` が触れて時刻を更新するので、長い回が止まったと見なされない |
 
 ## テスト
 

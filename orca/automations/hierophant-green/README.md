@@ -56,7 +56,8 @@ The precheck keeps a copy of each registered thread in `state/hierophant-green/m
 
 - **Busy and quiet.** While a new message, from anyone, was seen in the last `poll.quiet_after` (5 minutes), the precheck reads the thread on every run. After that it reads the thread once every `poll.quiet_every` (5 minutes), and on the runs between it neither reads Slack nor starts Codex. A new message makes the thread busy again.
 - **Rate limits.** When Slack refuses a read for its rate limit, the precheck records it in `progress.json` and reads nothing more on that run. The next run goes on where it stopped, least recently read thread first. When the first read of a run is refused twice in a row for the same thread, that thread backs off: `poll.quiet_every`, doubling with each refusal, at most 30 minutes. A successful read ends the backoff.
-- **No overlap.** The precheck takes `state/hierophant-green/lock` and exits at once when another holds it. The lock ends with its process.
+- **No overlap.** The precheck takes `state/hierophant-green/lock` and exits at once when another holds it. `slack.py read` waits for it, up to 5 minutes. The lock ends with its process. No other command waits for a read.
+- **What changed during a read counts.** After it read Slack, the precheck adds what it found to the state as it is then. A thread you stopped or the agent answered meanwhile wakes nobody. When the run that is answering `pending.json` went on meanwhile, the precheck keeps what it read and wakes no second one.
 - **Partial reads wake nobody.** A thread wakes the agent only when its copy is read to the end.
 - **Your user id.** Before the first read through a Slack link, the precheck asks the link's adapter for your user id with `own_user` and keeps it in `owners.json`, one per workspace host, adapter, and `link_name`. A failure to learn it counts as a failed read, below, and an answer with no user id stops the registration at once. Until it is learned, the thread wakes nobody.
 - **Failures stop the registration.** Any other failed read is recorded in `progress.json` `error`. A failure that retrying cannot fix stops the registration on the spot: an adapter error of kind `permanent`, a message that names a Slack error such as `channel_not_found`, `not_in_channel`, `is_archived`, `invalid_auth`, `token_revoked`, or `missing_scope`, or a workspace the config no longer names. Other failures, such as a timeout, stop it at the 5th failed run in a row; a successful read resets the count. A rate limit never stops it. A stopped registration is neither read nor posted to, frees its place under `max_active`, and wakes the agent once to tell you. `/emerald-splash <link>` starts it again.
@@ -141,16 +142,16 @@ refusal = post_refusal(BOT_HOME, args.get("channel_id"), args.get("thread_ts"))
 
 ## State files
 
-All are in `<bot home>/state/hierophant-green/`.
+All are in `<bot home>/state/hierophant-green/`. `scripts/state_writer.py` writes all of them, each under `state.lock`, except the attachments, which the adapter writes. A command that cannot get `state.lock` for 10 seconds exits 1 with `another process holds <the lock>`. Run it again. After a post that ends this way, the reply is in the thread, so do not post it again.
 
 | File | Written by | Holds |
 |---|---|---|
 | `threads.json` | `/emerald-splash` (`scripts/register.py`) only | The registrations: `id`, `workspace`, `channel`, `thread_ts`, `url`, `expires_at`, `note`, `consult`, `reply_to_owner` (`null` follows the config), `slack` (the `adapter` and `link_name` the command gave), `created_at` (the registration time; messages before it are never answered) |
-| `progress.json` | the precheck and the agent's `state.py` and `slack.py`, holding `lock` | Per registration: `read_at`, `changed_at` (when a new message was last seen), `complete`, `rate_limited`, `backoff_until`, `error`, `failures` (failed runs in a row), `stopped` (`at` and `reason`), `stop_reported` (the `at` of the stop the owner was told of), `woke_ts` (the newest message that woke the agent), `handled_ts`, `posted` (the ts of its latest replies), `unmatched_reply` (a reply posted with no ts, until a read shows it), `consult_until`, `expiry_reported` |
-| `mirror/<id>.json` | the precheck and `slack.py read`, holding `lock` | The thread's messages read so far |
-| `files/<id>/` | `slack.py files`; `state.py done` deletes `files/` | The attachments of the messages that woke the agent, for this run only |
-| `owners.json` | the precheck, holding `lock` | Your Slack user id per Slack link, keyed `<workspace host> <adapter> <link_name>`. Delete an entry to ask the adapter again |
-| `pending.json` | the precheck; `state.py done` deletes it | The threads that woke the agent, with the messages that woke it, the registrations that expired, and those that stopped, with why. While it is younger than 20 minutes, the precheck wakes nobody. `slack.py read`, `files`, and `post` touch it, so a long run is not taken for dead |
+| `progress.json` | the precheck, the agent's `state.py` and `slack.py`, and `register.py add`, which starts a stopped registration again. `ack-expired <id> <expires_at>`, `ack-stopped <id> <at>`, `handled <id> <ts>`, and `post ... --up-to <ts>` settle only what they name | Per registration: `read_at`, `changed_at` (when a new message was last seen), `complete`, `rate_limited`, `backoff_until`, `error`, `failures` (failed runs in a row), `stopped` (`at` and `reason`), `stop_reported` (the `at` of the stop the owner was told of), `woke_ts` (the newest message that woke the agent), `handled_ts`, `posted` (the ts of its latest replies), `unmatched_reply` (a reply posted with no ts, until a read shows it), `consult_until`, `expiry_reported` |
+| `mirror/<id>.json` | the precheck and `slack.py read`, holding `lock` as well | The thread's messages read so far |
+| `files/<id>/` | `slack.py files`; `state.py done <created_at>` deletes `files/` | The attachments of the messages that woke the agent, for this run only |
+| `owners.json` | the precheck | Your Slack user id per Slack link, keyed `<workspace host> <adapter> <link_name>`. Delete an entry to ask the adapter again |
+| `pending.json` | the precheck; `state.py done <created_at>` deletes it, and only for the run it woke | The threads that woke the agent, with the messages that woke it, the registrations that expired, and those that stopped, with why. While it is younger than 20 minutes, the precheck wakes nobody. `slack.py read`, `files`, and `post` touch it, so a long run is not taken for dead |
 
 ## Tests
 

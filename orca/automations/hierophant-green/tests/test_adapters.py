@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
 sys.path.insert(0, SCRIPTS)
 import hierophant  # noqa: E402
+import state_writer  # noqa: E402
 import slack_codex  # noqa: E402
 
 CH, TS = "C0EXAMPLE", "1700000000.000100"
@@ -36,9 +37,10 @@ def make_home(registered=True, expired=False):
 )
     if registered:
         at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=-1 if expired else 1)
-        hierophant.write_json(hierophant.state_path(home, "threads.json"), {"threads": [
-            {"id": hierophant.thread_id(CH, TS), "workspace": "example", "channel": CH, "thread_ts": TS, "url": URL,
-             "to": "others", "expires_at": hierophant.iso(at), "note": "", "consult": "", "created_at": ""}]})
+        with state_writer.locked(home) as writer:
+            writer.write_threads([
+                {"id": hierophant.thread_id(CH, TS), "workspace": "example", "channel": CH, "thread_ts": TS, "url": URL,
+                 "to": "others", "expires_at": hierophant.iso(at), "note": "", "consult": "", "created_at": ""}])
     return home
 
 

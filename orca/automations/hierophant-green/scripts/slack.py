@@ -10,22 +10,25 @@
                                                         {"files": [{"ts", "name", "mime_type", "path"}],
                                                         "skipped": [{"ts", "name", "mime_type", "reason"}]}.
                                                         Images, PDFs, and text up to 10 MB; state.py done deletes them
-    slack.py [--home DIR] post <id> --text-file <path>  posts the file's text as one reply in that thread, then
-                                                        marks it handled up to the messages that woke you
+    slack.py [--home DIR] post <id> --text-file <path> --up-to <ts>
+                                                        posts the file's text as one reply in that thread, then
+                                                        marks it handled up to <ts>, the last of the messages that
+                                                        woke you (pending `new`)
 
 read prints "complete": false when Slack's rate limit stopped it; run it again a minute later and it goes on
 where it stopped. files fails when listing the attachments fails, such as for the rate limit; run it again too.
 post refuses unless hierophant.post_refusal allows the thread, and the adapter checks again right before it sends.
-Exit 0 done; 1 refused or failed (nothing is marked handled); 2 usage.
+Exit 0 done; 1 refused or failed (nothing is marked handled), or posted with no record of it, which stderr tells;
+2 usage.
 """
 import json
 import os
 import re
-import shutil
 import sys
 
 import hierophant
 import state
+import state_writer
 from hierophant import AdapterError, Problem
 
 USAGE = __doc__.split("\n\n", 1)[1]
@@ -33,13 +36,64 @@ USAGE = __doc__.split("\n\n", 1)[1]
 
 def keep_alive(home):
     """Tells the precheck that the run answering pending.json is still working, so that it wakes no second run."""
-    try:
-        os.utime(hierophant.state_path(home, "pending.json"))
-    except FileNotFoundError:
-        pass
+    with state_writer.locked(home) as writer:
+        writer.touch_pending()
+
+
 READ_PAGES = 100
+READING_SECONDS = 300  # how long `read` waits for the precheck, which Orca stops after this long
 UNSAFE_NAME = re.compile(r"[^\w.\- ]+")
 MAX_NAME = 80  # characters of a saved file's name, the end kept for its extension, so that it fits a file system
+
+
+def read_fields(at, pages, added, done):
+    """The progress fields a refresh() sets: when the thread was read, whether its mirror is complete, and
+    when a new message was last seen. A successful read also ends a rate-limit backoff and the count of failures."""
+    fields = dict(read_at=hierophant.iso(at), complete=done, rate_limited=None, backoff_until=None,
+                  failures=None) if pages else {}
+    return dict(fields, changed_at=hierophant.iso(at)) if added else fields
+
+
+def refresh(home, cfg, reg, max_pages):
+    """Reads the messages newer than the mirror's newest, a PAGE at a time, into the mirror. Hold
+    state_writer.reading() first. Returns (pages read, added, done, error): done is false while more pages remain, and
+    error is the AdapterError that stopped it, or None."""
+    messages = {m["ts"]: m for m in hierophant.mirrored(home, reg["id"])}
+    cursor = max(messages, key=float, default="")
+    pages, added, error = 0, 0, None
+    while pages < max_pages:
+        try:
+            out = hierophant.run_adapter(home, cfg, reg, "read_thread", dict(cursor=cursor, limit=hierophant.PAGE))
+            page, next_cursor = checked_page(out, cursor)
+        except AdapterError as e:
+            error = e
+            break
+        pages += 1
+        for m in page:
+            if m["ts"] not in messages:
+                messages[m["ts"]] = m
+                added += 1
+        with state_writer.locked(home) as writer:
+            writer.write_mirror(reg["id"], {"messages": sorted(messages.values(), key=lambda m: float(m["ts"]))})
+        cursor = next_cursor
+        if not cursor:
+            return pages, added, True, None
+    return pages, added, False, error
+
+
+def checked_page(out, cursor):
+    """The messages and next cursor of one read_thread answer, or AdapterError when it is malformed."""
+    rows, next_cursor = out.get("messages"), out.get("next_cursor") or ""
+    if not isinstance(rows, list):
+        raise AdapterError("adapter", "read_thread: no list of messages")
+    page = []
+    for m in rows:
+        if not isinstance(m, dict) or not isinstance(m.get("ts"), str) or not hierophant.TS_TEXT.fullmatch(m["ts"]):
+            raise AdapterError("adapter", f"read_thread: a message with no ts: {json.dumps(m)[:200]}")
+        page.append({"ts": m["ts"], "user": str(m.get("user") or ""), "text": str(m.get("text") or "")})
+    if next_cursor and (not hierophant.TS_TEXT.fullmatch(str(next_cursor)) or float(next_cursor) <= float(cursor or 0)):
+        raise AdapterError("adapter", f"read_thread: next_cursor {next_cursor!r} does not move past {cursor!r}")
+    return page, next_cursor
 
 
 def woke_messages(home, reg_id):
@@ -54,7 +108,8 @@ def save_files(home, reg, messages):
     """Saves each attachment of these messages that the agent can read, as the adapter's list_files names them,
     through its read_file, into a folder emptied first."""
     folder = hierophant.files_dir(home, reg["id"])
-    shutil.rmtree(folder, ignore_errors=True)
+    with state_writer.locked(home) as writer:
+        writer.delete_files(reg["id"])
     cfg = hierophant.load_config(home)
     saved, skipped = [], []
     listed = hierophant.attachments(home, cfg, reg, messages) if messages else {}
@@ -80,18 +135,16 @@ def save_files(home, reg, messages):
 
 def main(argv):
     home, rest = hierophant.home_arg(argv)
-    if rest[:1] in (["read"], ["files"], ["post"]):
-        keep_alive(home)
     try:
+        if rest[:1] in (["read"], ["files"], ["post"]):
+            keep_alive(home)
         if len(rest) == 2 and rest[0] == "read":
             reg = state.registration(home, rest[1])
-            held = hierophant.lock(home, wait=True)
-            try:
-                pages, added, done, error = hierophant.refresh(home, hierophant.load_config(home), reg, READ_PAGES)
-                fields = hierophant.read_fields(hierophant.now(), pages, added, done)
-                hierophant.update_progress(home, reg["id"], **fields)
-            finally:
-                held.close()
+            with state_writer.reading(home, READING_SECONDS):
+                pages, added, done, error = refresh(home, hierophant.load_config(home), reg, READ_PAGES)
+                fields = read_fields(hierophant.now(), pages, added, done)
+                with state_writer.locked(home) as writer:
+                    hierophant.update_progress(writer, home, reg["id"], **fields)
             print(json.dumps({"messages": hierophant.mirrored(home, reg["id"]), "complete": done}, ensure_ascii=False,
                              indent=1))
             if error:
@@ -103,7 +156,8 @@ def main(argv):
             out = save_files(home, reg, woke_messages(home, reg["id"]))
             print(json.dumps(out, ensure_ascii=False, indent=1))
             return 0
-        if len(rest) == 4 and rest[0] == "post" and rest[2] == "--text-file":
+        if len(rest) == 6 and rest[0] == "post" and rest[2] == "--text-file" and rest[4] == "--up-to":
+            up_to = state.checked_ts(rest[5])
             reg = state.registration(home, rest[1])
             refusal = hierophant.post_refusal(home, reg["channel"], reg["thread_ts"])
             if refusal:
@@ -113,10 +167,15 @@ def main(argv):
             if not text:
                 raise Problem(f"{rest[3]} is empty")
             out = hierophant.run_adapter(home, hierophant.load_config(home), reg, "post_reply", {"text": text})
-            state.mark_handled(home, reg["id"], str(out.get("ts") or ""), text)
+            try:
+                state.mark_handled(home, reg["id"], up_to, str(out.get("ts") or ""), text)
+            except state_writer.LockBusy as e:
+                print(f"the reply is in the thread, but progress.json has no record of it: {e}. Do not post it again; run "
+                      f"state.py handled {reg['id']} {up_to}", file=sys.stderr)
+                return 1
             print(json.dumps(out, ensure_ascii=False))
             return 0
-    except (Problem, AdapterError, OSError) as e:
+    except (Problem, AdapterError, OSError, state_writer.LockBusy) as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
     return hierophant.usage_exit(USAGE)
