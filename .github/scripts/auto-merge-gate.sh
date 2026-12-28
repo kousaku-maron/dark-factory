@@ -43,7 +43,8 @@ DEPENDABOT="dependabot[bot]"
 #   harvest-status-writes and crazy-diamond-dispatch models check,
 #   hierophant-green's post gate, and every bot skill. Also the part that
 #   decides whose pull requests a worker takes, and so whose code runs on the
-#   owner's computer.
+#   owner's computer. And the parts that decide whether a report about a pull
+#   request may reach GitHub.
 # - deploy: a merge to main deploys the relay (deploy-bot-network.yml), so what
 #   ends up on Cloudflare is decided by the merge. This group holds Dependabot's
 #   updates too. The workflow is in it because it runs with the Cloudflare
@@ -76,8 +77,10 @@ write	orca/automations/crazy-diamond/scripts/*
 write	orca/automations/moody-blues/scripts/pr_statuses.py
 write	orca/lib/commit_status.py
 write	orca/lib/locked_files.py
+write	orca/lib/pr_artifact.py
 write	orca/lib/pr_authors.py
 write	orca/lib/pr_stack.py
+write	orca/lib/repo_visibility.py
 write	orca/lib/worker_runs.py
 write	orca/automations/hierophant-green/scripts/slack_codex.py
 write	orca/automations/hierophant-green/scripts/hierophant.py

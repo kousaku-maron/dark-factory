@@ -2462,7 +2462,7 @@ class VerifierTriageTests(BotHome):
         r = self.record(*args, "--reason", "あ" * 110, "--detail", "長い説明\n</details>")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["detail"], "長い説明\n</details>")
-        body = json.loads(self.read_call_entries()[-1]["stdin"])["body"]
+        body = json.loads(self.read_puts()[-1]["stdin"])["body"]
         self.assertNotIn("長い説明", body.split("<details>")[0])
         self.assertIn("\n\n  > 長い説明\n  > <\u200b/details>\n", body)
         self.assertNotIn("detail", json.loads(self.record(*args, "--reason", "a").stdout))
@@ -2644,6 +2644,9 @@ class VerifierTriageTests(BotHome):
         with open(self.log, encoding="utf-8") as f:
             return [json.loads(line) for line in f]
 
+    def read_puts(self):
+        return [c for c in self.read_call_entries() if "PUT" in c["full_argv"]]
+
     def test_publish_pr_artifact_config_validation(self):
         sys.path.insert(0, SCRIPTS)
         import crazy_diamond
@@ -2682,7 +2685,7 @@ class VerifierTriageTests(BotHome):
             "--repo", REPO, "--pr", "1", "--target-sha", "aaaaaa1", "--artifact", "a.json", "--fingerprint", bad,
             "--disposition", "fixed", "--actor", "worker", "--reason", "newest", "--commit-sha", "aaaaaa2",
         ).returncode, 0)
-        body = json.loads(self.read_call_entries()[-1]["stdin"])["body"]
+        body = json.loads(self.read_puts()[-1]["stdin"])["body"]
         self.assertNotIn("other repo", body)
         self.assertIn("\n## 指摘1. Bad | check line\n\n- **対応**: **直した**（AI の判断、`aaaaaa2`）。newest\n", body)
         self.assertIn("\n## 指摘2. Fallback summary\n\n- **対応**: **見送り**（オーナーの判断）。same\n", body)
@@ -2725,7 +2728,7 @@ class VerifierTriageTests(BotHome):
         sha40_commit = "B" * 40
 
         # 1. Non-40-char target_sha without commit_sha -> commit_oid omitted
-        calls_before = len(self.read_call_entries())
+        calls_before = len(self.read_puts())
         r1 = self.record(
             "--repo", REPO, "--pr", "1", "--target-sha", "short1",
             "--artifact", "a1.json", "--file", "src/a.py", "--summary", "s1",
@@ -2734,7 +2737,7 @@ class VerifierTriageTests(BotHome):
         self.assertEqual(r1.returncode, 0, r1.stderr)
         out1 = json.loads(r1.stdout)
         self.assertTrue(out1["pr_artifact_published"])
-        call1 = self.read_call_entries()[calls_before]
+        call1 = self.read_puts()[calls_before]
         self.assertEqual(
             call1["full_argv"],
             ["api", "--method", "PUT", f"/repos/{REPO}/pulls/1/artifacts/verification-triage", "--input", "-"],
@@ -2751,7 +2754,7 @@ class VerifierTriageTests(BotHome):
             "--disposition", "wontfix", "--actor", "owner", "--reason", "Skip",
         )
         self.assertEqual(r2.returncode, 0, r2.stderr)
-        payload2 = json.loads(self.read_call_entries()[calls_before + 1]["stdin"])
+        payload2 = json.loads(self.read_puts()[calls_before + 1]["stdin"])
         self.assertEqual(payload2["commit_oid"], sha40_target)
 
         # 3. 40-char commit_sha overrides target_sha; unrelated PR entry is excluded
@@ -2767,7 +2770,7 @@ class VerifierTriageTests(BotHome):
             "--reason", "Fixed it",
         )
         self.assertEqual(r3.returncode, 0, r3.stderr)
-        payload3 = json.loads(self.read_call_entries()[calls_before + 3]["stdin"])
+        payload3 = json.loads(self.read_puts()[calls_before + 3]["stdin"])
         self.assertEqual(payload3["commit_oid"], sha40_commit.lower())
         body3 = payload3["body"]
         self.assertIn("指摘 3 件のうち、直した 1 件、見送り 2 件", body3)
@@ -2778,7 +2781,7 @@ class VerifierTriageTests(BotHome):
 
     def test_record_triage_publish_pr_artifact_failure_keeps_jsonl(self):
         self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
-        self.write_fixture(dict(self.fx, fail={"exit": 1, "stderr": "HTTP 503"}))
+        self.write_fixture(dict(self.fx, fail_put={"exit": 1, "stderr": "HTTP 503"}))
         r = self.record(
             "--repo", REPO, "--pr", "1", "--target-sha", "sha1",
             "--artifact", "a1.json", "--file", "src/a.py", "--summary", "s1",
@@ -2794,6 +2797,29 @@ class VerifierTriageTests(BotHome):
         entries = json.loads(self.run_script("state.py", "list-triage", "--repo", REPO, "--pr", "1").stdout)
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["reason"], "Keep local")
+
+    def test_nothing_of_a_report_reaches_a_repository_that_is_not_known_to_be_private(self):
+        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
+        calls_before = len(self.read_call_entries())
+        for more, visibility in (({"visibility": {REPO: "PUBLIC"}}, "PUBLIC"),
+                                 ({"fail_visibility": {"exit": 1, "stderr": "HTTP 503"}}, "unknown"),
+                                 ({"repos": []}, "unknown")):
+            with self.subTest(**more):
+                self.write_fixture({**self.fx, **more})
+                r = self.record(
+                    "--repo", REPO, "--pr", "1", "--target-sha", "a" * 40,
+                    "--artifact", "a1.json", "--file", "src/refund.py", "--summary", "Rounds up the refund",
+                    "--disposition", "wontfix", "--actor", "owner", "--reason", "Refunds stay under one yen",
+                )
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("warning: failed to publish PR artifact:", r.stderr)
+                out = json.loads(r.stdout)
+                self.assertFalse(out["pr_artifact_published"])
+                self.assertIn(f"the visibility of {REPO} is {visibility}", out["pr_artifact_error"])
+        calls = self.read_call_entries()[calls_before:]
+        self.assertEqual([c["argv"] for c in calls], [["api", "graphql"]] * 3)
+        for text in ("refund", "Refunds"):
+            self.assertNotIn(text, json.dumps(calls, ensure_ascii=False))
 
     def test_record_triage_publish_resolves_finding_labels_from_verifier_artifacts(self):
         self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
@@ -2889,7 +2915,7 @@ class VerifierTriageTests(BotHome):
         )
         self.assertEqual(r4.returncode, 0, r4.stderr)
 
-        body = json.loads(self.read_call_entries()[-1]["stdin"])["body"]
+        body = json.loads(self.read_puts()[-1]["stdin"])["body"]
         self.assertLess(body.index("## 指摘1. Missing | guard"), body.index("## 指摘2. No line finding"))
         self.assertLess(body.index("## 指摘2. "), body.index(f"\n## `{unknown_fp}`\n\n- **対応**: **見送り**（オーナーの判断）。No source"))
         self.assertIn("見送り 3 件（指摘1、指摘2、`" + unknown_fp + "`）", body)
@@ -2903,7 +2929,7 @@ class VerifierTriageTests(BotHome):
             "--skill", "interrogate", "--file", "src/app.py", "--summary", "Missing | guard",
             "--disposition", "wontfix", "--actor", "owner", "--reason", "Not now",
         ).returncode, 0)
-        self.assertIn("\n- 指摘1: `src/app.py:42`\n", json.loads(self.read_call_entries()[-1]["stdin"])["body"])
+        self.assertIn("\n- 指摘1: `src/app.py:42`\n", json.loads(self.read_puts()[-1]["stdin"])["body"])
 
     def test_record_triage_finding_labels_ignores_bad_artifacts_and_falls_back(self):
         self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
@@ -2975,7 +3001,7 @@ class VerifierTriageTests(BotHome):
         )
         self.assertEqual(r1.returncode, 0, r1.stderr)
         self.assertTrue(json.loads(r1.stdout)["pr_artifact_published"])
-        body1 = json.loads(self.read_call_entries()[-1]["stdin"])["body"]
+        body1 = json.loads(self.read_puts()[-1]["stdin"])["body"]
         self.assertIn(f"\n## `{fp}`\n\n- **対応**: **見送り**（オーナーの判断）。Fallback check\n", body1)
         self.assertNotIn("must not leak", body1)
 
@@ -2988,7 +3014,7 @@ class VerifierTriageTests(BotHome):
         )
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertTrue(json.loads(r2.stdout)["pr_artifact_published"])
-        body2 = json.loads(self.read_call_entries()[-1]["stdin"])["body"]
+        body2 = json.loads(self.read_puts()[-1]["stdin"])["body"]
         self.assertIn(f"\n## `{fp}`\n\n- **対応**: **見送り**（オーナーの判断）。No dir\n", body2)
         self.assertNotIn("番号は", body2)
 

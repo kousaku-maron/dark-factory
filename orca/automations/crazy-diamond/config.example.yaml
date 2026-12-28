@@ -55,7 +55,7 @@ actions:                        # What each kind of change makes the bot do. The
                                 # skill:<name>: a worker runs that project skill on the event
 
 # verifier_artifacts_dir: "state/verifications"  # Optional. Relative to bot home; omitted disables verifier events
-publish_pr_artifact: false      # Default false. true publishes verification-triage to GitHub PR Artifacts via gh api
+publish_pr_artifact: false      # Default false. true publishes verification-triage to GitHub PR Artifacts via gh api, except in a public repository
 publish_commit_status: false    # Default false. true shows as a commit status on each PR whether anything is left on it
 commit_status: "crazy-diamond"  # The name of that status. A ruleset that requires it names it too
 max_parallel_workers: 4         # Workers running at once, one per PR. Only a safety valve for the computer and the

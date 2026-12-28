@@ -13,6 +13,9 @@ LONG = "gamma " * 9 + "end"
 SHA1, SHA2, SHA3 = "1" * 40, "2" * 40, "3" * 40
 GH = """#!{python}
 import json, os, sys
+if "graphql" in sys.argv:
+    print('{{"data": {{"r0": {{"visibility": "PRIVATE"}}}}}}')
+    sys.exit()
 with open(os.environ["GH_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({{"argv": sys.argv[1:], "stdin": sys.stdin.read()}}) + "\\n")
 print("{{}}")
