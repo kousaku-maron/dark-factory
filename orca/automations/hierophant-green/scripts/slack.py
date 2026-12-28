@@ -167,11 +167,12 @@ def main(argv):
             if not text:
                 raise Problem(f"{rest[3]} is empty")
             out = hierophant.run_adapter(home, hierophant.load_config(home), reg, "post_reply", {"text": text})
+            posted_ts = str(out.get("ts") or "")
             try:
-                state.mark_handled(home, reg["id"], up_to, str(out.get("ts") or ""), text)
+                state.mark_handled(home, reg["id"], up_to, posted_ts, text)
             except state_writer.LockBusy as e:
                 print(f"the reply is in the thread, but progress.json has no record of it: {e}. Do not post it again; run "
-                      f"state.py handled {reg['id']} {up_to}", file=sys.stderr)
+                      f"state.py handled {reg['id']} {up_to} {posted_ts}".rstrip(), file=sys.stderr)
                 return 1
             print(json.dumps(out, ensure_ascii=False))
             return 0

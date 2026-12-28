@@ -57,6 +57,14 @@ class _Writer(Writer):
     def write_mirror(self, reg_id, data):
         self._put(hierophant.mirror_path(self._home, reg_id), data)
 
+    def keep_mirrors(self, reg_ids):
+        """Deletes the mirrors of all other registrations, and what a process that died left of a write."""
+        folder = hierophant.state_path(self._home, "mirror")
+        self._check_lock(folder)
+        for name in os.listdir(folder) if os.path.isdir(folder) else ():
+            if name not in {f"{reg_id}.json" for reg_id in reg_ids}:
+                os.remove(os.path.join(folder, name))
+
     def write_pending(self, data):
         self._put(hierophant.state_path(self._home, "pending.json"), data)
 

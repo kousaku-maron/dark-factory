@@ -142,7 +142,7 @@ refusal = post_refusal(BOT_HOME, args.get("channel_id"), args.get("thread_ts"))
 
 ## State files
 
-All are in `<bot home>/state/hierophant-green/`. `scripts/state_writer.py` writes all of them, each under `state.lock`, except the attachments, which the adapter writes. A command that cannot get `state.lock` for 10 seconds exits 1 with `another process holds <the lock>`. Run it again. After a post that ends this way, the reply is in the thread, so do not post it again.
+All are in `<bot home>/state/hierophant-green/`. `scripts/state_writer.py` writes all of them, each under `state.lock`, except the attachments, which the adapter writes. A command that cannot get `state.lock` for 10 seconds exits 1 with `another process holds <the lock>`. Run it again, except a post that says `the reply is in the thread`: do not post that again, and run the `state.py handled` command it names.
 
 | File | Written by | Holds |
 |---|---|---|

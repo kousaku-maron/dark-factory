@@ -26,8 +26,8 @@ PARENT = {"ts": TS, "user": OWNER, "text": "parent"}  # posted long before the t
 
 
 def msg(n, user, text="hi"):
-    """The n-th message after the thread was registered."""
-    return {"ts": f"{NOW + 60 + n}.000100", "user": user, "text": text}
+    """The n-th message after the thread was registered, which is within 20 minutes of the start of the tests."""
+    return {"ts": f"{NOW + 1200 + n}.000100", "user": user, "text": text}
 
 
 def slack_config(adapter, host="example.slack.com"):
@@ -295,7 +295,7 @@ class Precheck(Home):
         self.assertEqual(self.post("**Friday**, see the doc").returncode, 0)
         with open(self.fixture) as f:  # Slack's clock is ahead, and it rewrote the formatting
             fx = json.load(f)
-        fx["threads"][ID][-1].update(ts=f"{NOW + 600}.000100", text=slack_text)
+        fx["threads"][ID][-1].update(ts=f"{NOW + 1800}.000100", text=slack_text)
         with open(self.fixture, "w") as f:
             json.dump(fx, f)
         self.end_run()
@@ -303,7 +303,7 @@ class Precheck(Home):
             woke, r = self.woke()
             self.assertFalse(woke, r.stdout)
         p = self.state("progress.json")[ID]
-        self.assertEqual((p["posted"], "unmatched_reply" in p), ([f"{NOW + 600}.000100"], False))
+        self.assertEqual((p["posted"], "unmatched_reply" in p), ([f"{NOW + 1800}.000100"], False))
 
     def test_nothing_to_post_is_marked_handled_and_does_not_wake_again(self):
         self.threads({ID: [PARENT, msg(1, ALICE, "thanks")]})

@@ -2,8 +2,10 @@
 """The run state of hierophant-green, for the agent. It never adds, extends, or stops a registration.
 
     state.py [--home DIR] show                   pending.json, progress.json, and the registrations
-    state.py [--home DIR] handled <id> <ts>      nothing to post: the messages that woke you need no reply. <ts>
-                                                 is that of the last one (pending `new`)
+    state.py [--home DIR] handled <id> <ts> [<reply ts>]
+                                                 nothing to post: the messages that woke you need no reply. <ts>
+                                                 is that of the last one (pending `new`). <reply ts> is that of a
+                                                 reply slack.py post could not record, as it says
     state.py [--home DIR] consult <id> [<hours>] do not wake for this thread while you wait on the consult
                                                  bot (default 2 hours); slack.py post or handled ends it
     state.py [--home DIR] ack-expired <id> <expires_at>
@@ -32,14 +34,15 @@ def checked_ts(text):
 
 
 def mark_handled(home, reg_id, up_to, posted_ts=None, text=""):
-    """Everything up to up_to is handled, the last of the messages that woke the agent, and any consult wait ends. A
-    newer message that woke another run meanwhile (woke_ts) is not, nor one that woke none. After a reply,
-    its ts never wakes the agent. With a reply but no ts from the adapter, everything up to now is handled, and
-    the reply's text is kept so that the precheck can tell the reply apart when it reads it (unmatched_reply)."""
+    """Everything up to up_to is handled, the last of the messages that woke the agent, and any consult wait ends. When
+    a newer message (woke_ts) woke another run meanwhile, that message and that run's wait stay. After a reply, its ts
+    never wakes the agent. With a reply but no ts from the adapter, everything up to now is handled, and the reply's
+    text is kept so that the precheck can tell the reply apart when it reads it (unmatched_reply)."""
     with state_writer.locked(home) as writer:
         p = hierophant.load_progress(home).get(reg_id, {})
-        handled = max(min(float(up_to), float(p.get("woke_ts") or 0)), float(p.get("handled_ts") or 0))
-        fields = {"consult_until": None}
+        woke = float(p.get("woke_ts") or 0)
+        handled = max(min(float(up_to), woke), float(p.get("handled_ts") or 0))
+        fields = {"consult_until": None} if float(up_to) >= woke else {}
         if posted_ts:
             fields["posted"] = ((p.get("posted") or []) + [posted_ts])[-hierophant.POSTED_KEPT:]
         elif posted_ts == "":
@@ -99,9 +102,9 @@ def main(argv):
                               "progress": hierophant.load_progress(home),
                               "threads": hierophant.load_threads(home)}, ensure_ascii=False, indent=1))
             return 0
-        if len(rest) == 3 and rest[0] == "handled":
+        if len(rest) in (3, 4) and rest[0] == "handled":
             registration(home, rest[1])
-            print(json.dumps(mark_handled(home, rest[1], checked_ts(rest[2]))))
+            print(json.dumps(mark_handled(home, rest[1], *map(checked_ts, rest[2:]))))
             return 0
         if len(rest) in (2, 3) and rest[0] == "consult":
             registration(home, rest[1])

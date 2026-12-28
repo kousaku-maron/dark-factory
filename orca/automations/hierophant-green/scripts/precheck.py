@@ -142,13 +142,6 @@ def live(reg, progress, at):
     return hierophant.is_active(reg, at) and not progress.get(reg["id"], {}).get("stopped")
 
 
-def drop_unregistered_mirrors(writer, home, threads):
-    folder = hierophant.state_path(home, "mirror")
-    for name in os.listdir(folder) if os.path.isdir(folder) else ():
-        if not hierophant.find(threads, name[:-len(".json")]):
-            writer.write_mirror(name[:-len(".json")], None)
-
-
 def busy(home):
     """Whether a run is answering pending.json."""
     try:
@@ -203,7 +196,7 @@ def save(writer, home, cfg, reads, at):
                          "reply_to_owner": hierophant.reply_to_owner(cfg, reg)})
             p["woke_ts"] = new[-1]["ts"]
     writer.write_progress(progress)
-    drop_unregistered_mirrors(writer, home, threads)
+    writer.keep_mirrors([r["id"] for r in threads])
     if not woke and not expired and not stopped:
         print("nothing new")
         return 1

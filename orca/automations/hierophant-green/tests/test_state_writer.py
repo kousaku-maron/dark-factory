@@ -158,6 +158,17 @@ class Runs(Race):
         self.assertIn("another question?", self.new_texts())
         self.assertEqual(self.state("progress.json")[ID]["handled_ts"], FIRST["ts"])
 
+    def test_it_does_not_end_the_consult_wait_of_the_next_run(self):
+        self.wake(FIRST)
+        self.sit_still()
+        self.wake(FIRST, SECOND)
+        self.ok("state.py", "consult", ID)
+        self.end_run()
+        self.ok("state.py", "handled", ID, FIRST["ts"])
+        self.assertEqual(self.precheck().returncode, 1, "nobody else answers what the second run waits to answer")
+        self.ok("state.py", "handled", ID, SECOND["ts"])
+        self.assertNotIn("consult_until", self.state("progress.json")[ID])
+
     def test_a_message_that_woke_no_run_is_never_marked_handled(self):
         self.wake(FIRST)
         self.ok("state.py", "handled", ID, SECOND["ts"])
@@ -225,6 +236,16 @@ class Registrations(Race):
         self.threads({ID: [PARENT, FIRST]})
         self.precheck_while(lambda: self.ok("register.py", "stop", LINK))
         self.assertEqual((self.state("pending.json"), self.state("progress.json")), (None, {}))
+
+    def test_the_messages_of_a_stopped_thread_are_deleted_also_after_a_crash(self):
+        self.threads({ID: [PARENT]})
+        self.precheck()
+        folder = os.path.join(self.home, STATE, "mirror")
+        self.save(os.path.join("mirror", ".tmp-crash"), {"messages": [PARENT]})
+        self.ok("register.py", "add", link(1))
+        self.ok("register.py", "stop", LINK)
+        self.precheck()
+        self.assertEqual(os.listdir(folder), [f"{self.registered()[0]['id']}.json"])
 
     def test_a_thread_registered_again_while_its_read_fails_is_not_stopped(self):
         self.fail_op("read_thread", message="channel_not_found")
@@ -323,7 +344,11 @@ class HeldLock(Race):
                 code, _, err = self.main(slack, "post", ID, "--text-file", path, "--up-to", FIRST["ts"])
         self.assertEqual((code, len(self.calls("post_reply"))), (1, 1))
         self.assertIn("the reply is in the thread, but progress.json has no record of it", err)
-        self.assertIn(f"run state.py handled {ID} {FIRST['ts']}", err)
+        command = err.strip().split("run state.py ")[1].split()
+        self.ok("state.py", *command)
+        self.assertEqual(command[:3], ["handled", ID, FIRST["ts"]])
+        self.end_run()
+        self.assertEqual(self.precheck().returncode, 1, "neither the message nor the reply wakes the agent")
 
     def test_a_writer_is_of_no_use_after_its_lock(self):
         with state_writer.locked(self.home) as writer:

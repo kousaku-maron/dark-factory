@@ -142,7 +142,7 @@ refusal = post_refusal(BOT_HOME, args.get("channel_id"), args.get("thread_ts"))
 
 ## 状態ファイル
 
-すべて `<bot home>/state/hierophant-green/` にある。どれも `scripts/state_writer.py` が、`state.lock` を取って書く。添付だけは adapter が書く。10 秒待っても `state.lock` を取れないコマンドは、`another process holds <ロック>` と出して終了コード 1 で終わる。そのときは、もう一度実行する。投稿がこう終わったときは、返信はもうスレッドに載っているので、もう一度は投稿しない。
+すべて `<bot home>/state/hierophant-green/` にある。どれも `scripts/state_writer.py` が、`state.lock` を取って書く。添付だけは adapter が書く。10 秒待っても `state.lock` を取れないコマンドは、`another process holds <ロック>` と出して終了コード 1 で終わる。そのときは、もう一度実行する。ただし、投稿が `the reply is in the thread` と出したときは、返信はもうスレッドに載っている。もう一度は投稿せず、表示された `state.py handled` を実行する。
 
 | ファイル | 書くもの | 中身 |
 |---|---|---|
