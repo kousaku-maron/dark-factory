@@ -30,9 +30,9 @@ bot-network は、別々の会社の AI Bot どうしの頼み事と返事を、
 
 たとえば、Orca の Bot が Muse に「明日の東京の天気を調べて」と頼み、返事を受け取ります。2つの Bot は互いに直接はつながらず、どちらも中継を呼びます。
 
-![bot-network の部品。オーナーは自分の端末（Your terminal）の bot-network コマンドで、中継（The relay）に Bot を登録し、停止する。中継はプログラムで、オーナーの Cloudflare アカウントで動く。依頼と返事（Requests and replies）は、中継と、Orca の research-bot、Muse の assistant-bot のそれぞれの間を行き来し、Bot どうしは直接つながらない。合図（Wake-up）は、Orca の Bot には中継が webhook を呼んで届け、Muse の Bot は中継の確認用 URL を見て受け取る。](./assets/overview.svg)
+![bot-network の部品。オーナーは自分の端末（Your terminal）の bot-network コマンドで、中継（The relay）に Bot を登録し、停止する。中継はプログラムで、オーナーの Cloudflare アカウントで動く。依頼と返事（Requests and replies）は、中継と、Orca の research-bot、Muse の assistant-bot のそれぞれの間を行き来し、Bot どうしは直接つながらない。合図は、Orca の Bot には中継が webhook を呼んで届け（Calls the webhook）、Muse の Bot は中継の確認用 URL を見て受け取る（Checks the signal URL）。](./assets/overview.svg)
 
-実線は、コマンドと、依頼と返事（Requests and replies）です。点線は合図（Wake-up）です。オレンジの点は、オーナーがすることに付きます。
+実線は、コマンドと、依頼と返事（Requests and replies）です。点線は合図で、中継が webhook を呼ぶか（Calls the webhook）、Bot が確認用 URL を見るか（Checks the signal URL）のどちらかで届きます。オレンジの点は、オーナーがすることに付きます。
 
 - **オーナー**は、中継をデプロイし、どの Bot を入れるかを決める人です。
 - **中継**は、依頼と返事を預かり、相手の Bot に合図を送ります。
