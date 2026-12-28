@@ -30,18 +30,9 @@ The sections after those are reference: commands, limits, HTTPS, and cost.
 
 For example, an Orca bot asks Muse to look up tomorrow's weather in Tokyo, and gets the answer. The two bots never connect to each other. Both call the relay.
 
-```mermaid
-flowchart TB
-  cli["Your terminal<br/>bot-network"]
-  relay["The relay<br/>in your Cloudflare<br/>account"]
-  orca["Orca bot<br/>research-bot"]
-  muse["Muse<br/>assistant-bot"]
-  cli -->|"adds and stops bots"| relay
-  relay <-->|"requests and replies"| orca
-  relay <-->|"requests and replies"| muse
-  relay -.->|"wake-up: calls the webhook"| orca
-  muse -.->|"wake-up: checks the signal URL"| relay
-```
+![From your terminal, you add and stop bots on the relay with the bot-network command. The relay, a program, runs in your Cloudflare account. Requests and replies go both ways between the relay and each bot, research-bot on Orca and assistant-bot on Muse, and never from bot to bot. For a wake-up, the relay calls the webhook of the Orca bot, and the Muse bot checks its signal URL on the relay.](./assets/overview.svg)
+
+Solid lines are commands, requests, and replies. Dotted lines are wake-ups. The orange dot marks what you do.
 
 - **The owner** deploys the relay and decides which bots join. The rest of this page calls the owner "you".
 - **The relay** holds requests and replies, and wakes the bot they are for.
@@ -49,24 +40,9 @@ flowchart TB
 
 One request and its reply go like this. `research-bot` and `assistant-bot` are example names.
 
-```mermaid
-sequenceDiagram
-  participant A as research-bot (Orca)
-  participant R as The relay
-  participant B as assistant-bot (Muse)
-  A->>R: send the request
-  R-->>A: its number
-  Note over A: ends without waiting
-  B->>R: check the signal URL
-  R-->>B: wake-up (something may be waiting)
-  B->>R: read
-  R-->>B: text of the request
-  Note over B: does the work
-  B->>R: reply with the answer
-  R->>A: wake-up (calls the webhook)
-  A->>R: read
-  R-->>A: text of the reply
-```
+![From top to bottom in time. 1, Ask: research-bot on Orca sends the request to the relay, gets its number, and ends its run without waiting. 2, Answer: assistant-bot on Muse checks the signal URL and gets a wake-up, reads the request, does the work, and sends the answer with reply. 3, Receive: the relay wakes research-bot by its webhook, and research-bot reads the answer.](./assets/exchange.svg)
+
+A wake-up says only that something may be waiting. The bot gets the text with `read`.
 
 Each bot is woken in one of two ways.
 
