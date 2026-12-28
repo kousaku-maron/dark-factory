@@ -372,19 +372,94 @@ class Attempts(Reports):
         self.start_with_pr(ONE)
         report = {"pr": pr(11), "handled": [BODY, ONE]}
         self.reported(**report, left=[TWO])
-        self.set_pr(pr(11), draft=False)
-        self.precheck()
-        self.agent_run()
-        self.ok("answer", A, "new")
-        self.precheck()
-        self.agent_run()
-        second = self.start()["bundle"]
+        second = self.start_second()
         self.edit_pr(pr(12), isDraft=True, body="Part of #2\n")
         self.result(0, second, pr=pr(12), handled=[])
         before = self.state_bytes()
         late = self.done(OWN, **report)
         self.assertEqual((late.returncode, self.state_bytes()), (1, before), late.stderr)
         self.assertIn(f"{TWO} moved on since the report", late.stderr)
+
+    def idle_task(self):
+        """Issue 2, stopped after three workers of the bundle did no work on it."""
+        self.start_with_pr(ONE)
+        self.reported(pr=pr(11), handled=[BODY, ONE], left=[TWO])
+        for _ in range(2):
+            self.assertEqual(self.next_run(), [TWO])
+            self.reported(left=[TWO])
+        self.assertEqual((self.tasks()[TWO], self.idle), ("stopped", [TWO]))
+
+    def start_second(self):
+        """The first bundle's PR is in review, and the owner wants a new one for issue 2. Returns its bundle, started."""
+        self.set_pr(pr(11), draft=False)
+        self.precheck()
+        self.agent_run()
+        self.ok("answer", A, "new")
+        self.precheck()
+        self.agent_run()
+        second = self.start()
+        self.assertEqual([t["id"] for t in second["tasks"]], [TWO])
+        return second["bundle"]
+
+    def test_a_task_opened_again_follows_its_new_bundle_and_not_the_one_it_stopped_in(self):
+        for first_ends in ("merged", "stopped"):
+            with self.subTest(first_ends=first_ends):
+                self.setUp()
+                self.idle_task()
+                self.ok("reopen-task", TWO)
+                second = self.start_second()
+                if first_ends == "stopped":
+                    self.ok("stop", OWN, "why")
+                    self.assertEqual((self.tasks()[TWO], self.ledger()["tasks"][TWO]["attempts"]), ("bundled", 1))
+                self.close_in(pr(12), TWO)
+                self.result(0, second, pr=pr(12), handled=[TWO])
+                self.set_pr(pr(12))
+                if first_ends == "merged":
+                    self.set_pr(pr(11), state="MERGED")
+                    self.precheck()
+                self.assertEqual(self.tasks()[TWO], "in_pr", "its own PR is open")
+                self.set_pr(pr(12), state="CLOSED")
+                self.precheck()
+                self.assertEqual(self.tasks()[TWO], "stopped")
+
+    def test_a_task_opened_again_for_another_goal_goes_to_one_worker(self):
+        self.idle_task()
+        self.ok("reopen-task", TWO)
+        self.edit_pr(pr(100), state="OPEN", isDraft=True, headRefName="feature/x")
+        self.ok("target", TWO, "100", "--source", "owner", "--evidence", "the owner said so")
+        self.edit_rows(**{A: {"body": f"{issue(1)} {issue(2)} {issue(3)}", "edited": "2026-12-02T00:00:00.000Z"}})
+        self.precheck()
+        self.agent_run()
+        given = {}
+        while b := self.start():
+            given[b["bundle"]] = [t["id"] for t in b["tasks"]]
+        self.assertEqual(given, {OWN: [key(3)], JOINED: [TWO]})
+
+    def test_a_task_stopped_for_another_reason_since_is_not_named_idle(self):
+        self.idle_task()
+        self.ok("reopen-task", TWO)
+        self.ok("stop-task", TWO, "someone else fixes it")
+        self.assertEqual(self.reported(left=[TWO]), ("stopped", "someone else fixes it"))
+        self.assertEqual(self.idle, [])
+
+    def test_a_corrected_report_does_not_touch_a_task_that_a_later_worker_sent_back_for_a_goal(self):
+        first = {"left out of the PR": {"pr": pr(11), "handled": [BODY, ONE]},
+                 "in the PR": {"pr": pr(11), "handled": [BODY, ONE, TWO]}}
+        for goal in (None, "100"):
+            for how, corrected in first.items():
+                with self.subTest(goal=goal, how=how):
+                    self.setUp()
+                    self.start_with_pr(ONE)
+                    self.reported(pr=pr(11), handled=[BODY, ONE], left=[TWO])
+                    second = self.start_second()
+                    self.result(0, second, pr=None, retarget={TWO: "blame shows #100"})
+                    if goal:
+                        self.edit_pr(pr(100), state="OPEN", isDraft=True, headRefName="feature/x")
+                        self.ok("target", TWO, goal, "--source", "owner", "--evidence", "the owner said so")
+                    before = self.state_bytes()
+                    late = self.done(OWN, **corrected)
+                    self.assertEqual((late.returncode, self.state_bytes()), (1, before), late.stderr)
+                    self.assertIn(f"{TWO} moved on since the report", late.stderr)
 
     def test_a_bundle_that_ended_before_a_worker_came_does_not_count(self):
         for end in ("stopped while it waits", "stopped with no worker yet", "its goal PR closed"):
