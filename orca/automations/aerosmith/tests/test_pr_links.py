@@ -445,7 +445,7 @@ class Attempts(Reports):
     def test_a_corrected_report_does_not_touch_a_task_that_a_later_worker_sent_back_for_a_goal(self):
         first = {"left out of the PR": {"pr": pr(11), "handled": [BODY, ONE]},
                  "in the PR": {"pr": pr(11), "handled": [BODY, ONE, TWO]}}
-        for goal in (None, "100"):
+        for goal in (None, "100", "none"):  # none: the owner names the ticket again, the goal of both bundles
             for how, corrected in first.items():
                 with self.subTest(goal=goal, how=how):
                     self.setUp()
@@ -460,6 +460,40 @@ class Attempts(Reports):
                     late = self.done(OWN, **corrected)
                     self.assertEqual((late.returncode, self.state_bytes()), (1, before), late.stderr)
                     self.assertIn(f"{TWO} moved on since the report", late.stderr)
+
+    def test_a_corrected_report_does_not_stop_a_task_that_was_in_another_bundle_since(self):
+        left, gone = {"pr": None, "left": [TWO], "reason": "1 did not reproduce"}, "1 and 2 did not reproduce"
+        for how in ("left by the next worker", "sent back, and the owner names the same goal", "no worker came"):
+            with self.subTest(how=how):
+                self.setUp()
+                self.start_own()
+                self.assertEqual(self.reported(**left)[0], "open")
+                if how == "left by the next worker":  # the count of the first worker goes, and the next one's comes
+                    self.ok("stop-task", TWO, "not now")
+                    self.ok("reopen-task", TWO)
+                self.precheck()
+                self.agent_run()
+                second = f"{A}-b2"
+                if how == "no worker came":
+                    self.ok("stop", second, "not now")
+                    self.ok("reopen-task", TWO)
+                else:
+                    self.assertEqual(self.start()["bundle"], second)
+                    self.result(0, second, pr=None, **({"left": [TWO]} if how == "left by the next worker" else
+                                                       {"retarget": {TWO: "blame shows another PR"}}))
+                if how.startswith("sent back"):
+                    self.ok("target", TWO, "none", "--source", "owner", "--evidence", "the owner said so")
+                self.assertEqual(self.tasks()[TWO], "open")
+                before = self.state_bytes()
+                late = self.done(OWN, pr=None, reason=gone)
+                self.assertEqual((late.returncode, self.state_bytes()), (1, before), late.stderr)
+                self.assertIn(f"{TWO} moved on since the report", late.stderr)
+
+    def test_a_corrected_report_still_stops_a_task_that_was_in_no_other_bundle(self):
+        self.start_own()
+        self.assertEqual(self.reported(pr=None, left=[TWO])[0], "open")
+        self.assertEqual(self.reported(pr=None, reason="neither reproduced"), ("stopped", "neither reproduced"))
+        self.assertEqual(self.reported(pr=None, left=[TWO]), ("open", None))
 
     def test_a_bundle_that_ended_before_a_worker_came_does_not_count(self):
         for end in ("stopped while it waits", "stopped with no worker yet", "its goal PR closed"):
