@@ -43,7 +43,7 @@ class Head:
     """The status that the head of a pull request should have, and the contexts GitHub has there."""
     repo: str
     number: int
-    pr_url: str
+    link: str  # what the status opens
     sha: str
     contexts: tuple
     state: str
@@ -58,8 +58,8 @@ class CommitStatusError(Exception):
         self.refused = refused
 
 
-def marked_url(pr_url, automation):
-    return f"{pr_url}{MARKER}{automation}"
+def marked_url(link, automation):
+    return f"{link}{MARKER}{automation}"
 
 
 def automation_of(context):
@@ -143,7 +143,8 @@ def publish(automation, name, heads, stop_at, *, only_lower=False, dry_run=False
                          "alone; set another name in commit_status")
         elif only_lower and not (known and known["state"] == "SUCCESS" and head.state != "success"):
             continue
-        elif not known or (known["state"].lower(), known["description"]) != (head.state, head.description):
+        elif not known or (known["state"].lower(), known["description"], known["targetUrl"]) != (
+                head.state, head.description, marked_url(head.link, automation)):
             due.append(head)
     for head in due:
         key = f"{head.repo}#{head.number}"
@@ -159,7 +160,7 @@ def publish(automation, name, heads, stop_at, *, only_lower=False, dry_run=False
             break
         try:
             write_commit_status(head.repo, head.sha, name,
-                                CommitStatus(head.state, head.description, marked_url(head.pr_url, automation)), timeout=left)
+                                CommitStatus(head.state, head.description, marked_url(head.link, automation)), timeout=left)
         except CommitStatusError as e:
             print(f"warning: the commit status of {key} was not written: {e}", file=sys.stderr)
             if not e.refused:

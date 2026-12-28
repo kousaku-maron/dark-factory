@@ -127,22 +127,33 @@ class WriteTest(unittest.TestCase):
 
 
 class PublishTest(unittest.TestCase):
-    def head(self, state, known=None, number=7, sha=SHA, writer="example-bot"):
+    def setUp(self):
+        self.urls = []
+
+    def head(self, state, known=None, number=7, sha=SHA, writer="example-bot", link=PR_URL):
         contexts = [] if known is None else [{
             **status_context("fixes", marked_url(PR_URL, writer)), "state": known.upper(), "description": known}]
-        return Head(REPO, number, PR_URL, sha, tuple(contexts), state, state)
+        return Head(REPO, number, link, sha, tuple(contexts), state, state)
 
     def publish(self, *heads, **how):
         """(What publish returned, the (sha, state) it wrote)."""
         written = []
         with mock.patch.object(commit_status, "write_commit_status",
-                               lambda repo, sha, name, status, timeout: written.append((sha, status.state))):
+                               lambda repo, sha, name, status, timeout: written.append((sha, status.state))
+                               or self.urls.append(status.target_url)):
             return publish("example-bot", "fixes", heads, float("inf"), **how), written
 
     def test_only_what_github_lacks_is_written(self):
         for known, state, written in ((None, "success", 1), ("success", "success", 0), ("pending", "success", 1)):
             with self.subTest(known=known, state=state):
                 self.assertEqual(self.publish(self.head(state, known)), (([], True), [(SHA, state)] * written))
+
+    def test_a_link_that_changed_is_written(self):
+        page = "https://app.notion.com/p/" + "a" * 32
+        self.assertEqual(self.publish(self.head("success", "success", link=page)), (([], True), [(SHA, "success")]))
+        self.assertEqual(self.urls, [f"{page}#automation-status=example-bot"])
+        self.assertEqual(self.publish(self.head("success", "success", link=page, writer="other-bot"))[1], [])
+        self.assertEqual(self.publish(self.head("success", "success", link=page), only_lower=True)[1], [])
 
     def test_only_lower_takes_back_a_success_and_writes_nothing_else(self):
         for known, state, written in (("success", "pending", 1), ("success", "error", 1), ("success", "success", 0),
