@@ -11,6 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from pr_artifact import (  # noqa: E402
+    NotPrivateError,
     PrArtifactError,
     escape_md_cell,
     publish_pr_artifact,
@@ -170,8 +171,9 @@ class PrArtifactPublishTest(unittest.TestCase):
                     os.remove(put)
                     continue
                 with contextlib.redirect_stderr(io.StringIO()), \
-                        self.assertRaisesRegex(PrArtifactError, f"the visibility of {REPO} is {visibility or 'unknown'}"):
+                        self.assertRaisesRegex(PrArtifactError, f"the visibility of {REPO} is {visibility or 'unknown'}") as e:
                     publish_pr_artifact(REPO, 1, "verification-report", "body", gh_bin=gh)
+                self.assertEqual(isinstance(e.exception, NotPrivateError), visibility is not None)
                 self.assertFalse(os.path.exists(put))
 
     def test_the_question_and_the_report_share_the_time(self):
