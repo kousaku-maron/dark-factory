@@ -3,6 +3,7 @@
 The scripts run against tests/fake_gh.py and orca/lib/tests/fake_codex.py. A precheck starts the real send_reports.py as a
 process of its own, and settle waits for it.
 """
+import datetime
 import json
 import os
 import re
@@ -78,6 +79,15 @@ class ReportCase(ScriptCase):
     def reports(self):
         return state_files.read_json(os.path.join(self.home, "state", "moody-blues", "reports.json")) or {}
 
+    def ten_minutes_pass(self):
+        """Until then a report without a page is not tried again (report_queue.ready)."""
+        reports = self.reports()
+        for entry in reports.values():
+            if entry["tried_at"]:
+                tried_at = datetime.datetime.fromisoformat(entry["tried_at"]) - datetime.timedelta(minutes=10)
+                entry["tried_at"] = tried_at.isoformat()
+        self.write_state("reports.json", json.dumps(reports))
+
     def calls(self):
         """Every call of gh, with what it was given on stdin."""
         if not os.path.exists(self.log):
@@ -123,6 +133,7 @@ class NothingOfAReportLeaks(ReportCase):
         for run, code in enumerate(codes):
             if run == 2:
                 self.notion.no_trouble()
+                self.ten_minutes_pass()
                 env = None
             self.precheck(code=code, extra_env=env)
             self.settle()
@@ -226,6 +237,7 @@ class TheLinkOfTheStatus(ReportCase):
     def test_a_failure_keeps_the_pull_request_and_is_named_and_tried_again(self):
         self.notion.trouble(CREATE, "refuse")
         for _ in range(2):
+            self.ten_minutes_pass()
             r = self.precheck()
             self.settle()
             self.assertEqual(self.status(), (FAILED, PR_URL))
@@ -233,6 +245,7 @@ class TheLinkOfTheStatus(ReportCase):
         self.assertIn("Notion refuses this", r.stderr)
         self.assertEqual(len([tool for tool, _ in self.notion.calls if tool == CREATE]), 2)
         self.notion.no_trouble()
+        self.ten_minutes_pass()
         self.precheck()
         self.settle()
         self.assertNotIn("warning", self.precheck().stderr)
@@ -244,6 +257,7 @@ class TheLinkOfTheStatus(ReportCase):
         self.settle()
         self.assertEqual((len(self.notion.pages), self.status()), (1, (FAILED, PR_URL)))
         self.notion.no_trouble()
+        self.ten_minutes_pass()
         for _ in range(2):
             self.precheck()
             self.settle()
