@@ -5,8 +5,9 @@ import dataclasses
 import re
 import urllib.parse
 
-import aerosmith
-from closing_refs import closing_refs  # aerosmith puts orca/lib on sys.path
+import aerosmith  # noqa: F401  (puts orca/lib on sys.path)
+import github
+from closing_refs import closing_refs
 
 PR_URL = re.compile(r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
 # What the check of a PR's links found: every link as it should be, some to add or remove, GitHub not read, or
@@ -37,15 +38,15 @@ def read_pr(url):
     description is. GitHub's stacked PRs (`stack`) close their issues when the stack's base is the default branch."""
     m = PR_URL.match(url)
     if not m:
-        raise aerosmith.GhError(f"{url} is not a PR's URL")
+        raise github.GhError(f"{url} is not a PR's URL")
     repository, number = m.group(1), int(m.group(2))
-    url = aerosmith.pr_url(repository, number)
-    view = aerosmith.gh_json(["api", f"repos/{repository}/pulls/{number}"])
+    url = github.pr_url(repository, number)
+    view = github.gh_json(["api", f"repos/{repository}/pulls/{number}"])
     base, default = view["base"]["ref"], view["base"]["repo"]["default_branch"]
     named = frozenset(ref.lower() for ref in closing_refs(repository, view["body"]))
     closes = named
     if base == default:
-        linked = aerosmith.gh_json(["pr", "view", url, "--json", "closingIssuesReferences"])
+        linked = github.gh_json(["pr", "view", url, "--json", "closingIssuesReferences"])
         closes = frozenset(_issue_ref(i["url"]).lower() for i in linked["closingIssuesReferences"])
     stack = view.get("stack")
     return PullRequest(url=url, repository=repository, number=number, merged=view["merged"], named=named,
@@ -53,7 +54,7 @@ def read_pr(url):
 
 
 def _issue_ref(url):
-    owner, repo, number = aerosmith.ISSUE_URL.match(url).groups()
+    owner, repo, number = github.ISSUE_URL.match(url).groups()
     return f"{owner}/{repo}#{number}"
 
 
@@ -148,9 +149,9 @@ def post_fixes(pr, fixes):
     """Comments on the PR once per task of `fixes` ({task id: (issue URL, entry of the report's fixes)}); returns
     {task id: {"status", "url"?, "error"?}}."""
     try:
-        written = set(aerosmith.gh_lines(["api", f"repos/{pr.repository}/issues/{pr.number}/comments?per_page=100",
-                                          "--paginate", "--jq", ".[].body"]))
-    except aerosmith.GhError as e:
+        written = set(github.gh_lines(["api", f"repos/{pr.repository}/issues/{pr.number}/comments?per_page=100",
+                                       "--paginate", "--jq", ".[].body"]))
+    except github.GhError as e:
         return {tid: {"status": FAILED, "error": str(e)} for tid in fixes}
     return {tid: {"status": EXISTS} if mark(tid) in written else _post_fix(pr, tid, issue_url, raw)
             for tid, (issue_url, raw) in fixes.items()}
@@ -161,19 +162,19 @@ def _post_fix(pr, tid, issue_url, raw):
         fix = parse_fix(raw)
         _check_file(pr, fix)
         body = f"{permalink(pr, fix)}\n\nissue {_ref_in(pr, issue_url)}: {fix.reason}\n\n{mark(tid)}"
-        posted = aerosmith.gh_json(["api", "--method", "POST", f"repos/{pr.repository}/issues/{pr.number}/comments",
-                                    "-f", f"body={body}"])
+        posted = github.gh_json(["api", "--method", "POST", f"repos/{pr.repository}/issues/{pr.number}/comments",
+                                 "-f", f"body={body}"])
     except InvalidFix as e:
         return {"status": INVALID, "error": str(e)}
-    except aerosmith.GhError as e:
+    except github.GhError as e:
         return {"status": FAILED, "error": str(e)}
     return {"status": POSTED, "url": posted["html_url"]}
 
 
 def _check_file(pr, fix):
     try:
-        aerosmith.gh_json(["api", f"repos/{pr.repository}/contents/{urllib.parse.quote(fix.path)}?ref={fix.commit}"])
-    except aerosmith.GhError as e:
+        github.gh_json(["api", f"repos/{pr.repository}/contents/{urllib.parse.quote(fix.path)}?ref={fix.commit}"])
+    except github.GhError as e:
         if "HTTP 404" not in str(e):
             raise
         raise InvalidFix(f"GitHub has no {fix.path} at commit {fix.commit}") from None
