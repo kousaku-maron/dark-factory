@@ -578,8 +578,8 @@ All in `state/crazy-diamond/`.
 | `workers.json` | `state.py`; the precheck queues the PR of a lost worker, or of one that someone else's push stopped, again | One record per PR with a worker: `queued`, `running`, or `moved` (someone else pushed, and no precheck has read the new head yet), its events, its item, its `run` and dispatch, its `start_head_sha`, when Orca was asked about it, its lost workers, and in `moved` the workers in a row that a push stopped |
 | `rounds.json` | `state.py` and the precheck | Per-PR worker push counts by bucket, `total`, `last_worker_head_sha`, `limit_notified`, and any unresolved `pending_round` |
 | `pending.json` | the precheck | The events of one run, waiting for the agent |
-| `processing.json` | `state.py claim` | The events the agent is working on, each marked `routed` once it is. The precheck gives the others of a run that died to the next run |
-| `stop.json` | the precheck; `state.py ack-stop` marks it reported | Why it stopped, and whether the agent told you |
+| `processing.json` | `state.py claim`, never over another; `state.py finish <generated_at>` deletes it, and only for the agent that claimed it | The events the agent is working on, each marked `routed` once it is. The precheck gives the others of a run that died to the next run |
+| `stop.json` | the precheck; `state.py ack-stop <since>` marks it reported, and only the stop with that `since` | Why it stopped, and whether the agent told you |
 | `verifier-questions.jsonl` | `state.py record-round` and `answer-question` | Append-only questions to the owner and their answers |
 | `verifier-triage.jsonl` | `state.py record-round`, `answer-question`, and `record-triage`; the precheck adds `not_triaged` entries | Append-only verifier finding dispositions; owner-approved `wontfix`, `false_positive`, and `follow_up` entries suppress matching blocking findings, and any entry but `not_triaged` stops a suggestion, in `precheck.py` |
 | `triage-reports.json` | the precheck and `state.py publish-triage` | Per PR, the commit the last report without a worker is on and a hash of the logs it was made from |

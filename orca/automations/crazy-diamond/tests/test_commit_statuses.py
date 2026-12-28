@@ -273,7 +273,7 @@ class Problems(StatusCase):
         self.route_all()
         self.start_all()
         self.assertEqual(self.wakes(), 0)
-        self.assertEqual(self.run_script("state.py", "ack-stop").returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"]).returncode, 0)
         self.assertEqual([self.wakes(), self.wakes()], [1, 1])
         self.assertTrue(self.state_file("stop.json")["reported"])
         self.after(pr(), refuse_statuses={})

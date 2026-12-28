@@ -32,15 +32,15 @@ The Automation runs with `--results-to none`, so your final message reaches no o
 
 ## 0. Check why you woke
 
-1. If `state/crazy-diamond/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put the stop reason (`message`) on the stop's item with Needs you, asking whether the owner fixed the cause. When its `kind` is `status`, say that only the commit status cannot be written and that the work on the PRs goes on. Run `python3 S/state.py ack-stop`. It marks the newest stop as reported and prints its reason. When that is another reason than the one you put on the item, a precheck stopped again meanwhile: put this one there too. Then finish.
+1. If `state/crazy-diamond/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put the stop reason (`message`) on the stop's item with Needs you, asking whether the owner fixed the cause. When its `kind` is `status`, say that only the commit status cannot be written and that the work on the PRs goes on. Run `python3 S/state.py ack-stop <since>` with the `since` that you read together with that `message`. When it exits 1 and says `stop.json is about another stop`, a precheck stopped again meanwhile: read `stop.json` again, put that reason on the item too, and run `ack-stop` with its `since`. Then finish.
 2. If `pending.json` does not exist (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .` yourself and act on its exit code.
    - `0`: go to "1. Claim".
    - `1`: nothing to do. Finish.
-   - `10` or above: as in step 1, put the reason on the stop's item, run `ack-stop`, compare what it prints, and finish.
+   - `10` or above: read `stop.json`, and as in step 1, put the reason on the stop's item, run `ack-stop <since>`, and finish.
 
 ## 1. Claim
 
-Run `python3 S/state.py claim`. In its JSON output, `events` is the changes to handle, and `workers` is the worker counts (`running`, `queued`, `max`, and `startable`, which can start now). If `startable` is 1 or more, also do step 3.
+Run `python3 S/state.py claim`. When it exits 1 and says `processing.json holds the events of another claim`, an agent works on them or died there: run `python3 S/precheck.py --home .` and act on its exit code as in step 2 of "0. Check why you woke". In its JSON output, `events` is the changes to handle, `generated_at` names this claim in "6. Finish", and `workers` is the worker counts (`running`, `queued`, `max`, and `startable`, which can start now). If `startable` is 1 or more, also do step 3.
 
 Each event has a `key`, a `kind` (`conflict`, `ci_failed`, `comment`, `verifier`, `limit_reached`, `worker_lost`, `replies_left`, or `hold_expired`), an `action`, the `pr` (`key`, `url`, `number`, `head_ref`, `base_ref`, `head_sha`, `base_sha`), and a `detail`: `{}` for a conflict, `{"sha", "failed": [{"name", "url"}], "new"}` for a CI failure (`failed` has every check that failed on the head, and `new` the names of those no event had yet), `{"comments": [{"id", "type", "author", "class", "replies", "url", "updated_at", "edited", "thread_id"?, "path"?}]}` for comments, and `{"sha", "artifact", "verdict", "blocking": [{"fingerprint", "file", "line", "summary", "failure_path"}], "suggestions": [<the same keys>]}` for a verifier artifact (`artifact` is relative to the bot home; `blocking` or `suggestions` can be empty, and a suggestion's `failure_path` can be `""`). `suggestions` holds only the ones nobody has triaged yet. `class` is `machine` (a GitHub Bot account) or `human`, and `replies` maps each reply kind to what the worker may do with it (see "Replies" in step 4). A `limit_reached` event always has `action: "notify"`, carries `pr`, and has `detail: {"bucket", "count", "limit", "head_sha", "blocked_kinds", "blocked_comments"?}` (`blocked_comments` lists `{"id", "author", "class", "url"}` when a comment bucket reached its limit). A `worker_lost` event also has `action: "notify"` and a `pr`, and its `detail` is `{"lost": [{"dispatch", "at", "why"}], "kinds"}`. A `replies_left` event has `action: "notify"`, a `pr` with only `key`, `repo`, `number`, and `url`, and the `detail` `{"state", "replies": [{"note", "comment", "url", "step", "to_post"}]}`, where `state` is `OPEN`, `MERGED`, `CLOSED`, or `UNREADABLE`. When `<bot home>/bot.json` exists or `--agent` is passed, an event that starts a worker (one with `pr` and an `action` other than `notify`) also carries `worker_model` (`{"agent", "model", "effort", "source"}`) and `worker_start_args` (a list such as `["--agent", "claude", "--model", "...", "--effort", "..."]`). A `hold_expired` event has no `pr`; its `hold` is `{"repo", "target", "until", "held_at"}`, and its action is always `notify`.
 
@@ -500,7 +500,7 @@ It works on the PR's newest verified commit and prints `result`: `published`, `c
 
 ## 6. Finish
 
-When every claimed event is routed, run `python3 S/state.py finish` and end with `NO_REPLY`.
+When every claimed event is routed, run `python3 S/state.py finish <generated_at>` with the `generated_at` that the `claim` of this run printed, and end with `NO_REPLY`. When it exits 1 and says `processing.json holds the events of another claim`, you worked for over an hour and another run has your events: leave its file alone, and end with `NO_REPLY` all the same.
 
 ## Holds
 

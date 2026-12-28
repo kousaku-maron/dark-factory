@@ -767,7 +767,7 @@ class RunTest(BotHome):
         self.script("precheck.py")  # writes the fixtures
         run = lambda: subprocess.run([wrapper, self.home], capture_output=True, text=True, env=self.env())
         self.assertEqual(run().returncode, 0)
-        self.assertEqual(self.script("state.py", "ack-stop").returncode, 0)
+        self.assertEqual(self.script("state.py", "ack-stop", self.read("stop")["since"]).returncode, 0)
         self.assertEqual(run().returncode, 1)
         self.gh.pop("fail")
         self.script("state.py", "show")
@@ -800,7 +800,7 @@ class EditedPropertyTest(BotHome):
         self.assertEqual((stop["code"], stop["kind"], stop["reported"]), (14, "schema", False))
         self.assertIn("no last edited time property", stop["message"])
         self.assertIn("hidden in the view", stop["message"])
-        self.assertEqual(self.script("state.py", "ack-stop").returncode, 0)  # the agent asked
+        self.assertEqual(self.script("state.py", "ack-stop", self.read("stop")["since"]).returncode, 0)  # the agent asked
         for _ in range(3):
             self.assertEqual(self.automation(), 1)  # asked once: later runs wake nobody
         self.assertEqual({c["op"] for c in self.calls(self.tr_log)}, {"accounts", "schema"})  # no reads, no writes

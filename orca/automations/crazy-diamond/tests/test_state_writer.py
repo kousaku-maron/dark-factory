@@ -54,22 +54,36 @@ class Stops(Race):
     def github_fails(self, why):
         self.write_fixture(dict(self.fx, fail={"exit": 1, "stderr": why}))
 
-    def test_ack_stop_does_not_overwrite_the_next_stop_and_names_the_one_it_marks(self):
+    def test_ack_stop_does_not_overwrite_the_next_stop(self):
         self.github_fails("the new stop")
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.save("stop.json", stop("the old stop"))
-                ack, _ = self.race(("state.py", "ack-stop"), before, PRECHECK)
+                self.race(("state.py", "ack-stop", LONG_AGO), before, PRECHECK)
                 found = self.state_file("stop.json")
                 self.assertIn("the new stop", found["message"])
-                self.assertEqual(found["reported"], ack.stdout == f"acknowledged: {found['message']}\n", ack.stdout)
+                self.assertIs(found["reported"], False)
+
+    def test_ack_stop_does_not_mark_a_stop_the_agent_has_not_read(self):
+        self.save("stop.json", stop("the old stop"))
+        self.github_fails("the new stop")
+        self.assertEqual(self.precheck().returncode, 12)
+        ack = self.run_script("state.py", "ack-stop", LONG_AGO)  # the agent read and told the old stop
+        found = self.state_file("stop.json")
+        self.assertIn("the new stop", found["message"])
+        self.assertIs(found["reported"], False)
+        self.assertEqual((ack.returncode, ack.stdout, ack.stderr), (
+            1, "", f"stop.json is about another stop, since {found['since']}: {found['message']}; nothing was "
+                   "acknowledged\n"))
+        self.assertEqual(self.run_script("state.py", "ack-stop", found["since"]).returncode, 0)
+        self.assertEqual(self.state_file("stop.json"), dict(found, reported=True))
 
     def test_a_precheck_that_stops_again_does_not_undo_ack_stop(self):
         self.github_fails("down")
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.edit_stop(reported=False)
-                self.race(PRECHECK, before, ("state.py", "ack-stop"))
+                self.race(PRECHECK, before, ("state.py", "ack-stop", self.state_file("stop.json")["since"]))
                 self.assertIs(self.state_file("stop.json")["reported"], True)
 
     def edit_stop(self, **changes):
@@ -80,7 +94,7 @@ class Stops(Race):
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.save("stop.json", stop("over"))
-                self.race(("state.py", "ack-stop"), before, PRECHECK)
+                self.race(("state.py", "ack-stop", LONG_AGO), before, PRECHECK)
                 self.assertIsNone(self.state_file("stop.json"))
 
 
@@ -151,7 +165,7 @@ class Events(Race):
                 self.assertEqual([e["kind"] for e in self.state_file("processing.json")["events"]], ["conflict"])
                 self.assertEqual(self.pending(), ["comment"])
                 self.assertEqual(self.run_script("state.py", "route", self.event["key"]).returncode, 0)
-                self.run_script("state.py", "finish")
+                self.finish()
                 self.age("pending.json")
                 self.assertEqual((self.precheck().returncode, self.pending()), (0, ["comment"]))
 
@@ -174,6 +188,36 @@ class Events(Race):
         self.assertEqual(self.precheck_while(start)[0], 1)
         self.assertIsNotNone(self.state_file("processing.json"))
         self.assertIsNone(self.state_file("pending.json"))
+
+    def test_an_agent_that_took_long_does_not_delete_the_events_of_the_next_one(self):
+        first = LONG_AGO
+        self.edit_state("pending.json", lambda saved: saved.update(generated_at=first))
+        self.claim()
+        self.age("processing.json")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.claim()
+        late = self.run_script("state.py", "finish", first)
+        self.assertEqual((late.returncode, late.stderr),
+                         (1, "processing.json holds the events of another claim; nothing was deleted\n"))
+        self.assertEqual(self.run_script("state.py", "route", self.event["key"]).returncode, 0)
+        self.finish()
+        self.assertIsNone(self.state_file("processing.json"))
+        self.assertEqual(self.run_script("state.py", "finish", first).returncode, 0)
+
+    def test_a_claim_does_not_take_the_place_of_another(self):
+        self.age("pending.json")
+        self.precheck_while(self.claim)
+        for _ in ("the agent works", "the agent is dead"):
+            again = self.run_script("state.py", "claim")
+            self.assertEqual((again.returncode, again.stdout, again.stderr),
+                             (1, "", "processing.json holds the events of another claim; nothing was claimed\n"))
+            self.assertEqual([e["kind"] for e in self.state_file("processing.json")["events"]], ["conflict"])
+            self.assertEqual(self.pending(), ["comment"])
+            self.age("processing.json")
+        self.age("pending.json")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.claim()
+        self.assertEqual(sorted(e["kind"] for e in self.state_file("processing.json")["events"]), ["comment", "conflict"])
 
     def test_a_precheck_keeps_what_an_agent_routes(self):
         self.run_script("state.py", "claim")
@@ -262,7 +306,7 @@ class Waiting(QuestionHome):
                     (state_command, "started", KEY, "--run", "r", "--dispatch", "d"),
                     (state_command, "done", KEY, "--run", "r"), (state_command, "reset-rounds", KEY),
                     (state_command, "hold", REPO, "1", "--for", "1h"), (state_command, "release", REPO, "1"),
-                    (state_command, "finish"), (state_command, "ack-stop"),
+                    (state_command, "finish", "x"), (state_command, "ack-stop", LONG_AGO),
                     (state_command, "record-round", *pr, "--target-sha", SHA1, "--input-file", round_file),
                     (state_command, "answer-question", *pr, "--question", "Q1", "--answer", "a")):
                 with self.subTest(command=(script.__name__, *args)):
