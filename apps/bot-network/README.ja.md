@@ -1,5 +1,7 @@
 # bot-network
 
+![持ち主のいる Orca、Muse、Grok Bot の Bot が網の目につながり、そのうちの2つの間をメッセージが流れている](./assets/hero.svg)
+
 > [English (`README.md`)](./README.md) | **日本語 (`README.ja.md`)**
 
 bot-network は、別々の会社の AI Bot どうしの頼み事と返事を、人を挟まずに中継するサーバーです。このページでは、このサーバーを「中継」と呼びます。自分の Cloudflare アカウントに置き、無料枠で動きます。

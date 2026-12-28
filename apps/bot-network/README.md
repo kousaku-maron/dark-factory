@@ -1,5 +1,7 @@
 # bot-network
 
+![Bots of Orca, Muse, and Grok Bot, each with its owner, are linked in a network, and a message is on its way between two of them](./assets/hero.svg)
+
 > **English (`README.md`)** | [日本語 (`README.ja.md`)](./README.ja.md)
 
 bot-network is a server that relays requests and replies between AI bots of different vendors, with no person in between. This page calls that server "the relay". You run it in your own Cloudflare account, and it fits the free plan.

@@ -1,8 +1,9 @@
-// The parts every picture is drawn with: letters, icons, frames, cards, lines, and labels.
+// The letters, the icons, and the page of every picture, and the frames, cards, lines, and labels of a flow.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { problems } from "./check.mjs";
+import { LOGOS, logo, logoCredits } from "./logos.mjs";
 
 const COMMANDS = { moveTo: "M", lineTo: "L", quadraticCurveTo: "Q", bezierCurveTo: "C", closePath: "Z" };
 const round = (n) => +n.toFixed(2);
@@ -17,12 +18,12 @@ export class Packages {
     this.modules = path.resolve(folder, "node_modules");
     const fontkit = createRequire(path.join(this.modules, "x.js"))("fontkit");
     const face = (name) => fontkit.openSync(path.join(this.modules, `geist/dist/fonts/geist-sans/Geist-${name}.ttf`));
-    this.faces = { medium: face("Medium"), regular: face("Regular") };
+    this.faces = { semibold: face("SemiBold"), medium: face("Medium"), regular: face("Regular") };
     this.used = new Set(); // the icons drawn so far
   }
 
-  // The path of a text that starts at 0,0 on its baseline, and its width.
-  outline(text, size, faceName) {
+  // The path of a text that starts at 0,0 on its baseline, and its width. spacing: more room after each letter.
+  outline(text, size, faceName, spacing = 0) {
     const font = this.faces[faceName];
     const scale = size / font.unitsPerEm;
     const { glyphs, positions } = font.layout(text);
@@ -34,13 +35,14 @@ export class Packages {
         d += COMMANDS[command] + args.map((v, j) =>
           round(j % 2 ? -(v + at.yOffset) * scale : x + (v + at.xOffset) * scale)).join(" ");
       }
-      x += at.xAdvance * scale;
+      x += at.xAdvance * scale + spacing;
     });
     return { d, width: x };
   }
 
   icon(name, x, y, size, color) {
     this.used.add(name);
+    if (LOGOS[name]) return logo(this.modules, name, x, y, size, color);
     const file = path.join(this.modules, BRANDS.includes(name) ? "simple-icons" : "lucide-static", `icons/${name}.svg`);
     const shapes = name === "bee" ? BEE : fs.readFileSync(file, "utf8")
       .replace(/<!--[\s\S]*?-->/g, "").replace(/<title>.*?<\/title>/, "")
@@ -50,24 +52,52 @@ export class Packages {
     return `<g transform="translate(${round(x)} ${round(y)}) scale(${round(size / 24)})" ${paint}>${shapes}</g>`;
   }
 
-  // Who made the letters and the icons.
+  // Who made the letters, the icons, and the logos.
   credits() {
-    const lucide = fs.readFileSync(path.join(this.modules, "lucide-static/LICENSE"), "utf8").split("\n---")[0].trim();
+    const used = [...this.used];
     const marks = BRANDS.filter((name) => this.used.has(name)).map((name) => BRAND_NAMES[name]);
-    const others = [];
-    if (marks.length) others.push(`${marks.join(" and ")} mark${marks.length > 1 ? "s" : ""}: Simple Icons (CC0 1.0).`);
-    if (this.used.has("bee")) others.push("The bee is drawn for this picture.");
-    const icons = [...others, `${others.length ? "The other icons" : "Icons"}: Lucide.`].join(" ");
-    return `Letters: outlines of Geist (SIL Open Font License 1.1).\n${icons}\n\n${lucide}`;
+    const icons = [];
+    if (marks.length) icons.push(`${marks.join(" and ")} mark${marks.length > 1 ? "s" : ""}: Simple Icons (CC0 1.0).`);
+    if (this.used.has("bee")) icons.push("The bee is drawn for this picture.");
+    const licenses = [];
+    if (used.some((name) => name !== "bee" && !BRANDS.includes(name) && !LOGOS[name])) {
+      icons.push(`${icons.length ? "The other icons" : "Icons"}: Lucide.`);
+      licenses.push(fs.readFileSync(path.join(this.modules, "lucide-static/LICENSE"), "utf8").split("\n---")[0].trim());
+    }
+    const logos = logoCredits(used.filter((name) => LOGOS[name]));
+    if (logos) licenses.push(logos);
+    return ["Letters: outlines of Geist (SIL Open Font License 1.1).", icons.join(" ")].filter(Boolean).join("\n")
+      + licenses.map((text) => `\n\n${text}`).join("");
   }
+}
+
+// The whole SVG: the black page with its dots, and the body on it. defs: what the body refers to.
+export function page({ width, height, title, description, credits, defs, body }) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-labelledby="flow-title flow-desc">
+<!-- Made by dev/flow-picture.mjs. Change that file, not this one.
+${credits}
+-->
+<title id="flow-title">${title}</title>
+<desc id="flow-desc">${description}</desc>
+<defs>
+<pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r=".8" fill="#fff" fill-opacity=".17"/></pattern>
+<radialGradient id="fade" cx=".5" cy=".45" r=".72"><stop offset=".35" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<mask id="soft"><rect width="${width}" height="${height}" fill="url(#fade)"/></mask>
+${defs}
+</defs>
+<rect width="${width}" height="${height}" rx="12" fill="#000"/>
+<rect width="${width}" height="${height}" fill="url(#dots)" mask="url(#soft)"/>
+${body.join("\n")}
+</svg>
+`;
 }
 
 // --- Parts of the picture ---
 
-const WHITE = "#ededed";
+export const WHITE = "#ededed";
 const GRAY = "#8f8f8f";
 const BLACK = "#0a0a0a";
-const ORANGE = "#ff9233";
+export const ORANGE = "#ff9233";
 const WIDTH = 850;
 const SMALL = 11.5;
 const NOTE_LINE = 16;
@@ -209,24 +239,11 @@ export class Picture {
   svg(title, description) {
     const found = [...this.tooWide, ...problems(this)];
     if (found.length) throw new Error(`${title}:\n  ${found.join("\n  ")}`);
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${this.width} ${this.height}" width="${this.width}" height="${this.height}" role="img" aria-labelledby="flow-title flow-desc">
-<!-- Made by dev/flow-picture.mjs. Change that file, not this one.
-${this.packages.credits()}
--->
-<title id="flow-title">${title}</title>
-<desc id="flow-desc">${description}</desc>
-<defs>
-<pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r=".8" fill="#fff" fill-opacity=".17"/></pattern>
-<radialGradient id="fade" cx=".5" cy=".45" r=".72"><stop offset=".35" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-<mask id="soft"><rect width="${this.width}" height="${this.height}" fill="url(#fade)"/></mask>
-<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-</defs>
-<rect width="${this.width}" height="${this.height}" rx="12" fill="#000"/>
-<rect width="${this.width}" height="${this.height}" fill="url(#dots)" mask="url(#soft)"/>
-<rect x=".5" y=".5" width="${this.width - 1}" height="${this.height - 1}" rx="11.5" fill="none" stroke="url(#edge)"/>
-${[...this.frames, ...this.lines, ...this.cards].join("\n")}
-</svg>
-`;
+    const defs = '<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>';
+    const edge = `<rect x=".5" y=".5" width="${this.width - 1}" height="${this.height - 1}" rx="11.5" fill="none" stroke="url(#edge)"/>`;
+    return page({
+      width: this.width, height: this.height, title, description, credits: this.packages.credits(),
+      defs, body: [edge, ...this.frames, ...this.lines, ...this.cards],
+    });
   }
 }
-
