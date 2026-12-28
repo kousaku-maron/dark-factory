@@ -16,11 +16,15 @@ text in its arguments. how is one of
   silent  it is done, and no answer ever comes
   async   it is done, and the answer is a task that still runs
   vague   it is done, and the answer names no page
+  empty   it is done, and the answer is {}
+  freeze  it is done and answered, and then nothing is read any more, also not after SIGTERM
   hang    nothing is done, and no answer ever comes
 """
 import json
 import os
+import signal
 import sys
+import time
 import uuid
 
 QUERY, CREATE, UPDATE = "notion.query-data-sources", "notion.notion-create-pages", "notion.notion-update-page"
@@ -169,7 +173,7 @@ def answer_call(notion, state, tool, args, how):
     check(args.pop("link_id", None) in [link["link_id"] for link in state["links"]], "unknown link_id")
     answer = {QUERY: query, CREATE: create, UPDATE: update}[tool](state, args)
     notion.change(pages=state["pages"])
-    return {"async": {"async_task": {"id": "task-1", "status": "running"}}, "vague": {"pages": []}}.get(how, answer)
+    return {"async": {"async_task": {"id": "task-1", "status": "running"}}, "vague": {"pages": []}, "empty": {}}.get(how, answer)
 
 
 def silence():
@@ -179,7 +183,7 @@ def silence():
 
 
 def handle(notion, method, params):
-    """The result of a JSON-RPC request."""
+    """(the result of a JSON-RPC request, whether to freeze after it)."""
     state, on = notion._load(), params.get("tool", method)
     said = json.dumps(params, ensure_ascii=False)
     how = next((t["how"] for t in state["troubles"] if t["on"] == on and t["text"] in said), None)
@@ -188,11 +192,11 @@ def handle(notion, method, params):
     if method == "mcpServerStatus/list":
         described = {"description": "The account to use. One of: " + json.dumps(state["links"])}
         tools = {name: {"name": name, "inputSchema": {"properties": {"link_id": described}}} for name in TOOLS}
-        return {"data": [{"name": "codex_apps", "tools": tools}]}
+        return {"data": [{"name": "codex_apps", "tools": tools}]}, False
     if method == "thread/start":
-        return {"thread": {"id": "thread-1"}}
+        return {"thread": {"id": "thread-1"}}, False
     if method != "mcpServer/tool/call":
-        return {}
+        return {}, False
     try:
         text, error = json.dumps(answer_call(notion, state, on, params["arguments"], how), ensure_ascii=False), False
     except ToolError as e:
@@ -201,7 +205,7 @@ def handle(notion, method, params):
         sys.exit(1)
     if how == "silent":
         silence()
-    return {"content": [{"type": "text", "text": text}], "isError": error}
+    return {"content": [{"type": "text", "text": text}], "isError": error}, how == "freeze"
 
 
 def main():
@@ -219,8 +223,13 @@ def main():
         params = message.get("params") or {}
         if "tool" in params:
             log({"tool": params["tool"], "arguments": params["arguments"]})
-        result = handle(notion, message["method"], params)
+        result, freeze = handle(notion, message["method"], params)
+        if freeze:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
         print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}, ensure_ascii=False), flush=True)
+        if freeze:
+            time.sleep(60)  # whoever waits for this one to end is late
+            sys.exit(1)
 
 
 if __name__ == "__main__":
