@@ -232,6 +232,71 @@ class Starts(Race):
         self.assertEqual(self.saved(), ("running", 1, None))
 
 
+class DeadAgents(Race):
+    """An agent claims the news that A's PR closed and that D is no longer assigned to the owner, and dies."""
+
+    TOLD = ([(D, "assignee removed")], [f"pr_closed:{A}-b1"])
+
+    def setUp(self):
+        super().setUp()
+        self.write_fixture(dict(self.fx, rows=[row(A), row(D)]))
+        self.assertEqual(self.precheck().returncode, 0)
+        self.agent_run()
+        first, _ = self.start(), self.start()
+        self.report(first["bundle"], pr=PR, handled=[body(A)])
+        self.set_pr(PR, state="CLOSED", draft=False)
+        self.edit_rows(**{D: {"assignees": []}})
+        self.assertEqual(self.precheck().returncode, 0)
+        self.ok("claim")
+        self.assertEqual(self.news("processing"), self.TOLD)
+        self.age("processing")
+
+    def news(self, name):
+        batch = self.read(name) or {"changed": [], "events": []}
+        return [(c["id"], c["reason"]) for c in batch["changed"]], [e["id"] for e in batch["events"]]
+
+    def test_the_next_agent_is_told_what_a_dead_one_was(self):
+        dead = self.read("processing")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.news("pending"), self.TOLD)
+        self.assertEqual([self.read("pending")[k] for k in ("changed", "events")], [dead[k] for k in ("changed", "events")])
+        self.assertIsNone(self.read("processing"))
+        self.ok("claim")
+        self.ok("release", self.read("processing")["generated_at"])
+        self.assertEqual(self.precheck().returncode, 1, "told once")
+
+    def test_a_precheck_that_stops_or_records_the_baseline_loses_nothing(self):
+        self.write_config(dict(base_config(), adapter="no-such-adapter"))
+        self.assertEqual(self.precheck().returncode, 13)
+        self.write_config(base_config())
+        self.assertEqual(self.run_script("precheck.py", "--baseline").returncode, 0)
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.news("pending"), self.TOLD)
+
+    def test_a_ticket_that_changed_again_keeps_the_reason_the_dead_agent_had(self):
+        self.edit_rows(**{D: {"status": "In review"}})
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.news("pending"), ([(D, "assignee removed"), (D, "status changed")],
+                                                self.TOLD[1]))
+
+    def test_a_precheck_that_dies_before_it_drops_the_dead_batch_tells_it_once(self):
+        with mock.patch.object(state_writer._Writer, "write_processing", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.main(precheck)
+        self.assertEqual((self.news("pending"), self.news("processing")), (self.TOLD, self.TOLD))
+        self.assertEqual(self.run_script("state.py", "claim").returncode, 1)
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual((self.news("pending"), self.read("processing")), (self.TOLD, None))
+
+    def test_an_agent_that_only_took_long_ends_its_batch_after_a_precheck_that_stopped(self):
+        self.write_config(dict(base_config(), adapter="no-such-adapter"))
+        self.assertEqual(self.precheck().returncode, 13)
+        self.write_config(base_config())
+        self.ok("release", self.read("processing")["generated_at"])
+        self.assertEqual(self.precheck().returncode, 1)
+        self.assertIsNone(self.read("pending"))
+
+
 class Goals(Race):
     def setUp(self):
         super().setUp()

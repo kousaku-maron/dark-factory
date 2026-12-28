@@ -177,6 +177,8 @@ When it stops with 10 or above, the reason stays in `state/aerosmith/stop.json`.
 
 The precheck does not hold the lock while it reads Notion and GitHub. When the agent changes `state.json` or claims `pending.json` in that time, the precheck writes nothing of what it found, and the next run finds it again.
 
+An agent that works for over an hour counts as dead. The next precheck then gives the changes and events of that agent's `processing.json` to the next agent, before the new ones. It cannot tell which of them the first agent had handled, so you may be told of one twice.
+
 ### Settings
 
 | Setting | Default | Meaning |

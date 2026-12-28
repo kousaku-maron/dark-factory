@@ -58,7 +58,7 @@ Run `python3 S/state.py claim`. When it exits 1 and says `processing.json holds 
 - `generated_at`: names this claim in "8. Finish".
 - `triage`: tickets with tasks that need a label or a goal, each as `{"ticket", "tasks": [{"id", "kind", "ref", "title", "needs"}]}`. `needs` holds `label`, `target`, or both. An issue task also carries `candidates` (goal PR numbers the precheck found) and `retarget` (a worker's reason when it sent the task back).
 - `route`: goals with open tasks to put in a bundle.
-- `changed`: status, assignee, or membership changes of tickets with an open bundle (`reason`, `before`, `ticket`, `bundles`).
+- `changed`: status, assignee, or membership changes of tickets with an open bundle (`reason`, `before`, `ticket`, `bundles`), oldest first. A ticket that changed again after an agent died has an entry for each change.
 - `events`, each with `kind`, `ticket` (the lead ticket), `tickets`, `item`, `pr`, and `tasks`:
   - `pr_closed`: a bundle's PR closed without merging (`bundle`). Its tasks are already stopped.
   - `order_broken`: a PR the bundle's PR had to merge before (`before`) merged first (`bundle`).
@@ -68,7 +68,7 @@ Run `python3 S/state.py claim`. When it exits 1 and says `processing.json holds 
 - `worker_model` (optional): the resolved worker model (`agent`, `model`, `effort`, `source`). Present when `<bot home>/bot.json` exists or `--agent <agent>` was passed to `precheck.py`.
 - `worker_start_args` (optional): the CLI flags for `orca orchestration worker-start` (`["--agent", "<agent>", ...]`), present with `worker_model`.
 
-One run lasts from the claim to the `release` in step 8, and the precheck does not start another run in between.
+One run lasts from the claim to the `release` in step 8, and the precheck does not start another run in between, unless the run takes over an hour: then its agent counts as dead, and the next agent gets its `changed` and `events` again, also those the dead one had handled.
 
 ## 2. Changes and events
 

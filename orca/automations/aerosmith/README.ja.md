@@ -177,6 +177,8 @@ python3 scripts/aerosmith/precheck.py --home .
 
 precheck は、Notion と GitHub を読んでいる間はロックを持たない。その間にエージェントが `state.json` を変えるか `pending.json` を受け取ると、precheck は見つけたものを何も書かず、次の実行がもう一度見つける。
 
+1 時間を超えて動いているエージェントは、落ちたものとみなす。次の precheck は、そのエージェントの `processing.json` にある変更と出来事を、新しいものの前に置いて次のエージェントに渡す。前のエージェントがどれを片付けたかは分からないので、同じものを 2 回知らせることがある。
+
 ### 設定
 
 | 設定 | 既定 | 意味 |
