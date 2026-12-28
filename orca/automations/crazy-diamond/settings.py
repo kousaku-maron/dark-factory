@@ -3,6 +3,7 @@ from automation_settings import AutomationSettingsSpec, SettingFieldSpec, Worker
 import commit_status
 import crazy_diamond
 import pr_authors
+import report_to
 
 ACTION_FIELDS = {  # kind -> the field's label, and what its standard job does
     "conflict": ("対応: コンフリクト", "ベースブランチを取り込んで、コンフリクトを解消する"),
@@ -163,12 +164,36 @@ SETTINGS = AutomationSettingsSpec(
             empty_removes_key=True,
         ),
         SettingFieldSpec(
-            key="publish_pr_artifact",
-            label="PR Artifact を公開",
+            key="report_to",
+            label="レポートを書く場所",
+            hint="github は PR Artifact に公開します。公開リポジトリがあると、設定の誤りとして止まります。notion は Notion のページに"
+                 "書き、「Notion コネクタ名」と「Notion データソース」も要ります。",
             group="general",
-            field_type="bool",
-            default=crazy_diamond.DEFAULT_PUBLISH_PR_ARTIFACT,
-            quote_bool=False,
+            field_type="enum",
+            default=report_to.NONE,
+            options=report_to.VALUES,
+            option_labels={
+                report_to.NONE: "書かない (none)",
+                report_to.GITHUB: "PR (github)",
+                report_to.NOTION: "Notion (notion)",
+            },
+            quote_string=False,
+        ),
+        SettingFieldSpec(
+            key="notion.link_name",
+            label="Notion コネクタ名",
+            group="notion",
+            field_type="string",
+            default="",
+            empty_removes_key=True,
+        ),
+        SettingFieldSpec(
+            key="notion.data_source",
+            label="Notion データソース",
+            group="notion",
+            field_type="string",
+            default="",
+            empty_removes_key=True,
         ),
         SettingFieldSpec(
             key="publish_commit_status",

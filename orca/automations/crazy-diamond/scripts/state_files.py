@@ -19,6 +19,7 @@ FILE_NAMES = {
     "verifier_triage": "verifier-triage.jsonl",
     "verifier_questions": "verifier-questions.jsonl",
     "triage_reports": "triage-reports.json",
+    "reports": "reports.json",
     "outlook": "outlook.json",
     "replies": "replies.json",
     "reply_notices": "reply-notices.json",
@@ -33,6 +34,7 @@ class State:
             setattr(self, name, os.path.join(state_dir, filename))
         self.lock = os.path.join(state_dir, "state.lock")
         self.replies_lock = os.path.join(state_dir, "replies.lock")
+        self.reports_lock = os.path.join(state_dir, "reports.lock")
 
 
 def read_json(path, default=None):

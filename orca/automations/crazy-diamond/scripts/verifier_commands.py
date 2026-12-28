@@ -13,6 +13,7 @@ import decline_grounds
 import follow_up_item
 import outlook
 import record_fields
+import send_reports
 import standing_triage
 import state_files
 import state_writer
@@ -22,6 +23,7 @@ import verifier_findings
 import verifier_log
 import verifier_questions
 import verifier_triage
+from report_to import GITHUB, NONE, NOTION, ReportTo
 from verification_artifacts import finding_fingerprint, list_pr_artifacts
 
 RECORD_TRIAGE_USAGE = (
@@ -53,14 +55,14 @@ def parse_item_flag(opts):
 
 
 def verifier_config(home):
-    """(publish_pr_artifact, verifier_artifacts_dir), or the defaults with a warning when the config is broken."""
+    """(report_to, verifier_artifacts_dir), or the defaults with a warning when the config is broken."""
     try:
         cfg = crazy_diamond.load_config(home)
-        return cfg.publish_pr_artifact, cfg.verifier_artifacts_dir
+        return cfg.report_to, cfg.verifier_artifacts_dir
     except crazy_diamond.ConfigError as e:
         if os.path.exists(os.path.join(home, crazy_diamond.CONFIG_REL)):
-            print(f"warning: disabling PR artifact publish due to config error: {e}", file=sys.stderr)
-        return crazy_diamond.DEFAULT_PUBLISH_PR_ARTIFACT, None
+            print(f"warning: making no report due to config error: {e}", file=sys.stderr)
+        return ReportTo(), None
 
 
 def read_logs(state):
@@ -69,20 +71,29 @@ def read_logs(state):
             verifier_triage.read_log(state.verifier_triage))
 
 
-def emit_published(state, output, publish_enabled, logs, written, verifier_artifacts_dir):
-    """Publishes the report of the PR of written and prints output with the result. Call it outside state.lock."""
-    if publish_enabled:
+def queue_page(report_to, writer, state, written, *, answers=False):
+    """triage_report.queue_page, when the reports go to Notion."""
+    if report_to.to == NOTION:
+        triage_report.queue_page(writer, state, written, answers=answers)
+
+
+def emit_published(state, output, report_to, logs, written, verifier_artifacts_dir):
+    """Publishes the report of the PR of written when the reports go to GitHub, and prints output with the result. Call it
+    outside state.lock."""
+    if report_to.to == NONE:
+        return cli_args.emit(output)
+    if report_to.to == GITHUB:
         lines, entries = logs
         error = triage_report.publish_verification_triage(
             entries, verifier_questions.fold(lines, entries), written, verifier_artifacts_dir)
-        standing_triage.record_command_published(state, written["repo"], written["pr_number"])
         output["pr_artifact_published"] = error is None
         if error is not None:
             output["pr_artifact_error"] = error
+    standing_triage.record_command_published(state, written["repo"], written["pr_number"])
     return cli_args.emit(output)
 
 
-def record_triage(home, state, args, publish_enabled=False, verifier_artifacts_dir=None):
+def record_triage(home, state, args, report_to, verifier_artifacts_dir):
     required = ("--repo", "--pr", "--target-sha", "--artifact", "--disposition", "--actor", "--reason")
     optional = ("--detail", "--commit-sha", "--grounds-file", "--item", "--fingerprint", "--skill", "--file", "--summary")
     try:
@@ -142,15 +153,18 @@ def record_triage(home, state, args, publish_enabled=False, verifier_artifacts_d
             entry["item"] = follow_up_item.read_open_item(item_number, entry["repo"], pr_number, [fingerprint])
         with outlook.recording(home, state) as writer:
             recorded = verifier_triage.validate_entry(entry)
+            # The owner's decision without a commit is an answer, also when they split the findings of a question.
+            queue_page(report_to, writer, state, recorded,
+                       answers=recorded["actor"] == "owner" and recorded["commit_sha"] is None)
             writer.append_triage([recorded])
-            logs = read_logs(state) if publish_enabled else None
+            logs = read_logs(state) if report_to.to == GITHUB else None
     except record_fields.TriageError as e:
         return cli_args.usage_exit(f"invalid triage entry: {e}")
 
-    return emit_published(state, recorded, publish_enabled, logs, recorded, verifier_artifacts_dir)
+    return emit_published(state, recorded, report_to, logs, recorded, verifier_artifacts_dir)
 
 
-def record_round(home, state, args, publish_enabled, verifier_artifacts_dir):
+def record_round(home, state, args, report_to, verifier_artifacts_dir):
     dry_run = "--dry-run" in args
     try:
         opts = cli_args.parse_required_flags([a for a in args if a != "--dry-run"],
@@ -165,7 +179,11 @@ def record_round(home, state, args, publish_enabled, verifier_artifacts_dir):
             lines, entries = read_logs(state)
             asked, recorded = verifier_questions.plan_round(
                 raw, verifier_artifacts_dir, repo, pr_number, opts["--target-sha"], lines, entries)
+            # The report goes on the commit of a fix, when there is one.
+            written = next((e for e in reversed(recorded) if e["disposition"] == "fixed"), recorded[-1] if recorded else None)
             if not dry_run:
+                if written:
+                    queue_page(report_to, writer, state, written)
                 # A run that dies in between leaves questions without records, which the next round asks again.
                 if asked:
                     writer.append_questions(asked)
@@ -182,10 +200,9 @@ def record_round(home, state, args, publish_enabled, verifier_artifacts_dir):
         return 0
     output = {"questions": [q["id"] for q in asked], "records": recorded,
               "numbers": verifier_findings.read_verified_pr(verifier_artifacts_dir, repo, pr_number).numbers}
-    if not recorded:
+    if not written:
         return cli_args.emit(output)
-    written = next((e for e in reversed(recorded) if e["disposition"] == "fixed"), recorded[-1])
-    return emit_published(state, output, publish_enabled, (lines + asked, entries + recorded), written,
+    return emit_published(state, output, report_to, (lines + asked, entries + recorded), written,
                           verifier_artifacts_dir)
 
 
@@ -222,7 +239,7 @@ def find_question(logs, repo, pr_number, qid):
     return question
 
 
-def answer_question(home, state, args, publish_enabled, verifier_artifacts_dir):
+def answer_question(home, state, args, report_to, verifier_artifacts_dir):
     try:
         opts = cli_args.parse_required_flags(args, ("--repo", "--pr", "--question"),
                                              ("--option", "--answer", "--disposition", "--item", "--actor"), ANSWER_QUESTION_USAGE)
@@ -279,6 +296,7 @@ def answer_question(home, state, args, publish_enabled, verifier_artifacts_dir):
                 "commit_sha": None,
                 "item": item,
             }) for fingerprint in (verifier_questions.question_findings(question) if disposition else [])]
+            queue_page(report_to, writer, state, question, answers=True)
             writer.append_questions([answered])
             if recorded:
                 writer.append_triage(recorded)
@@ -287,24 +305,29 @@ def answer_question(home, state, args, publish_enabled, verifier_artifacts_dir):
     return emit_published(
         state,
         {"question": question["id"], "option": option, "text": answered["text"], "actor": actor, "records": recorded},
-        publish_enabled, (lines + [answered], entries + recorded), question, verifier_artifacts_dir)
+        report_to, (lines + [answered], entries + recorded), question, verifier_artifacts_dir)
 
 
-def publish_triage(state, args, publish_enabled, verifier_artifacts_dir):
+def publish_triage(home, state, args, report_to, verifier_artifacts_dir):
     try:
         opts = cli_args.parse_required_flags(args, ("--repo", "--pr"), (), PUBLISH_TRIAGE_USAGE)
         repo, pr_number = cli_args.parse_repo_flag(opts["--repo"]), cli_args.parse_number_flag(opts, "--pr")
     except ValueError as e:
         return cli_args.usage_exit(str(e))
-    if not publish_enabled or not verifier_artifacts_dir:
+    if report_to.to == NONE or not verifier_artifacts_dir:
         return cli_args.emit({"result": standing_triage.NOTHING,
-                              "why": "the config lacks publish_pr_artifact: true or verifier_artifacts_dir"})
+                              "why": f"the config has report_to: {NONE}, or lacks verifier_artifacts_dir"})
     artifacts = list_pr_artifacts(verifier_artifacts_dir, repo, pr_number)
     if not artifacts:
         return cli_args.emit({"result": standing_triage.NOTHING, "why": f"no verifier artifact of {repo}#{pr_number} is saved"})
     sha = artifacts[0]["target_sha"]
-    result, why = standing_triage.publish(state, verifier_artifacts_dir, repo, pr_number, sha, seconds=60,
-                                          ask_github=True)
+    if report_to.to == NOTION:
+        result, why = standing_triage.queue(state, verifier_artifacts_dir, repo, pr_number, sha, by_hand=True)
+        if result == standing_triage.QUEUED:
+            send_reports.start(home)
+    else:
+        result, why = standing_triage.publish(state, verifier_artifacts_dir, repo, pr_number, sha, seconds=60,
+                                              ask_github=True)
     cli_args.emit({"result": result, "target_sha": sha, "why": why})
     return 1 if result == standing_triage.FAILED else 0
 

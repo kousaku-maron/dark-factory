@@ -3,7 +3,8 @@
 The record commands publish the report on the commit a worker or the owner acted on. A later commit whose findings
 leave nothing to handle wakes no worker, so nobody records anything there and it would have no report. Only this report
 says what the newest run saw of each earlier finding, also when all are solved. So this publishes it on that commit from
-what the logs already say, with no agent and no new decision. Python standard library only.
+what the logs already say, with no agent and no new decision: publish on the PR, and queue as a page in Notion. Python
+standard library only.
 """
 from __future__ import annotations
 
@@ -14,6 +15,8 @@ import sys
 import time
 import uuid
 
+import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
+import report_queue
 import state_files
 import state_writer
 import triage_report
@@ -21,9 +24,10 @@ import verifier_findings
 import verifier_questions
 import verifier_triage
 from pr_artifact import PrArtifactError, publish_pr_artifact, read_pr_artifact
+from report_to import GITHUB, NOTION
 from verification_artifacts import artifact_findings, list_pr_artifacts, past_findings, standing_findings
 
-PUBLISHED, CURRENT, NOTHING, FAILED = "published", "current", "nothing", "failed"
+PUBLISHED, QUEUED, CURRENT, NOTHING, FAILED = "published", "queued", "current", "nothing", "failed"
 MAX_ROUNDS = 3  # a log that changes while the report is on its way is published again
 
 
@@ -65,6 +69,39 @@ def _remember(writer, state, key, value):
     writer.write_triage_reports({"prs": {**_published(state), key: value}})
 
 
+def _saved(state, to, repo, pr_number, sha):
+    """(the lines about questions and the triage records of the PR, what triage-reports.json remembers of its report, and
+    what it would remember of one made now). A report that went elsewhere before is none where reports go to now."""
+    with state_writer.locked(state):
+        lines, entries = ([x for x in log if (x["repo"], x["pr_number"]) == (repo, pr_number)] for log in (
+            verifier_questions.read_log(state.verifier_questions),
+            verifier_triage.read_log(state.verifier_triage)))
+        before = _published(state).get(f"{repo}#{pr_number}")
+    logs = json.dumps([lines, entries], sort_keys=True, ensure_ascii=False).encode()
+    return lines, entries, before, {"to": to, "sha": sha, "logs": hashlib.sha256(logs).hexdigest()}
+
+
+def queue(state, artifacts_dir, repo, pr_number, sha, by_hand=False):
+    """Makes the page of the report on commit sha due, for the same commits as publish. Returns (QUEUED, CURRENT, NOTHING,
+    or FAILED, why). What triage-reports.json remembers may be from before the reports went to Notion, so it counts only for
+    a commit that is in reports.json, and with by_hand not at all."""
+    key = report_queue.key_of(repo, pr_number, sha)
+    try:
+        _, entries, before, made_from = _saved(state, NOTION, repo, pr_number, sha)
+        remembers = not by_hand and key in state_files.read_json(state.reports, {})
+        if remembers and before == made_from:
+            return CURRENT, f"the page of {sha} says all the logs do, or is on its way"
+        why = _why_nothing(artifacts_dir, repo, pr_number, sha, entries, trust_records=remembers and before is None)
+        if why:
+            return NOTHING, why
+        with state_writer.locked(state) as writer:
+            writer.write_reports(report_queue.add(state_files.read_json(state.reports, {}), key))
+            _remember(writer, state, f"{repo}#{pr_number}", made_from)
+    except state_writer.LockBusy as e:
+        return FAILED, str(e)
+    return QUEUED, f"scripts/send_reports.py writes the page of {sha} to Notion"
+
+
 def publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github=False):
     """Publishes the report on commit sha when it has past findings, or findings of which none waits for a worker, in at
     most seconds.
@@ -83,13 +120,7 @@ def _publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github):
     stop_at = time.monotonic() + seconds
     key, result = f"{repo}#{pr_number}", None
     for _ in range(MAX_ROUNDS):
-        with state_writer.locked(state):
-            lines, entries = ([x for x in log if (x["repo"], x["pr_number"]) == (repo, pr_number)] for log in (
-                verifier_questions.read_log(state.verifier_questions),
-                verifier_triage.read_log(state.verifier_triage)))
-            before = _published(state).get(key)
-        logs = json.dumps([lines, entries], sort_keys=True, ensure_ascii=False).encode()
-        made_from = {"sha": sha, "logs": hashlib.sha256(logs).hexdigest()}
+        lines, entries, before, made_from = _saved(state, GITHUB, repo, pr_number, sha)
         if before == made_from and (result or not ask_github):
             return result or CURRENT, f"the report on {sha} says all the logs do"
         # What this call may have sent over a newer text is put right, whatever else changed meanwhile.
@@ -132,9 +163,9 @@ def _or_warn():
 
 
 def record_command_published(state, repo, pr_number):
-    """Makes the next publish ask GitHub again. Call it after a record command's own publish: that one may have been
-    slow and have landed over a newer report. The records of the command are saved by then, so a busy lock is no failure of
-    the command."""
+    """Makes the next publish ask GitHub again, and the next queue make the page due again. Call it after a record
+    command's own publish: that one may have been slow and have landed over a newer report. The records of the command are
+    saved by then, so a busy lock is no failure of the command."""
     with _or_warn(), state_writer.locked(state) as writer:
         _remember(writer, state, f"{repo}#{pr_number}", {"ask_again": uuid.uuid4().hex})
 

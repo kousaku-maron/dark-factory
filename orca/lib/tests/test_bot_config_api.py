@@ -1907,16 +1907,21 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
         self.assertEqual(res["code"], "validation_error")
 
     def test_crazy_diamond_verifier_settings_save_and_clear(self) -> None:
+        source = "collection://12345678-1234-1234-1234-123456789abc"
         code, res = self.save(
             "crazy-diamond",
-            {"verifier_artifacts_dir": "state/verifications", "round_limits.verifier": 4, "publish_pr_artifact": True},
+            {"verifier_artifacts_dir": "state/verifications", "round_limits.verifier": 4, "report_to": "notion",
+             "notion.link_name": "Work", "notion.data_source": source},
         )
         self.assertEqual(code, 0, res)
         entry = self.entry("crazy-diamond")
         self.assertIsNone(entry["settingsError"])
         self.assertEqual(entry["settings"]["verifier_artifacts_dir"], "state/verifications")
         self.assertEqual(entry["settings"]["round_limits.verifier"], 4)
-        self.assertTrue(entry["settings"]["publish_pr_artifact"])
+        self.assertEqual([entry["settings"][key] for key in ("report_to", "notion.link_name", "notion.data_source")],
+                         ["notion", "Work", source])
+        code, res = self.save("crazy-diamond", {"notion.link_name": ""})
+        self.assertEqual((code, res["code"]), (1, "validation_error"))
 
         # crazy-diamond refuses an empty path, so clearing it drops the key, which turns verifier events off.
         for bad in ("/srv/verifications", "../verifications", "."):

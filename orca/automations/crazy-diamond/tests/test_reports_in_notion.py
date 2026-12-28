@@ -1,0 +1,437 @@
+"""Where the verification-triage goes: with every report_to, what of it GitHub gets, and with report_to: notion, the pages,
+the links of the commit statuses, and what a Notion that fails does to them.
+
+The scripts run against tests/fake_gh.py and orca/lib/tests/fake_codex.py. The precheck starts send_reports.py as it does
+for a real bot, and each test waits for that process to end.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+
+import test_crazy_diamond as base
+from test_crazy_diamond import OTHER_REPO, REPO, check, pr_node
+from test_verifier_questions import PUSHED, SHA1, SHA2, QuestionHome, fp, question, record
+
+import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
+import report_queue
+
+sys.path.insert(0, os.path.join(base.HERE, "..", "..", "..", "lib", "tests"))
+import fake_codex
+import races
+
+CRASH, SPLIT = "marker-crash an empty cart ends in an error", "marker-split the total is computed twice"
+REASON, ANSWER, NOTE = "marker-reason", "marker-answer", "marker-note"
+MARKERS = (CRASH, SPLIT, REASON, ANSWER, NOTE)
+PR_URL = f"https://github.com/{REPO}/pull/1"
+MARK = "#automation-status=crazy-diamond"
+PASSED = check("ci", "SUCCESS")
+UNKNOWN = {"fail_visibility": {"exit": 1, "stderr": "HTTP 503"}}
+PUBLIC = {"visibility": {REPO: "PUBLIC"}}
+
+
+class ReportHome(QuestionHome):
+    """In a public repository, with the reports in Notion. PR 1 is at SHA1, where two findings wait."""
+    codex = None  # the program instead of the fake one
+
+    def setUp(self):
+        super().setUp()
+        self.notion = fake_codex.FakeNotion(self.home)
+        self.addCleanup(self.wait_for_sender)
+        self.write_fixture({**self.fx, **PUBLIC})
+        self.report_to("notion")
+
+    def report_to(self, to, **notion):
+        self.configure(report_to=to, publish_commit_status="true", notion={
+            "link_name": "Work", "data_source": f"collection://{fake_codex.DATA_SOURCE_ID}", **notion})
+
+    def script_env(self, **more):
+        # setUp of the base runs the precheck before there is a Notion.
+        notion = self.notion.env if hasattr(self, "notion") else {}
+        return super().script_env(**{**notion, **({"CODEX_BIN": self.codex} if self.codex else {}), **more})
+
+    def senders(self):
+        """The processes of this bot home that send reports."""
+        found = subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True, check=True).stdout
+        return [line for line in found.splitlines() if "send_reports.py" in line and self.home in line]
+
+    def wait_for_sender(self):
+        stop_at = time.monotonic() + 100
+        while self.senders():
+            self.assertLess(time.monotonic(), stop_at, "send_reports.py did not end")
+            time.sleep(0.05)
+
+    def tick(self):
+        """One minute: a precheck, an agent that only claims what it found, and the end of what the precheck started."""
+        r = self.precheck()
+        self.assertNotIn("Traceback", r.stderr)
+        if self.state_file("pending.json"):
+            self.assertEqual(self.run_script("state.py", "claim").returncode, 0)
+            self.finish()
+        self.wait_for_sender()
+        return r
+
+    def at(self, sha, *findings, **fields):
+        self.verify(sha, *findings, **fields)
+        self.set_prs(pr_node(1, sha=sha, checks=[PASSED]))
+
+    def two_findings(self):
+        self.at(SHA1, (CRASH, "blocking"), (SPLIT, "suggestion"))
+
+    def ask_and_decline(self):
+        self.round([question(CRASH)], [record(SPLIT, "wontfix", reason=REASON)])
+
+    def later_run(self):
+        self.at(SHA2, created_at="2026-12-21T10:00:00Z", past_findings=[
+            {"fingerprint": fp(CRASH), "status": "remains", "checked_by": "verifier", "title": CRASH, "status_note": NOTE},
+            {"fingerprint": fp(SPLIT), "status": "resolved", "checked_by": "verifier", "title": SPLIT}])
+
+    def reports_file(self):
+        return self.state_file("reports.json") or {}
+
+    def entry(self, sha=SHA1):
+        return self.reports_file()[report_queue.key_of(REPO, 1, sha)]
+
+    def pages(self):
+        """[(commit, result, blocking findings, content)]"""
+        return [(p["properties"]["コミット"], p["properties"]["結果"], p["properties"]["マージを止める指摘"], p["content"])
+                for p in self.notion.pages]
+
+    def links(self):
+        """The target URL of each commit status crazy-diamond wrote, in order."""
+        return [json.loads(c["stdin"])["target_url"] for c in self.calls() if "POST" in c["full_argv"]]
+
+    def page_link(self, at=0):
+        return f"https://app.notion.com/p/{self.notion.pages[at]['id']}{MARK}"
+
+    def puts(self):
+        return [c for c in self.calls() if "PUT" in c["full_argv"]]
+
+
+class WhatReachesGitHub(ReportHome):
+    """Every way a report is made, with each report_to and each state of the repository and of Notion."""
+
+    def every_way(self):
+        """A round with a question, the answer, a decision of the owner outside of it, the report of the precheck on a later
+        commit, and publish-triage. Returns what the last one printed."""
+        self.two_findings()
+        self.tick()
+        self.ask_and_decline()
+        self.tick()
+        self.answer("Q1", "--answer", ANSWER)
+        self.tick()
+        self.record_as_owner(CRASH, "wontfix")
+        self.later_run()
+        self.tick()
+        self.tick()
+        r = self.run_script("state.py", "publish-triage", "--repo", REPO, "--pr", "1")
+        self.wait_for_sender()
+        self.tick()
+        self.assertEqual(len(self.triage()), 3)
+        return json.loads(r.stdout)["result"]
+
+    def assert_nothing_leaked(self):
+        self.assertEqual(self.puts(), [])
+        said = json.dumps(self.calls(), ensure_ascii=False)
+        self.assertGreater(len(self.links()), 0)
+        for marker in ("marker-", fp(CRASH), fp(SPLIT)):
+            self.assertNotIn(marker, said)
+
+    def test_in_a_private_repository_github_gets_it_all(self):
+        """The only case that sends something, so the others can fail."""
+        self.report_to("github")
+        self.write_fixture({**self.fx, "visibility": {}})
+        self.assertEqual(self.every_way(), "current")
+        said = json.dumps([json.loads(c["stdin"]) for c in self.puts()], ensure_ascii=False)
+        for marker in MARKERS:
+            self.assertIn(marker, said)
+        self.assertEqual({json.loads(c["stdin"])["commit_oid"] for c in self.puts()}, {SHA1, SHA2})
+        self.assertEqual((self.reports_file(), self.notion.starts), ({}, []))
+
+    def test_a_public_repository_with_report_to_github(self):
+        self.report_to("github")
+        self.assertEqual(self.every_way(), "failed")
+        self.assert_nothing_leaked()
+        stop = self.state_file("stop.json")
+        self.assertEqual((stop["code"], stop["kind"]), (10, "config"))
+        self.assertIn(f"because these repositories are public: {REPO}; set report_to to notion or none", stop["message"])
+
+    def test_an_unknown_visibility_with_report_to_github(self):
+        self.report_to("github")
+        self.write_fixture({**self.fx, "visibility": {}, **UNKNOWN})
+        self.assertEqual(self.every_way(), "failed")
+        self.assert_nothing_leaked()
+        self.assertIsNone(self.state_file("stop.json"))
+
+    def test_no_report(self):
+        self.report_to("none")
+        self.assertEqual(self.every_way(), "nothing")
+        self.assert_nothing_leaked()
+        self.assertEqual((self.reports_file(), self.notion.starts), ({}, []))
+
+    def test_notion_has_it_all(self):
+        self.assertEqual(self.every_way(), "queued")
+        self.assert_nothing_leaked()
+        self.assertEqual([(sha, result, blocking) for sha, result, blocking, _ in self.pages()],
+                         [(SHA1, "対応ずみ", 0), (SHA2, "対応ずみ", 0)])
+        for marker in (CRASH, SPLIT, REASON, ANSWER, NOTE):
+            self.assertIn(marker, self.pages()[-1][3])
+        self.assertEqual(self.links()[-1], self.page_link(1))
+
+    def test_notion_when_github_does_not_answer_for_the_visibility(self):
+        self.write_fixture({**self.fx, "visibility": {}, **UNKNOWN})
+        self.assertEqual(self.every_way(), "queued")
+        self.assert_nothing_leaked()
+        self.assertEqual(len(self.pages()), 2)
+
+    def assert_only_the_pr_is_linked(self):
+        self.assert_nothing_leaked()
+        self.assertEqual(set(self.links()), {PR_URL + MARK})
+        self.assertIsNone(self.state_file("stop.json"))
+        self.assertEqual({(bool(e["due"]), e["page"]) for e in self.reports_file().values()}, {(True, None)})
+
+    def test_a_notion_that_refuses(self):
+        self.notion.trouble(fake_codex.CREATE, "refuse")
+        self.every_way()
+        self.assert_only_the_pr_is_linked()
+        self.assertEqual(self.pages(), [])
+        self.assertIn("Notion refuses this", self.entry()["error"])
+
+    def test_in_a_private_repository_too_a_notion_that_refuses_sends_nothing_to_github(self):
+        """Here GitHub would take the report, so only report_to keeps it away."""
+        self.write_fixture({**self.fx, "visibility": {}})
+        self.notion.trouble(fake_codex.CREATE, "refuse")
+        self.every_way()
+        self.assert_only_the_pr_is_linked()
+
+    def test_in_a_private_repository_too_report_to_none_sends_nothing(self):
+        self.report_to("none")
+        self.write_fixture({**self.fx, "visibility": {}})
+        self.assertEqual(self.every_way(), "nothing")
+        self.assert_nothing_leaked()
+
+    def test_a_notion_whose_answers_are_lost(self):
+        """The page is there, and nobody knows its id, so the link stays the PR. The next run finds it, and that update fails."""
+        self.notion.trouble(fake_codex.CREATE, "die")
+        self.notion.trouble(fake_codex.UPDATE, "die")
+        self.every_way()
+        self.assert_only_the_pr_is_linked()
+        self.assertEqual([sha for sha, *_ in self.pages()], [SHA1, SHA2])
+
+    def test_without_codex(self):
+        self.codex = "/nonexistent/codex"
+        self.every_way()
+        self.assert_only_the_pr_is_linked()
+
+    def test_without_the_connector(self):
+        self.report_to("notion", link_name="Other")
+        self.every_way()
+        self.assert_only_the_pr_is_linked()
+        self.assertEqual(self.notion.calls, [])
+
+
+class Pages(ReportHome):
+    def test_an_answer_changes_the_page_that_shows_the_question(self):
+        self.two_findings()
+        self.round([question(CRASH)], [record(SPLIT)])  # the fix is the new head
+        self.set_prs(pr_node(1, sha=PUSHED, checks=[PASSED]))
+        self.assertEqual((self.pages(), self.links()), ([], []))
+        self.tick()
+        [(sha, result, blocking, content)] = self.pages()
+        self.assertEqual((sha, result, blocking), (PUSHED, "判断待ち", 1))
+        self.assertIn("### Q1. ", content)
+        self.assertNotIn("<details>", content)
+        self.assertEqual(self.links()[-1], PR_URL + MARK)
+        self.tick()
+        self.assertEqual(self.links()[-1], self.page_link())
+
+        # The owner splits their answer: the decisions change the same page, though the question is about SHA1.
+        self.answer("Q1", "--answer", ANSWER)
+        self.tick()
+        [(sha, result, blocking, content)] = self.pages()
+        self.assertEqual((sha, result, blocking), (PUSHED, "未対応あり", 1))
+        self.assertIn(ANSWER, content)
+        self.record_as_owner(CRASH, "wontfix")
+        self.tick()
+        self.assertEqual([page[:3] for page in self.pages()], [(PUSHED, "対応ずみ", 0)])
+        self.assertEqual(self.puts(), [])
+
+    def test_a_lost_answer_leaves_one_page_and_the_next_run_links_it(self):
+        self.two_findings()
+        self.tick()
+        self.ask_and_decline()
+        self.notion.trouble(fake_codex.CREATE, "die")
+        self.tick()
+        self.assertEqual((len(self.pages()), self.entry()["page"]), (1, None))
+        self.notion.no_trouble()
+        r = self.tick()
+        self.assertIn(f"warning: the report of {REPO}#1@{SHA1} could not be written to Notion and is tried again: ", r.stderr)
+        self.assertEqual((len(self.pages()), self.entry()["due"], self.entry()["error"]), (1, None, None))
+        self.assertEqual(self.links()[-1], PR_URL + MARK)
+        written = len(self.links())
+        self.assertNotIn("Notion", self.tick().stderr)
+        self.assertEqual(self.links()[written:], [self.page_link()])  # nothing but the link changed
+
+        # A page stays linked while a later write fails.
+        self.answer("Q1", "--answer", ANSWER)
+        self.notion.trouble(fake_codex.UPDATE, "refuse")
+        self.tick()
+        self.tick()
+        self.assertTrue(self.entry()["due"])
+        self.assertEqual(self.links()[-1], self.page_link())
+
+    def test_the_precheck_does_not_wait_for_a_notion_that_hangs(self):
+        self.two_findings()
+        self.ask_and_decline()
+        self.notion.trouble(fake_codex.QUERY, "hang")
+        self.precheck()
+        self.assertEqual(self.links(), [PR_URL + MARK])
+        self.assertEqual(len(self.senders()), 1)  # it ran on while the precheck ended
+        self.precheck()
+        stop_at = time.monotonic() + 60
+        while len(self.senders()) > 1:  # the second one ends at once
+            self.assertLess(time.monotonic(), stop_at)
+            time.sleep(0.05)
+        busy = self.run_script("send_reports.py")
+        self.assertEqual(busy.returncode, 1, busy.stderr)
+        self.assertIn("busy: another process holds", busy.stdout)
+        subprocess.run(["pkill", "-f", f"send_reports.py --home {self.home}"], check=True)
+        self.wait_for_sender()
+        self.assertEqual(len(self.notion.starts), 1)
+        # The lock of the dead process is free.
+        self.notion.no_trouble()
+        self.tick()
+        self.assertEqual(len(self.pages()), 1)
+
+    def test_a_busy_precheck_sends_too_and_one_with_nothing_due_starts_nothing(self):
+        self.two_findings()
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual((self.senders(), self.notion.starts), ([], []))
+        self.ask_and_decline()
+        self.assertIn("busy", self.precheck().stdout)
+        self.wait_for_sender()
+        self.assertEqual(len(self.pages()), 1)
+
+    def test_the_precheck_makes_the_page_of_a_commit_nobody_recorded_anything_on(self):
+        self.report_to("none")
+        self.two_findings()
+        self.round(records=[record(CRASH, commit_sha="abc"), record(SPLIT, "wontfix")])
+        self.report_to("notion")
+        self.tick()  # what was recorded before the reports went to Notion gets a page as well
+        self.tick()
+        self.assertEqual([page[:3] for page in self.pages()], [(SHA1, "対応ずみ", 0)])
+        self.later_run()
+        for _ in range(3):
+            self.tick()
+        self.assertEqual([page[0] for page in self.pages()], [SHA1, SHA2])
+        writes = [tool for tool, _ in self.notion.calls if tool != fake_codex.QUERY]
+        self.assertEqual(writes, [fake_codex.CREATE] * 2)
+
+    def test_publish_triage_writes_the_page_without_the_automation(self):
+        self.two_findings()
+        self.ask_and_decline()
+        self.assertEqual(json.loads(self.state_py("publish-triage", "--repo", REPO, "--pr", "1").stdout), {
+            "result": "queued", "target_sha": SHA1, "why": f"scripts/send_reports.py writes the page of {SHA1} to Notion"})
+        self.wait_for_sender()
+        self.assertEqual(len(self.pages()), 1)
+
+    def test_an_answer_after_the_pr_is_closed_changes_the_page_that_shows_the_question(self):
+        self.two_findings()
+        self.round([question(CRASH)], [record(SPLIT)])  # the page is about the fix, and the question about SHA1
+        self.set_prs(pr_node(2))
+        self.tick()
+        self.assertEqual([page[:3] for page in self.pages()], [(PUSHED, "判断待ち", 1)])
+        self.tick()
+        self.answer("Q1", "--answer", ANSWER, "--disposition", "wontfix")
+        self.tick()
+        [(sha, result, blocking, content)] = self.pages()
+        self.assertEqual((sha, result, blocking), (PUSHED, "対応ずみ", 0))
+        self.assertIn(ANSWER, content)
+
+    def test_an_answer_changes_every_page_that_shows_the_question(self):
+        self.two_findings()
+        self.ask_and_decline()
+        self.tick()
+        self.later_run()
+        self.tick()
+        self.tick()
+        self.assertEqual([page[:2] for page in self.pages()], [(SHA1, "判断待ち"), (SHA2, "判断待ち")])
+        self.answer("Q1", "--answer", ANSWER, "--disposition", "wontfix")
+        self.tick()
+        self.assertEqual([page[:3] for page in self.pages()], [(SHA1, "対応ずみ", 0), (SHA2, "対応ずみ", 0)])
+
+    def test_a_report_that_went_to_the_other_place_is_none_here(self):
+        self.write_fixture({**self.fx, "visibility": {}})
+        self.two_findings()
+        self.ask_and_decline()
+        self.later_run()
+        self.tick()
+        self.tick()
+        self.assertEqual((len(self.pages()), self.puts()), (2, []))
+        self.report_to("github")
+        self.tick()
+        self.assertEqual(len(self.puts()), 1)
+        self.answer("Q1", "--answer", ANSWER, "--disposition", "wontfix")
+        self.tick()
+        self.report_to("notion")
+        self.tick()
+        self.tick()
+        [(sha, result, _, content)] = [page for page in self.pages() if page[0] == SHA2]
+        self.assertEqual((sha, result), (SHA2, "対応ずみ"))
+        self.assertIn(ANSWER, content)
+
+    def test_a_short_commit_and_a_pr_without_artifacts_have_pages_too(self):
+        self.state_py("record-triage", "--repo", OTHER_REPO, "--pr", "7", "--target-sha", "ABC1", "--artifact", "a.json",
+                      "--fingerprint", fp(CRASH), "--disposition", "wontfix", "--actor", "owner", "--reason", REASON)
+        self.tick()
+        [page] = self.notion.pages
+        self.assertEqual({key: page["properties"][key] for key in ("タイトル", "PR の URL", "コミット", "種類")}, {
+            "タイトル": "#7", "PR の URL": f"https://github.com/{OTHER_REPO}/pull/7", "コミット": "abc1", "種類": "判断"})
+
+    def test_the_sender_does_nothing_once_the_reports_go_elsewhere(self):
+        self.two_findings()
+        self.ask_and_decline()
+        self.report_to("none")
+        self.assertEqual(self.run_script("send_reports.py").returncode, 0)
+        self.tick()
+        self.assertEqual((self.notion.starts, self.links()), ([], [PR_URL + MARK]))
+
+
+class NoReportIsLost(ReportHome):
+    def test_when_the_command_dies_before_any_of_its_writes(self):
+        self.two_findings()
+        path = self.write_json("round.json", {"questions": [], "records": [record(CRASH), record(SPLIT)]})
+        made = 0
+        for n in range(1, 20):
+            for name in ("reports.json", "verifier-triage.jsonl"):
+                if os.path.exists(os.path.join(self.state, name)):
+                    os.remove(os.path.join(self.state, name))
+            r = subprocess.run([sys.executable, os.path.join(base.HERE, "die_before.py"), str(n), "state.py", "--home", self.home,
+                                "record-round", "--repo", REPO, "--pr", "1", "--target-sha", SHA1, "--input-file", path],
+                               capture_output=True, text=True, env=self.script_env(), timeout=60)
+            with self.subTest(before_write=n):
+                self.assertIn(r.returncode, (0, 99), r.stderr)
+                if self.triage():
+                    made += 1
+                    self.assertTrue(self.entry(PUSHED)["due"])
+            if r.returncode == 0:
+                break
+        self.assertGreater(made, 1)
+
+    def test_when_a_sender_reads_while_the_command_writes(self):
+        self.two_findings()
+        path = self.write_json("round.json", {"questions": [], "records": [record(CRASH), record(SPLIT, reason=REASON)]})
+        script = [os.path.join(base.SCRIPTS, "state.py"), "--home", self.home, "record-round", "--repo", REPO, "--pr", "1",
+                  "--target-sha", SHA1, "--input-file", path]
+        ended = races.race(self, script, "verifier-triage.jsonl",
+                           [os.path.join(base.SCRIPTS, "send_reports.py"), "--home", self.home], env=self.script_env())
+        self.assertEqual([r.returncode for r in ended], [0, 0], ended)
+        [(sha, _, _, content)] = self.pages()
+        self.assertEqual(sha, PUSHED)
+        self.assertIn(REASON, content)
+
+
+if __name__ == "__main__":
+    unittest.main()

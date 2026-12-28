@@ -2450,7 +2450,7 @@ class VerifierTriageTests(BotHome):
         self.assertEqual(len(shown["verifier_triage"]), 4)
 
     def test_a_long_reason_goes_in_the_detail(self):
-        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
+        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, report_to="github"))
         args = ["--repo", REPO, "--pr", "1", "--target-sha", "aaaaaa1", "--artifact", "a.json", "--file", "src/a.py",
                 "--summary", "s", "--disposition", "wontfix", "--actor", "owner"]
         r = self.record(*args, "--reason", "あ" * 111)
@@ -2647,21 +2647,27 @@ class VerifierTriageTests(BotHome):
     def read_puts(self):
         return [c for c in self.read_call_entries() if "PUT" in c["full_argv"]]
 
-    def test_publish_pr_artifact_config_validation(self):
+    def test_report_to_and_what_notion_needs(self):
         sys.path.insert(0, SCRIPTS)
         import crazy_diamond
+        from report_to import ReportTo
 
-        self.assertFalse(crazy_diamond.parse_config({"repositories": [REPO]}, self.home).publish_pr_artifact)
-        self.assertTrue(crazy_diamond.parse_config({"repositories": [REPO], "publish_pr_artifact": True}, self.home).publish_pr_artifact)
-        self.assertTrue(crazy_diamond.parse_config({"repositories": [REPO], "publish_pr_artifact": "true"}, self.home).publish_pr_artifact)
-        self.assertFalse(crazy_diamond.parse_config({"repositories": [REPO], "publish_pr_artifact": "false"}, self.home).publish_pr_artifact)
-        for bad in ("yes", "", None, 1, 0, []):
-            with self.subTest(publish_pr_artifact=bad):
-                with self.assertRaises(crazy_diamond.ConfigError):
-                    crazy_diamond.parse_config({"repositories": [REPO], "publish_pr_artifact": bad}, self.home)
+        def parse(**more):
+            return crazy_diamond.parse_config({"repositories": [REPO], **more}, self.home).report_to
+
+        source = "12345678-1234-1234-1234-123456789abc"
+        notion = {"link_name": "Work", "data_source": f"collection://{source}"}
+        self.assertEqual((parse(), parse(report_to="github").to), (ReportTo("none"), "github"))
+        self.assertEqual(parse(report_to="notion", notion=notion), ReportTo("notion", "Work", source))
+        for more, problem in (({"report_to": "yes"}, "report_to: must be one of"), ({"report_to": True}, "report_to: must be one of"),
+                              ({"report_to": "notion"}, "notion.link_name: missing"),
+                              ({"report_to": "notion", "notion": {"link_name": "Work"}}, "notion.data_source: missing"),
+                              ({"publish_pr_artifact": "true"}, "publish_pr_artifact: unknown key")):
+            with self.subTest(**more), self.assertRaisesRegex(crazy_diamond.ConfigError, problem):
+                parse(**more)
 
     def test_the_earlier_records_are_newest_first_whatever_the_order_of_the_log(self):
-        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
+        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, report_to="github"))
         self.write_artifact(verifier_artifact(sha="aaaaaa1", findings=[
             {"file": "src/a|b.py", "line": 42, "summary": "Bad | check\nline"},
             {"file": "src/c.py", "line": None, "summary": "Fallback summary"},
@@ -2696,7 +2702,7 @@ class VerifierTriageTests(BotHome):
             "- 2026-12-21T10:00:00+09:00、指摘2: 見送り（オーナーの判断）。older",
         ])
 
-    def test_record_triage_publish_pr_artifact_disabled_never_calls_gh(self):
+    def test_record_triage_without_a_report_never_calls_gh(self):
         calls_before = len(self.read_call_entries())
         r = self.record(
             "--repo", REPO, "--pr", "1", "--target-sha", "sha1",
@@ -2711,19 +2717,19 @@ class VerifierTriageTests(BotHome):
 
     def test_record_triage_warns_on_invalid_config(self):
         calls_before = len(self.read_call_entries())
-        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="yes"))
+        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, report_to="yes"))
         r = self.record(
             "--repo", REPO, "--pr", "1", "--target-sha", "sha1",
             "--artifact", "a.json", "--file", "src/app.py", "--summary", "check",
             "--disposition", "wontfix", "--actor", "owner", "--reason", "ask",
         )
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("warning: disabling PR artifact publish due to config error:", r.stderr)
+        self.assertIn("warning: making no report due to config error:", r.stderr)
         self.assertNotIn("pr_artifact_published", json.loads(r.stdout))
         self.assertEqual(len(self.read_call_entries()), calls_before)
 
-    def test_record_triage_publish_pr_artifact_commit_oid(self):
-        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
+    def test_record_triage_publishes_on_the_commit_of_the_fix(self):
+        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, report_to="github"))
         sha40_target = "a" * 40
         sha40_commit = "B" * 40
 
@@ -2779,8 +2785,8 @@ class VerifierTriageTests(BotHome):
         self.assertIn("Reason | with pipe", body3)
         self.assertNotIn("Other repo row", body3)
 
-    def test_record_triage_publish_pr_artifact_failure_keeps_jsonl(self):
-        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
+    def test_record_triage_keeps_the_log_when_the_report_fails(self):
+        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, report_to="github"))
         self.write_fixture(dict(self.fx, fail_put={"exit": 1, "stderr": "HTTP 503"}))
         r = self.record(
             "--repo", REPO, "--pr", "1", "--target-sha", "sha1",
@@ -2799,7 +2805,7 @@ class VerifierTriageTests(BotHome):
         self.assertEqual(entries[0]["reason"], "Keep local")
 
     def test_nothing_of_a_report_reaches_a_repository_that_is_not_known_to_be_private(self):
-        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
+        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, report_to="github"))
         calls_before = len(self.read_call_entries())
         for more, visibility in (({"visibility": {REPO: "PUBLIC"}}, "PUBLIC"),
                                  ({"fail_visibility": {"exit": 1, "stderr": "HTTP 503"}}, "unknown"),
@@ -2822,7 +2828,7 @@ class VerifierTriageTests(BotHome):
             self.assertNotIn(text, json.dumps(calls, ensure_ascii=False))
 
     def test_record_triage_publish_resolves_finding_labels_from_verifier_artifacts(self):
-        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
+        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, report_to="github"))
         f1 = {
             "id": "F1",
             "skill": "interrogate",
@@ -2932,7 +2938,7 @@ class VerifierTriageTests(BotHome):
         self.assertIn("\n- 指摘1: `src/app.py:42`\n", json.loads(self.read_puts()[-1]["stdin"])["body"])
 
     def test_record_triage_finding_labels_ignores_bad_artifacts_and_falls_back(self):
-        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, publish_pr_artifact="true"))
+        self.write_config(dict(base_config(), verifier_artifacts_dir=self.artifacts_rel, report_to="github"))
         os.makedirs(self.artifacts_dir, exist_ok=True)
         fp = expected_fingerprint("interrogate", "src/secret.py", "must not leak")
 
@@ -3006,7 +3012,7 @@ class VerifierTriageTests(BotHome):
         self.assertNotIn("must not leak", body1)
 
         # Unset verifier_artifacts_dir also falls back cleanly
-        self.write_config(dict(base_config(), publish_pr_artifact="true"))
+        self.write_config(dict(base_config(), report_to="github"))
         r2 = self.record(
             "--repo", REPO, "--pr", "2", "--target-sha", "aaaaaa1",
             "--artifact", "a2.json", "--fingerprint", fp,
@@ -3127,7 +3133,7 @@ class SuggestionTests(BotHome):
         self.assertEqual(self.found(ev), (["crash"], []))
 
     def test_suggestions_stop_at_the_verifier_limit_without_asking_the_owner(self):
-        self.configure(publish_pr_artifact="true")
+        self.configure(report_to="github")
         self.verify("1" * 40, self.finding("first"))
         self.worker_pushes("2" * 40)
         self.verify("2" * 40, self.finding("second"))
@@ -3193,7 +3199,7 @@ class SuggestionTests(BotHome):
         self.assertEqual([e["kind"] for e in self.events()], ["conflict", "verifier"])
 
     def test_a_report_that_cannot_be_published_does_not_stop_the_precheck(self):
-        self.configure(publish_pr_artifact="true", round_limits={"verifier": "1"})
+        self.configure(report_to="github", round_limits={"verifier": "1"})
         self.verify("1" * 40, self.finding("first"))
         self.worker_pushes("2" * 40)
         self.verify("2" * 40, self.finding("second"))

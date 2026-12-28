@@ -14,7 +14,8 @@ wakes nobody.
 
 At a round limit the owner is told once, except when only suggestions are waiting: those go to
 verifier-triage.jsonl as not_triaged. When a verified head has past findings, or has findings but nothing for a
-worker, it publishes the verification-triage on that commit (standing_triage.py).
+worker, it publishes the verification-triage on that commit (standing_triage.py). With `report_to: notion`, that is a page in
+Notion: each run first starts send_reports.py when one is due, and never waits for it.
 
 A PR that is held (state.py hold) wakes nobody: its changes stay unrecorded and fire on the first run after the hold.
 A hold that has run out becomes a hold_expired event. While checks run on a head, its CI failures wait in the same way,
@@ -58,6 +59,7 @@ import pr_statuses
 import reply_ledger
 import reply_leftovers
 import round_counts
+import send_reports
 import standing_triage
 import state_files
 import state_writer
@@ -66,6 +68,7 @@ import verifier_log
 import verifier_triage
 import worker_queue
 import worker_runs
+from report_to import NONE, NOTION, public_problem
 
 BUSY_PROCESSING_SECONDS = 60 * 60
 BUSY_PENDING_SECONDS = 15 * 60
@@ -128,7 +131,7 @@ def record_leftovers(cfg, state, writer, artifacts, prs, leftovers, rounds_prs):
 def publish_standing(cfg, state, prs, new_seen):
     """Publishes the report of each PR whose head has past findings, or findings but none for a worker. Call it once the
     state files are written: the Automation kills a precheck that runs too long, and a kill must not lose an event."""
-    if not cfg.publish_pr_artifact or not cfg.verifier_artifacts_dir or cfg.actions["verifier"] == crazy_diamond.IGNORE:
+    if cfg.report_to.to == NONE or not cfg.verifier_artifacts_dir or cfg.actions["verifier"] == crazy_diamond.IGNORE:
         return
     standing_triage.forget(state, new_seen)
     stop_at = time.monotonic() + PUBLISH_TIMEOUT_SECONDS
@@ -136,7 +139,11 @@ def publish_standing(cfg, state, prs, new_seen):
         left = stop_at - time.monotonic()
         if left <= 0:
             return  # a later run goes on
-        if not model.is_excluded(cfg, pr):
+        if model.is_excluded(cfg, pr):
+            continue
+        if cfg.report_to.to == NOTION:
+            standing_triage.queue(state, cfg.verifier_artifacts_dir, pr.repo, pr.number, pr.head_sha)
+        else:
             standing_triage.publish(state, cfg.verifier_artifacts_dir, pr.repo, pr.number, pr.head_sha, left)
 
 
@@ -178,6 +185,9 @@ def run(cfg, state, home, agent=None):
         crazy_diamond.resolve_worker_launch(cfg, home, (), agent=agent, check_quota=False)
     except crazy_diamond.ConfigError as e:
         raise Stop("config", str(e), cannot_start=True) from None
+    problem = public_problem(cfg.report_to, cfg.repositories)
+    if problem:
+        raise Stop("config", problem, cannot_start=True)
     now = state_files.utcnow()
     running_records = [r for r in (state_files.read_json(state.workers, {}) or {}).values()
                        if r["state"] == worker_queue.RUNNING]
@@ -423,6 +433,7 @@ def run_and_record(home, agent, started):
         except crazy_diamond.ConfigError as e:
             raise Stop("config", str(e)) from None
         state = state_files.State(cfg.state_dir)
+        send_reports.start_if_due(cfg, state, home)
         outcome = run(cfg, state, home, agent=agent)
     except Stop as e:
         code = report_stop(state, e)

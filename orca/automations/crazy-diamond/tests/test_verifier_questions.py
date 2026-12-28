@@ -60,7 +60,7 @@ def record(summary, disposition="fixed", **changes):
 class QuestionHome(base.BotHome):
     def setUp(self):
         super().setUp()
-        self.configure(publish_pr_artifact="true")
+        self.configure(report_to="github")
 
     def configure(self, **extra):
         self.write_config(dict(base.base_config(), verifier_artifacts_dir=ARTIFACTS, **extra))
@@ -443,10 +443,10 @@ class QuestionTests(QuestionHome):
                       f"- **検証で確かめた結果**: **直っている**（動かして確かめた、`{SHA2[:12]}`）。\n", body)
         self.assertEqual(len(self.triage()), 1)
 
-        # Running it again asks GitHub nothing and publishes nothing.
+        # Running it again asks GitHub only for the PRs and the visibility, and publishes nothing.
         before = len(self.calls())
         self.assert_quiet()
-        self.assertEqual([c["argv"][1] for c in self.calls()[before:]], ["graphql"])
+        self.assertEqual([c["argv"][1] for c in self.calls()[before:]], ["graphql"] * 2)
         self.assertEqual(self.publish_triage()["result"], "current")
         self.assertEqual(len(self.on(SHA2)), 1)
 
@@ -631,15 +631,15 @@ class QuestionTests(QuestionHome):
     def test_the_standing_report_follows_the_config_and_a_failure_is_tried_again(self):
         self.decline()
         self.verify_later(SHA2, 21, self.past(SPLIT, "remains"))
-        for extra in ({}, {"publish_pr_artifact": "true", "exclude": {"branches": ["*"]}},
-                      {"publish_pr_artifact": "true", "actions": {"verifier": "ignore"}}):
+        for extra in ({}, {"report_to": "github", "exclude": {"branches": ["*"]}},
+                      {"report_to": "github", "actions": {"verifier": "ignore"}}):
             self.configure(**extra)
             self.assert_quiet()
         self.assertEqual(self.on(SHA2), [])
         self.configure()
         self.assertEqual(self.publish_triage(), {
-            "result": "nothing", "why": "the config lacks publish_pr_artifact: true or verifier_artifacts_dir"})
-        self.configure(publish_pr_artifact="true")
+            "result": "nothing", "why": "the config has report_to: none, or lacks verifier_artifacts_dir"})
+        self.configure(report_to="github")
         self.write_fixture(dict(self.fx, fail_put={"exit": 1, "stderr": "HTTP 503"}))
         self.assertIn("HTTP 503", self.publish_triage(code=1)["why"])
         self.write_fixture(dict(self.fx, fail_put=None))
@@ -789,7 +789,7 @@ class QuestionTests(QuestionHome):
         self.assertEqual(self.reports(), [])
 
     def test_the_report_of_the_precheck_leads_with_the_open_question(self):
-        self.configure(publish_pr_artifact="true", round_limits={"verifier": "1"})
+        self.configure(report_to="github", round_limits={"verifier": "1"})
         self.verify(SHA1, (CRASH, "blocking"))
         self.assertEqual(self.precheck().returncode, 0)
         self.route_all()
