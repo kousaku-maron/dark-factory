@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tests .github/scripts/start-main-tests.sh against a fake gh that keeps one
-# pull request and main's check.yml runs: a merge by Auto-merge starts one run
-# however often the script runs, a pull request that did not merge or that a
-# person merged starts none, and a run that does not start fails the script.
-# Also checks that .github/workflows/main-tests.yml runs it after every workflow
-# a merge can wait for.
+# Tests .github/scripts/wait-for-auto-merge.sh and start-main-tests.sh, in the
+# order .github/workflows/main-tests.yml runs them, against a fake gh that keeps
+# one pull request and main's check.yml runs: a merge by Auto-merge starts one
+# run however often they run, a pull request that did not merge or that a person
+# merged starts none, and a run that does not start fails. Also checks that the
+# workflow runs them after everything a merge can wait for.
 #
 #   ./dev/test-start-main-tests.sh
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/lib/system-bash.sh"
 ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
+WAIT="$ROOT/.github/scripts/wait-for-auto-merge.sh"
 START="$ROOT/.github/scripts/start-main-tests.sh"
 SANDBOX="$(mktemp -d)"
 trap 'rm -rf "$SANDBOX"' EXIT
@@ -91,12 +92,16 @@ fresh() {
   : > "$FAKE/calls"
 }
 
-# start: runs the script once and prints its exit code and the number of runs
-# it has started on this fake so far. Its output goes to OUT.
+# start: does what one run of the workflow does, and prints its exit code and the
+# number of check.yml runs started on this fake so far. Its output goes to OUT.
 OUT="$SANDBOX/out"
 start() {
   local rc=0
-  "$START" > "$OUT" 2>&1 || rc=$?
+  : > "$SANDBOX/step"
+  GITHUB_OUTPUT="$SANDBOX/step" "$WAIT" > "$OUT" 2>&1 || rc=$?
+  if [[ "$rc" -eq 0 && "$(cat "$SANDBOX/step")" == merged=true ]]; then
+    "$START" >> "$OUT" 2>&1 || rc=$?
+  fi
   echo "exit $rc, started $(grep -c . "$FAKE/calls" || true)"
 }
 says() { if grep -q "$1" "$OUT"; then echo yes; else echo no; fi; }
@@ -106,7 +111,7 @@ WAITING="open - true"
 
 fresh "$MERGED"
 check "a merge by Auto-merge starts one run" "exit 0, started 1" "$(start)"
-check "the workflows of the same pull request that complete later start no second run" "exit 0, started 1" "$(start > /dev/null; start)"
+check "what completes later on the same pull request starts no second run" "exit 0, started 1" "$(start > /dev/null; start)"
 fresh "$WAITING blocked" "$WAITING clean" "$MERGED"
 check "a merge that comes while it waits starts one run" "exit 0, started 1" "$(start)"
 fresh down "$WAITING clean" "$MERGED"
@@ -116,7 +121,7 @@ echo flaky > "$FAKE/start"
 check "a failed read of the runs after the start is tried again" "exit 0, started 1" "$(start)"
 fresh "$MERGED"
 echo def456 > "$FAKE/head"
-check "a merge of a later head starts none: that head's workflows start it" "exit 0, started 0" "$(start)"
+check "a merge of a later head starts none: that head's checks start it" "exit 0, started 0" "$(start)"
 fresh "$MERGED"
 echo "merged https://example.invalid/run/9" >> "$FAKE/runs"
 check "a merge whose commit has a run already starts none" "exit 0, started 0" "$(start)"
@@ -140,7 +145,7 @@ check "a head with no pull request to main starts none" "exit 0, started 0" "$(s
 fresh "$MERGED"
 echo refused > "$FAKE/start"
 check "a start GitHub refuses fails" "exit 1, started 1" "$(start)"
-check "and says so in an error annotation" yes "$(says '^::error::#7 is merged, but check.yml did not start')"
+check "and says so in an error annotation" yes "$(says '^::error::check.yml did not start')"
 rm "$FAKE/start"
 check "running it again after that starts the run" "exit 0, started 2" "$(start)"
 fresh "$MERGED"
@@ -158,20 +163,27 @@ check "no answer from GitHub fails" "exit 1, started 0" "$(start)"
 fresh down
 check "a pull request that can never be read fails" "exit 1, started 0" "$(start)"
 
-# main-tests.yml runs the script after each workflow with a check that the main
-# ruleset requires: whichever completes last, the merge comes after it.
+# main-tests.yml looks after each workflow with a check that the main ruleset
+# requires, and after each status that turns to success: whichever comes last,
+# the merge comes after it.
 WORKFLOWS="$ROOT/.github/workflows"
 WF="$WORKFLOWS/main-tests.yml"
 listed="$(sed -n 's/^    workflows: \[\(.*\)\]$/\1/p' "$WF" | tr -d ' ' | tr ',' '\n' | LC_ALL=C sort)"
 required="$(grep -o '"context": "[^"]*"' "$ROOT/.github/rulesets/main.json" | sed 's/^"context": "//; s/"$//' \
-  | while IFS= read -r name; do grep -lxF "    name: $name" "$WORKFLOWS"/*.yml; done \
+  | while IFS= read -r name; do grep -lxF "    name: $name" "$WORKFLOWS"/*.yml || true; done \
   | while IFS= read -r file; do sed -n 's/^name: //p' "$file"; done | LC_ALL=C sort -u)"
+lines() { grep -cxF -- "$1" "$WF" || true; }
 check "main-tests.yml follows every workflow with a required check" "$required" "$listed"
-check "main-tests.yml runs only for this repository's pull requests" 1 \
-  "$(grep -cxF "    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository" "$WF")"
-check "main-tests.yml checks out main, never the pull request" "1 0" \
+check "main-tests.yml follows every commit status" 1 "$(lines '  status:')"
+check "main-tests.yml looks only for a status that is success" 1 "$(lines "      github.event.state == 'success' ||")"
+check "main-tests.yml looks only for this repository's pull requests" 1 \
+  "$(lines "      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository)")"
+check "main-tests.yml starts the tests only after an Auto-merge" 1 "$(lines "    if: needs.merged.outputs.merged == 'true'")"
+check "main-tests.yml starts them one at a time" 1 "$(lines '      group: ${{ github.workflow }}-start')"
+check "main-tests.yml checks out main, never the pull request" "2 0" \
   "$(grep -c 'uses: actions/checkout@' "$WF") $(grep -c '^ *ref:' "$WF" || true)"
-check "main-tests.yml runs the script" 1 "$(grep -cxF '        run: .github/scripts/start-main-tests.sh' "$WF")"
+check "main-tests.yml runs both scripts" "1 1" \
+  "$(lines '        run: .github/scripts/wait-for-auto-merge.sh') $(lines '        run: .github/scripts/start-main-tests.sh')"
 check "check.yml takes the start" 1 "$(grep -cx '  workflow_dispatch:' "$WORKFLOWS/check.yml")"
 
 if [[ "$FAILURES" -gt 0 ]]; then
