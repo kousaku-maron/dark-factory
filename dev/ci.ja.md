@@ -27,6 +27,7 @@ PR では macOS を実行しません。Ubuntu で `dev/check-repo.sh` と、変
 | `plugins/README.md`、`plugins/README.ja.md`、`.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | 飛ばす |
 | `apps/vscode-extension-review-desk/` | `dev/check-repo.sh` だけ | 飛ばす |
 | `apps/bot-network/` | そのテスト | 飛ばす |
+| `apps/bot-network/` の下の消したファイルか名前を変えたファイル、または `scripts/deploy.ts` | 上のテストと、Auto-merge のゲートに書いた中継のファイルを確かめる `dev/test-auto-merge.sh` | 飛ばす |
 | `dev/new-automation.sh`、`dev/lib/automation-template.sh`、`dev/automation-template/` | Automation を作ってみる `orca/automations/tests/test-new-automation.sh` と `dev/test-check-repo.sh` | `dev/test-check-repo.sh` を実行する |
 | `dev/japanese-allowlist.txt` | `dev/test-check-repo.sh` | 飛ばす |
 | それ以外の Markdown、`.agents/capture/` | `dev/check-repo.sh` だけ | 飛ばす |
@@ -80,4 +81,4 @@ ruleset は `crazy-diamond` のステータスを必須にします。書くの�
 
 `no-auto-merge` ラベルを付けた PR は自動ではマージされません。Auto-merge がすでにオンの PR に付けるとオフになり、外すと改めて判定します。使う前に、リポジトリのラベルのページでこのラベルを一度作ってください。
 
-Auto-merge は `GITHUB_TOKEN` でマージするので、GitHub は push のワークフローを起動しません。そこで `.github/workflows/main-tests.yml` が、必須のチェックを持つワークフローが PR で終わるたびと、コミットステータスが `success` になるたびに動きます。ステータスの名前は問いません。マージを最大 3 分待ち（`.github/scripts/wait-for-auto-merge.sh`）、`main` で `check.yml` を起動します（`.github/scripts/start-main-tests.sh`）。起動は 1 つずつ行います。`GITHUB_TOKEN` で書いたステータスはワークフローを起動しないので、必須にしないでください。ruleset を変えただけでは、GitHub は何もマージしません。新しい条件を満たした PR は、次のチェックかステータスが届いたときにマージされます。Auto-merge がマージしなかったときと、`main` の先頭にもう実行があるときは起動しません。起動できなかったときは失敗します。`main` への push で動くほかのワークフロー（`security.yml`、`review-desk.yml`、`deploy-bot-network.yml`）は、このマージのあとには動きません。デプロイされるものを変える PR は Auto-merge の対象にならないので、`deploy-bot-network.yml` が動かなくても困りません。`scripts/deploy.ts` は、`main` に中継の新しい版があるとそのコミットを飛ばしますが、Auto-merge がマージしてよいファイルは新しい版に数えません。
+Auto-merge は `GITHUB_TOKEN` でマージするので、GitHub は push のワークフローを起動しません。そこで `.github/workflows/main-tests.yml` が、必須のチェックを持つワークフローが PR で終わるたびと、コミットステータスが `success` になるたびに動きます。ステータスの名前は問いません。マージを最大 3 分待ち（`.github/scripts/wait-for-auto-merge.sh`）、`main` で `check.yml` を起動します（`.github/scripts/start-main-tests.sh`）。起動は 1 つずつ行います。`GITHUB_TOKEN` で書いたステータスはワークフローを起動しないので、必須にしないでください。ruleset を変えただけでは、GitHub は何もマージしません。新しい条件を満たした PR は、次のチェックかステータスが届いたときにマージされます。Auto-merge がマージしなかったときと、`main` の先頭にもう実行があるときは起動しません。起動できなかったときは失敗します。`main` への push で動くほかのワークフロー（`security.yml`、`review-desk.yml`、`deploy-bot-network.yml`）は、このマージのあとには動きません。デプロイされるものを変える PR は Auto-merge の対象にならないので、`deploy-bot-network.yml` が動かなくて困ることはほとんどありません。`scripts/deploy.ts` は、`main` に中継の新しい版があるとそのコミットを飛ばしますが、Auto-merge がマージしてよいファイルは新しい版に数えません。手で起動するのは、デプロイの前に失敗した実行があり、中継のテストだけを直すような修正を Auto-merge がマージしたときです。起動のしかたは[あとから中継を変える](../apps/bot-network/README.ja.md#あとから中継を変える)にあります。

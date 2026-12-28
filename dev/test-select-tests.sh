@@ -83,6 +83,8 @@ file orca/automations/bot-b/scripts/page.js "  // lone"
 file orca/automations/bot-b/README.md "lone"
 file orca/automations/tests/cards.test.js 'open("../../plugins/panel/panel.js")'
 file orca/plugins/panel/panel.js "show()"
+file apps/bot-network/src/index.ts "export {}"
+file apps/bot-network/scripts/deploy.ts "export {}"
 printf 'ignored.txt\n' > "$REPO/.gitignore"
 git -C "$REPO" init -q -b main
 git -C "$REPO" add -A
@@ -200,6 +202,14 @@ changed "the relay: its tests, ubuntu only" "dev/check-repo.sh apps/bot-network/
   apps/bot-network/src/index.ts
 changed "the relay's shell script: its tests, and only dev/check-repo.sh under Bash 3.2" \
   "dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh" dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh
+UBUNTU_SHARDS=3
+RELAY_AND_GATE="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh dev/test-auto-merge.sh"
+changed "a deleted file of the relay: its tests, and the one that checks that the files the gate names exist" "$RELAY_AND_GATE" "" \
+  apps/bot-network/assets/gone.svg
+changed "a renamed file of the relay: as a deleted one" "$RELAY_AND_GATE" "" \
+  apps/bot-network/scripts/gone.ts apps/bot-network/src/index.ts
+changed "the relay's deploy.ts: its tests, and the one that compares its list with the gate's" "$RELAY_AND_GATE" "" \
+  apps/bot-network/scripts/deploy.ts
 unset UBUNTU_SHARDS
 changed "orca/ and plugins/mstack together: both sets, and Bash 3.2 without orca/'s" \
   "dev/check-repo.sh dev/test-marketplace.sh orca/automations/bot-a/tests/test-bot-a.sh orca/automations/tests/test-owner-contact.sh orca/lib/tests/test-lib.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh" \

@@ -253,6 +253,8 @@ Merge the change to `main`. When it touches `apps/bot-network/` or `.github/work
 
 Because a merge deploys, a pull request that changes the deployed code or how it is deployed is never merged on its own, Dependabot's updates included. It waits for you to read and merge it. A pull request that changes only the tests, the README and its images, or the `bot-network` command may merge on its own, and then nothing is deployed.
 
+If a run fails before it deploys, Cloudflare keeps the earlier relay. After the fix is on `main`, look for a new run under **Actions → Deploy bot-network**. A fix that merged on its own, such as one that changes only a test, starts none. If there is none, choose **Run workflow** on `main`. Do not rerun the failed run, because it tests the old commit again.
+
 ### Go back
 
 On GitHub, open the merged pull request, choose **Revert**, and merge the new pull request. That deploys the earlier code. The stored bots and requests do not go back.

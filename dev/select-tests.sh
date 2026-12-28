@@ -77,7 +77,12 @@ scope_of() {
     plugins/README.md | plugins/README.ja.md | .claude-plugin/marketplace.json) echo linux dev/test-marketplace.sh ;;
     # .github/workflows/review-desk.yml builds and tests it.
     apps/vscode-extension-review-desk/*) echo linux ;;
-    apps/bot-network/*) echo linux apps/bot-network/tests/ ;;
+    # dev/test-auto-merge.sh checks that the relay's files auto-merge-gate.sh
+    # passes exist, and that deploy.ts lists the same ones.
+    apps/bot-network/*)
+      echo linux apps/bot-network/tests/
+      if [[ "$1" == apps/bot-network/scripts/deploy.ts || ! -e "$1" ]]; then echo dev/test-auto-merge.sh; fi
+      ;;
     dev/new-automation.sh | dev/lib/automation-template.sh | dev/automation-template/*)
       echo bash32 orca/automations/tests/test-new-automation.sh dev/test-check-repo.sh
       ;;
