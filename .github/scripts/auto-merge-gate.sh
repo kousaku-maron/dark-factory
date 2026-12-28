@@ -34,53 +34,42 @@ DEPENDABOT="dependabot[bot]"
 # "<group><tab><case pattern>" line each; the first pattern a path matches
 # decides, and the group "pass" holds nothing. dev/test-auto-merge.sh checks
 # that every pattern still matches a file of the repository.
+#
+# Any other change merges once CI passes and the status MARK, which main's rules
+# require, says that its verification and fixes are done. A problem found later
+# gets an issue and a fix. So this list has only what that cannot make good:
 # - hook: install.sh links the framework into ~/.config and wires its hooks
 #   into every wrapper, so everything under apps/pstack-out-of-tree/ runs
 #   for every agent on the machine once merged, except Markdown and tests.
-# - write: the code and agent instructions that write to the team's Notion,
-#   GitHub, or Slack as the owner: the connector transport, each write
-#   adapter, aerosmith's PR comments, the commit statuses, the code the
-#   harvest-status-writes and crazy-diamond-dispatch models check,
-#   hierophant-green's post gate, and every bot skill. Also the part that
+# - mark: the code that turns what a bot knows about a pull request into the
+#   state of its commit status, and that writes it to GitHub. A mistake there
+#   could let every later pull request merge unverified. Also the code that
 #   decides whose pull requests a worker takes, and so whose code runs on the
-#   owner's computer.
+#   owner's computer. The files that only supply the facts are not listed.
 # - deploy: a merge to main deploys the relay (deploy-bot-network.yml), so what
 #   ends up on Cloudflare is decided by the merge. This group holds Dependabot's
 #   updates too. The workflow is in it because it runs with the Cloudflare
 #   token. Nothing else outside apps/bot-network/ reaches the deployed
 #   code: the workflow and deploy.ts name the lockfile's folder and the config,
 #   so no package.json or wrangler.json in a parent folder takes their place.
+#   The pass lines are the files that neither the deployed code nor the deploy
+#   reads. NOT_DEPLOYED in deploy.ts is the same list. A new file is held, since
+#   one such as .npmrc or .env changes a deploy by being there.
 # - github: the gate itself, CI, and the ruleset.
 HELD="
 pass	apps/pstack-out-of-tree/tests/*
 pass	apps/pstack-out-of-tree/*.md
 hook	apps/pstack-out-of-tree/*
-write	orca/lib/codex_connector/*
-write	orca/lib/notion_codex.py
-write	orca/automations/*/skills/*
-write	orca/automations/aerosmith/scripts/notion_codex_adapter.py
-write	orca/automations/aerosmith/scripts/pr_links.py
-write	orca/automations/harvest/scripts/notion_adapter.py
-write	orca/automations/harvest/scripts/precheck.py
-write	orca/automations/harvest/scripts/reading.py
-write	orca/automations/harvest/scripts/tracker_reads.py
-write	orca/automations/harvest/scripts/github_reads.py
-write	orca/automations/harvest/scripts/findings.py
-write	orca/automations/harvest/scripts/status_fixes.py
-write	orca/automations/harvest/scripts/url_appends.py
-write	orca/automations/harvest/scripts/drift_events.py
-write	orca/automations/harvest/scripts/hook_runs.py
-write	orca/automations/harvest/scripts/ledger.py
-write	orca/automations/harvest/scripts/state_writer.py
-write	orca/automations/crazy-diamond/scripts/*
-write	orca/automations/moody-blues/scripts/pr_statuses.py
-write	orca/lib/commit_status.py
-write	orca/lib/locked_files.py
-write	orca/lib/pr_authors.py
-write	orca/lib/pr_stack.py
-write	orca/lib/worker_runs.py
-write	orca/automations/hierophant-green/scripts/slack_codex.py
-write	orca/automations/hierophant-green/scripts/hierophant.py
+mark	orca/lib/commit_status.py
+mark	orca/lib/pr_authors.py
+mark	orca/automations/crazy-diamond/scripts/pr_statuses.py
+mark	orca/automations/moody-blues/scripts/pr_statuses.py
+pass	apps/bot-network/tests/*
+pass	apps/bot-network/*.md
+pass	apps/bot-network/scripts/bots.ts
+pass	apps/bot-network/scripts/printable.ts
+pass	apps/bot-network/scripts/webhook-input.ts
+pass	apps/bot-network/tsconfig.node.json
 deploy	apps/bot-network/*
 deploy	.github/workflows/deploy-bot-network.yml
 github	.github/*
