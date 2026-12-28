@@ -165,8 +165,8 @@ class Goals(Race):
 
 
 class Stops(Race):
-    def adapter_fails(self):
-        self.write_config(dict(base_config(), adapter="no-such-adapter"))
+    def adapter_fails(self, name="no-such-adapter"):
+        self.write_config(dict(base_config(), adapter=name))
 
     def test_ack_stop_does_not_overwrite_the_next_stop(self):
         self.adapter_fails()
@@ -192,6 +192,18 @@ class Stops(Race):
         self.assertEqual(self.run_script("state.py", "ack-stop", found["since"]).returncode, 0)
         self.assertEqual(self.read("stop"), dict(found, reported=True))
 
+    def test_ack_stop_does_not_mark_another_stop_of_the_same_second(self):
+        time.sleep(1 - time.time() % 1)  # both stops then fall in the second that starts now
+        self.adapter_fails("no-such-one")
+        self.main(precheck)
+        told = self.read("stop")["since"]
+        self.adapter_fails("no-such-two")
+        self.main(precheck)
+        code, _, err = self.main(state_command, "ack-stop", told)
+        self.assertEqual((code, err.split(",")[0]), (1, "stop.json is about another stop"))
+        self.assertIn("no-such-two", self.read("stop")["message"])
+        self.assertIs(self.read("stop")["reported"], False)
+
     def test_a_precheck_that_stops_again_does_not_undo_ack_stop(self):
         self.adapter_fails()
         self.precheck()
@@ -210,6 +222,21 @@ class Stops(Race):
                     self.assertEqual(self.precheck().returncode, 13)
                 self.precheck_while(another_precheck_stops)
                 self.assertIn("no-such-adapter", (self.read("stop") or {"message": "no stop"})["message"])
+
+    def test_a_stop_that_comes_back_while_a_good_precheck_clears_it_is_told_again(self):
+        self.adapter_fails()
+        self.precheck()
+        self.ok("ack-stop", self.read("stop")["since"])
+        self.write_config(base_config())
+
+        def the_same_stop_again():
+            self.adapter_fails()
+            self.assertEqual(self.precheck().returncode, 13)
+        self.precheck_while(the_same_stop_again)
+        self.assertIsNone(self.read("stop"))
+        self.save("pending", None)
+        self.assertEqual(self.precheck().returncode, 13)
+        self.assertEqual(self.run_script("state.py", "unreported-stop").returncode, 0)
 
     def test_a_good_precheck_clears_a_stop_that_cannot_be_read(self):
         with open(os.path.join(self.state, "stop.json"), "w", encoding="utf-8") as f:
