@@ -61,24 +61,7 @@ Automation の実行は、伝えることを Orca の item にだけ書く。チ
 
 ## Automation の動き方
 
-図の色と形の意味は、どの Automation の README でも同じ。点線は、設定したときだけ通る道。図の中の番号は、下の番号を指す。
-
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart LR
-  p["プログラム"]:::prog
-  a{{"AI"}}:::ai
-  y(["人"]):::you
-  d[("読む所、書く所")]:::data
-  b[["Automation<br/>（中は下の図）"]]:::part
-  p -->|"既定の動き"| a
-  a -.->|"設定したときだけ"| d
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
-```
+図の読み方は、どの Automation の README でも同じ。`Program`（プログラム）か `AI` の札があるカードは、仕事をするもの。札のないカードは、読む所、書く所、流れが止まる所。人がすることは `You` の枠にあり、人の答えにはオレンジの点が付く。点線は、設定したときだけ通る道で、ラベルは設定の名前。図の中の番号は、下の番号を指す。
 
 1. [aerosmith がチケットから PR を作る](./automations/aerosmith/README.ja.md#詳しい流れ)
 2. [moody-blues が PR を検証する](./automations/moody-blues/README.ja.md#詳しい流れ)
@@ -88,59 +71,15 @@ flowchart LR
 
 ### 1回の実行
 
-どの Automation も、決めた時刻に precheck から始まる。precheck は、既定では AI を使わないプログラムで、することがなければそこで終わる。worker の報告と人の答えが届くと、エージェントがまた起きる。harvest には worker がなく、エージェントが自分で仕事をする。
+どの Automation も、決めた時刻に precheck から始まる。precheck は、既定では AI を使わないプログラムで、することがなければそこで終わる。worker の報告と人の答えが届くと、エージェントがまた起きる。harvest と hierophant-green には worker がなく、エージェントが自分で仕事をする。hierophant-green の precheck が読むのは、Notion や GitHub ではなく Slack。
 
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart TB
-  pre["precheck（決めた時刻）<br/>Notion や GitHub を<br/>読んで判断する"]:::prog
-  agent{{"エージェント<br/>仕事を分ける"}}:::ai
-  next["state.py next<br/>順番と空きを見て選ぶ"]:::prog
-  worker{{"worker<br/>選ばれた仕事をする"}}:::ai
-  you(["人<br/>Orca の item で答える"]):::you
-  none["ここで終わる<br/>AI は起きない"]:::prog
-  pre -->|"することがある、<br/>または誤りで止まった"| agent
-  pre -->|"することがない"| none
-  next -->|"始めてよい"| worker
-  worker -->|"報告"| agent
-  agent --> next
-  agent -->|"Needs you"| you
-  you -->|"答え"| agent
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-```
+![1回の実行。プログラムの precheck が、決めた時刻に Notion や GitHub を読む。することがなければ、そこで終わり、AI は起きない。することがあるか、誤りで止まったときは、AI のエージェント（The agent）が起きて仕事を分ける。プログラムの待ちの列（Queue）が、始めてよいものを1つ選ぶ。AI の worker がその仕事をして、エージェントに報告する。人の判断が要るときは、エージェントが Orca の item で聞き（Needs you）、人の答えがエージェントに戻る。](./assets/one-run.svg)
 
 ### 検証と修正の繰り返し
 
 crazy-diamond が push すると、新しい commit がまた CI と検証に戻る。1つの PR に push する回数の上限は、既定では、moody-blues の指摘で2回、ボットのコメントで5回、コンフリクト、CI の失敗、人のコメントでそれぞれ10回、全部で20回。ほかの誰かが push すると、0から数え直す。moody-blues は、`pass` も `fail` も Orca の item で人に知らせるだけで、質問はしない。点線をつなぐと、crazy-diamond が指摘を直し、決められないものだけを人に聞く。つながないときは、指摘をどうするかを人が決める。
 
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart TB
-  commit[("PR の新しい commit")]:::data
-  moody{{"2. moody-blues<br/>検証する"}}:::ai
-  file[("検証結果のファイル")]:::data
-  count["3. crazy-diamond<br/>push した回数を見る"]:::prog
-  ship(["人<br/>結果を読む<br/>ready にして、マージする"]):::you
-  ci["CI"]:::prog
-  limit(["人<br/>回数を戻して続けるか、<br/>自分で見るか"]):::you
-  fix{{"3. crazy-diamond<br/>worker が直す"}}:::ai
-  file -->|"pass か fail"| ship
-  commit --> ci
-  count -->|"上限に達した"| limit
-  ci -->|"失敗した"| count
-  ci -->|"通った"| moody
-  fix -->|"push"| commit
-  moody --> file
-  count -->|"上限の前"| fix
-  limit -->|"回数を戻す"| count
-  file -.->|"指摘がある"| count
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-```
+![検証と修正の繰り返し。PR の新しい commit は CI に進む。CI が通ると、moody-blues の worker（AI）が検証し、pass か fail を検証結果のファイル（Result file）に残す。人は結果を読み、PR を ready にしてマージする。CI が落ちると、crazy-diamond のプログラムが push の回数を確かめる。上限より少なければ、worker（AI）が直して push し、新しい commit がまた同じ道を回る。上限に達すると、人が回数を戻すか、引き取る。verifier_artifacts_dir を設定すると、検証結果のファイルの指摘も crazy-diamond に届く。](./assets/verify-and-fix.svg)
 
 ## worker のモデル設定
 
