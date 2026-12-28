@@ -82,6 +82,7 @@ class ValuesTest(unittest.TestCase):
     def test_normalize_id_takes_the_last_page_id_in_a_url(self):
         url = "https://app.notion.com/team/Title-" + "A" * 32 + "?v=" + "b" * 32
         self.assertEqual(notion_codex.normalize_id(url), "b" * 32)
+        self.assertEqual(notion_codex.normalize_id("https://app.notion.com/7-Add-feed-" + "1" * 32), "1" * 32)
         self.assertEqual(notion_codex.normalize_id("12345678-1234-1234-1234-1234567890ab"),
                          "123456781234123412341234567890ab")
         self.assertIsNone(notion_codex.normalize_id("not a page"))

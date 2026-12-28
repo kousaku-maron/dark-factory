@@ -65,9 +65,9 @@ def page_content(text):
 
 
 def normalize_id(value):
-    """The 32-hex page id in a Notion URL or id, lowercased, or None."""
-    runs = re.findall(r"[0-9a-f]{32}", str(value).replace("-", "").lower())
-    return runs[-1] if runs else None
+    """The 32-hex page id in a Notion URL or id, lowercased, or None. A title in front of it may end in hex digits too."""
+    runs = re.findall(r"[0-9a-f]{32,}", str(value).replace("-", "").lower())
+    return runs[-1][-32:] if runs else None
 
 
 def normalize_user(value):
