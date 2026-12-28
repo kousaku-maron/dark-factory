@@ -185,6 +185,18 @@ class Dies(OneReply):
         self.assertEqual((self.answer().returncode, self.replies()), (0, ["answer"]))
         self.assertEqual(len(self.calls("post_reply")), 1)
 
+    def test_a_lost_follow_up_is_left_to_the_owner(self):
+        self.wake(FIRST)
+        self.assertEqual(self.answer(text="I will check").returncode, 0)
+        self.end_run()
+        self.fail_op("post_reply", kind="adapter", message="timed out")
+        lost = self.run_script("slack.py", "post", ID, "--text-file", self.reply("Friday"), "--follow-up", FIRST["ts"])
+        self.assertEqual(lost.returncode, 1)
+        self.assertIn("no run posts a follow-up again, so tell the owner", lost.stderr)
+        self.later(minutes=11)
+        self.assertEqual(self.precheck().returncode, 1)
+        self.assertNotIn("posting", self.state("progress.json")[ID])
+
     def test_the_same_words_from_someone_else_or_from_before_the_question_are_not_the_reply(self):
         self.lost(posted=False)
         before = {"ts": f"{float(FIRST['ts']) - 1:.6f}", "user": OWNER, "text": "answer"}

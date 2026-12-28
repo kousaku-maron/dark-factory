@@ -51,9 +51,9 @@ The registration's `note` overrides these defaults where they disagree.
 
 Write the reply to a file, then run `python3 S/slack.py post <id> --text-file <file> --from <first ts> --up-to <last ts>`, with the `ts` of the first and of the last message in `new`, also after a consult answer. It posts only in a registered thread before its deadline, marks the thread handled up to the last message, and records the reply so that it never wakes you. Each message gets one reply, also when another run works on it. When the command exits 1, do what its message calls for:
 
-- `the messages up to <ts> were answered meanwhile`: another run settled them. When `new` holds later messages that call for an answer, write a reply to only those and post it with `--from` the first message in `new` after `<ts>`. Otherwise post nothing.
+- `the messages up to <ts> were answered meanwhile`: another run settled them. When `new` holds later messages that call for an answer, write a reply to only those and post it with `--from` the first message in `new` after `<ts>`. Otherwise post nothing and run `python3 S/state.py handled <id> <last ts>`.
 - `another post to this thread is not settled yet`: run it again a minute later, up to three times.
-- `nobody knows whether the reply is in the thread`: do not post it again. The precheck reads the thread to find out, and wakes a run when the reply is not there.
+- `nobody knows whether the reply is in the thread`: do not post it again. The precheck reads the thread to find out, and wakes a run when the reply is not there, except after `--follow-up` (below).
 - `the reply is in the thread`: do not post it again. Run the `state.py handled` command it names, and when that fails, run it again a minute later, up to three times.
 - Anything else: post nothing else for that thread; the next run tries again.
 

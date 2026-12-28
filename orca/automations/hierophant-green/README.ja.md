@@ -59,6 +59,8 @@ Slack か adapter が投稿を断ったら、権利を手放し、次の回が�
 - 答える書き込みより後に、返信と同じ本文の自分の書き込みが見つかれば、答えたものとする。
 - 投稿を始めてから 10 分たっても見つからなければ、その書き込みでもう一度エージェントを起こす。Slack が返信の文字や数字を変えたときや、返信に文字も数字もないときは、返信が2つ載ることがある。2つ載った返信は目に入るが、答えのない質問は気づかれないので、こちらに倒している。エージェントは先にスレッドを読み、答えが載っていれば投稿しない。
 
+もう一度起こさない場合が2つある。結果の分からない `--follow-up`（エージェントがスレッドの Orca item で知らせる）と、Slack が ts を返さなかった返信より前に届いていた書き込み（[Adapter](#adapter) の `post_reply`）。
+
 ## Slack の読み方
 
 precheck は登録したスレッドごとに、写しを `state/hierophant-green/mirror/<id>.json` に持つ。読むたびに Slack には写しの最新より新しい書き込みだけを、15件ずつ聞く。Slack Marketplace 外のアプリは、1回に15件まで、1分に1回までしか読めないことがあるため。エージェントの `slack.py read` も、スレッド全体を同じ読み方で読む。
@@ -133,7 +135,7 @@ Slack の読み書きはすべて、スレッドの Slack の連携の adapter �
 | `read_file` | `{"workspace", "channel", "thread_ts", "url", "link_name", "file_id", "path", "max_bytes"}` | `{"name", "mime_type", "size"}`。ファイルの中身を `path` に書く。`max_bytes` を超えるファイルは kind `too_large` で失敗する |
 | `post_reply` | `{"workspace", "channel", "thread_ts", "url", "link_name", "text"}` | `{"ok": true, "ts"}`。返信の ts。Slack の答えに ts がなければ `""` で、そのときは投稿した時刻までの書き込みをすべて処理済みとし、誰も起こさない。送るなら、始めてから 10 分以内に送る |
 
-`link_name` は Slack の連携の `link_name` で、なければ `""`。Slack の回数制限はエラーの kind `rate_limited` で、続けても直らない失敗は `permanent` で返す。
+`link_name` は Slack の連携の `link_name` で、なければ `""`。Slack の回数制限はエラーの kind `rate_limited` で、続けても直らない失敗は `permanent` で返す。`post_refusal` が断った `post_reply` は、kind `refused` で返す。`post_reply` では、この3つの kind と、回数制限や続けても直らない Slack のエラーを名指すメッセージを、返信を送っていないという意味に取り、次の回がもう一度投稿する。送ったかもしれないときは、`adapter` などほかの kind にし、そうしたエラーを名指さない。
 
 | Adapter | 投稿の名義 | 使うもの |
 |---|---|---|

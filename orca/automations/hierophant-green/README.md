@@ -59,6 +59,8 @@ When Slack or the adapter refuses the post, the claim ends and the next run trie
 - It finds a message of yours with the reply's text after the messages it answers: they count as answered.
 - It does not find one 10 minutes after the post began: the messages wake the agent again. When Slack changed the letters or digits of the reply, or the reply has none, the thread can get a second reply. That is on purpose, because a second reply is seen and a question left without one is not. The agent reads the thread first and posts nothing when it sees the answer there.
 
+Two cases wake nobody again: a lost `--follow-up`, which the agent reports on the thread's Orca item, and a message that arrived before a reply for which Slack gave no ts ([Adapters](#adapters), `post_reply`).
+
 ## Reading Slack
 
 The precheck keeps a copy of each registered thread in `state/hierophant-green/mirror/<id>.json`. Each read asks Slack only for the messages newer than the copy's newest, 15 at a time, because an app outside the Slack Marketplace may get no more than 15 messages per call and one call a minute. The agent's `slack.py read` reads the whole thread the same way.
@@ -133,7 +135,7 @@ All Slack reads and writes go through the adapter of the thread's Slack link: `<
 | `read_file` | `{"workspace", "channel", "thread_ts", "url", "link_name", "file_id", "path", "max_bytes"}` | `{"name", "mime_type", "size"}`: writes the file's content to `path`. A file over `max_bytes` fails with the kind `too_large` |
 | `post_reply` | `{"workspace", "channel", "thread_ts", "url", "link_name", "text"}` | `{"ok": true, "ts"}`: the reply's ts, or `""` when Slack's answer names none. With `""`, every message up to the time of the post counts as handled, and wakes nobody. It must send within 10 minutes of its start or not at all |
 
-`link_name` is the Slack link's `link_name`, `""` when it has none. An adapter reports Slack's rate limit as the error kind `rate_limited`, and a failure that retrying cannot fix as `permanent`.
+`link_name` is the Slack link's `link_name`, `""` when it has none. An adapter reports Slack's rate limit as the error kind `rate_limited`, and a failure that retrying cannot fix as `permanent`. A `post_reply` that `post_refusal` refuses fails with the kind `refused`. From `post_reply`, these three kinds, and a message that names a rate limit or a lasting Slack error, mean that no reply was sent, and the next run posts again. When a reply may have been sent, use another kind, such as `adapter`, and name no such error.
 
 | Adapter | Posts as | Uses |
 |---|---|---|

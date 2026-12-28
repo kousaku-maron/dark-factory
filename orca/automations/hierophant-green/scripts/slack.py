@@ -152,8 +152,9 @@ def post(home, reg_id, path, first, up_to):
         if hierophant.surely_not_posted(e):
             state.release_claim(home, reg["id"], claim)
             raise
-        print(f"nobody knows whether the reply is in the thread: {e}. Do not post it again; the precheck reads the "
-              "thread to find out, and wakes a run when it is not there", file=sys.stderr)
+        then = ("the precheck reads the thread to find out, and wakes a run when it is not there" if first else
+                "no run posts a follow-up again, so tell the owner")
+        print(f"nobody knows whether the reply is in the thread: {e}. Do not post it again; {then}", file=sys.stderr)
         return 1
     posted_ts, posted_at = str(out.get("ts") or ""), f"{time.time():.6f}"
     try:
