@@ -26,6 +26,8 @@ For each registration in `expired`, find its Orca item with `orca bot item list 
 
 For each entry in `stopped`, find or add its Orca item the same way. Run `orca bot item set <n> --status needs-you --comment 'hierophant-green stopped answering this thread at <at>, because reading it failed: <reason>. Fix the cause, such as the Slack link for its workspace in config/automations/hierophant-green.yaml (slack.workspaces) or a Slack account whose own user id cannot be read, then /emerald-splash <url> registers it again.'`, then run `python3 S/state.py ack-stopped <id> <at>` with the `at` you told. When it exits 1 and says `not stopped` or `stopped again`, the owner registered the thread again meanwhile: go on. A newer stop wakes you again.
 
+When `progress.<id>.posting` is there for one of these registrations, a run lost track of a reply, and no later run posts it: `text` is the reply, and `up_to` is the `ts` of the last message it answers. Before you report the expiry or the stop, run `python3 S/slack.py read <id>` and look for the reply after that message. When it is there, report as above. When it is not there, or the read fails, report with `orca bot item set <n> --status needs-you --comment '<the text above> No reply to <the message link> is known to be in the thread. The reply was: <text>'` instead, and run the same `ack-expired` or `ack-stopped`.
+
 ## 2. Read the whole thread
 
 For each entry in `threads`, run `python3 S/slack.py read <id>`. It prints the whole thread as `messages`, and reads from Slack only what is newer than its last read. When it prints `"complete": false`, Slack's rate limit stopped it: wait a minute and run it again, and it goes on where it stopped.

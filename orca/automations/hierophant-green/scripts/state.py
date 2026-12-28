@@ -72,8 +72,7 @@ def mark_handled(home, reg_id, up_to, posted_ts=None, text="", posted_at=""):
             fields["posted"] = hierophant.with_posted(p, posted_ts)
         elif posted_ts == "":
             fields["handled_ts"] = f"{max(float(fields['handled_ts']), float(posted_at)):.6f}"
-            at = datetime.datetime.fromtimestamp(float(posted_at), datetime.timezone.utc)
-            fields["unmatched_reply"] = {"text": text, "at": hierophant.iso(at)}
+            fields["unmatched_reply"] = hierophant.unmatched_reply(text, posted_at)
         if posted_ts is not None and (p.get("posting") or {}).get("up_to") == up_to:
             fields["posting"] = None
         return hierophant.update_progress(writer, home, reg_id, **fields)

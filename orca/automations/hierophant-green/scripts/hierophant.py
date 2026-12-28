@@ -325,6 +325,13 @@ class AdapterError(Exception):
         self.message = message
 
 
+class NoAnswer(AdapterError):
+    """The adapter ended, or was stopped, without an answer of its own, so nobody knows what it did."""
+
+    def __init__(self, message):
+        super().__init__("adapter", message)
+
+
 def adapter_command(home, adapter):
     bundled = BUNDLED_ADAPTERS.get(adapter)
     if bundled:
@@ -334,7 +341,7 @@ def adapter_command(home, adapter):
 
 def run_adapter(home, cfg, reg, op, payload):
     """Runs the registration's adapter as `<adapter> --home DIR <op>`, with JSON on stdin and the Link's link_name
-    in it; returns its JSON or raises AdapterError."""
+    in it; returns its JSON, or raises the AdapterError it answered, or NoAnswer."""
     try:
         chosen = slack_link(cfg, reg)
     except Problem as e:
@@ -345,7 +352,7 @@ def run_adapter(home, cfg, reg, op, payload):
         p = subprocess.run(cmd, input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True,
                            timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise AdapterError("adapter", f"cannot run {cmd[0]}: {e}") from None
+        raise NoAnswer(f"cannot run {cmd[0]}: {e}") from None
     try:
         out = json.loads(p.stdout or "null")
     except ValueError:
@@ -356,7 +363,7 @@ def run_adapter(home, cfg, reg, op, payload):
     if isinstance(err, dict):
         raise AdapterError(err.get("kind", "adapter"), err.get("message", ""))
     detail = (p.stderr or p.stdout or "").strip().splitlines()
-    raise AdapterError("adapter", f"{op} exited {p.returncode}: {detail[-1] if detail else 'no output'}")
+    raise NoAnswer(f"{op} exited {p.returncode}: {detail[-1] if detail else 'no output'}")
 
 
 def owner_key(cfg, reg):
@@ -398,7 +405,8 @@ def classify(error):
 def surely_not_posted(error):
     """Whether an AdapterError of post_reply says that no reply is in the thread: the adapter refused to send, or Slack
     refused the post. After any other error, such as a timeout, the reply may be there."""
-    return error.kind == "refused" or error.kind != "adapter" and classify(error) in (RATE_LIMITED, PERMANENT)
+    return not isinstance(error, NoAnswer) and (error.kind == "refused" or
+                                                classify(error) in (RATE_LIMITED, PERMANENT))
 
 
 def emit_error(kind, message):
@@ -467,6 +475,11 @@ def settled_fields(p, up_to):
 def with_posted(p, ts):
     """`posted` with the ts of one more reply."""
     return ([t for t in p.get("posted") or [] if t != ts] + [ts])[-POSTED_KEPT:]
+
+
+def unmatched_reply(text, posted_at):
+    """The `unmatched_reply` of a reply posted at the time posted_at with no ts, which precheck.claim_own_reply ends."""
+    return {"text": text, "at": iso(datetime.datetime.fromtimestamp(float(posted_at), datetime.timezone.utc))}
 
 
 def update_progress(writer, home, reg_id, **fields):

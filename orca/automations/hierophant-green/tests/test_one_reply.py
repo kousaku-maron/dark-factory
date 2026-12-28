@@ -1,12 +1,14 @@
 """A message gets one reply, also when two runs answer it at the same time, or when a run dies while it posts."""
+import datetime
 import json
 import os
+import shlex
 import signal
 import sys
 import unittest
 from unittest import mock
 
-from test_hierophant_green import ALICE, HERE, ID, OWNER, PARENT, msg
+from test_hierophant_green import ALICE, HERE, ID, LINK, OWNER, PARENT, msg
 from test_state_writer import FIRST, SECOND, Race
 
 import hierophant  # test_state_writer puts scripts/ on sys.path
@@ -171,6 +173,23 @@ class Dies(OneReply):
         self.assertIn("nobody knows whether the reply is in the thread", err)
         self.end_run()
 
+    def answer_through(self, script):
+        """main(slack post) with an adapter that only runs this shell script."""
+        adapter = os.path.join(self.home, "own_adapter.sh")
+        with open(adapter, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\ncat >/dev/null\n{script}\n")
+        os.chmod(adapter, 0o755)
+        with mock.patch.object(hierophant, "adapter_command", lambda home, name: [adapter]):
+            return self.main(slack, *self.command()[1:])
+
+    def asked_after_registration(self, text, user=ALICE):
+        """Moves the registration to after FIRST, which the tests post 20 minutes ahead, and posts a message after it."""
+        threads = self.state("threads.json")
+        created = datetime.datetime.fromtimestamp(float(SECOND["ts"]), datetime.timezone.utc)
+        threads["threads"][0]["created_at"] = hierophant.iso(created)
+        self.save("threads.json", threads)
+        self.threads({ID: [PARENT, FIRST, msg(9, user, text)]})
+
     def test_a_lost_answer_is_found_by_the_next_read(self):
         self.lost(posted=True)
         self.assertEqual(self.precheck().returncode, 1)
@@ -216,6 +235,63 @@ class Dies(OneReply):
                 self.end_run()
                 self.assertEqual(self.precheck().returncode, 0)
                 self.assertEqual((self.answer().returncode, self.replies()), (0, ["answer"]))
+
+    def test_what_an_adapter_of_your_own_refused_in_words_can_be_posted_again_at_once(self):
+        for error in ({"kind": "adapter", "message": "ratelimited"}, {"message": "channel_not_found"}):
+            with self.subTest(error=error):
+                self.start_over()
+                self.wake(FIRST)
+                code, _, err = self.answer_through(f"echo {shlex.quote(json.dumps({'error': error}))}; exit 1")
+                self.assertEqual((code, err.split(":")[0]), (1, "refused"))
+                self.end_run()
+                self.assertEqual(self.precheck().returncode, 0)
+                self.assertEqual((self.answer().returncode, self.replies()), (0, ["answer"]))
+
+    def test_an_adapter_that_ends_without_an_answer_may_have_posted_whatever_it_said_last(self):
+        self.wake(FIRST)
+        code, _, err = self.answer_through("echo 'HTTP 429 Too Many Requests' >&2; exit 1")
+        self.assertEqual(code, 1)
+        self.assertIn("nobody knows whether the reply is in the thread", err)
+        self.end_run()
+        self.assertEqual(self.precheck().returncode, 1)
+
+    def test_a_new_registration_does_not_wait_for_a_lost_post(self):
+        self.lost(posted=False)
+        self.ok("register.py", "stop", LINK)
+        self.ok("register.py", "add", LINK)
+        self.asked_after_registration("new question?")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.new_texts(), ["new question?"])
+        self.assertEqual(self.answer(text="late").returncode, 1, "the messages from before it are settled")
+        new = self.state("pending.json")["threads"][0]["new"][0]
+        self.assertEqual((self.answer(new, text="the new answer").returncode, self.replies()), (0, ["the new answer"]))
+
+    def test_a_lost_reply_that_shows_up_after_a_new_registration_wakes_nobody(self):
+        self.lost(posted=False)
+        self.ok("register.py", "stop", LINK)
+        self.ok("register.py", "add", LINK)
+        self.asked_after_registration("answer", user=OWNER)
+        self.assertEqual(self.precheck().returncode, 1)
+        self.assertEqual(len(self.state("progress.json")[ID]["posted"]), 1)
+
+    def test_an_extension_goes_on_waiting_for_a_lost_post(self):
+        self.lost(posted=False)
+        self.ok("register.py", "add", LINK)
+        self.assertEqual(self.precheck().returncode, 1)
+        self.assertIn("posting", self.state("progress.json")[ID])
+
+    def test_the_run_that_reports_an_expiry_can_tell_that_a_lost_reply_is_not_there(self):
+        for posted in (False, True):
+            with self.subTest(posted=posted):
+                self.start_over()
+                self.lost(posted=posted)
+                self.expire()
+                self.assertEqual(self.precheck().returncode, 0)
+                self.assertEqual([r["id"] for r in self.state("pending.json")["expired"]], [ID])
+                claim = json.loads(self.ok("state.py", "show").stdout)["progress"][ID]["posting"]
+                self.assertEqual((claim["up_to"], claim["text"]), (FIRST["ts"], "answer"))
+                read = json.loads(self.ok("slack.py", "read", ID).stdout)
+                self.assertEqual([m["text"] for m in read["messages"]], ["parent", "question?"] + ["answer"] * posted)
 
 
 if __name__ == "__main__":

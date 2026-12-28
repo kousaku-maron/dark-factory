@@ -63,6 +63,17 @@ def kept(threads, at):
     return [r for r in threads if hierophant.parse_iso(r["expires_at"]) + KEEP_EXPIRED > at]
 
 
+def ended_waits(p):
+    """The progress fields that end every wait for messages from before a new registration, which never wake the agent:
+    the consult wait, and the claim of a post nobody knows the end of. No run answers the claim's messages any more, and
+    the precheck knows its reply by the text when that shows up after all."""
+    claim = p.get("posting")
+    if not claim:
+        return {"consult_until": None}
+    return dict(hierophant.settled_fields(p, claim["up_to"]), consult_until=None, posting=None,
+                unmatched_reply=hierophant.unmatched_reply(claim["text"], claim["at"]))
+
+
 def add(home, args, at):
     cfg = hierophant.load_config(home)
     opts, rest = options(args, ("--for", "--until", "--note", "--consult", "--reply-to-owner", "--adapter",
@@ -93,8 +104,7 @@ def add(home, args, at):
             raise Problem(f"{len(active)} threads are registered, the most max_active allows; stop one first")
         writer.write_threads(threads + [reg])
         if reg_id in progress:
-            # A consult wait is for a message from before a new registration, which never wakes the agent.
-            waits = {} if extends else {"consult_until": None}
+            waits = {} if extends else ended_waits(progress[reg_id])
             hierophant.update_progress(writer, home, reg_id, stopped=None, stop_reported=None, failures=None,
                                        error=None, **waits)
     print(f"registered {reg['url']} until {reg['expires_at']} ({hierophant.remaining(reg['expires_at'], at)} left)"
