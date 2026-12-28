@@ -11,6 +11,8 @@ Python standard library only.
 from __future__ import annotations
 
 PAGE = 100
+RUNNING_STATES = {"PENDING", "EXPECTED"}
+GOOD_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 CONTEXTS = """pageInfo { hasNextPage endCursor } nodes { __typename
           ... on CheckRun { name conclusion status startedAt detailsUrl
             checkSuite { status app { slug } workflowRun { event workflow { name } } } }
@@ -47,6 +49,18 @@ def newest_runs(contexts):
     for c in runs:
         began[check_of(c)] = max(began.get(check_of(c), ""), c.get("startedAt") or "")
     return [c for c in contexts if c.get("__typename") != "CheckRun" or (c.get("startedAt") or "") == began[check_of(c)]]
+
+
+def is_running(c):
+    return c.get("status") != "COMPLETED" if c.get("__typename") == "CheckRun" else c.get("state") in RUNNING_STATES
+
+
+def unsuccessful(contexts):
+    """The checks that ended without success and that no later run replaces. A cancelled run is one."""
+    def is_good(c):
+        return (c.get("conclusion") in GOOD_CONCLUSIONS if c.get("__typename") == "CheckRun" else
+                c.get("state") == "SUCCESS")
+    return [c for c in newest_runs(contexts) if not is_running(c) and not is_good(c)]
 
 
 def complete_contexts(pr_nodes, graphql):

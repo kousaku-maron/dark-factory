@@ -449,6 +449,18 @@ class PrecheckAndStateTests(unittest.TestCase):
             cmd = [sys.executable, os.path.join(SCRIPTS, name), "--home", self.home, *args]
         return subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, env=env, timeout=60)
 
+    def test_a_cancelled_run_that_a_later_one_replaced_is_no_failure(self):
+        """Dependabot labels its PR as it opens it, so GitHub cancels a workflow that both events start, and keeps the run."""
+        def gate(conclusion, second):
+            return dict(check_run("gate", conclusion), startedAt=f"2026-12-27T17:23:{second}Z")
+        self.seed_seen()
+        self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": [
+            pr_node(1, contexts=[gate("CANCELLED", 21), gate("SUCCESS", 29), check_run("ci")], rollup_state="FAILURE"),
+            pr_node(2, contexts=[gate("SUCCESS", 21), gate("CANCELLED", 29), check_run("ci")], rollup_state="FAILURE")]})
+        r = self.run_script("precheck.py")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([p["number"] for p in json.loads(r.stdout)["prs"]], [1])
+
     def test_filters_exclude_and_ci_green(self):
         self.seed_seen()
         prs = [

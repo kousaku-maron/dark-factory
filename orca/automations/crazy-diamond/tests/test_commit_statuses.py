@@ -100,6 +100,11 @@ class TheLifeOfAPr(StatusCase):
         self.done(1, sha=NEXT_HEAD)
         self.assertEqual(self.after(), {1: DONE})
 
+    def test_while_github_works_out_the_conflicts_nothing_is_said_to_wait_for_a_worker(self):
+        """GitHub does that for every PR each time main moves."""
+        self.assertEqual(self.after(pr(mergeable="UNKNOWN")), {1: ("pending", "待っています: コンフリクトの有無の確認")})
+        self.assertEqual(self.after(pr()), {1: DONE})
+
     def test_what_a_worker_left_is_a_failure(self):
         for change, left in (({"mergeable": "CONFLICTING"}, CONFLICTS), ({"comments": [comment("C1")]}, ONE_COMMENT),
                              ({"checks": [check("lint")]}, ("failure", "残っています: CI の失敗 1 件"))):

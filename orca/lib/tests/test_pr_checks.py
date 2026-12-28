@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pr_checks import ChecksUnread, complete_contexts, head_contexts, newest_runs  # noqa: E402
+from pr_checks import ChecksUnread, complete_contexts, head_contexts, is_running, newest_runs, unsuccessful  # noqa: E402
 
 REPO = "example-org/example-app"
 
@@ -79,6 +79,27 @@ class NewestRunsTest(unittest.TestCase):
             self.assertEqual(newest_runs(contexts), contexts)
         statuses = [{"__typename": "StatusContext", "context": "a"}] * 2
         self.assertEqual(newest_runs(statuses), statuses)
+
+
+class UnsuccessfulTest(unittest.TestCase):
+    def gate(self, conclusion, at, status="COMPLETED"):
+        """A run of a workflow that a label starts again: GitHub cancels the run before it, and keeps it."""
+        return {"__typename": "CheckRun", "name": "gate", "status": status, "conclusion": conclusion, "startedAt": at,
+                "checkSuite": {"app": {"slug": "github-actions"},
+                               "workflowRun": {"event": "pull_request", "workflow": {"name": "auto-merge"}}}}
+
+    def test_only_the_newest_run_of_a_check_counts(self):
+        early, late = "2026-12-27T17:23:21Z", "2026-12-27T17:23:29Z"
+        for old in ("CANCELLED", "FAILURE"):
+            self.assertEqual(unsuccessful([self.gate("SUCCESS", late), self.gate(old, early)]), [])
+        for new in ("CANCELLED", "FAILURE"):
+            newest = self.gate(new, late)
+            self.assertEqual(unsuccessful([newest, self.gate("SUCCESS", early)]), [newest])
+
+    def test_what_still_runs_is_not_unsuccessful(self):
+        runs = [self.gate(None, None, status="QUEUED"), {"__typename": "StatusContext", "context": "a", "state": "EXPECTED"}]
+        self.assertEqual([is_running(c) for c in runs], [True, True])
+        self.assertEqual(unsuccessful(runs), [])
 
 
 if __name__ == "__main__":

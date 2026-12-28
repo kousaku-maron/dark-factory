@@ -27,6 +27,7 @@ import worker_queue
 
 # heads.json entry["due"]: checks run and a failure would start a worker, or one already failed and waits.
 CI, CI_FAILED = "ci", "ci_failed"
+MAY_CONFLICT = "GitHub still works out whether it has a conflict"
 MAX_LOST_WORKERS = 3
 MAX_MOVED_STOPS = 3  # workers in a row that stopped because someone else pushed to the PR
 
@@ -125,7 +126,7 @@ class Outlook:
         if head.get("due") == CI_FAILED:
             return "a check failed, and no agent has taken it up yet"
         if head.get("may_conflict"):
-            return "GitHub still works out whether it has a conflict"
+            return MAY_CONFLICT
         if head and self._verifier_waits(key, head):
             return "the verifier has findings no agent has taken up yet"
         return None
