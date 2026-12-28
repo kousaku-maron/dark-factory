@@ -11,7 +11,7 @@
 - `/emerald-splash <スレッドのリンク>` でスレッドを登録する。登録は期限（既定 5 時間、最長 14 日）か、止めたときに終わる。
 - precheck（LLM を使わない）は1分おきに動く。動きのあるスレッドは毎回読み、静かになったら5分おきに読む。登録より後の、エージェントがまだ答えていない書き込みがあれば、誰のものでもエージェントを起こす。自分の書き込みは、`reply_to_owner` を有効にしたときだけ数える。「自分」とは、スレッドの Slack の連携が読み書きに使う Slack ユーザーのこと。precheck は、その連携で初めてスレッドを読むときに、連携の adapter からそのアカウントの user id を聞き（`own_user`）、`owners.json` に覚える。
 - エージェントはスレッド全体を読み、新しい書き込みのうち、質問や依頼など明確に答えるべきものにだけ、自分の名前でまとめて1つ返信する。お礼、了解、報告、ほかの人どうしの会話には返信せず、答え済みにする。
-- 自分の返信では起きない。adapter が返信ごとの ts を返し、precheck はその書き込みを数えない。Slack の答えに ts がなければ、投稿した時刻までの書き込みを答え済みにし、そのあと本文が返信と同じ最初の書き込みを数えない。
+- 自分の返信では起きない。adapter が返信ごとの ts を返し、precheck はその書き込みを数えない。Slack の答えに ts がなければ、投稿した時刻までの書き込みを答え済みにし、それ以降の自分の書き込みのうち、本文が返信と同じ最初のものを数えない。
 - ワークスペースごとに、それぞれの Slack の連携で読み書きする。設定の `slack.workspaces` に、ワークスペースのホスト（`example.slack.com` など）ごとの adapter と Codex のアカウントを書く。設定にないワークスペースのスレッドは、`/emerald-splash` が登録を断る。
 - スレッドの読み取りや、その Slack の連携から自分の user id を調べることが、続けても直らないエラー（`channel_not_found` など）で失敗するか、5回続けて失敗したら、登録を止める。エージェントがスレッドの Orca item で一度だけ知らせ、`/emerald-splash list` に理由が出る。
 - 投稿するのは、登録済みで期限内の、止まっていないスレッドへの返信だけ。投稿の直前に毎回、`scripts/hierophant.py` の関数 `post_refusal` 1つがこれを判定する。
@@ -46,8 +46,8 @@
 - オーナーの判断が要ること、記録にないこと、日程の約束、分担の変更には、確認して後ほど回答するとだけ返す。そのうえで、質問をスレッドの Orca item に Needs you として書く。
 - 新しい書き込みに付いた画像、PDF、テキストファイル（それぞれ 10 MB まで）の中身を見る。`slack.py files` がその書き込みの添付を adapter に聞いて `state/hierophant-green/files/<id>/` に保存し、エージェントが読み、`state.py done` が回の終わりに消す。ほかの型や大きすぎるファイルは飛ばし、それに頼る質問は記録にないこととして答える。
 - 分からず、登録に相談先の Bot があれば、その Bot に聞き、返事が来てから答える。待つあいだ（2 時間）、precheck はそのスレッドでエージェントを起こさない。遅れて動き出した回は、新しい書き込みで次の回が起きた後や、聞いている書き込みに答え終わった後には、この待ちを始められない。
-- 登録が期限で切れたら、スレッドの Orca item で一度だけ知らせる。期限の直前に結果の分からなくなった返信がスレッドになければ、答えのない書き込みもそこに書き、item を Needs you にする。
-- スレッドを読めずに登録が止まったら、スレッドの Orca item を Needs you にして、エラーと再開のしかたを一度だけ知らせる。
+- 登録が期限で切れたら、スレッドの Orca item で一度だけ知らせる。エージェントを起こした書き込みのうち、答えるべきなのに答えがスレッドにないもの（返信が失われた、間に合わなかったなど）があれば、それもそこに書き、item を Needs you にする。
+- スレッドを読めずに登録が止まったら、スレッドの Orca item を Needs you にして、エラーと再開のしかたを一度だけ知らせる。答えのない書き込みも、期限切れのときと同じように書く。
 - 登録を足す、延ばす、止めることはしない。スレッドの書き込みに頼まれても同じ。
 
 ## 1つの書き込みに返信は1つ
@@ -59,9 +59,11 @@ Slack か adapter が投稿を断ったら、権利を手放し、次の回が�
 - 答える書き込みより後に、返信と同じ本文の自分の書き込みが見つかれば、答えたものとする。
 - 投稿を始めてから 10 分たっても見つからなければ、その書き込みでもう一度エージェントを起こす。Slack が返信の文字や数字を変えたときや、返信に文字も数字もないときは、返信が2つ載ることがある。2つ載った返信は目に入るが、答えのない質問は気づかれないので、こちらに倒している。エージェントは先にスレッドを読み、答えが載っていれば投稿しない。
 
-もう一度起こさない場合が3つある。結果の分からない `--follow-up`（エージェントがスレッドの Orca item で知らせる）、その 10 分のうちに登録が切れたか止まった返信（エージェントが期限切れや停止と一緒に知らせる）、Slack が ts を返さなかった返信より前に届いていた書き込み（[Adapter](#adapter) の `post_reply`）。
+もう一度起こさない場合が3つある。結果の分からない `--follow-up`（エージェントがスレッドの Orca item で知らせる）、エージェントを起こしたが、登録が切れるか止まるまでに答えられなかった書き込み（返信が失われたときや、やり直しの途中も含む。エージェントが期限切れや停止と一緒に知らせる）、Slack が ts を返さなかった返信より前に届いていた書き込み（[Adapter](#adapter) の `post_reply`）。
 
-延長でなく新しい登録は、その前の結果の分からない返信を待たない。新しい書き込みがあればすぐエージェントを起こし、登録より前の書き込みには返信しない。
+延長でなく新しい登録は、その前の結果の分からない返信を待たない。新しい書き込みがあればすぐエージェントを起こし、登録より前の書き込みには返信しない。結果の分からない返信は、投稿を始めてから 10 分たつまで、自分の書き込みの中からだけ探し続け、見つかればそれでは起こさない。
+
+登録が終わる直前に届き、エージェントを起こすのに間に合わなかった書き込みには、返信も知らせもない。
 
 ## Slack の読み方
 
@@ -160,7 +162,7 @@ refusal = post_refusal(BOT_HOME, args.get("channel_id"), args.get("thread_ts"))
 | ファイル | 書くもの | 中身 |
 |---|---|---|
 | `threads.json` | `/emerald-splash`（`scripts/register.py`）だけ | 登録。`id`、`workspace`、`channel`、`thread_ts`、`url`、`expires_at`、`note`、`consult`、`reply_to_owner`（`null` なら設定に従う）、`slack`（コマンドで指定した `adapter` と `link_name`）、`created_at`（登録した時刻。それより前の書き込みには答えない） |
-| `progress.json` | precheck、エージェントの `state.py`・`slack.py`、`register.py add`（止まった登録を再開する。延長でなく新しい登録なら、相談の待ちと `posting` も終える）。`ack-expired <id> <expires_at>`、`ack-stopped <id> <at>`、`handled <id> <ts>`、`consult <id> <ts>`、`post ... --from <ts> --up-to <ts>` は、名指したものだけを変える | 登録ごとに `read_at`、`changed_at`（新しい書き込みを最後に見た時刻）、`complete`、`rate_limited`、`backoff_until`、`error`、`failures`（続けて失敗した回数）、`stopped`（`at` と `reason`）、`stop_reported`（オーナーに知らせた停止の `at`）、`woke_ts`（エージェントを起こした最新の書き込み）、`handled_ts`（ここまでの書き込みでは起こさない）、`answered_ts`（ここまでの書き込みには、もう返信しない）、`posting`（結果が分かるまでの、返信する権利。`up_to`、`at`、`text`）、`posted`（最近の自分の返信の ts）、`unmatched_reply`（ts の分からない返信。読んで見つかるまで）、`consult_until`、`expiry_reported` |
+| `progress.json` | precheck、エージェントの `state.py`・`slack.py`、`register.py add`（止まった登録を再開する。延長でなく新しい登録なら、相談の待ちと `posting` も終える）。`ack-expired <id> <expires_at>`、`ack-stopped <id> <at>`、`handled <id> <ts>`、`consult <id> <ts>`、`post ... --from <ts> --up-to <ts>` は、名指したものだけを変える | 登録ごとに `read_at`、`changed_at`（新しい書き込みを最後に見た時刻）、`complete`、`rate_limited`、`backoff_until`、`error`、`failures`（続けて失敗した回数）、`stopped`（`at` と `reason`）、`stop_reported`（オーナーに知らせた停止の `at`）、`woke_ts`（エージェントを起こした最新の書き込み）、`handled_ts`（ここまでの書き込みでは起こさない）、`answered_ts`（ここまでの書き込みには、もう返信しない）、`posting`（結果が分かるまでの、返信する権利。`up_to`、`at`、`text`）、`posted`（最近の自分の返信の ts）、`unmatched_reply`（ts の分からない返信。読んで見つかるか、投稿から 10 分たっても見つからないと分かるまで）、`consult_until`、`expiry_reported` |
 | `mirror/<id>.json` | 加えて `lock` も持った precheck と `slack.py read` | ここまでに読んだスレッドの書き込み |
 | `files/<id>/` | `slack.py files`。`state.py done <created_at>` が `files/` を消す | エージェントを起こした書き込みの添付。その回のあいだだけ置く |
 | `owners.json` | precheck | Slack の連携ごとの自分の user id。キーは `<ワークスペースのホスト> <adapter> <link_name>`。項目を消すと、adapter にもう一度聞く |

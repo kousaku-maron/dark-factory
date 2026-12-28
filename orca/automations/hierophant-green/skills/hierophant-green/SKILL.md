@@ -18,7 +18,7 @@ The Automation runs with `--results-to none`, so your final message reaches no o
 
 Run `python3 S/state.py show`. If `pending` is null (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .`. Exit 1 means nothing to do: finish. Exit 0: run `show` again.
 
-`pending` has `created_at`, which names this run in "5. Finish", `threads` (each with its `id`, its `registration`, the new messages as `new`, and `reply_to_owner`), `expired` (registrations whose deadline passed), and `stopped` (registrations whose thread could not be read, each with its `id`, `registration`, `at`, and `reason`).
+`pending` has `created_at`, which names this run in "5. Finish", `threads` (each with its `id`, its `registration`, the new messages as `new`, and `reply_to_owner`), `expired` (registrations whose deadline passed), and `stopped` (registrations whose thread could not be read, each with its `id`, `registration`, `at`, and `reason`). Next to `pending`, `unanswered.<id>` holds the messages of a registration in `expired` or `stopped` that woke a run and got no answer; an `<id>` with none is not there.
 
 ## 1. Report each expiry and stop once
 
@@ -26,7 +26,12 @@ For each registration in `expired`, find its Orca item with `orca bot item list 
 
 For each entry in `stopped`, find or add its Orca item the same way. Run `orca bot item set <n> --status needs-you --comment 'hierophant-green stopped answering this thread at <at>, because reading it failed: <reason>. Fix the cause, such as the Slack link for its workspace in config/automations/hierophant-green.yaml (slack.workspaces) or a Slack account whose own user id cannot be read, then /emerald-splash <url> registers it again.'`, then run `python3 S/state.py ack-stopped <id> <at>` with the `at` you told. When it exits 1 and says `not stopped` or `stopped again`, the owner registered the thread again meanwhile: go on. A newer stop wakes you again.
 
-When `progress.<id>.posting` is there for one of these registrations, a run lost track of a reply, and no later run posts it: `text` is the reply, and `up_to` is the `ts` of the last message it answers. Before you report the expiry or the stop, run `python3 S/slack.py read <id>` and look for the reply after that message. When it is there, report as above. When it is not there, or the read fails, report with `orca bot item set <n> --status needs-you --comment '<the text above> No reply to <the message link> is known to be in the thread. The reply was: <text>'` instead, and run the same `ack-expired` or `ack-stopped`.
+Before you report the expiry or the stop of one of these registrations, look for messages left without an answer, because no later run answers them:
+
+- `unanswered.<id>`: of these messages, take those that call for an answer (step 3).
+- `progress.<id>.posting`: a run lost track of a reply. `text` is the reply, and `up_to` is the `ts` of the last message it answers. Take that message.
+
+When you took any, run `python3 S/slack.py read <id>` and look below each for its answer, which for `posting` is its `text`. When every one has its answer, or you took none, report as above. When one has none, or the read fails, report with `orca bot item set <n> --status needs-you --comment '<the text above> No reply to <the link of each such message> is known to be in the thread.'` instead, and run the same `ack-expired` or `ack-stopped`. When `posting` is there, end the comment with `The reply was: <text>`.
 
 ## 2. Read the whole thread
 
@@ -57,7 +62,7 @@ Write the reply to a file, then run `python3 S/slack.py post <id> --text-file <f
 - `another post to this thread is not settled yet`: run it again a minute later, up to three times.
 - `nobody knows whether the reply is in the thread`: do not post it again. The precheck reads the thread to find out, and wakes a run when the reply is not there, except after `--follow-up` (below).
 - `the reply is in the thread`: do not post it again. Run the `state.py handled` command it names, and when that fails, run it again a minute later, up to three times.
-- Anything else: post nothing else for that thread; the next run tries again.
+- Anything else: post nothing else for that thread; the next run tries again. When the registration expired or stopped meanwhile, the next run puts the messages left without an answer on the thread's Orca item instead (step 1).
 
 When the owner gives you the answer to a question that you answered with `確認して後ほど回答します`, read the thread again and post it with `python3 S/slack.py post <id> --text-file <file> --follow-up <ts>`, with the `ts` of the message that asked. Use `--follow-up` for nothing else: it posts a second reply. No later run repeats it, so when it fails, run `orca bot item set <n> --status needs-you --comment '<what the command said, with the thread link>'` on the thread's Orca item.
 

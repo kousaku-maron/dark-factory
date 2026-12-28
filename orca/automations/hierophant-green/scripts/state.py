@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The run state of hierophant-green, for the agent. It never adds, extends, or stops a registration.
 
-    state.py [--home DIR] show                   pending.json, progress.json, and the registrations
+    state.py [--home DIR] show                   pending.json, progress.json, the registrations, and as `unanswered`, per
+                                                 registration that pending.json says expired or stopped, the messages
+                                                 that woke a run and got no answer
     state.py [--home DIR] handled <id> <ts> [<reply ts>]
                                                  nothing to post: the messages that woke you need no reply. <ts>
                                                  is that of the last one (pending `new`). <reply ts> is that of a
@@ -149,6 +151,19 @@ def done(home, created_at):
         writer.write_pending(None)
 
 
+def unanswered(home, pending, progress):
+    """{id: the messages that woke a run and were never settled}, for the registrations whose end pending.json tells of.
+    No later run answers them, because a post to an ended registration is refused."""
+    ended = (pending.get("expired") or []) + [e["registration"] for e in pending.get("stopped") or []]
+    cfg, found = hierophant.load_config(home) if ended else None, {}
+    for reg in ended:
+        p = progress.get(reg["id"], {})
+        new = hierophant.new_messages(cfg, reg, hierophant.known_owner(home, cfg, reg),
+                                      hierophant.mirrored(home, reg["id"]), p)
+        found[reg["id"]] = [m for m in new if float(m["ts"]) <= float(p.get("woke_ts") or 0)]
+    return {reg_id: messages for reg_id, messages in found.items() if messages}
+
+
 def registration(home, reg_id):
     reg = hierophant.find(hierophant.load_threads(home), reg_id)
     if reg is None:
@@ -160,9 +175,10 @@ def main(argv):
     home, rest = hierophant.home_arg(argv)
     try:
         if rest == ["show"]:
-            print(json.dumps({"pending": hierophant.read_json(hierophant.state_path(home, "pending.json")),
-                              "progress": hierophant.load_progress(home),
-                              "threads": hierophant.load_threads(home)}, ensure_ascii=False, indent=1))
+            pending = hierophant.read_json(hierophant.state_path(home, "pending.json"))
+            progress = hierophant.load_progress(home)
+            print(json.dumps({"pending": pending, "progress": progress, "threads": hierophant.load_threads(home),
+                              "unanswered": unanswered(home, pending or {}, progress)}, ensure_ascii=False, indent=1))
             return 0
         if len(rest) in (3, 4) and rest[0] == "handled":
             registration(home, rest[1])

@@ -38,6 +38,9 @@ class OneReply(Race):
         progress = self.state("progress.json")
         if "posting" in progress[ID]:
             progress[ID]["posting"]["at"] = f"{float(progress[ID]['posting']['at']) - minutes * 60:.6f}"
+        if "unmatched_reply" in progress[ID]:
+            at = hierophant.parse_iso(progress[ID]["unmatched_reply"]["at"]) - datetime.timedelta(minutes=minutes)
+            progress[ID]["unmatched_reply"]["at"] = hierophant.iso(at)
         self.save("progress.json", progress)
         self.age(read_at=minutes, changed_at=minutes)
         if self.state("pending.json"):
@@ -158,17 +161,18 @@ class Dies(OneReply):
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual(self.new_texts(), ["one more?"])
 
-    def lost(self, *, posted):
-        """A run whose adapter fails with no word on whether the reply is in the thread."""
+    def lost(self, message=FIRST, *, posted):
+        """A run whose adapter fails with no word on whether the reply to the message is in the thread."""
         run_adapter = hierophant.run_adapter
 
         def lose(*args):
             if posted:
                 run_adapter(*args)
             raise hierophant.AdapterError("adapter", "cannot run it: timed out after 120 seconds")
-        self.wake(FIRST)
+        if self.state("pending.json") is None:
+            self.wake(message)
         with mock.patch.object(hierophant, "run_adapter", lose):
-            code, _, err = self.main(slack, *self.command()[1:])
+            code, _, err = self.main(slack, *self.command(message)[1:])
         self.assertEqual(code, 1)
         self.assertIn("nobody knows whether the reply is in the thread", err)
         self.end_run()
@@ -189,6 +193,10 @@ class Dies(OneReply):
         threads["threads"][0]["created_at"] = hierophant.iso(created)
         self.save("threads.json", threads)
         self.threads({ID: [PARENT, FIRST, msg(9, user, text)]})
+
+    def registered_again(self):
+        self.ok("register.py", "stop", LINK)
+        self.ok("register.py", "add", LINK)
 
     def test_a_lost_answer_is_found_by_the_next_read(self):
         self.lost(posted=True)
@@ -257,8 +265,7 @@ class Dies(OneReply):
 
     def test_a_new_registration_does_not_wait_for_a_lost_post(self):
         self.lost(posted=False)
-        self.ok("register.py", "stop", LINK)
-        self.ok("register.py", "add", LINK)
+        self.registered_again()
         self.asked_after_registration("new question?")
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual(self.new_texts(), ["new question?"])
@@ -268,11 +275,51 @@ class Dies(OneReply):
 
     def test_a_lost_reply_that_shows_up_after_a_new_registration_wakes_nobody(self):
         self.lost(posted=False)
-        self.ok("register.py", "stop", LINK)
-        self.ok("register.py", "add", LINK)
+        self.registered_again()
         self.asked_after_registration("answer", user=OWNER)
         self.assertEqual(self.precheck().returncode, 1)
         self.assertEqual(len(self.state("progress.json")[ID]["posted"]), 1)
+
+    def test_a_question_in_the_words_of_a_reply_lost_before_a_new_registration_wakes_a_run(self):
+        self.lost(posted=False)
+        self.registered_again()
+        self.asked_after_registration("Answer?")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.new_texts(), ["Answer?"])
+
+    def test_a_reply_in_the_words_of_one_lost_before_a_new_registration_is_not_posted_twice(self):
+        self.lost(posted=False)
+        self.registered_again()
+        self.asked_after_registration("new question?")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.lost(self.state("pending.json")["threads"][0]["new"][0], posted=True)
+        self.assertEqual(self.precheck().returncode, 1)
+        self.later(minutes=11)
+        self.assertEqual((self.precheck().returncode, self.replies()), (1, ["answer"]))
+
+    def test_an_earlier_reply_in_the_same_words_is_not_the_lost_one(self):
+        self.wake(FIRST)
+        self.assertEqual(self.answer().returncode, 0)
+        self.end_run()
+        with open(self.fixture, encoding="utf-8") as f:
+            earlier = json.load(f)["threads"][ID]
+        question = msg(5, ALICE, "one more?")
+        self.threads({ID: [*earlier, question]})
+        self.assertEqual(self.precheck().returncode, 0)
+        self.lost(question, posted=False)
+        self.registered_again()
+        self.assertEqual(self.precheck().returncode, 1)
+        self.threads({ID: [*earlier, question, msg(9, OWNER, "answer")]})
+        self.assertEqual(self.precheck().returncode, 1, "its own reply wakes nobody")
+
+    def test_the_owners_same_words_wake_a_run_once_a_lost_reply_can_no_longer_arrive(self):
+        self.lost(posted=False)
+        self.registered_again()
+        self.later(minutes=11)
+        self.assertEqual(self.precheck().returncode, 1)
+        self.asked_after_registration("answer", user=OWNER)
+        self.age(read_at=5)
+        self.assertEqual(self.precheck().returncode, 0)
 
     def test_an_extension_goes_on_waiting_for_a_lost_post(self):
         self.lost(posted=False)
@@ -292,6 +339,52 @@ class Dies(OneReply):
                 self.assertEqual((claim["up_to"], claim["text"]), (FIRST["ts"], "answer"))
                 read = json.loads(self.ok("slack.py", "read", ID).stdout)
                 self.assertEqual([m["text"] for m in read["messages"]], ["parent", "question?"] + ["answer"] * posted)
+
+    def unanswered(self):
+        return {k: [m["text"] for m in v]
+                for k, v in json.loads(self.ok("state.py", "show").stdout)["unanswered"].items()}
+
+    def test_the_run_that_reports_an_expiry_is_told_what_a_run_was_too_late_to_answer(self):
+        self.lost(posted=False)
+        self.later(minutes=11)
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.unanswered(), {}, "that run may still answer it")
+        self.expire()
+        late = self.answer()
+        self.assertEqual(late.returncode, 1)
+        self.assertIn("the registration expired", late.stderr)
+        self.end_run()
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.unanswered(), {ID: ["question?"]})
+
+    def test_the_run_that_reports_a_stop_is_told_what_no_run_answered(self):
+        self.wake(FIRST)
+        self.end_run()
+        self.fail_op("read_thread", kind="permanent", message="channel_not_found")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.unanswered(), {ID: ["question?"]})
+
+    def test_the_run_that_reports_an_expiry_is_told_of_no_message_that_is_settled(self):
+        for settle in (self.answer, lambda: self.run_script("state.py", "handled", ID, FIRST["ts"])):
+            self.start_over()
+            self.wake(FIRST)
+            self.assertEqual(settle().returncode, 0)
+            self.end_run()
+            self.expire()
+            self.assertEqual(self.precheck().returncode, 0)
+            self.assertEqual(self.unanswered(), {})
+
+    def test_the_run_that_reports_an_expiry_is_told_of_the_owners_messages_only_when_they_get_replies(self):
+        for reply_to_owner in ("true", "false"):
+            with self.subTest(reply_to_owner=reply_to_owner):
+                self.config(max_active=5, reply_to_owner=reply_to_owner)
+                self.start_over()
+                self.wake(dict(FIRST, user=OWNER, text="mine?"), SECOND)
+                self.end_run()
+                self.expire()
+                self.assertEqual(self.precheck().returncode, 0)
+                mine = ["mine?"] if reply_to_owner == "true" else []
+                self.assertEqual(self.unanswered(), {ID: mine + ["another question?"]})
 
 
 if __name__ == "__main__":

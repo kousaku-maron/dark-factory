@@ -66,7 +66,7 @@ def kept(threads, at):
 def ended_waits(p):
     """The progress fields that end every wait for messages from before a new registration, which never wake the agent:
     the consult wait, and the claim of a post nobody knows the end of. No run answers the claim's messages any more, and
-    the precheck knows its reply by the text when that shows up after all."""
+    the precheck knows its reply by the text when that still shows up (precheck.settle_unmatched)."""
     claim = p.get("posting")
     if not claim:
         return {"consult_until": None}

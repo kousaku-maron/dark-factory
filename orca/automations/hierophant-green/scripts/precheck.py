@@ -44,21 +44,19 @@ JITTER = datetime.timedelta(seconds=15)  # a minute schedule fires a little earl
 MAX_BACKOFF = datetime.timedelta(minutes=30)
 MAX_PAGES = 20  # per thread per run; the rest waits for the next run
 SETTLE_SECONDS = 10 * 60  # a post begun this long ago is in the thread or never will be, also when its run died
-OWN_REPLY_SKEW = 5 * 60  # seconds Slack's clock may be ahead of this one when matching a reply posted with no ts
+OWN_REPLY_SKEW = 5 * 60  # seconds Slack's clock may be ahead of this one when matching a reply whose ts is not known
 
 
-def claim_own_reply(p, messages):
-    """Moves a reply posted with no ts into `posted` once a read shows it: the first message from a few minutes
-    before the post on whose text matches it."""
-    reply = p.get("unmatched_reply")
-    if not reply:
-        return
-    since = hierophant.parse_iso(reply["at"]).timestamp() - OWN_REPLY_SKEW
-    for m in messages:
-        if float(m["ts"]) >= since and hierophant.same_text(m["text"], reply["text"]):
-            p["posted"] = hierophant.with_posted(p, m["ts"])
-            del p["unmatched_reply"]
-            return
+def own_reply(p, owner, messages, text, after):
+    """The ts of the first message after that time which is the reply with this text: from the owner, as whom replies are
+    posted, and not known as another reply. None when there is none."""
+    return next((m["ts"] for m in messages if m["user"] == owner and float(m["ts"]) > after
+                 and m["ts"] not in (p.get("posted") or ()) and hierophant.same_text(m["text"], text)), None)
+
+
+def can_arrive(p, at):
+    """Whether a reply begun at the time at may still turn up in the thread after the last read."""
+    return hierophant.parse_iso(p["read_at"]).timestamp() < at + SETTLE_SECONDS
 
 
 def settle_claim(p, owner, messages):
@@ -69,25 +67,28 @@ def settle_claim(p, owner, messages):
     if not claim:
         return p
     up_to, at = float(claim["up_to"]), float(claim["at"])
-    for m in messages:
-        if m["user"] == owner and float(m["ts"]) > max(up_to, at - OWN_REPLY_SKEW) and \
-                m["ts"] not in (p.get("posted") or ()) and hierophant.same_text(m["text"], claim["text"]):
-            return hierophant.with_fields(p, dict(hierophant.settled_fields(p, up_to), posting=None,
-                                                  posted=hierophant.with_posted(p, m["ts"])))
-    if hierophant.parse_iso(p["read_at"]).timestamp() < at + SETTLE_SECONDS:
+    ts = own_reply(p, owner, messages, claim["text"], max(up_to, at - OWN_REPLY_SKEW))
+    if ts:
+        return hierophant.with_fields(p, dict(hierophant.settled_fields(p, up_to), posting=None,
+                                              posted=hierophant.with_posted(p, ts)))
+    if can_arrive(p, at):
         return p
     ended = {"posting": None, "consult_until": None} if up_to >= float(p.get("woke_ts") or 0) else {"posting": None}
     return hierophant.with_fields(p, ended)
 
 
-def new_messages(cfg, reg, owner, messages, p):
-    """The messages the agent has not answered: after the registration and the last handled message, and
-    neither a reply it posted, nor from an ignored user, nor from the owner unless the agent replies to the owner
-    in this thread."""
-    since = hierophant.settled_until(reg, p)
-    posted = set(p.get("posted") or ())
-    skip = cfg.ignore_users if hierophant.reply_to_owner(cfg, reg) else cfg.ignore_users | {owner}
-    return [m for m in messages if float(m["ts"]) > since and m["ts"] not in posted and m.get("user") not in skip]
+def settle_unmatched(p, owner, messages):
+    """Moves a reply whose ts is not known into `posted` once a read shows it, or forgets it after SETTLE_SECONDS.
+    Returns the progress. Call it after settle_claim: of two replies in the same words, the claim's own comes first,
+    because not finding that one posts it again."""
+    reply = p.get("unmatched_reply")
+    if not reply:
+        return p
+    at = hierophant.parse_iso(reply["at"]).timestamp()
+    ts = own_reply(p, owner, messages, reply["text"], at - OWN_REPLY_SKEW)
+    if ts:
+        return hierophant.with_fields(p, {"unmatched_reply": None, "posted": hierophant.with_posted(p, ts)})
+    return p if can_arrive(p, at) else hierophant.with_fields(p, {"unmatched_reply": None})
 
 
 def after(p, key, at):
@@ -215,11 +216,10 @@ def save(writer, home, cfg, reads, at):
         if not live(reg, progress, at) or not p.get("complete") or not owner:
             continue
         messages = hierophant.mirrored(home, reg["id"])
-        claim_own_reply(p, messages)
-        p = progress[reg["id"]] = settle_claim(p, owner, messages)
+        p = progress[reg["id"]] = settle_unmatched(settle_claim(p, owner, messages), owner, messages)
         if p.get("posting") or after(p, "consult_until", at):
             continue
-        new = new_messages(cfg, reg, owner, messages, p)
+        new = hierophant.new_messages(cfg, reg, owner, messages, p)
         if new:
             woke.append({"id": reg["id"], "registration": reg, "new": new,
                          "reply_to_owner": hierophant.reply_to_owner(cfg, reg)})

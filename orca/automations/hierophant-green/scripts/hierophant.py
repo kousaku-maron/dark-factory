@@ -462,6 +462,16 @@ def settled_until(reg, p):
     return max(parse_iso(reg["created_at"]).timestamp(), float(p.get("handled_ts") or 0))
 
 
+def new_messages(cfg, reg, owner, messages, p):
+    """The messages the agent has not answered: after the registration and the last handled message, and
+    neither a reply it posted, nor from an ignored user, nor from the owner unless the agent replies to the owner
+    in this thread."""
+    since = settled_until(reg, p)
+    posted = set(p.get("posted") or ())
+    skip = cfg.ignore_users if reply_to_owner(cfg, reg) else cfg.ignore_users | {owner}
+    return [m for m in messages if float(m["ts"]) > since and m["ts"] not in posted and m.get("user") not in skip]
+
+
 def settled_fields(p, up_to):
     """The progress fields once the messages up to up_to are answered, or need no answer. up_to is the last of the
     messages that woke a run. The consult wait ends too, unless a newer message (woke_ts) woke another run meanwhile:
@@ -478,7 +488,8 @@ def with_posted(p, ts):
 
 
 def unmatched_reply(text, posted_at):
-    """The `unmatched_reply` of a reply posted at the time posted_at with no ts, which precheck.claim_own_reply ends."""
+    """The `unmatched_reply` of a reply posted at the time posted_at whose ts is not known, which
+    precheck.settle_unmatched ends."""
     return {"text": text, "at": iso(datetime.datetime.fromtimestamp(float(posted_at), datetime.timezone.utc))}
 
 
