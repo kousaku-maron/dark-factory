@@ -98,6 +98,15 @@ def uncount_unstarted(ledger, bundle):
             ledger["tasks"][tid]["attempts"] -= 1
 
 
+def leave_bundle(ledger, tid):
+    """Takes a stopped task off the bundle it stopped in. What happens to that bundle no longer changes the task."""
+    task = ledger["tasks"][tid]
+    b = ledger["bundles"].get(task["bundle"])
+    if b:
+        b["tasks"] = [t for t in b["tasks"] if t != tid]
+    task["bundle"] = None
+
+
 def join_bundle(ledger, bid, task_ids):
     b = ledger["bundles"][bid]
     for tid in task_ids:

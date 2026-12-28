@@ -146,8 +146,8 @@ def reopen_task(writer, ledger, args):
     tid, task = task_of(ledger, args[0])
     if task["state"] != work_ledger.STOPPED:
         return fail(f"{tid} is {task['state']}; only a stopped task opens again")
-    task.update(state=work_ledger.OPEN if task.get("label") else work_ledger.UNLABELED, bundle=None, reason=None,
-                untouched=0)
+    work_ledger.leave_bundle(ledger, tid)
+    task.update(state=work_ledger.OPEN if task.get("label") else work_ledger.UNLABELED, reason=None, untouched=0)
     writer.write_ledger(ledger)
     return {"id": tid, "state": task["state"]}
 
@@ -414,10 +414,12 @@ def apply_outcome(task, tid, outcome, bid, counts, report, pr):
 
 def as_left(b, bid, task, outcome, counts):
     """Whether the bundle and the task are still as `done` left them with that outcome. The counts tell a task that is
-    open again after a worker of another bundle. A task sent back for a goal never counts: its goal is gone, and only
-    `target` names one."""
+    open again after a worker of another bundle, and the goal one that such a worker sent back for another goal. A task
+    this report sent back never counts: its goal is gone, and only `target` names one."""
     done_state = work_ledger.PR_OPEN if b["reported"]["pr"] else work_ledger.BUNDLE_STOPPED
     if {"attempts": task["attempts"], "untouched": task.get("untouched", 0)} != counts_after(outcome, *counts):
+        return False
+    if (task.get("goal") or {}).get("key") != b["goal"]:
         return False
     return b["state"] == done_state and (task["state"], task["bundle"]) == {
         work_ledger.IN_PR: (work_ledger.IN_PR, bid), work_ledger.OPEN: (work_ledger.OPEN, None),
@@ -545,8 +547,7 @@ def done(home, state, args):
     emit({"bundle": bid, "state": b["state"], "item": ledger["tickets"][work_ledger.lead_ticket(b)].get("item"),
           "items": {t: ledger["tickets"][t].get("item") for t in b["tickets"]},
           "tasks": {t: ledger["tasks"][t]["state"] for t in sorted(named) if t in ledger["tasks"]},
-          "idle": sorted(t for t, outcome in b["reported"]["outcomes"].items()
-                         if outcome == IDLE and ledger["tasks"][t]["state"] == work_ledger.STOPPED),
+          "idle": sorted(t for t in b["tasks"] if b["reported"]["outcomes"].get(t) == IDLE),
           "links": links, "comments": comments})
     return finish(bid, pr, links, comments)
 
