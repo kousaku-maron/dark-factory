@@ -12,7 +12,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as aerosmith from "./flow-picture/aerosmith.mjs";
+import * as botNetworkExchange from "./flow-picture/bot-network-exchange.mjs";
 import * as botNetworkHero from "./flow-picture/bot-network-hero.mjs";
+import * as botNetworkOverview from "./flow-picture/bot-network-overview.mjs";
 import * as crazyDiamond from "./flow-picture/crazy-diamond.mjs";
 import * as flow from "./flow-picture/flow.mjs";
 import * as harvest from "./flow-picture/harvest.mjs";
@@ -21,7 +23,7 @@ import * as oneRun from "./flow-picture/one-run.mjs";
 import { Packages, Picture } from "./flow-picture/parts.mjs";
 import * as verifyAndFix from "./flow-picture/verify-and-fix.mjs";
 
-const PICTURES = [flow, oneRun, verifyAndFix, aerosmith, moodyBlues, crazyDiamond, harvest, botNetworkHero];
+const PICTURES = [flow, oneRun, verifyAndFix, aerosmith, moodyBlues, crazyDiamond, harvest, botNetworkHero, botNetworkOverview, botNetworkExchange];
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const folder = process.argv[2];

@@ -44,7 +44,7 @@ Automation の設定項目（型、既定値、検証、Bot Config に出る日�
 
 ## スクリプトで描く絵を直す
 
-`README.md`、`orca/README.md`、各 Automation の README にある流れの絵と、`apps/bot-network/README.ja.md` の hero 画像は、スクリプトで描いています。言葉と位置は `dev/flow-picture/` にあるその絵のファイルで直し、SVG は直接直さないでください。直したら `dev/flow-picture.mjs` を動かすと、全部の絵を描き直します。使うコマンドは2つで、ファイルの冒頭にあります。流れの絵で、文字がはみ出すとき、カードやラベルが重なるとき、線が交わるときは、何も書かずに場所を知らせます。hero 画像は確かめないので、自分の目で見てください。日英の README は同じ SVG を使うので、絵の説明文は両方で直してください。
+`README.md`、`orca/README.md`、`apps/bot-network/README.md`、各 Automation の README にある流れの絵と、`apps/bot-network/README.md` の hero 画像は、スクリプトで描いています。言葉と位置は `dev/flow-picture/` にあるその絵のファイルで直し、SVG は直接直さないでください。直したら `dev/flow-picture.mjs` を動かすと、全部の絵を描き直します。使うコマンドは2つで、ファイルの冒頭にあります。流れの絵で、文字がはみ出すとき、カードやラベルが重なるとき、線が交わるときは、何も書かずに場所を知らせます。hero 画像は確かめないので、自分の目で見てください。日英の README は同じ SVG を使うので、絵の説明文は両方で直してください。
 
 ## ソースファイルの長さ
 

@@ -204,11 +204,17 @@ export class Picture {
     if (bothEnds) this.arrow(points[0], points[1], color);
   }
 
-  // Dotted: the flow goes on without it. In the picture of an Automation, it works only when you set it up.
+  // Dotted: the flow goes on without it. In the picture of an Automation, it works only when you set it up. The
+  // pictures of bot-network are the exception: there it is a wake-up.
   optional(points) {
     const color = "#7a7a7a";
     this.line(points, color, ' stroke-dasharray="2 4"');
     this.arrow(points.at(-1), points.at(-2), color);
+  }
+
+  // The time of a part, downward from its card. Messages go from one lane to another.
+  lane(x, top, bottom) {
+    this.frames.push(`<path d="M${x} ${top}V${bottom}" stroke="#fff" stroke-opacity=".16"/>`);
   }
 
   // A label on a line, made of one or two sides. The orange dot marks the side that a person does. Two sides mean
