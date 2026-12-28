@@ -21,7 +21,6 @@ text in its arguments. how is one of
 import json
 import os
 import sys
-import time
 import uuid
 
 QUERY, CREATE, UPDATE = "notion.query-data-sources", "notion.notion-create-pages", "notion.notion-update-page"
@@ -174,8 +173,9 @@ def answer_call(notion, state, tool, args, how):
 
 
 def silence():
-    while True:
-        time.sleep(60)
+    """Never answers, and ends with whoever asked."""
+    sys.stdin.read()
+    sys.exit(1)
 
 
 def handle(notion, method, params):

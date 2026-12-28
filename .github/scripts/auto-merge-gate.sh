@@ -82,6 +82,7 @@ write	orca/lib/pr_authors.py
 write	orca/lib/pr_stack.py
 write	orca/lib/repo_visibility.py
 write	orca/lib/report_pages.py
+write	orca/lib/report_sender.py
 write	orca/lib/report_to.py
 write	orca/lib/worker_runs.py
 write	orca/automations/hierophant-green/scripts/slack_codex.py

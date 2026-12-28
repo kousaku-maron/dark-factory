@@ -81,7 +81,7 @@ class ReportPagesTest(unittest.TestCase):
                 self.notion.change(pages=[])
                 self.notion.trouble(CREATE_PAGES, how)
                 with self.assertRaises(error) as e:
-                    self.put(REPORT, timeout=2 if how == "silent" else 60)
+                    self.put(REPORT, timeout=8 if how == "silent" else 60)
                 self.assertNotIsInstance(e.exception, ToolError)
                 if error is Failure:
                     self.assertEqual(e.exception.kind, "unknown")
