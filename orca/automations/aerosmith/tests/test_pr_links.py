@@ -295,6 +295,164 @@ class CorrectedReport(Reports):
         self.refused(pr(11), pr=pr(12), handled=[BODY, ONE, TWO])
 
 
+class Attempts(Reports):
+    """Two workers that do not finish a task stop it. A worker that did no work on it is not one of them."""
+
+    def next_run(self):
+        """The next worker of the PR gets the open tasks; returns their ids."""
+        self.precheck()
+        self.agent_run()
+        return [t["id"] for t in self.start()["tasks"]]
+
+    def reported(self, **report):
+        """What `done` makes of issue 2, and why."""
+        out = self.result(0, OWN, **report)
+        self.assertEqual(out["tasks"][TWO], self.tasks()[TWO])
+        self.idle = out["idle"]
+        return self.tasks()[TWO], self.ledger()["tasks"][TWO]["reason"]
+
+    def start_with_pr(self, *closes):
+        self.start_own()
+        self.edit_pr(pr(11), isDraft=True, body="".join(f"Closes {tid}\n" for tid in closes))
+
+    def test_a_worker_that_was_sent_away_does_not_count(self):
+        self.start_own()
+        self.assertEqual(self.reported(pr=None, left=[BODY, ONE, TWO]), ("open", None))
+        self.precheck()
+        self.agent_run()
+        second = f"{A}-b2"
+        self.assertEqual(self.start()["bundle"], second)
+        self.edit_pr(pr(11), isDraft=True, body="Closes #1\nPart of #2\n")
+        self.result(0, second, pr=pr(11), handled=[BODY, ONE])
+        self.assertEqual(self.tasks()[TWO], "open", "one worker worked on it")
+        self.assertEqual(self.next_run(), [TWO])
+        self.assertEqual(self.result(0, second, handled=[])["tasks"][TWO], "stopped")
+        self.assertEqual(self.ledger()["tasks"][TWO]["reason"], "the worker left it out of the PR 2 times")
+
+    def test_a_task_that_came_too_late_or_had_the_wrong_goal_does_not_count(self):
+        for how in ("left", "retarget"):
+            with self.subTest(how=how):
+                self.setUp()
+                self.start_with_pr(ONE)
+                report = {"left": [TWO]} if how == "left" else {"retarget": {TWO: "blame shows no PR"}}
+                self.assertEqual(self.reported(pr=pr(11), handled=[BODY, ONE], **report)[0], "open")
+                if how == "retarget":
+                    self.ok("target", TWO, "none", "--source", "owner", "--evidence", "the owner said so")
+                self.assertEqual(self.next_run(), [TWO])
+                self.assertEqual(self.reported(handled=[])[0], "open")
+                self.assertEqual(self.next_run(), [TWO])
+                self.assertEqual(self.reported(handled=[])[0], "stopped")
+
+    def test_the_third_worker_that_does_nothing_stops_it_until_the_owner_opens_it_again(self):
+        self.start_with_pr(ONE)
+        self.assertEqual(self.reported(pr=pr(11), handled=[BODY, ONE], left=[TWO]), ("open", None))
+        for n in (2, 3):
+            self.assertEqual(self.next_run(), [TWO])
+            state, reason = self.reported(left=[TWO])
+            self.assertEqual((state, reason, self.idle), ("open", None, []) if n == 2 else
+                             ("stopped", "3 workers did no work on it", [TWO]))
+        self.assertEqual(self.reported(handled=[]), ("open", None), "a corrected report: one worker worked on it")
+        self.reported(left=[TWO])
+        self.assertEqual(self.idle, [TWO])
+        self.ok("reopen-task", TWO)
+        self.assertEqual(self.next_run(), [TWO])
+        self.assertEqual(self.reported(left=[TWO])[0], "open")
+
+    def test_a_corrected_report_corrects_the_count(self):
+        for first, second, then in (({}, {"left": [TWO]}, "open"), ({"left": [TWO]}, {}, "stopped")):
+            with self.subTest(first=first):
+                self.setUp()
+                self.start_with_pr(ONE)
+                self.reported(pr=pr(11), handled=[BODY, ONE], **first)
+                self.reported(pr=pr(11), handled=[BODY, ONE], **second)
+                self.assertEqual(self.next_run(), [TWO])
+                self.assertEqual(self.reported(handled=[])[0], then)
+
+    def test_a_corrected_report_does_not_undo_the_count_of_a_later_worker(self):
+        self.start_with_pr(ONE)
+        report = {"pr": pr(11), "handled": [BODY, ONE]}
+        self.reported(**report, left=[TWO])
+        self.set_pr(pr(11), draft=False)
+        self.precheck()
+        self.agent_run()
+        self.ok("answer", A, "new")
+        self.precheck()
+        self.agent_run()
+        second = self.start()["bundle"]
+        self.edit_pr(pr(12), isDraft=True, body="Part of #2\n")
+        self.result(0, second, pr=pr(12), handled=[])
+        before = self.state_bytes()
+        late = self.done(OWN, **report)
+        self.assertEqual((late.returncode, self.state_bytes()), (1, before), late.stderr)
+        self.assertIn(f"{TWO} moved on since the report", late.stderr)
+
+    def test_a_bundle_that_ended_before_a_worker_came_does_not_count(self):
+        for end in ("stopped while it waits", "stopped with no worker yet", "its goal PR closed"):
+            with self.subTest(end=end):
+                self.setUp()
+                self.edit_pr(pr(100), state="OPEN", isDraft=True, headRefName="feature/x")
+                self.agent_run(targets={ONE: "ask", TWO: 100})
+                if end == "its goal PR closed":
+                    self.edit_pr(pr(100), state="CLOSED")
+                    self.precheck()
+                    self.agent_run()
+                else:
+                    if end == "stopped with no worker yet":
+                        while self.ok("next")["bundle"] != JOINED:
+                            pass
+                    self.ok("stop", JOINED, "why")
+                    self.ok("reopen-task", TWO)
+                self.assertEqual((self.tasks()[TWO], self.ledger()["tasks"][TWO]["attempts"]), ("open", 0))
+
+    def test_a_state_from_before_untouched_was_counted(self):
+        self.start_with_pr(ONE)
+        ledger = self.ledger()
+        self.assertNotIn("untouched", ledger["tasks"][TWO])
+        self.assertEqual(self.reported(pr=pr(11), handled=[BODY, ONE])[0], "open")
+        ledger = self.ledger()
+        del ledger["bundles"][OWN]["reported"]["untouched"]
+        for task in ledger["tasks"].values():
+            task.pop("untouched", None)
+        with open(os.path.join(self.state, "state.json"), "w") as f:
+            json.dump(ledger, f)
+        self.assertEqual(self.reported(pr=pr(11), handled=[BODY, ONE], left=[TWO])[0], "open")
+        self.assertEqual(self.ledger()["tasks"][TWO]["attempts"], 0)
+
+
+class ReportOfAnotherRun(Reports):
+    def test_done_again_does_not_end_the_next_run(self):
+        self.start_own()
+        self.edit_pr(pr(11), isDraft=True, body="Closes #1\n")
+        report = {"pr": pr(11), "handled": [BODY, ONE]}
+        self.result(0, OWN, **report)
+        self.precheck()
+        self.agent_run()
+        for state in ("queued", "running", "pr_open"):
+            with self.subTest(state=state):
+                if state == "running":
+                    self.assertEqual(self.start()["run"], 2)
+                if state == "pr_open":
+                    self.close_in(pr(11), TWO)
+                    self.result(0, OWN, handled=[TWO])
+                self.assertEqual(self.ledger()["bundles"][OWN]["state"], state)
+                before, asked = self.state_bytes(), self.gh_calls()
+                again = self.done(OWN, run=1, **report)
+                self.assertEqual((again.returncode, again.stdout, self.state_bytes(), self.gh_calls()),
+                                 (1, "", before, asked))
+                self.assertEqual(again.stderr, f"{OWN} is at run 2, not run 1; nothing was changed\n")
+
+    def test_done_takes_a_run_and_a_report(self):
+        self.start_own()
+        before, path = self.state_bytes(), os.path.join(self.home, "report.json")
+        with open(path, "w") as f:
+            json.dump({"pr": None}, f)
+        for args in ((), (OWN,), (OWN, "--report", path), (OWN, "--run", "1"), (OWN, "--run", "x", "--report", path),
+                     (OWN, "--run", "1", "--report"), (OWN, "--run", "1", "--run", "1")):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_script("state.py", "done", *args).returncode, 2)
+        self.assertEqual(self.state_bytes(), before)
+
+
 class FixComments(Reports):
     FIX = {"commit": SHA, "path": "src/a b.py", "lines": "12-20", "reason": "The button now waits for the save."}
     FIXES = {ONE: FIX, TWO: dict(FIX, lines="7", reason="The list is sorted.")}

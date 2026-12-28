@@ -249,6 +249,7 @@ def refresh_targets(cfg, ledger):
         if target["state"] == "merged":
             b.update(mode=work_ledger.NEW_PR, pr=None, base=target.get("landing"))
             continue
+        work_ledger.uncount_unstarted(ledger, b)
         for tid in b["tasks"]:
             if ledger["tasks"][tid]["state"] == work_ledger.BUNDLED:
                 ledger["tasks"][tid].update(state=work_ledger.OPEN, bundle=None)

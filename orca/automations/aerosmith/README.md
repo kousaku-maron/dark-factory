@@ -40,7 +40,7 @@ When the pull request that caused the problem is your own draft, aerosmith adds 
 - `state.py route` puts a goal's open tasks in a new bundle when the goal has no open bundle, or in its queued bundle that has not started. When a bundle of the goal runs or its PR is open, `merge` in the config says, by the PR's state, whether new tasks join it or the agent asks you first ([Adding to an open PR](#adding-to-an-open-pr)). Once that PR merges or closes, new tasks go to a new bundle and a new PR.
 - A task with no goal yet waits (`awaiting_target`) while the agent asks you for it. Only that task waits.
 - The precheck follows each bundle's PR. When it merges, its tasks are merged. When it closes without merging, its tasks stop and the agent says so on the ticket's item; `state.py reopen-task <task>` opens one again.
-- A worker reports which tasks its PR holds. With a PR, the tasks it left out open again for a later bundle, and one left out twice stops. Without a PR, the bundle and its tasks stop, but those the report lists as left. A task the worker found under the wrong goal (`retarget` in the report) opens again with no goal, and the agent asks you for it.
+- A worker reports which tasks its PR holds. With a PR, the tasks it left out open again for a later bundle, and one that two workers did not finish stops. Without a PR, the bundle and its tasks stop, but those the report lists as left. A worker that did no work on a task (`left`, or `retarget` below) is not one of the two, but a task that three workers listed as left stops, until `state.py reopen-task` opens it again. A task the worker found under the wrong goal (`retarget` in the report) opens again with no goal, and the agent asks you for it.
 - A ticket that is no longer assigned to you, or is in a status in `notion.exclude_statuses`, is left alone. Its tasks are neither labeled nor routed.
 
 The precheck stores this in `state/aerosmith/state.json`, which the baseline creates.
@@ -193,7 +193,7 @@ An agent that works for over an hour counts as dead. The next precheck then give
 
 In `include` and `exclude`, the value `""` means empty. For example, `Priority: [""]` under `exclude` skips tickets with no priority. When a property name is not in the data source, the precheck stops with exit code 12.
 
-`state.py next` starts a run of a bundle, and `state.py started` records the run's worker. The worker calls it too, before it does anything. A run that gets no worker in 15 minutes is given up, and the next precheck queues its bundle again. `started` takes one worker per run and refuses one of a run that was given up, and a refused worker changes nothing.
+`state.py next` starts a run of a bundle, and `state.py started` records the run's worker. The worker calls it too, before it does anything. A run that gets no worker in 15 minutes is given up, and the next precheck queues its bundle again. `started` takes one worker per run and refuses one of a run that was given up, and a refused worker changes nothing. `state.py done <bundle> --run <run> --report <file>` ends the run it names, and refuses a run that the bundle is no longer at, so that running it again never ends the run of a later worker.
 
 When a worker stops without reporting, stop its bundle with `state.py stop <bundle> '<reason>'` to free its slot.
 

@@ -21,14 +21,16 @@
                                                          records the worker of the run of a bundle `next` started; exit
                                                          1 when that run was given up or has another worker, and this
                                                          one must change nothing
-    state.py [--home DIR] done <bundle> --report FILE    the worker's report: {"pr", "handled", "left", "reason",
+    state.py [--home DIR] done <bundle> --run R --report FILE
+                                                         the report of run R's worker: {"pr", "handled", "left", "reason",
                                                          "retarget": {task: why its goal is wrong},
                                                          "fixes": {task: {"commit", "path", "lines", "reason"}}}.
                                                          Records it, then checks that the PR closes the issues it
                                                          fixes, and comments on their fixes when the config says
                                                          so. Exit 3: recorded, and what stderr names must be fixed;
                                                          4: recorded, but GitHub did not answer. After either, run
-                                                         it again with the same report, or a corrected one
+                                                         it again with the same report, or a corrected one. Exit 1
+                                                         and no change when R is not the bundle's run
     state.py [--home DIR] stop <bundle> <reason>         stops a bundle and its tasks
     state.py [--home DIR] release <generated_at>         deletes the processing.json that claim printed with this
                                                          generated_at; exit 1 when another claim replaced it
@@ -51,8 +53,9 @@ import work_ledger
 from notion_codex import normalize_id  # aerosmith puts orca/lib on sys.path
 
 USAGE = __doc__.split("\n\n", 1)[1]
-# What a report makes of a task of its run is IN_PR, OPEN (for a later bundle), STOPPED, or RETARGET (open, no goal).
-RETARGET = "retarget"
+# What a report makes of a task of its run is IN_PR, OPEN (for a later bundle), STOPPED, or RETARGET (open, no goal). A
+# task the worker did not touch is LEFT (open) or, after MAX_UNTOUCHED such workers, IDLE (stopped).
+LEFT, IDLE, RETARGET = "left", "idle", "retarget"
 MUST_FIX, TRY_AGAIN = 3, 4  # the exit codes of a `done` that recorded the report and is not finished
 
 
@@ -143,7 +146,8 @@ def reopen_task(writer, ledger, args):
     tid, task = task_of(ledger, args[0])
     if task["state"] != work_ledger.STOPPED:
         return fail(f"{tid} is {task['state']}; only a stopped task opens again")
-    task.update(state=work_ledger.OPEN if task.get("label") else work_ledger.UNLABELED, bundle=None, reason=None)
+    task.update(state=work_ledger.OPEN if task.get("label") else work_ledger.UNLABELED, bundle=None, reason=None,
+                untouched=0)
     writer.write_ledger(ledger)
     return {"id": tid, "state": task["state"]}
 
@@ -374,49 +378,63 @@ def read_report(path):
             "reason": report.get("reason") or "the worker opened no PR"}
 
 
-def outcome_of(tid, kind, attempts, report, pr):
-    """What the report makes of a task of its run. With a PR, a task the report leaves out opens
-    again, but one left out MAX_ATTEMPTS times stops; without one, all but those in left stop."""
+def outcome_of(tid, kind, attempts, untouched, report, pr):
+    """What the report makes of a task of its run. A task in left opens again, but the MAX_UNTOUCHED-th time it stops.
+    With a PR, a task the report leaves out opens again, but one left out MAX_ATTEMPTS times stops; without one, it
+    stops."""
     if tid in report["retarget"] and kind == work_ledger.ISSUE:
         return RETARGET
     if pr and tid in report["handled"]:
         return work_ledger.IN_PR
-    if tid in report["left"] or (pr and attempts < work_ledger.MAX_ATTEMPTS):
-        return work_ledger.OPEN
-    return work_ledger.STOPPED
+    if tid in report["left"]:
+        return LEFT if untouched + 1 < work_ledger.MAX_UNTOUCHED else IDLE
+    return work_ledger.OPEN if pr and attempts < work_ledger.MAX_ATTEMPTS else work_ledger.STOPPED
 
 
-def apply_outcome(task, tid, outcome, bid, attempts, report, pr):
+def counts_after(outcome, attempts, untouched):
+    """A task's counts after the outcome of a run, from those it had when the run ended, with the run in attempts."""
+    return {"attempts": attempts - (outcome in (LEFT, IDLE, RETARGET)),
+            "untouched": untouched + (outcome in (LEFT, IDLE))}
+
+
+def apply_outcome(task, tid, outcome, bid, counts, report, pr):
+    task.update(counts_after(outcome, *counts))
     if outcome == work_ledger.IN_PR:
         task.update(state=work_ledger.IN_PR, bundle=bid, reason=None)
-    elif outcome == work_ledger.OPEN:
+    elif outcome in (work_ledger.OPEN, LEFT):
         task.update(state=work_ledger.OPEN, bundle=None, reason=None)
     elif outcome == RETARGET:
         task.update(state=work_ledger.OPEN, bundle=None, reason=None, goal=None,
                     retarget=str(report["retarget"][tid]) or "goal is wrong")
     else:
-        task.update(state=work_ledger.STOPPED, bundle=bid, reason=report["reason"] if not pr else
-                    f"the worker left it out of the PR {attempts} times")
+        task.update(state=work_ledger.STOPPED, bundle=bid,
+                    reason=f"{task['untouched']} workers did no work on it" if outcome == IDLE else
+                    report["reason"] if not pr else f"the worker left it out of the PR {task['attempts']} times")
 
 
-def as_left(b, bid, task, outcome):
-    """Whether the bundle and the task are still as `done` left them with that outcome. A task sent back for a goal
-    never counts: its goal is gone, and only `target` names one."""
+def as_left(b, bid, task, outcome, counts):
+    """Whether the bundle and the task are still as `done` left them with that outcome. The counts tell a task that is
+    open again after a worker of another bundle. A task sent back for a goal never counts: its goal is gone, and only
+    `target` names one."""
     done_state = work_ledger.PR_OPEN if b["reported"]["pr"] else work_ledger.BUNDLE_STOPPED
+    if {"attempts": task["attempts"], "untouched": task.get("untouched", 0)} != counts_after(outcome, *counts):
+        return False
     return b["state"] == done_state and (task["state"], task["bundle"]) == {
         work_ledger.IN_PR: (work_ledger.IN_PR, bid), work_ledger.OPEN: (work_ledger.OPEN, None),
-        work_ledger.STOPPED: (work_ledger.STOPPED, bid)}.get(outcome)
+        LEFT: (work_ledger.OPEN, None), work_ledger.STOPPED: (work_ledger.STOPPED, bid),
+        IDLE: (work_ledger.STOPPED, bid)}.get(outcome)
 
 
 def first_report(b, tasks, report):
     """Frees the running bundle's slot and starts the record of its run's report. `added`: the PR was there before
-    the run. `attempts`: the run's tasks, with the count each had, which a later bundle raises."""
+    the run. `attempts` and `untouched`: the run's tasks, with the counts each had, which a later run changes."""
+    of_run = [t for t in b["tasks"] if tasks[t]["state"] == work_ledger.BUNDLED]
     had = (b["pr"] or {}).get("url")
     pr = report["pr"] or had
     b["reported"] = {"run": b["run"], "pr": pr, "outcomes": {},
                      "added": bool(had) and github.pr_number(had) == github.pr_number(pr),
-                     "attempts": {t: tasks[t]["attempts"] for t in b["tasks"]
-                                  if tasks[t]["state"] == work_ledger.BUNDLED}}
+                     "attempts": {t: tasks[t]["attempts"] for t in of_run},
+                     "untouched": {t: tasks[t].get("untouched", 0) for t in of_run}}
     if pr:
         b.update(state=work_ledger.PR_OPEN, pr=dict(b["pr"] or {}, url=pr, state=(b["pr"] or {}).get("state")),
                  dispatch=None)
@@ -424,12 +442,15 @@ def first_report(b, tasks, report):
         b.update(state=work_ledger.BUNDLE_STOPPED, reason=report["reason"], dispatch=None)
 
 
-def record_report(ledger, bid, report):
-    """Applies the report to the bundle and the tasks of its run; returns whether that changed the ledger.
+def record_report(ledger, bid, run, report):
+    """Applies the report of that run to the bundle and the tasks of the run; returns whether that changed the ledger.
+    The report of another run than the bundle's present one is refused: it would end the work of a later worker.
 
     The same report again changes nothing. A corrected one changes only the tasks whose outcome differs, and is
     refused as a whole when one of them has moved on."""
     b, tasks = bundle_of(ledger, bid), ledger["tasks"]
+    if b["run"] != run:
+        raise SystemExit(fail(f"{bid} is at run {b['run']}, not run {run}; nothing was changed"))
     first = b["state"] == work_ledger.RUNNING
     if first:
         first_report(b, tasks, report)
@@ -439,19 +460,20 @@ def record_report(ledger, bid, report):
     pr = report["pr"] or (b["pr"] or {}).get("url")
     if pr != reported["pr"]:
         raise SystemExit(fail(f"the report of {bid} is recorded with {reported['pr'] or 'no PR'}, not {pr or 'no PR'}"))
-    outcomes = {t: outcome_of(t, tasks[t]["kind"], n, report, pr) for t, n in reported["attempts"].items()}
+    counts = {t: (n, reported.get("untouched", {}).get(t, 0)) for t, n in reported["attempts"].items()}
+    outcomes = {t: outcome_of(t, tasks[t]["kind"], *n, report, pr) for t, n in counts.items()}
     before = reported["outcomes"]
     changed = [t for t, outcome in outcomes.items() if before.get(t) != outcome]
-    moved = [t for t in changed if t in before and not as_left(b, bid, tasks[t], before[t])]
+    moved = [t for t in changed if t in before and not as_left(b, bid, tasks[t], before[t], counts[t])]
     if moved:
         raise SystemExit(fail(f"{', '.join(moved)} moved on since the report of {bid} was recorded, so this one "
                               "changes nothing (state.py show)"))
     if not first and not changed:
         return False
     for t in changed:
-        apply_outcome(tasks[t], t, outcomes[t], bid, reported["attempts"][t], report, pr)
+        apply_outcome(tasks[t], t, outcomes[t], bid, counts[t], report, pr)
     b["tasks"] = [t for t in dict.fromkeys(b["tasks"] + changed)
-                  if outcomes.get(t) in (work_ledger.IN_PR, work_ledger.STOPPED)
+                  if outcomes.get(t) in (work_ledger.IN_PR, work_ledger.STOPPED, IDLE)
                   or t not in outcomes and tasks[t]["state"] == work_ledger.IN_PR]
     reported["outcomes"] = outcomes
     return True
@@ -508,12 +530,13 @@ def finish(bid, pr, links, comments):
 def done(home, state, args):
     """Records the report, then checks the PR's links on GitHub, then comments. The record is written first, so
     neither GitHub nor a broken config holds a bundle's slot."""
-    if len(args) != 3 or args[1] != "--report":
+    flags = dict(zip(args[1::2], args[2::2]))
+    if len(args) != 5 or set(flags) != {"--run", "--report"} or not flags["--run"].isdigit():
         return aerosmith.usage_exit(USAGE)
-    bid, report = args[0], read_report(args[2])
+    bid, run, report = args[0], int(flags["--run"]), read_report(flags["--report"])
     with state_writer.locked(state) as writer:
         ledger = work_ledger.read_ledger(state)
-        if record_report(ledger, bid, report):
+        if record_report(ledger, bid, run, report):
             writer.write_ledger(ledger)
     b = ledger["bundles"][bid]
     pr, links = check_links(ledger, b)
@@ -522,6 +545,8 @@ def done(home, state, args):
     emit({"bundle": bid, "state": b["state"], "item": ledger["tickets"][work_ledger.lead_ticket(b)].get("item"),
           "items": {t: ledger["tickets"][t].get("item") for t in b["tickets"]},
           "tasks": {t: ledger["tasks"][t]["state"] for t in sorted(named) if t in ledger["tasks"]},
+          "idle": sorted(t for t, outcome in b["reported"]["outcomes"].items()
+                         if outcome == IDLE and ledger["tasks"][t]["state"] == work_ledger.STOPPED),
           "links": links, "comments": comments})
     return finish(bid, pr, links, comments)
 
@@ -530,6 +555,7 @@ def stop(writer, ledger, args):
     if len(args) != 2:
         return aerosmith.usage_exit(USAGE)
     b = bundle_of(ledger, args[0], *work_ledger.OPEN_BUNDLE_STATES)
+    work_ledger.uncount_unstarted(ledger, b)
     for tid in b["tasks"]:
         if ledger["tasks"][tid]["state"] in (work_ledger.BUNDLED, work_ledger.IN_PR):
             ledger["tasks"][tid].update(state=work_ledger.STOPPED, reason=args[1])
