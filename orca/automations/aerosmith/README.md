@@ -77,6 +77,8 @@ A change of a different kind of risk, such as a migration, goes in the same PR a
 | `review` (open, not a draft, not approved) | `ask` | Same as above | Same as above |
 | `approved` | `ask` | Same as above | Same as above |
 
+While a bundle's worker is being started, the tasks that join the bundle, with `auto` or after your answer, wait until that worker is recorded.
+
 `auto` applies only to a PR the `gh` user wrote; for anyone else's, the agent asks. The agent asks once per PR and records your answer with `state.py answer <goal> merge|new`; the next run follows it. `new` for an open goal PR makes a new PR on its head branch. While it waits for the answer, it does not wake for that goal. If the PR merges or closes first, the tasks go to a new bundle.
 
 ### How a change is found
@@ -188,6 +190,8 @@ The precheck does not hold the lock while it reads Notion and GitHub. When the a
 | `worker_models` | none | Optional `default` mapping of agent ID to `model` and optional `effort` for bundle workers ([Worker models](#worker-models)) |
 
 In `include` and `exclude`, the value `""` means empty. For example, `Priority: [""]` under `exclude` skips tickets with no priority. When a property name is not in the data source, the precheck stops with exit code 12.
+
+`state.py next` starts a run of a bundle, and `state.py started` records the run's worker. The worker calls it too, before it does anything. A run that gets no worker in 15 minutes is given up, and the next precheck queues its bundle again. `started` takes one worker per run and refuses one of a run that was given up, and a refused worker changes nothing.
 
 When a worker stops without reporting, stop its bundle with `state.py stop <bundle> '<reason>'` to free its slot.
 

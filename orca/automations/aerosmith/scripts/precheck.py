@@ -21,6 +21,7 @@ API key, 16 the data source has no last_edited_time property. A stop (10 and up)
 `stopped (<code> <kind>): <message>` and written to <state>/stop.json.
 """
 import copy
+import datetime
 import os
 import sys
 import time
@@ -34,6 +35,7 @@ import routing
 import state_files
 import state_writer
 import work_ledger
+import worker_runs
 from notion_codex import normalize_id  # aerosmith puts orca/lib on sys.path
 
 BUSY_PROCESSING_SECONDS = 60 * 60
@@ -307,11 +309,13 @@ def closed_targets(ledger):
     return events
 
 
-def requeue_unstarted(ledger):
-    """A bundle `next` marked running whose run died before `started` recorded a worker goes back to the queue."""
+def requeue_unstarted(ledger, now):
+    """A bundle `next` marked running that got no worker in START_LIMIT goes back to the queue: its agent died. Its next
+    start is another run, so `started` refuses a worker of this one that comes late."""
     for _, b in work_ledger.bundles(ledger, (work_ledger.RUNNING,)):
-        if not b.get("dispatch"):
-            b["state"] = work_ledger.QUEUED
+        started_at = datetime.datetime.fromisoformat(b["started_at"])
+        if not b["dispatch"] and datetime.datetime.fromisoformat(now) >= started_at + worker_runs.START_LIMIT:
+            b.update(state=work_ledger.QUEUED, run=b["run"] + 1)
 
 
 def age(path):
@@ -445,7 +449,7 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     check_issues(cfg, ledger)
     refresh_targets(cfg, ledger)
     events = check_prs(cfg, ledger) + closed_targets(ledger)
-    requeue_unstarted(ledger)
+    requeue_unstarted(ledger, now)
     label_body_tasks(home, cfg, key, ledger, added, bodies)
 
     triage = triage_view(ledger)
