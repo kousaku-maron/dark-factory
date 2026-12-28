@@ -5,11 +5,13 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from report_page_text import DECIDED, UNDECIDED, WAITS_FOR_OWNER  # noqa: E402
 from verification_artifacts import finding_fingerprint  # noqa: E402
 from verification_text import (  # noqa: E402
     render_needs_you,
     render_verification_report,
     render_verification_triage,
+    triage_result,
 )
 
 REPO = "example-org/example-app"
@@ -510,6 +512,44 @@ class VerificationTriageTests(unittest.TestCase):
                      answered("Q1", "2026-12-21T09:00:00Z")]
         self.assertIn("**見送り**（オーナーの判断: Q2 の答え）", self.render([{"fingerprint": "a"}], questions))
         self.assertIn("**見送り**（AI の判断）", self.render([{"fingerprint": "a"}], questions[:1]))
+
+    def test_the_result_says_whether_anything_waits_and_what_still_blocks(self):
+        a, b = (finding_fingerprint(finding(s)) for s in "ab")
+        first = artifact(target_sha=SHA1, created_at="2026-12-19T10:00:00Z", findings=[
+            finding("a", severity="blocking"), finding("b", severity="suggestion")])
+
+        def record(fingerprint, disposition, severity=None):
+            return {"fingerprint": fingerprint, "disposition": disposition, "severity": severity}
+
+        def later(*entries):
+            return [artifact(past_findings=list(entries)), first]
+
+        asked = {"undecided": [a], "answer": None}
+        answer = {"actor": "owner"}
+        for name, entries, questions, artifacts, expected in (
+            ("nobody recorded anything", [], [], [first], (UNDECIDED, 1)),
+            ("a suggestion is left", [record(a, "fixed")], [], [first], (UNDECIDED, 0)),
+            ("the round limit came first", [record(a, "fixed"), record(b, "not_triaged")], [], [first], (UNDECIDED, 0)),
+            ("all are decided", [record(a, "fixed"), record(b, "wontfix")], [], [first], (DECIDED, 0)),
+            ("only the latest record counts", [record(a, "wontfix"), record(a, "needs_human"), record(b, "fixed")], [], [first],
+             (DECIDED, 0)),
+            ("a question is open", [record(a, "needs_human"), record(b, "fixed")], [{**asked, "state": "open"}], [first],
+             (WAITS_FOR_OWNER, 1)),
+            ("it was answered, and nothing done yet", [record(a, "needs_human"), record(b, "fixed")],
+             [{**asked, "state": "answered", "answer": answer}], [first], (UNDECIDED, 1)),
+            ("its subject is gone", [record(a, "needs_human"), record(b, "fixed")],
+             [{**asked, "state": "answered", "answer": {"actor": "worker"}}], [first], (DECIDED, 0)),
+            ("a later run saw them solved", [], [], later(past("a"), past("b")), (DECIDED, 0)),
+            ("one of them remains", [], [], later(past("a", "remains"), past("b")), (UNDECIDED, 1)),
+            ("nobody looked", [], [], later(past("a", "not_checked", None), past("b")), (UNDECIDED, 1)),
+            ("a declined suggestion blocks the merge now", [record(b, "wontfix", "suggestion"), record(a, "fixed")], [],
+             [artifact(findings=[finding("b", severity="blocking")]), first], (UNDECIDED, 1)),
+            ("a declined finding still blocks the merge", [record(a, "wontfix", "blocking"), record(b, "fixed")], [],
+             later(past("a", "remains"), past("b")), (DECIDED, 0)),
+            ("no artifact is saved", [record(a, "needs_human", "blocking")], [], [], (WAITS_FOR_OWNER, 1)),
+        ):
+            with self.subTest(name):
+                self.assertEqual(triage_result(entries, questions, artifacts), expected)
 
 
 if __name__ == "__main__":

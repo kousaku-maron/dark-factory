@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import re
 
+import report_page_text
 from pr_artifact import escape_md_cell
 from verification_artifacts import (
     EarlierFinding,
@@ -24,6 +25,7 @@ from verification_artifacts import (
     parse_iso_timestamp,
     past_findings,
     said_about,
+    standing_findings,
 )
 
 HAPPENS_BASES = ("fact", "guess", "not_checked")
@@ -627,6 +629,44 @@ def _checked_text(said, newest):
     return text + changed
 
 
+def _past_fingerprints(artifacts):
+    """The past findings of the newest artifact."""
+    return [e["fingerprint"] for a in artifacts[:1] for e in past_findings(a) if isinstance(e.get("fingerprint"), str)]
+
+
+def _latest_and_states(entries, questions, artifacts):
+    """({fingerprint: its latest record}, {fingerprint: one of _STATES}). The findings of the newest artifact have a state
+    too, new and past."""
+    latest = {}
+    for entry in entries:
+        latest.setdefault(entry["fingerprint"], entry)
+    raised = [finding_fingerprint(f) for a in artifacts[:1] for f in artifact_findings(a)]
+    return latest, {**dict.fromkeys([*_past_fingerprints(artifacts), *raised], _NO_RECORD),
+                    **_finding_states(latest, questions)}
+
+
+def triage_result(entries, questions, artifacts=()):
+    """(one of the results of report_page_text, how many blocking findings have no decision) of one PR.
+
+    entries and artifacts are those of render_verification_triage, and questions the ones it gets without their context. A
+    finding that the newest run saw solved needs no decision any more, and one that was declined as a suggestion and blocks
+    the merge now needs a new one."""
+    latest, states = _latest_and_states(entries, questions, artifacts)
+    severities = {**{fp: entry.get("severity") for fp, entry in latest.items()},
+                  **{e.fingerprint: e.finding.get("severity") for e in earlier_findings(artifacts)}}
+    solved = set(_past_fingerprints(artifacts)) - {fp for a in artifacts[:1] for fp in standing_findings(a, artifacts[1:])}
+
+    def decided(fp):
+        declined_as_suggestion = (states[fp] in _DECIDED and latest[fp]["disposition"] != "fixed"
+                                  and latest[fp].get("severity") == "suggestion")
+        return states[fp] in (*_DECIDED, _MOOT) and not (declined_as_suggestion and severities[fp] == "blocking")
+
+    undecided = [fp for fp in states if fp not in solved and not decided(fp)]
+    result = (report_page_text.WAITS_FOR_OWNER if _WAITING in states.values() else
+              report_page_text.UNDECIDED if undecided else report_page_text.DECIDED)
+    return result, sum(severities.get(fp) == "blocking" for fp in undecided)
+
+
 def render_verification_triage(repo, pr_number, title, entries, questions, label_of, artifacts=()):
     """The verification-triage of one PR.
 
@@ -636,10 +676,8 @@ def render_verification_triage(repo, pr_number, title, entries, questions, label
     artifacts are the verifier artifacts of the PR, newest first. They give what the runs saw of each finding, and the
     findings of the newest one, new and past, which may have no record.
     """
-    latest = {}
-    for entry in entries:
-        latest.setdefault(entry["fingerprint"], entry)
     contexts, questions = questions, [q for q, _ in questions]
+    latest, states = _latest_and_states(entries, questions, artifacts)
     asked_sha = {fp: q["target_sha"] for q in reversed(questions) for fp in _question_findings(q)}
 
     def label_now(fingerprint):
@@ -647,9 +685,7 @@ def render_verification_triage(repo, pr_number, title, entries, questions, label
                         else asked_sha.get(fingerprint, ""))
 
     said = said_about(artifacts)
-    past = [e["fingerprint"] for a in artifacts[:1] for e in past_findings(a) if isinstance(e.get("fingerprint"), str)]
-    raised = [finding_fingerprint(f) for a in artifacts[:1] for f in artifact_findings(a)]
-    states = {**dict.fromkeys([*past, *raised], _NO_RECORD), **_finding_states(latest, questions)}
+    past = _past_fingerprints(artifacts)
     labels = {fp: label_now(fp) for fp in states}
     order = sorted(states, key=lambda fp: (labels[fp] is None, labels[fp]["number"] if labels[fp] else 0))
     states = {fp: states[fp] for fp in order}
