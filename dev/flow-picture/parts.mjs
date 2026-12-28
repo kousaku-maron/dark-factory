@@ -65,12 +65,12 @@ export class Packages {
 // --- Parts of the picture ---
 
 const WHITE = "#ededed";
-export const GRAY = "#8f8f8f";
+const GRAY = "#8f8f8f";
 const BLACK = "#0a0a0a";
 const ORANGE = "#ff9233";
 const WIDTH = 850;
 const SMALL = 11.5;
-export const NOTE_LINE = 16;
+const NOTE_LINE = 16;
 export const CARD_W = 180;
 export const CARD_H = 56; // with one note at most; each further line of the note adds NOTE_LINE
 export const MARGIN = 38; // between the edge of the picture and its frames
@@ -80,8 +80,9 @@ export const FRAME_W = CARD_W + PAD * 2;
 export const FRAMES = [MARGIN, (WIDTH - FRAME_W) / 2, WIDTH - MARGIN - FRAME_W]; // the left edges of three columns
 export const COLUMNS = FRAMES.map((x) => x + PAD); // the left edges of their cards
 
-export const right = (x) => x + CARD_W;
-export const middle = (y) => y + CARD_H / 2;
+// The top of a card with this many lines of notes that is level with a card with one line at y.
+export const level = (y, lines) => y - (lines - 1) * NOTE_LINE / 2;
+export const heightOf = (lines) => CARD_H + (lines - 1) * NOTE_LINE;
 
 // How a card looks. What does no work, such as a file or an end, is quiet. The tag says what does the work.
 export const QUIET = { border: "#1d1d1d", fill: "#050505", color: GRAY };
@@ -94,9 +95,10 @@ export class Picture {
   frames = [];
   lines = [];
   cards = [];
-  // For check.mjs: where the boxes and the lines are.
+  // For check.mjs: where the boxes and the lines are. tooWide has what does not fit in its card.
   boxes = [];
   routes = [];
+  tooWide = [];
 
   constructor(height, packages) {
     this.height = height;
@@ -119,11 +121,12 @@ export class Picture {
     this.box("heading", label, x + 26, y + 14, 22 + this.packages.outline(label, SMALL, "regular").width, 14);
   }
 
-  // note: one line, or a list of lines. tag: a word at the right of the name.
+  // note: one line, or a list of lines. tag: a word at the right of the name. Returns the sides and the centers of the
+  // card, which the lines start and end at.
   card(x, y, name, note, iconName, { border = "#242424", fill = "#0c0c0c", color = WHITE, tag = "" } = {}) {
     const notes = [note].flat().filter(Boolean);
-    const more = Math.max(notes.length - 1, 0) * NOTE_LINE;
-    const height = CARD_H + more;
+    const height = heightOf(Math.max(notes.length, 1));
+    const more = height - CARD_H;
     const center = y + height / 2;
     const nameY = center + (notes.length ? -3.5 - more / 2 : 4.6);
     this.cards.push(`<rect x="${x + 0.5}" y="${y + 0.5}" width="${CARD_W - 1}" height="${height - 1}" rx="8" fill="${fill}" stroke="${border}"/>`);
@@ -136,9 +139,10 @@ export class Picture {
     const room = CARD_W - 46 - 10;
     const nameWidth = this.packages.outline(name, 13, "medium").width + (tag ? 12 + tagWidth + 4 : 0);
     for (const [text, width] of [[name, nameWidth], ...notes.map((line) => [line, this.packages.outline(line, SMALL, "regular").width])]) {
-      if (width > room) throw new Error(`"${text}" is ${Math.ceil(width - room)} too wide for its card`);
+      if (width > room) this.tooWide.push(`"${text}" is ${Math.ceil(width - room)} too wide for its card`);
     }
     this.box("card", name, x, y, CARD_W, height);
+    return { left: x, right: x + CARD_W, top: y, bottom: y + height, center: x + CARD_W / 2, middle: center };
   }
 
   // A line through points, level or upright, with rounded corners.
@@ -203,7 +207,7 @@ export class Picture {
   }
 
   svg(title, description) {
-    const found = problems(this);
+    const found = [...this.tooWide, ...problems(this)];
     if (found.length) throw new Error(`${title}:\n  ${found.join("\n  ")}`);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${this.width} ${this.height}" width="${this.width}" height="${this.height}" role="img" aria-labelledby="flow-title flow-desc">
 <!-- Made by dev/flow-picture.mjs. Change that file, not this one.

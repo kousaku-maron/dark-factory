@@ -1,5 +1,5 @@
 // The flow of the whole factory, for README.md and README.ja.md at the root.
-import { CARD_H, CARD_W, COLUMNS, FOCUS, FRAMES, FRAME_W, HEAD, MARGIN, PAD, QUIET, middle, right } from "./parts.mjs";
+import { CARD_H, CARD_W, COLUMNS, FOCUS, FRAMES, FRAME_W, HEAD, MARGIN, PAD, QUIET } from "./parts.mjs";
 
 export const file = "orca/assets/flow.svg";
 export const height = 768;
@@ -8,6 +8,8 @@ export const description = "aerosmith opens a pull request from a ticket in Noti
 
 export function draw(p) {
   const [notion, factory, github] = COLUMNS;
+  const right = (x) => x + CARD_W;
+  const middle = (y) => y + CARD_H / 2;
   const [row1, row2, row3, stateRow, row4] = [74, 174, 258, 342, 470];
   const [top, bottom, personTop] = [32, 552, 612];
   const personRow = personTop + HEAD;

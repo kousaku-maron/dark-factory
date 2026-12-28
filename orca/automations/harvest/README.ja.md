@@ -15,36 +15,9 @@ Orca Bot の Automation で、トラッカーのチケット（まずは Notion�
 
 ステータスを書くのは、答えを記録した後の precheck。書く前に、チケットが聞いたときのままかを確かめる。[`fix_status`](#設定) を `auto` にした原因の新しい食い違いは、聞かずに直す。`hooks` には、人が選ぶと動くもののほかに、聞かずに動くものも作れる。
 
-色と形の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
+札と線の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
 
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart TB
-  src[("Notion のチケット<br/>GitHub の issue と PR")]:::data
-  agent{{"エージェント<br/>チケットのない<br/>issue と PR に合う<br/>チケットを探す"}}:::ai
-  you(["人<br/>直す、結びつける、<br/>そのままにする"]):::you
-  links[("チケットの本文にリンク<br/>Notion")]:::data
-  ledger["ledger.py<br/>答えを記録する"]:::prog
-  none["何もしない"]:::prog
-  status[("チケットのステータス<br/>Notion")]:::data
-  hook{{"フックのスキル<br/>チケットを作る、など"}}:::ai
-  pre["precheck（15分ごと）<br/>結びつけて比べる"]:::prog
-  again["次の precheck<br/>答えのとおりに書く"]:::prog
-  you -->|"答え"| ledger
-  you -.->|"hooks"| hook
-  again -->|"聞いたときのままなら"| status
-  src --> pre
-  pre -.->|"fix_status: auto"| status
-  pre -->|"新しい食い違い"| agent
-  agent -->|"Needs you"| you
-  pre -->|"食い違いがない、<br/>もう知らせた"| none
-  ledger --> again
-  again -.->|"append_links"| links
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-```
+![harvest の流れ。プログラムの precheck が、15分ごとに GitHub の issue と PR、Notion のチケットを読み、結びつけて比べる。食い違いがないか、もう知らせてあれば、何もしない。原因の fix_status を auto にすると、聞かずにチケットのステータスを書く。新しい食い違いは、AI のエージェント（The agent）に渡る。エージェントは、チケットのない issue と PR に合うチケットを探し、残りを Orca で人に聞く。人は、直す、結びつける、そのままにする、のどれかを選ぶ。プログラムの ledger.py が答えを記録し、チケットが聞いたときのままなら、次の precheck が人の選んだステータスを書く。append_links を設定すると、人が決めた結びつきのリンクをチケットの本文の最後に足す。hooks を設定すると、AI のフックのスキルが、チケットを作るなどのほかの作業をする。人が選んだときに動くものと、ひとりでに動くものがある。](./assets/flow.svg)
 
 ## 結びつき
 

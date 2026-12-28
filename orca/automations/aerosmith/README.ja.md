@@ -22,38 +22,9 @@ Notion には Codex の Notion 連携で、モデルを動かさずに接続す�
 
 原因の PR が自分の draft なら、聞かずにそこへ直しを足す。レビュー中か承認済みの PR と、ほかの人の PR に足すかどうかは、先に人に聞く。[`jev.enabled`](#設定) を設定すると、precheck が新しいチケットのタイトルと本文を外の AI サービスに送り、ラベルを付けさせる。
 
-色と形の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
+札と線の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
 
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart TB
-  ticket[("自分のチケット<br/>Notion")]:::data
-  pr[("PR<br/>GitHub")]:::data
-  worker{{"worker（束ごとに1つ）<br/>画面で再現し、直し、<br/>同じ手順で確かめる"}}:::ai
-  pre["precheck（30分ごと）<br/>新しい本文と issue を<br/>タスクにする"]:::prog
-  queue["待ちの列<br/>同じ原因は1つに束ねる<br/>古い順、同時に2つまで"]:::prog
-  you(["人<br/>原因の PR はどれか<br/>その PR に足すか"]):::you
-  agent{{"エージェント<br/>ラベルを付ける<br/>原因の PR を探す"}}:::ai
-  lines[("PR へのコメント<br/>直した行と理由")]:::data
-  body[("チケットの本文の最後<br/>画像と PR のリンク")]:::data
-  report{{"エージェント<br/>したことをまとめる"}}:::ai
-  skip["記録だけする"]:::prog
-  agent -->|"決められない"| you
-  agent -->|"不具合、改善"| queue
-  worker -->|"報告"| report
-  agent -->|"新機能、検証"| skip
-  ticket --> pre
-  worker -->|"draft PR を開くか、<br/>開いている PR に push"| pr
-  report -.->|"post_fix_comments"| lines
-  pre -->|"することがある"| agent
-  report -->|"追記"| body
-  queue --> worker
-  you -->|"答え"| agent
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-```
+![aerosmith の流れ。プログラムの precheck が、30分ごとに Notion の自分のチケットを読み、新しい本文と issue をタスクにする。AI のエージェント（The agent）が、タスクにラベルを付け、原因の PR を探す。決められないときは、原因の PR はどれか、その PR に直しを足してよいかを Orca で人に聞き、答えがエージェントに戻る。新機能と検証のタスクは、記録だけする。不具合と改善のタスクは、プログラムの待ちの列（Queue）に入る。同じ原因のものは1つの束になり、古い順に、同時に2つまで始まる。束ごとに1つの worker（AI）が、画面で再現し、直し、もう一度確かめる。worker は draft の PR を開くか、開いている PR に push する。報告のあと、エージェントがしたことをまとめ、チケットの本文の最後に画像と PR のリンクを足す。post_fix_comments を設定すると、直した行と理由を PR のコメントにも書く。](./assets/flow.svg)
 
 ## チケット、タスク、作業束
 

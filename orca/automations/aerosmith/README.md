@@ -22,38 +22,9 @@ The bot connects to Notion through Codex's Notion connector, without running a m
 
 When the pull request that caused the problem is your own draft, aerosmith adds the fix to it without asking. It asks you first about one in review, one that is approved, or one of someone else's. With [`jev.enabled`](#configuration) set, the precheck sends the title and body of new tickets to an outside AI service to label them.
 
-[How to read the figures](../../README.md#how-the-automations-work) explains the colors and shapes.
+[How to read the pictures](../../README.md#how-the-automations-work) explains the tags and the lines.
 
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart TB
-  ticket[("Your tickets<br/>Notion")]:::data
-  pr[("PR<br/>GitHub")]:::data
-  worker{{"One worker per bundle<br/>reproduces it on screen<br/>fixes it, and checks again"}}:::ai
-  pre["precheck, every 30 min<br/>makes tasks of new<br/>bodies and issues"]:::prog
-  queue["Queue<br/>one bundle per cause<br/>oldest first, two at a time"]:::prog
-  you(["You<br/>which PR caused it<br/>may the fix go in it"]):::you
-  agent{{"The agent<br/>labels each task<br/>finds the PR that caused it"}}:::ai
-  lines[("Comment on the PR<br/>the fixed lines and why")]:::data
-  body[("End of the ticket's body<br/>images and the PR link")]:::data
-  report{{"The agent<br/>sums up the work"}}:::ai
-  skip["Only recorded"]:::prog
-  agent -->|"cannot decide"| you
-  agent -->|"bugs,<br/>improvements"| queue
-  worker -->|"report"| report
-  agent -->|"features,<br/>verification"| skip
-  ticket --> pre
-  worker -->|"opens a draft PR, or<br/>pushes to an open one"| pr
-  report -.->|"post_fix_comments"| lines
-  pre -->|"there is work"| agent
-  report -->|"append"| body
-  queue --> worker
-  you -->|"answer"| agent
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-```
+![The precheck, a program, reads your tickets on Notion every 30 minutes and makes tasks of new bodies and issues. The agent, an AI, labels each task and finds the pull request that caused it. When it cannot decide, it asks you in Orca which pull request caused it, or whether the fix may go in that one, and your answer goes back to it. Features and verification are only recorded. Bugs and improvements go to the queue, a program that makes one bundle per cause and starts the oldest first, two at a time. One worker per bundle, an AI, reproduces the problem on screen, fixes it, and checks again. It opens a draft pull request, or pushes to an open one. After its report, the agent sums up the work and appends the images and the link of the pull request to the end of the ticket's body. With post_fix_comments set, the fixed lines and why they fix it also go in a comment on the pull request.](./assets/flow.svg)
 
 ## Tickets, tasks, and bundles
 

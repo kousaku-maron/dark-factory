@@ -18,38 +18,11 @@ Like the stand Crazy Diamond, which restores what is broken, it fixes your broke
 
 Replies are drafts by default. crazy-diamond asks you whether to post a reply that says why it will not fix something. A reply that says it fixed something stays a draft, and you send it. The kinds of reply you set to `post` in [`replies`](#configuration) are posted without asking. With `publish_pr_artifact`, it also writes a report on the pull request, and with `publish_commit_status` a commit status that says whether anything is left on it.
 
-[How to read the figures](../../README.md#how-the-automations-work) explains the colors and shapes.
+A pull request on hold waits with all its changes. While CI still runs, only its CI failures wait, and not its conflicts or comments. The picture leaves out the agent, which passes the changes to the queue and your answers to the worker.
 
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart TB
-  pr[("Your open PRs<br/>GitHub")]:::data
-  file[("Result file<br/>written by moody-blues")]:::data
-  out[("Posted replies")]:::data
-  pre["precheck, every minute<br/>looks for new changes"]:::prog
-  worker{{"Fixing worker<br/>one per PR<br/>fixes, declines, or asks"}}:::ai
-  reply[("Draft replies<br/>a reaction to agreement")]:::data
-  you(["You<br/>design, reply texts,<br/>going on after a limit"]):::you
-  push[("Push to the PR's branch<br/>and to PRs stacked on it")]:::data
-  queue["Queue<br/>a stack goes bottom up<br/>up to four at a time"]:::prog
-  wait["Not yet"]:::prog
-  worker -->|"answers a comment"| reply
-  reply -.->|"replies: post"| out
-  pre -->|"on hold, or a<br/>CI failure while<br/>CI still runs"| wait
-  worker -->|"fixed"| push
-  pre -->|"round limit"| you
-  worker -->|"cannot decide"| you
-  you -->|"you say to post it"| out
-  pre -->|"a change"| queue
-  file -.->|"findings<br/>verifier_artifacts_dir"| pre
-  pr -->|"conflicts, CI failures,<br/>comments"| pre
-  you -->|"you say to fix it"| worker
-  queue --> worker
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-```
+[How to read the pictures](../../README.md#how-the-automations-work) explains the tags and the lines.
+
+![The precheck, a program, looks every minute for new conflicts, CI failures, and comments on your open pull requests and those of the authors you list. With verifier_artifacts_dir set, it also reads the findings in the result file of moody-blues. A pull request on hold, and a CI failure while CI still runs, wait. A change goes to the queue, a program that takes a stack from the bottom up. A fixing worker, an AI, takes one pull request, and at most four work at once. It fixes, declines, or asks. It pushes a fix to the pull request and to those stacked on it, and answers a comment with a draft reply. A thumbs-up is posted right away. With replies set to post, a reply is posted without asking. At the round limit, and when the worker cannot decide, you are asked in Orca about designs, reply texts, and going on after a limit. You say to fix it, or to post the reply.](./assets/flow.svg)
 
 ## Actions
 

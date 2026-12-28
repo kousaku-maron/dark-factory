@@ -21,41 +21,9 @@
 
 積み上げた PR は、下から検証する。下の PR が人の手なしに変わりそうな間は、上の PR を最長6時間待たせる。[`crazy_diamond_outlook`](#設定) を設定すると、下の PR を crazy-diamond がこれから直す間も待たせる。
 
-色と形の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
+札と線の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
 
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart TB
-  pr[("自分の open な PR<br/>draft も含む")]:::data
-  file[("検証結果のファイル<br/>1つの commit に1つ")]:::data
-  report[("PR のレポート<br/>GitHub")]:::data
-  wait["始めない"]:::prog
-  agent{{"エージェント<br/>結果を読む"}}:::ai
-  ok[("item にコメント<br/>質問はしない")]:::data
-  pre["precheck（1分ごと）<br/>検証する commit を選ぶ"]:::prog
-  carry["前の結果を引き継ぐ"]:::prog
-  you(["人<br/>結果を読む"]):::you
-  crazy[["3. crazy-diamond"]]:::part
-  worker{{"検証の worker<br/>同時に4つまで<br/>別の AI、編集は禁止"}}:::ai
-  save["state.py write-artifact<br/>証明のない指摘を<br/>提案に下げて判定する"]:::prog
-  pre -->|"それ以外"| worker
-  worker --> save
-  file -.->|"verifier_artifacts_dir"| crazy
-  carry --> file
-  agent -->|"pass か fail"| ok
-  ok --> you
-  pre -->|"base の取り込みだけ、<br/>未決の指摘なし"| carry
-  save -->|"worker の報告"| agent
-  pre -->|"CI が通っていない、<br/>下の PR がまだ変わる、<br/>検証済み"| wait
-  save --> file
-  pr --> pre
-  save -.->|"publish_pr_artifact"| report
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-  classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
-```
+![moody-blues の流れ。プログラムの precheck が、1分ごとに、自分の open な PR（draft も含む）と、設定した作者の PR から、検証する commit を探す。CI が通っていないとき、下に積まれた PR がまだ変わるとき、検証済みのときは、いまは検証しない（Not now）。base を取り込んだだけで、未決の指摘もない commit には、プログラムが前の結果を引き継ぐ（Carry over）。それ以外は worker が検証する。worker は、編集しないように指示された別の AI で、同時に4つまで動く。プログラムの state.py write-artifact が、証明のない指摘を提案に下げ、判定し、commit ごとに1つの検証結果のファイル（Result file）に残す。publish_pr_artifact を設定すると、PR にレポートも書く。worker の報告のあと、AI のエージェント（The agent）が結果を読み、pass か fail を Orca の item にコメントする。質問はせず、人は読むだけでよい。verifier_artifacts_dir を設定すると、crazy-diamond が検証結果のファイルを読む。](./assets/flow.svg)
 
 ## 必要なもの
 
