@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import time
 
+import artifact_store
 import commit_status
 import model
 import status_text
 import turns
-from verification_artifacts import earlier_findings, list_pr_artifacts, standing_findings
 
 AUTOMATION = "moody-blues"
 FAILURES_TO_TELL = 3
@@ -28,14 +28,10 @@ PENDING = {
 
 
 def _verified(cfg, pr):
-    """The artifact's own verdict is not enough: a clean base merge has no findings while an earlier one still stands."""
-    artifacts = list_pr_artifacts(cfg.artifacts_dir, pr.repo, pr.number)
-    at = next((i for i, a in enumerate(artifacts) if a["target_sha"].lower() == pr.head_sha.lower()), None)
-    if at is None:
+    artifacts = artifact_store.artifacts_until(cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha)
+    if not artifacts:
         return "error", status_text.UNREADABLE
-    until_head = artifacts[at:]
-    standing = standing_findings(until_head[0], until_head[1:])
-    severities = [e.finding.get("severity") for e in earlier_findings(until_head) if e.fingerprint in standing]
+    severities = artifact_store.standing_severities(artifacts)
     blocking = severities.count("blocking")
     if blocking:
         return "failure", status_text.blocked(blocking)

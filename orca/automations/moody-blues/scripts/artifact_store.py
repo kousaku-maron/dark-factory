@@ -9,7 +9,7 @@ import sys
 from artifact_fields import ArtifactError, validate_pr_number, validate_repo, validate_sha
 from artifact_input import normalize_artifact
 from pr_artifact import PrArtifactError, publish_pr_artifact
-from verification_artifacts import list_pr_artifacts
+from verification_artifacts import earlier_findings, list_pr_artifacts, standing_findings
 from verification_text import render_verification_report
 
 PR_ARTIFACT_IDENTIFIER = "verification-report"
@@ -48,6 +48,20 @@ def resolve_review_mode(artifacts_dir, repo, pr_number, current_head_sha):
     if prev is None:
         return ("full", None)
     return ("incremental", prev["target_sha"].lower())
+
+
+def artifacts_until(artifacts_dir, repo, pr_number, head_sha):
+    """The artifacts of the PR from the one of that commit back, newest first, or [] when the commit has none."""
+    artifacts = list_pr_artifacts(artifacts_dir, repo, pr_number)
+    at = next((i for i, a in enumerate(artifacts) if a["target_sha"].lower() == head_sha.lower()), len(artifacts))
+    return artifacts[at:]
+
+
+def standing_severities(artifacts):
+    """The severity of each finding that may still be wrong at the newest of these artifacts. Its own verdict is not
+    enough: a clean base merge has no findings while an earlier one still stands."""
+    standing = standing_findings(artifacts[0], artifacts[1:])
+    return [e.finding.get("severity") for e in earlier_findings(artifacts) if e.fingerprint in standing]
 
 
 def save_artifact(writer, artifacts_dir, raw, *, base_sha):
