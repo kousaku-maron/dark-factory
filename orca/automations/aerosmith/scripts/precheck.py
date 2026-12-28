@@ -21,6 +21,7 @@ API key, 16 the data source has no last_edited_time property. A stop (10 and up)
 `stopped (<code> <kind>): <message>` and written to <state>/stop.json.
 """
 import copy
+import datetime
 import os
 import sys
 import time
@@ -34,6 +35,7 @@ import routing
 import state_files
 import state_writer
 import work_ledger
+import worker_runs
 from notion_codex import normalize_id  # aerosmith puts orca/lib on sys.path
 
 BUSY_PROCESSING_SECONDS = 60 * 60
@@ -307,11 +309,13 @@ def closed_targets(ledger):
     return events
 
 
-def requeue_unstarted(ledger):
-    """A bundle `next` marked running whose run died before `started` recorded a worker goes back to the queue."""
+def requeue_unstarted(ledger, now):
+    """A bundle `next` marked running that got no worker in START_LIMIT goes back to the queue: its agent died. Its next
+    start is another run, so `started` refuses a worker of this one that comes late."""
     for _, b in work_ledger.bundles(ledger, (work_ledger.RUNNING,)):
-        if not b.get("dispatch"):
-            b["state"] = work_ledger.QUEUED
+        started_at = datetime.datetime.fromisoformat(b["started_at"])
+        if not b["dispatch"] and datetime.datetime.fromisoformat(now) >= started_at + worker_runs.START_LIMIT:
+            b.update(state=work_ledger.QUEUED, run=b["run"] + 1)
 
 
 def age(path):
@@ -321,21 +325,20 @@ def age(path):
         return None
 
 
-def busy(state, writer):
-    """True while a run holds processing.json or is about to claim pending.json; drops stale files."""
+def busy(state):
+    """True while a run holds processing.json or is about to claim pending.json. The agent of an older processing.json is
+    dead, and `untold` tells its changes and events again."""
     processing = age(state.processing)
     if processing is not None:
-        if processing < BUSY_PROCESSING_SECONDS:
-            return True
-        writer.write_processing(None)
+        return processing < BUSY_PROCESSING_SECONDS
     pending = age(state.pending)
     return pending is not None and pending < BUSY_PENDING_SECONDS
 
 
-def overtaken(state, writer, saved):
+def overtaken(state, saved):
     """Whether an agent or another precheck went on from the ledger `saved` while this run read Notion and GitHub. What
     this run found is then about an old ledger. It is dropped as a whole, and a later run finds it again."""
-    if not busy(state, writer) and work_ledger.read_ledger(state) == saved:
+    if not busy(state) and work_ledger.read_ledger(state) == saved:
         return False
     print("busy: the state changed while this run read; a later run reads again")
     return True
@@ -382,11 +385,14 @@ def triage_view(ledger):
     return [{"ticket": dict(ledger["tickets"][t], id=t), "tasks": tasks} for t, tasks in sorted(out.items())]
 
 
-def carried(state, key, fresh, id_key):
-    """Entries of the pending.json this run replaces that no run claimed, before this run's new ones."""
-    old = (state_files.read_json(state.pending) or {}).get(key, [])
-    ids = {e[id_key] for e in fresh}
-    return [e for e in old if e.get(id_key) not in ids] + fresh
+def untold(state, key, fresh):
+    """The changed or events entries for the next agent, oldest first: those a dead agent left in processing.json, those
+    of the pending.json this run replaces that no run claimed, and this run's new ones. A ticket that changed again has
+    an entry for each change, because a new one does not hold the reason of the one before. A precheck that died after it
+    wrote pending.json left the dead agent's entries in both files, and they are told once."""
+    dead = (state_files.read_json(state.processing) or {}).get(key, [])
+    unclaimed = (state_files.read_json(state.pending) or {}).get(key, [])
+    return [e for e in dead if e not in unclaimed] + unclaimed + fresh
 
 
 def baseline(home, cfg, state, saved, wanted, now):
@@ -394,7 +400,7 @@ def baseline(home, cfg, state, saved, wanted, now):
     new = [t for t in wanted if t.id not in ledger["tickets"]]
     read_changed(home, cfg, ledger, new, work_ledger.BASELINE, now)
     with state_writer.locked(state) as writer:
-        if overtaken(state, writer, saved):
+        if overtaken(state, saved):
             return 1
         writer.write_ledger(ledger)
     print(f"baseline: recorded {len(new)} tickets; only tickets and issues that appear from now on are worked")
@@ -417,12 +423,12 @@ def run(home, cfg, state, take_baseline=False, agent=None):
             raise Stop("jev_key", str(e)) from None
     check_account(cfg, adapter(home, cfg, "accounts").get("accounts", []))
     edited = check_schema(cfg, adapter(home, cfg, "schema").get("properties", {}))
-    with state_writer.locked(state) as writer:
+    with state_writer.locked(state):
         saved = work_ledger.read_ledger(state)
         if saved is None and not take_baseline:
             raise Stop("baseline", "no baseline yet; run `precheck.py --home <bot home> --baseline` first, so the "
                                    "tickets already assigned are not all picked at once")
-        is_busy = busy(state, writer)
+        is_busy = busy(state)
     if is_busy:
         print("busy: a run is in progress or about to start")
         return 1
@@ -445,7 +451,7 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     check_issues(cfg, ledger)
     refresh_targets(cfg, ledger)
     events = check_prs(cfg, ledger) + closed_targets(ledger)
-    requeue_unstarted(ledger)
+    requeue_unstarted(ledger, now)
     label_body_tasks(home, cfg, key, ledger, added, bodies)
 
     triage = triage_view(ledger)
@@ -455,16 +461,17 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     startable = min(queued, max(0, cfg.max_parallel_workers - running))
     labels = [{"name": lab.name, "description": lab.description, "action": lab.action} for lab in cfg.labels]
     with state_writer.locked(state) as writer:
-        if overtaken(state, writer, saved):
+        if overtaken(state, saved):
             return 1
-        changed = carried(state, "changed", changed, "id")
-        events = carried(state, "events", events, "id")
+        changed = untold(state, "changed", changed)
+        events = untold(state, "events", events)
         wakes = bool(triage or route or changed or events or startable)
         writer.write_ledger(ledger)
         writer.write_pending({
             "generated_at": now, "triage": triage, "route": route, "changed": changed, "events": events,
             "workers": {"running": running, "queued": queued, "max": cfg.max_parallel_workers, "startable": startable},
             "labels": labels, **worker_launch} if wakes else None)
+        writer.write_processing(None)  # after pending.json, which has its changes and events now
     if not wakes:
         print("nothing to do")
         return 1

@@ -17,7 +17,10 @@
     state.py [--home DIR] answer <goal> merge|new        the owner's answer to a route's ask (goal: pr#N, or the
                                                          ticket id): join that PR, or make a new bundle and PR
     state.py [--home DIR] next [--agent ID]              starts the oldest queued bundle if a slot is free
-    state.py [--home DIR] started <bundle> --item N --dispatch D   records the worker of a bundle `next` started
+    state.py [--home DIR] started <bundle> --run R --dispatch D [--item N]
+                                                         records the worker of the run of a bundle `next` started; exit
+                                                         1 when that run was given up or has another worker, and this
+                                                         one must change nothing
     state.py [--home DIR] done <bundle> --report FILE    the worker's report: {"pr", "handled", "left", "reason",
                                                          "retarget": {task: why its goal is wrong},
                                                          "fixes": {task: {"commit", "path", "lines", "reason"}}}.
@@ -328,13 +331,23 @@ def next_cmd(home, state, args):
 
 
 def started(writer, ledger, args):
-    if len(args) != 5 or args[1] != "--item" or not args[2].isdigit() or args[3] != "--dispatch" or not args[4]:
+    """The agent and the worker itself both call this. The first dispatch of a run is its worker, and stays."""
+    flags = dict(zip(args[1::2], args[2::2]))
+    if (len(args) != 1 + 2 * len(flags) or not {"--run", "--dispatch"} <= set(flags) <= {"--run", "--dispatch", "--item"}
+            or not flags["--dispatch"] or not flags["--run"].isdigit() or not flags.get("--item", "1").isdigit()):
         return aerosmith.usage_exit(USAGE)
-    b = bundle_of(ledger, args[0], work_ledger.RUNNING)
-    b["dispatch"] = args[4]
-    ledger["tickets"][work_ledger.lead_ticket(b)]["item"] = int(args[2])
+    bid, run, dispatch = args[0], int(flags["--run"]), flags["--dispatch"]
+    b = bundle_of(ledger, bid, work_ledger.RUNNING)
+    if b["run"] != run:
+        return fail(f"run {run} of {bid} was given up, and run {b['run']} took its place; change nothing")
+    if b["dispatch"] not in (None, dispatch):
+        return fail(f"run {run} of {bid} has the worker {b['dispatch']}; change nothing")
+    b["dispatch"] = dispatch
+    ticket = ledger["tickets"][work_ledger.lead_ticket(b)]
+    if "--item" in flags:
+        ticket["item"] = int(flags["--item"])
     writer.write_ledger(ledger)
-    return {"bundle": args[0], "item": int(args[2]), "dispatch": args[4]}
+    return {"bundle": bid, "item": ticket["item"], "dispatch": dispatch}
 
 
 def read_report(path):

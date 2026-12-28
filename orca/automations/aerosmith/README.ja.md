@@ -77,6 +77,8 @@ migration のように危険の種類が違う直しも同じ PR に入れ、別
 | `review`（開いていて draft でなく、承認前） | `ask` | 同上 | 同上 |
 | `approved` | `ask` | 同上 | 同上 |
 
+作業束の worker を起こしている途中なら、`auto` か答えに従ってその作業束に入るタスクは、worker が記録されるまで待つ。
+
 `auto` は `gh` のユーザーが書いた PR にだけ効く。ほかの人の PR なら、エージェントは聞く。エージェントは PR ごとに1回だけ聞き、答えを `state.py answer <goal> merge|new` で記録する。次の回の route がそれに従う。開いている目的の PR への `new` は、その PR の head の枝を base にした新しい PR になる。答えを待つ間、その目的のためには起きない。先に PR がマージされるか閉じられたら、タスクは新しい作業束になる。
 
 ### 変化の見つけ方
@@ -175,6 +177,8 @@ python3 scripts/aerosmith/precheck.py --home .
 
 precheck は、Notion と GitHub を読んでいる間はロックを持たない。その間にエージェントが `state.json` を変えるか `pending.json` を受け取ると、precheck は見つけたものを何も書かず、次の実行がもう一度見つける。
 
+1 時間を超えて動いているエージェントは、落ちたものとみなす。次の precheck は、そのエージェントの `processing.json` にある変更と出来事を、新しいものの前に置いて次のエージェントに渡す。前のエージェントがどれを片付けたかは分からないので、同じものを 2 回知らせることがある。
+
 ### 設定
 
 | 設定 | 既定 | 意味 |
@@ -188,6 +192,8 @@ precheck は、Notion と GitHub を読んでいる間はロックを持たな�
 | `worker_models` | なし | 作業束 worker 用の任意設定。`default` の下でエージェント ID ごとに `model` と任意の `effort` を指定する（[worker のモデル設定](#worker-のモデル設定)） |
 
 `include` と `exclude` の値の `""` は空を表す。たとえば `exclude` に `Priority: [""]` を書くと、優先度が空のチケットを拾わない。プロパティ名がデータソースにないときは、precheck は終了コード 12 で止まる。
+
+`state.py next` が作業束の1回の作業を始め、`state.py started` がその回の worker を記録する。worker も、何かをする前に自分で `started` を呼ぶ。15 分たっても worker が記録されない回は取りやめになり、次の precheck が作業束を待ちに戻す。`started` は 1 回につき worker を 1 人だけ受け付け、取りやめた回の worker は断る。断られた worker は何も変えない。
 
 worker が報告しないまま止まったときは、`state.py stop <bundle> '<理由>'` でその作業束を止めると枠が空く。
 
