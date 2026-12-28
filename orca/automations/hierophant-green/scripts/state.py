@@ -22,6 +22,7 @@ import contextlib
 import datetime
 import json
 import sys
+import time
 
 import hierophant
 import state_writer
@@ -60,23 +61,48 @@ def recording(home, part, reg_id, named):
 
 
 def mark_handled(home, reg_id, up_to, posted_ts=None, text="", posted_at=""):
-    """Everything up to up_to is handled, the last of the messages that woke the agent, and any consult wait ends. When
-    a newer message (woke_ts) woke another run meanwhile, that message and that run's wait stay. After a reply, its ts
-    never wakes the agent. With a reply but no ts from the adapter ("" as posted_ts), everything up to posted_at is
-    handled, and the reply's text is kept so that the precheck can tell the reply apart when it reads it
+    """Everything up to up_to is handled, as hierophant.settled_fields says. After a reply, its claim (claim_post) ends
+    and its ts never wakes the agent. With a reply but no ts from the adapter ("" as posted_ts), everything up to
+    posted_at is handled, and the reply's text is kept so that the precheck can tell the reply apart when it reads it
     (unmatched_reply)."""
     with recording(home, "threads", reg_id, up_to) as writer:
         p = hierophant.load_progress(home).get(reg_id, {})
-        woke = float(p.get("woke_ts") or 0)
-        handled = max(min(float(up_to), woke), float(p.get("handled_ts") or 0))
-        fields = {"consult_until": None} if float(up_to) >= woke else {}
+        fields = hierophant.settled_fields(p, up_to)
         if posted_ts:
-            fields["posted"] = ((p.get("posted") or []) + [posted_ts])[-hierophant.POSTED_KEPT:]
+            fields["posted"] = hierophant.with_posted(p, posted_ts)
         elif posted_ts == "":
-            handled = max(handled, float(posted_at))
+            fields["handled_ts"] = f"{max(float(fields['handled_ts']), float(posted_at)):.6f}"
             at = datetime.datetime.fromtimestamp(float(posted_at), datetime.timezone.utc)
             fields["unmatched_reply"] = {"text": text, "at": hierophant.iso(at)}
-        return hierophant.update_progress(writer, home, reg_id, handled_ts=f"{handled:.6f}", **fields)
+        if posted_ts is not None and (p.get("posting") or {}).get("up_to") == up_to:
+            fields["posting"] = None
+        return hierophant.update_progress(writer, home, reg_id, **fields)
+
+
+def claim_post(home, reg_id, first, up_to, text):
+    """Takes the right to post the one reply to the messages from first to up_to, or raises Problem when one of them has
+    its answer, or while another claim on the thread is open. first is None for a follow-up, which answers them again.
+    Saved before the post, so that a run that dies with it leaves the text and the time by which the precheck finds out
+    whether the reply is in the thread (precheck.settle_claim). Returns the claim, for release_claim."""
+    with state_writer.locked(home) as writer:
+        registration(home, reg_id)
+        p = hierophant.load_progress(home).get(reg_id, {})
+        if p.get("posting"):
+            raise Problem(f"{reg_id}: another post to this thread is not settled yet; nothing was posted")
+        answered = p.get("answered_ts") or "0"
+        if first and float(first) <= float(answered):
+            raise Problem(f"{reg_id}: the messages up to {answered} were answered meanwhile, or need no answer; nothing "
+                          "was posted")
+        claim = {"up_to": up_to, "at": f"{time.time():.6f}", "text": text}
+        hierophant.update_progress(writer, home, reg_id, posting=claim)
+        return claim
+
+
+def release_claim(home, reg_id, claim):
+    """Ends a claim whose reply is surely not in the thread."""
+    with state_writer.locked(home) as writer:
+        if hierophant.load_progress(home).get(reg_id, {}).get("posting") == claim:
+            hierophant.update_progress(writer, home, reg_id, posting=None)
 
 
 def wait_for_consult(home, reg_id, up_to, hours):

@@ -9,6 +9,8 @@ newer, and only when the thread is due:
 - A thread with a new message (from anyone) seen in the last poll.quiet_after is read on every run.
 - A quieter thread is read once every poll.quiet_every; on other runs it is not read, and Codex never starts.
 - A thread waiting on a consult answer, or backing off after Slack's rate limit, is not read.
+- A thread with a post nobody knows the end of (progress `posting`) is read on every run, and wakes nobody until a read
+  shows the reply, which settles the messages it answers, or SETTLE_SECONDS passed without it, which drops the claim.
 
 A rate limit ends this run's reads; the next run goes on, least recently read thread first. A thread whose
 first read of a run was refused twice in a row backs off (poll.quiet_every, doubling, at most 30 minutes).
@@ -41,6 +43,7 @@ BUSY_SECONDS = 20 * 60  # a pending.json this young is being answered; an older 
 JITTER = datetime.timedelta(seconds=15)  # a minute schedule fires a little early or late
 MAX_BACKOFF = datetime.timedelta(minutes=30)
 MAX_PAGES = 20  # per thread per run; the rest waits for the next run
+SETTLE_SECONDS = 10 * 60  # a post begun this long ago is in the thread or never will be, also when its run died
 OWN_REPLY_SKEW = 5 * 60  # seconds Slack's clock may be ahead of this one when matching a reply posted with no ts
 
 
@@ -53,9 +56,28 @@ def claim_own_reply(p, messages):
     since = hierophant.parse_iso(reply["at"]).timestamp() - OWN_REPLY_SKEW
     for m in messages:
         if float(m["ts"]) >= since and hierophant.same_text(m["text"], reply["text"]):
-            p["posted"] = ((p.get("posted") or []) + [m["ts"]])[-hierophant.POSTED_KEPT:]
+            p["posted"] = hierophant.with_posted(p, m["ts"])
             del p["unmatched_reply"]
             return
+
+
+def settle_claim(p, owner, messages):
+    """Ends the claim of a post (state.claim_post) once the thread's messages tell whether the reply is there. Returns
+    the progress; its `posting` stays while they do not tell yet. Not finding the reply after SETTLE_SECONDS wakes the
+    agent for the messages again: a question nobody answers goes unseen, and a second reply does not."""
+    claim = p.get("posting")
+    if not claim:
+        return p
+    up_to, at = float(claim["up_to"]), float(claim["at"])
+    for m in messages:
+        if m["user"] == owner and float(m["ts"]) > max(up_to, at - OWN_REPLY_SKEW) and \
+                m["ts"] not in (p.get("posted") or ()) and hierophant.same_text(m["text"], claim["text"]):
+            return hierophant.with_fields(p, dict(hierophant.settled_fields(p, up_to), posting=None,
+                                                  posted=hierophant.with_posted(p, m["ts"])))
+    if hierophant.parse_iso(p["read_at"]).timestamp() < at + SETTLE_SECONDS:
+        return p
+    ended = {"posting": None, "consult_until": None} if up_to >= float(p.get("woke_ts") or 0) else {"posting": None}
+    return hierophant.with_fields(p, ended)
 
 
 def new_messages(cfg, reg, owner, messages, p):
@@ -74,7 +96,11 @@ def after(p, key, at):
 
 def due(cfg, p, at):
     """Whether a thread is read on this run."""
-    if after(p, "consult_until", at) or after(p, "backoff_until", at):
+    if after(p, "backoff_until", at):
+        return False
+    if p.get("posting"):
+        return True
+    if after(p, "consult_until", at):
         return False
     if not p.get("complete") or not p.get("changed_at") or not p.get("read_at"):
         return True
@@ -186,10 +212,13 @@ def save(writer, home, cfg, reads, at):
     for reg in threads:
         p = progress.get(reg["id"], {})
         owner = hierophant.known_owner(home, cfg, reg)
-        if not live(reg, progress, at) or not p.get("complete") or not owner or after(p, "consult_until", at):
+        if not live(reg, progress, at) or not p.get("complete") or not owner:
             continue
         messages = hierophant.mirrored(home, reg["id"])
         claim_own_reply(p, messages)
+        p = progress[reg["id"]] = settle_claim(p, owner, messages)
+        if p.get("posting") or after(p, "consult_until", at):
+            continue
         new = new_messages(cfg, reg, owner, messages, p)
         if new:
             woke.append({"id": reg["id"], "registration": reg, "new": new,

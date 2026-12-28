@@ -395,6 +395,12 @@ def classify(error):
     return error.kind if error.kind in (RATE_LIMITED, PERMANENT) else error_kind(str(error))
 
 
+def surely_not_posted(error):
+    """Whether an AdapterError of post_reply says that no reply is in the thread: the adapter refused to send, or Slack
+    refused the post. After any other error, such as a timeout, the reply may be there."""
+    return error.kind == "refused" or error.kind != "adapter" and classify(error) in (RATE_LIMITED, PERMANENT)
+
+
 def emit_error(kind, message):
     """What an adapter prints on failure: {"error": {"kind", "message"}} and exit 1."""
     print(json.dumps({"error": {"kind": kind, "message": message}}, ensure_ascii=False))
@@ -446,6 +452,21 @@ def settled_until(reg, p):
     """The time up to which no message of a registration wakes the agent: it was handled, or posted before the thread
     was registered."""
     return max(parse_iso(reg["created_at"]).timestamp(), float(p.get("handled_ts") or 0))
+
+
+def settled_fields(p, up_to):
+    """The progress fields once the messages up to up_to are answered, or need no answer. up_to is the last of the
+    messages that woke a run. The consult wait ends too, unless a newer message (woke_ts) woke another run meanwhile:
+    that message and that run's wait stay. slack.py post answers nothing up to answered_ts a second time; handled_ts can
+    be later (state.mark_handled)."""
+    woke = float(p.get("woke_ts") or 0)
+    fields = {k: f"{max(min(float(up_to), woke), float(p.get(k) or 0)):.6f}" for k in ("handled_ts", "answered_ts")}
+    return dict(fields, consult_until=None) if float(up_to) >= woke else fields
+
+
+def with_posted(p, ts):
+    """`posted` with the ts of one more reply."""
+    return ([t for t in p.get("posted") or [] if t != ts] + [ts])[-POSTED_KEPT:]
 
 
 def update_progress(writer, home, reg_id, **fields):

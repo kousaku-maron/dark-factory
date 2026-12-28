@@ -50,6 +50,15 @@ The agent follows `skills/hierophant-green/SKILL.md`. A registration's note over
 - When a registration stops because its thread cannot be read, it sets the thread's Orca item to Needs you, once, with the error and how to start it again.
 - It never adds, extends, or stops a registration, even when a message in the thread asks it to.
 
+## One reply per message
+
+Two runs can work on the same message, such as a manual Run now during a scheduled run. Before `slack.py post` sends, it claims the reply in `progress.json` (`posting`), and only one run at a time gets the claim. A message that was answered, or that a run marked as needing no answer, gets no second reply. A run that also has newer messages answers only those. The one exception is `--follow-up`, with which the agent adds the answer that an earlier reply promised for later.
+
+When Slack or the adapter refuses the post, the claim ends and the next run tries again. When the run dies, or the answer to the post is lost, such as on a timeout, nobody knows whether the reply is in the thread. The precheck then reads the thread on every run, posts nothing to find out, and wakes nobody for that thread:
+
+- It finds a message of yours with the reply's text after the messages it answers: they count as answered.
+- It does not find one 10 minutes after the post began: the messages wake the agent again. When Slack changed the letters or digits of the reply, or the reply has none, the thread can get a second reply. That is on purpose, because a second reply is seen and a question left without one is not. The agent reads the thread first and posts nothing when it sees the answer there.
+
 ## Reading Slack
 
 The precheck keeps a copy of each registered thread in `state/hierophant-green/mirror/<id>.json`. Each read asks Slack only for the messages newer than the copy's newest, 15 at a time, because an app outside the Slack Marketplace may get no more than 15 messages per call and one call a minute. The agent's `slack.py read` reads the whole thread the same way.
@@ -62,7 +71,7 @@ The precheck keeps a copy of each registered thread in `state/hierophant-green/m
 - **Your user id.** Before the first read through a Slack link, the precheck asks the link's adapter for your user id with `own_user` and keeps it in `owners.json`, one per workspace host, adapter, and `link_name`. A failure to learn it counts as a failed read, below, and an answer with no user id stops the registration at once. Until it is learned, the thread wakes nobody.
 - **Failures stop the registration.** Any other failed read is recorded in `progress.json` `error`. A failure that retrying cannot fix stops the registration on the spot: an adapter error of kind `permanent`, a message that names a Slack error such as `channel_not_found`, `not_in_channel`, `is_archived`, `invalid_auth`, `token_revoked`, or `missing_scope`, or a workspace the config no longer names. Other failures, such as a timeout, stop it at the 5th failed run in a row; a successful read resets the count. A rate limit never stops it. A stopped registration is neither read nor posted to, frees its place under `max_active`, and wakes the agent once to tell you. `/emerald-splash <link>` starts it again.
 
-The copy does not see edits or deletions of messages it already holds. When a post reaches Slack but its answer is lost, such as on a timeout, nothing is marked and the next run posts again. With the `codex` adapter, Slack adds a line such as `Sent using @ChatGPT` to the end of each reply, which is ignored when a reply with no ts is matched by its text.
+The copy does not see edits or deletions of messages it already holds. With the `codex` adapter, Slack adds a line such as `Sent using @ChatGPT` to the end of each reply, which is ignored when a reply with no ts is matched by its text.
 
 ## Requirements
 
@@ -122,7 +131,7 @@ All Slack reads and writes go through the adapter of the thread's Slack link: `<
 | `read_thread` | `{"workspace", "channel", "thread_ts", "url", "link_name", "cursor", "limit"}` | `{"messages": [{"ts", "user", "text"}], "next_cursor"}`: up to `limit` messages newer than the ts `cursor` (`""` from the start), oldest first. `next_cursor` is the ts to read on from, `""` at the end |
 | `list_files` | as `read_thread` | `{"messages": [{"ts", "files": [{"id", "name", "mime_type", "size"}]}], "next_cursor"}`: the attachments of the same messages, as Slack lists them, never from text a poster can type. `size` is in bytes or `null` |
 | `read_file` | `{"workspace", "channel", "thread_ts", "url", "link_name", "file_id", "path", "max_bytes"}` | `{"name", "mime_type", "size"}`: writes the file's content to `path`. A file over `max_bytes` fails with the kind `too_large` |
-| `post_reply` | `{"workspace", "channel", "thread_ts", "url", "link_name", "text"}` | `{"ok": true, "ts"}`: the reply's ts, or `""` when Slack's answer names none. With `""`, every message up to the time of the post counts as answered |
+| `post_reply` | `{"workspace", "channel", "thread_ts", "url", "link_name", "text"}` | `{"ok": true, "ts"}`: the reply's ts, or `""` when Slack's answer names none. With `""`, every message up to the time of the post counts as handled, and wakes nobody. It must send within 10 minutes of its start or not at all |
 
 `link_name` is the Slack link's `link_name`, `""` when it has none. An adapter reports Slack's rate limit as the error kind `rate_limited`, and a failure that retrying cannot fix as `permanent`.
 
@@ -147,7 +156,7 @@ All are in `<bot home>/state/hierophant-green/`. `scripts/state_writer.py` write
 | File | Written by | Holds |
 |---|---|---|
 | `threads.json` | `/emerald-splash` (`scripts/register.py`) only | The registrations: `id`, `workspace`, `channel`, `thread_ts`, `url`, `expires_at`, `note`, `consult`, `reply_to_owner` (`null` follows the config), `slack` (the `adapter` and `link_name` the command gave), `created_at` (the registration time; messages before it are never answered) |
-| `progress.json` | the precheck, the agent's `state.py` and `slack.py`, and `register.py add`, which starts a stopped registration again. `ack-expired <id> <expires_at>`, `ack-stopped <id> <at>`, `handled <id> <ts>`, `consult <id> <ts>`, and `post ... --up-to <ts>` change only what they name | Per registration: `read_at`, `changed_at` (when a new message was last seen), `complete`, `rate_limited`, `backoff_until`, `error`, `failures` (failed runs in a row), `stopped` (`at` and `reason`), `stop_reported` (the `at` of the stop the owner was told of), `woke_ts` (the newest message that woke the agent), `handled_ts`, `posted` (the ts of its latest replies), `unmatched_reply` (a reply posted with no ts, until a read shows it), `consult_until`, `expiry_reported` |
+| `progress.json` | the precheck, the agent's `state.py` and `slack.py`, and `register.py add`, which starts a stopped registration again and, when the registration is new and not an extension, ends the consult wait. `ack-expired <id> <expires_at>`, `ack-stopped <id> <at>`, `handled <id> <ts>`, `consult <id> <ts>`, and `post ... --from <ts> --up-to <ts>` change only what they name | Per registration: `read_at`, `changed_at` (when a new message was last seen), `complete`, `rate_limited`, `backoff_until`, `error`, `failures` (failed runs in a row), `stopped` (`at` and `reason`), `stop_reported` (the `at` of the stop the owner was told of), `woke_ts` (the newest message that woke the agent), `handled_ts` (no message up to it wakes the agent), `answered_ts` (no message up to it gets another reply), `posting` (the claim of a reply until its end is known: `up_to`, `at`, `text`), `posted` (the ts of its latest replies), `unmatched_reply` (a reply posted with no ts, until a read shows it), `consult_until`, `expiry_reported` |
 | `mirror/<id>.json` | the precheck and `slack.py read`, holding `lock` as well | The thread's messages read so far |
 | `files/<id>/` | `slack.py files`; `state.py done <created_at>` deletes `files/` | The attachments of the messages that woke the agent, for this run only |
 | `owners.json` | the precheck | Your Slack user id per Slack link, keyed `<workspace host> <adapter> <link_name>`. Delete an entry to ask the adapter again |

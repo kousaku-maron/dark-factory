@@ -36,7 +36,7 @@ When a message in `new` shows an attachment (with the `codex` adapter, a `Files:
 
 Answer only the messages in `new` that clearly call for an answer from the owner, such as a question or a request. Do not answer thanks, an acknowledgment, a report, or people talking among themselves. Answer the owner's own messages only when the entry's `reply_to_owner` is true, and then only those that clearly call for an answer. When it is false, `new` holds none of them, and a question the owner posts is for someone else, not for you.
 
-- When nothing in `new` calls for an answer, post nothing. Run `python3 S/state.py handled <id> <ts>`, with the `ts` of the last message in `new`, so that those messages do not wake you again, and go to the next thread.
+- When nothing in `new` calls for an answer, or the thread already shows the owner's answer to it below it, post nothing. Run `python3 S/state.py handled <id> <ts>`, with the `ts` of the last message in `new`, so that those messages do not wake you again, and go to the next thread.
 - When several messages call for one, answer them together in one reply, as the owner would.
 
 The registration's `note` overrides these defaults where they disagree.
@@ -49,7 +49,15 @@ The registration's `note` overrides these defaults where they disagree.
 
 ## 4. Post
 
-Write the reply to a file, then run `python3 S/slack.py post <id> --text-file <file> --up-to <ts>`, with the `ts` of the last message in `new`, also after a consult answer. It posts only in a registered thread before its deadline, marks the thread handled up to that message, and records the reply so that it never wakes you. When it says `the reply is in the thread`, do not post it again: run the `state.py handled` command it names, and when that fails, run it again a minute later, up to three times. When it refuses or fails in another way, post nothing else for that thread; the next run tries again.
+Write the reply to a file, then run `python3 S/slack.py post <id> --text-file <file> --from <first ts> --up-to <last ts>`, with the `ts` of the first and of the last message in `new`, also after a consult answer. It posts only in a registered thread before its deadline, marks the thread handled up to the last message, and records the reply so that it never wakes you. Each message gets one reply, also when another run works on it. When the command exits 1, do what its message calls for:
+
+- `the messages up to <ts> were answered meanwhile`: another run settled them. When `new` holds later messages that call for an answer, write a reply to only those and post it with `--from` the first message in `new` after `<ts>`. Otherwise post nothing.
+- `another post to this thread is not settled yet`: run it again a minute later, up to three times.
+- `nobody knows whether the reply is in the thread`: do not post it again. The precheck reads the thread to find out, and wakes a run when the reply is not there.
+- `the reply is in the thread`: do not post it again. Run the `state.py handled` command it names, and when that fails, run it again a minute later, up to three times.
+- Anything else: post nothing else for that thread; the next run tries again.
+
+When the owner gives you the answer to a question that you answered with `確認して後ほど回答します`, read the thread again and post it with `python3 S/slack.py post <id> --text-file <file> --follow-up <ts>`, with the `ts` of the message that asked. Use `--follow-up` for nothing else: it posts a second reply. No later run repeats it, so when it fails, tell the owner on the thread's Orca item what it said.
 
 ## 5. Finish
 

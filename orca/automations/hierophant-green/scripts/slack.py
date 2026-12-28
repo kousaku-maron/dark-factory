@@ -10,16 +10,20 @@
                                                         {"files": [{"ts", "name", "mime_type", "path"}],
                                                         "skipped": [{"ts", "name", "mime_type", "reason"}]}.
                                                         Images, PDFs, and text up to 10 MB; state.py done deletes them
-    slack.py [--home DIR] post <id> --text-file <path> --up-to <ts>
-                                                        posts the file's text as one reply in that thread, then
-                                                        marks it handled up to <ts>, the last of the messages that
-                                                        woke you (pending `new`)
+    slack.py [--home DIR] post <id> --text-file <path> --from <ts> --up-to <ts>
+                                                        posts the file's text as the one reply to the messages from
+                                                        the first <ts> to the last, those that woke you (pending
+                                                        `new`), then marks the thread handled up to the last
+    slack.py [--home DIR] post <id> --text-file <path> --follow-up <ts>
+                                                        posts the answer that an earlier reply to the message <ts>
+                                                        promised for later
 
 read prints "complete": false when Slack's rate limit stopped it; run it again a minute later and it goes on
 where it stopped. files fails when listing the attachments fails, such as for the rate limit; run it again too.
-post refuses unless hierophant.post_refusal allows the thread, and the adapter checks again right before it sends.
-Exit 0 done; 1 refused or failed (nothing is marked handled), or posted with no record of it, which stderr tells;
-2 usage.
+post refuses unless hierophant.post_refusal allows the thread, and the adapter checks again right before it sends. It
+also refuses when one of the messages was answered meanwhile, and while another post to the thread is not settled.
+Exit 0 done; 1 refused or failed (nothing is marked handled), maybe posted, or posted with no record of it, which
+stderr tells; 2 usage.
 """
 import json
 import os
@@ -133,6 +137,36 @@ def save_files(home, reg, messages):
     return {"files": saved, "skipped": skipped}
 
 
+def post(home, reg_id, path, first, up_to):
+    """Posts the reply in the file at path, once: state.claim_post tells what first and up_to are. Returns the exit
+    code."""
+    reg = state.registration(home, reg_id)
+    refusal = hierophant.post_refusal(home, reg["channel"], reg["thread_ts"])
+    if refusal:
+        raise Problem(refusal)
+    text, cfg = state.reply_text(path), hierophant.load_config(home)
+    claim = state.claim_post(home, reg["id"], first, up_to, text)
+    try:
+        out = hierophant.run_adapter(home, cfg, reg, "post_reply", {"text": text})
+    except AdapterError as e:
+        if hierophant.surely_not_posted(e):
+            state.release_claim(home, reg["id"], claim)
+            raise
+        print(f"nobody knows whether the reply is in the thread: {e}. Do not post it again; the precheck reads the "
+              "thread to find out, and wakes a run when it is not there", file=sys.stderr)
+        return 1
+    posted_ts, posted_at = str(out.get("ts") or ""), f"{time.time():.6f}"
+    try:
+        state.mark_handled(home, reg["id"], up_to, posted_ts, text, posted_at)
+    except Exception as e:  # whatever failed, "refused" would make the next run post a second reply
+        reply = posted_ts or f"--text-file {shlex.quote(path)} --posted-at {posted_at}"
+        print(f"the reply is in the thread, but progress.json has no record of it: {e}. Do not post it again; run "
+              f"state.py handled {reg['id']} {up_to} {reply}", file=sys.stderr)
+        return 1
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
 def main(argv):
     home, rest = hierophant.home_arg(argv)
     try:
@@ -156,24 +190,13 @@ def main(argv):
             out = save_files(home, reg, woke_messages(home, reg["id"]))
             print(json.dumps(out, ensure_ascii=False, indent=1))
             return 0
-        if len(rest) == 6 and rest[0] == "post" and rest[2] == "--text-file" and rest[4] == "--up-to":
-            up_to = state.checked_ts(rest[5])
-            reg = state.registration(home, rest[1])
-            refusal = hierophant.post_refusal(home, reg["channel"], reg["thread_ts"])
-            if refusal:
-                raise Problem(refusal)
-            text = state.reply_text(rest[3])
-            out = hierophant.run_adapter(home, hierophant.load_config(home), reg, "post_reply", {"text": text})
-            posted_ts, posted_at = str(out.get("ts") or ""), f"{time.time():.6f}"
-            try:
-                state.mark_handled(home, reg["id"], up_to, posted_ts, text, posted_at)
-            except Exception as e:  # whatever failed, "refused" would make the next run post a second reply
-                reply = posted_ts or f"--text-file {shlex.quote(rest[3])} --posted-at {posted_at}"
-                print(f"the reply is in the thread, but progress.json has no record of it: {e}. Do not post it again; run "
-                      f"state.py handled {reg['id']} {up_to} {reply}", file=sys.stderr)
-                return 1
-            print(json.dumps(out, ensure_ascii=False))
-            return 0
+        if len(rest) == 8 and rest[0] == "post" and rest[2::2] == ["--text-file", "--from", "--up-to"]:
+            first, up_to = map(state.checked_ts, rest[5::2])
+            if float(first) > float(up_to):
+                raise Problem(f"--from {first} is after --up-to {up_to}")
+            return post(home, rest[1], rest[3], first, up_to)
+        if len(rest) == 6 and rest[0] == "post" and rest[2::2] == ["--text-file", "--follow-up"]:
+            return post(home, rest[1], rest[3], None, state.checked_ts(rest[5]))
     except (Problem, AdapterError, OSError, state_writer.LockBusy) as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1

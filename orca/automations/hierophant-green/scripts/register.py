@@ -83,7 +83,8 @@ def add(home, args, at):
     with state_writer.locked(home) as writer:
         threads = kept(hierophant.load_threads(home), at)
         old = hierophant.find(threads, reg_id)
-        reg["created_at"] = old["created_at"] if old and hierophant.is_active(old, at) else hierophant.iso(at)
+        extends = old and hierophant.is_active(old, at)
+        reg["created_at"] = old["created_at"] if extends else hierophant.iso(at)
         chosen = hierophant.slack_link(cfg, reg)
         progress = hierophant.load_progress(home)
         threads = [r for r in threads if r["id"] != reg_id]
@@ -92,8 +93,10 @@ def add(home, args, at):
             raise Problem(f"{len(active)} threads are registered, the most max_active allows; stop one first")
         writer.write_threads(threads + [reg])
         if reg_id in progress:
+            # A consult wait is for a message from before a new registration, which never wakes the agent.
+            waits = {} if extends else {"consult_until": None}
             hierophant.update_progress(writer, home, reg_id, stopped=None, stop_reported=None, failures=None,
-                                       error=None)
+                                       error=None, **waits)
     print(f"registered {reg['url']} until {reg['expires_at']} ({hierophant.remaining(reg['expires_at'], at)} left)"
           f" through {describe(chosen)}")
     return 0
