@@ -58,7 +58,7 @@ Run `python3 S/state.py claim`. When it exits 1 and says `processing.json holds 
 - `generated_at`: names this claim in "8. Finish".
 - `triage`: tickets with tasks that need a label or a goal, each as `{"ticket", "tasks": [{"id", "kind", "ref", "title", "needs"}]}`. `needs` holds `label`, `target`, or both. An issue task also carries `candidates` (goal PR numbers the precheck found) and `retarget` (a worker's reason when it sent the task back).
 - `route`: goals with open tasks to put in a bundle.
-- `changed`: status, assignee, or membership changes of tickets with an open bundle (`reason`, `before`, `ticket`, `bundles`), oldest first. A ticket that changed again after an agent died has an entry for each change.
+- `changed`: status, assignee, or membership changes of tickets with an open bundle (`reason`, `before`, `ticket`, `bundles`), oldest first. A ticket that changed again before an agent handled the first change has an entry for each. Read them all before you act: the last one has the ticket as it is now.
 - `events`, each with `kind`, `ticket` (the lead ticket), `tickets`, `item`, `pr`, and `tasks`:
   - `pr_closed`: a bundle's PR closed without merging (`bundle`). Its tasks are already stopped.
   - `order_broken`: a PR the bundle's PR had to merge before (`before`) merged first (`bundle`).
@@ -117,7 +117,12 @@ Repeat `python3 S/state.py next` until its exit code is 1 (both `precheck.py` an
 
 1. Find the lead ticket's item, or add it, by its link as in "Telling the owner".
 2. Hand the bundle to a worker with `orca orchestration worker-start <worker_start_args> --item <number> --spec-file <file> --json`, passing `worker_start_args` from `state.py next` (`--agent ... [--model ...] [--effort ...]`) instead of hardcoding `--agent`, `--model`, or `--effort`. When `worker_start_args` is omitted (only when `<bot home>/bot.json` is missing and `--agent` was not passed), pass `--agent <agent>` explicitly. Put the instructions in step 6, the bundle's `bundle`, `run`, and `tasks`, and its `fix_comments` in the spec file, with `<bot home>` replaced by this bot's home (`$PWD`).
-3. Run `python3 S/state.py started <bundle> --run <run> --item <number> --dispatch <dispatch id from the JSON output>`. If it exits 1, this run was given up or has another worker: stop yours with `orca orchestration worker-stop --dispatch <dispatch id>`, and go on with the next bundle.
+3. Run `python3 S/state.py started <bundle> --run <run> --item <number> --dispatch <dispatch id from the JSON output>`. When it exits 1, what it says decides:
+   - Still `nothing was changed: another process holds ...` after the tries: do not stop your worker. It records itself, or it changes nothing. Go on as if the command had exited 0.
+   - `run <run> of <bundle> has the worker <other>`: stop yours with `orca orchestration worker-stop --dispatch <dispatch id>`. Then run `orca orchestration brief --dispatch <other>`. When it prints a spec with this `bundle` and `run`, that worker has the bundle: leave the bundle as it is. When it says `dispatch_not_found`, or prints another spec, your worker recorded itself under a wrong id, and no one has the bundle now: run the `done` of the first paragraph of step 7, which frees the slot. But when `worker-stop` or `brief` fails in another way, do not run `done`, because a worker may still be at work: say so on the ticket's item, with the bundle.
+   - Anything else: this run was given up. Stop yours in the same way.
+
+   Then go on with the next bundle.
 
 ## 6. Worker instructions
 
