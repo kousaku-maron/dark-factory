@@ -898,6 +898,18 @@ class Changes(BotHome):
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual(sorted(self.changed()), [A])
 
+    def test_a_ticket_that_changed_again_before_an_agent_came_is_told_with_every_change(self):
+        self.edit_rows(**{A: {"assignees": []}})
+        self.precheck()
+        self.edit_rows(**{A: {"status": "In review"}})
+        path = os.path.join(self.state, "pending.json")
+        old = time.time() - 20 * 60
+        os.utime(path, (old, old))
+        self.assertEqual(self.precheck().returncode, 0)
+        changed = self.state_file("pending.json")["changed"]
+        self.assertEqual([(c["id"], c["reason"]) for c in changed], [(A, "assignee removed"), (A, "status changed")])
+        self.assertEqual([c["ticket"]["status"] for c in changed], ["Todo", "In review"])
+
     def test_a_deleted_or_finished_ticket_is_told(self):
         with open(self.fixture) as f:
             fx = json.load(f)

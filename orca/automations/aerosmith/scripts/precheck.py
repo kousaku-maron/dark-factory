@@ -387,13 +387,12 @@ def triage_view(ledger):
 
 def untold(state, key, fresh):
     """The changed or events entries for the next agent, oldest first: those a dead agent left in processing.json, those
-    of the pending.json this run replaces that no run claimed, and this run's new ones. A new entry takes the place of an
-    unclaimed one with its id, but not of a dead agent's, whose reason it does not hold."""
+    of the pending.json this run replaces that no run claimed, and this run's new ones. A ticket that changed again has
+    an entry for each change, because a new one does not hold the reason of the one before. A precheck that died after it
+    wrote pending.json left the dead agent's entries in both files, and they are told once."""
     dead = (state_files.read_json(state.processing) or {}).get(key, [])
     unclaimed = (state_files.read_json(state.pending) or {}).get(key, [])
-    ids = {e["id"] for e in fresh}
-    waiting = [e for e in unclaimed if e["id"] not in ids] + fresh
-    return [e for e in dead if e not in waiting] + waiting
+    return [e for e in dead if e not in unclaimed] + unclaimed + fresh
 
 
 def baseline(home, cfg, state, saved, wanted, now):

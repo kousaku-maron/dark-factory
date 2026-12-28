@@ -279,6 +279,14 @@ class DeadAgents(Race):
         self.assertEqual(self.news("pending"), ([(D, "assignee removed"), (D, "status changed")],
                                                 self.TOLD[1]))
 
+    def test_a_ticket_that_changed_again_before_the_next_agent_came_keeps_that_reason_too(self):
+        self.assertEqual(self.precheck().returncode, 0)
+        self.age("pending")
+        self.edit_rows(**{D: {"status": "In review"}})
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.news("pending"), ([(D, "assignee removed"), (D, "status changed")],
+                                                self.TOLD[1]))
+
     def test_a_precheck_that_dies_before_it_drops_the_dead_batch_tells_it_once(self):
         with mock.patch.object(state_writer._Writer, "write_processing", side_effect=KeyboardInterrupt), \
                 self.assertRaises(KeyboardInterrupt):
