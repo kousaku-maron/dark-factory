@@ -482,6 +482,13 @@ def record_stop(state, stop):
                            "reported": bool(previous.get("reported")) if same else False})
 
 
+def stopped_since(state):
+    try:
+        return (state_files.read_json(state.stop) or {}).get("since")
+    except ValueError:  # no JSON, which a good run clears too
+        return None
+
+
 def main(argv):
     try:
         return run_and_record(argv)
@@ -491,7 +498,8 @@ def main(argv):
 
 
 def run_and_record(argv):
-    """The exit code of the run. Its Stop is in stop.json, which goes away with the next run that has none."""
+    """The exit code of the run. Its Stop is in stop.json, which goes away with the next run that has none, unless
+    another precheck stopped after that run started."""
     home, rest = aerosmith.home_arg(argv)
     agent, rest = aerosmith.agent_arg(rest)
     take_baseline = rest == ["--baseline"]
@@ -504,6 +512,7 @@ def run_and_record(argv):
         except aerosmith.ConfigError as e:
             raise Stop("config", str(e)) from None
         state = state_files.State(cfg.state_dir)
+        over = stopped_since(state)
         code = run(home, cfg, state, take_baseline, agent=agent)
     except Stop as e:
         line = f"stopped ({e.code} {e.kind}): {e.message}"
@@ -513,7 +522,8 @@ def run_and_record(argv):
         return e.code
     try:
         with state_writer.locked(state) as writer:
-            writer.write_stop(None)
+            if stopped_since(state) == over:
+                writer.write_stop(None)
     except state_writer.LockBusy as e:  # pending.json is saved, and must wake the agent
         print(f"stop.json stays as it is: {e}", file=sys.stderr)
     return code

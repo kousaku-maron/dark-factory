@@ -198,6 +198,25 @@ class Stops(Race):
         self.race(PRECHECK, "stop.json", ("state.py", "ack-stop", self.read("stop")["since"]))
         self.assertIs(self.read("stop")["reported"], True)
 
+    def test_a_precheck_does_not_delete_a_stop_of_after_its_start(self):
+        for there in (None, stop("the old stop")):
+            with self.subTest(there=there):
+                self.write_config(base_config())
+                self.save("stop", there)
+                self.save("pending", None, minutes_old=90)
+
+                def another_precheck_stops():
+                    self.adapter_fails()
+                    self.assertEqual(self.precheck().returncode, 13)
+                self.precheck_while(another_precheck_stops)
+                self.assertIn("no-such-adapter", (self.read("stop") or {"message": "no stop"})["message"])
+
+    def test_a_good_precheck_clears_a_stop_that_cannot_be_read(self):
+        with open(os.path.join(self.state, "stop.json"), "w", encoding="utf-8") as f:
+            f.write("{")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertIsNone(self.read("stop"))
+
     def test_ack_stop_does_not_bring_back_a_stop_that_is_over(self):
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
