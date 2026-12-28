@@ -24,5 +24,5 @@ def read_json(path, default=None):
         return default
 
 
-def now_iso():
-    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
+def now_iso(timespec="seconds"):
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec=timespec)

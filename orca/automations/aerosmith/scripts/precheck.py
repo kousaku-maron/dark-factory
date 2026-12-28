@@ -474,11 +474,13 @@ def run(home, cfg, state, take_baseline=False, agent=None):
 
 
 def record_stop(state, stop):
+    """The since names the stop, so it is exact enough that no two stops share it. A stop for the same reason as the one
+    there is that stop, and keeps its since."""
     with state_writer.locked(state) as writer:
         previous = state_files.read_json(state.stop) or {}
         same = previous.get("code") == stop.code and previous.get("message") == stop.message
         writer.write_stop({"code": stop.code, "kind": stop.kind, "message": stop.message,
-                           "since": previous["since"] if same else state_files.now_iso(),
+                           "since": previous["since"] if same else state_files.now_iso("microseconds"),
                            "reported": bool(previous.get("reported")) if same else False})
 
 
@@ -499,7 +501,8 @@ def main(argv):
 
 def run_and_record(argv):
     """The exit code of the run. Its Stop is in stop.json, which goes away with the next run that has none, unless
-    another precheck stopped after that run started."""
+    another precheck stopped for another reason after that run started. When the stop there at the start came back
+    meanwhile, it goes away too, and is told again when a later run stops for it."""
     home, rest = aerosmith.home_arg(argv)
     agent, rest = aerosmith.agent_arg(rest)
     take_baseline = rest == ["--baseline"]
