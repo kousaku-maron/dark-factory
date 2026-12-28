@@ -61,24 +61,7 @@ A run of an Automation writes what it has to tell you only on an Orca item. Noth
 
 ## How the Automations work
 
-Colors and shapes mean the same in the README of every Automation. A dotted arrow works only when you set it up. The numbers in the figures are the numbers below.
-
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart LR
-  p["Program"]:::prog
-  a{{"AI"}}:::ai
-  y(["You"]):::you
-  d[("What is read<br/>or written")]:::data
-  b[["Automation<br/>(details below)"]]:::part
-  p -->|"by default"| a
-  a -.->|"only when set up"| d
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef part fill:#57606a,stroke:#afb8c1,color:#ffffff
-```
+The pictures in the README of every Automation read the same way. A card with the tag `Program` or `AI` does work. A card without a tag is something that is read or written, or where the flow stops. What you do is in the frame `You`, and an orange dot marks your answers. A dotted line works only when you set it up, and its label is the name of the setting. The numbers in the pictures are the numbers below.
 
 1. [aerosmith opens pull requests from tickets](./automations/aerosmith/README.md#the-flow-in-detail)
 2. [moody-blues verifies pull requests](./automations/moody-blues/README.md#the-flow-in-detail)
@@ -88,59 +71,15 @@ flowchart LR
 
 ### One run
 
-Every Automation starts with its precheck, on a schedule. The precheck is a program that uses no AI by default, and the run ends there when there is nothing to do. A worker's report or your answer wakes the agent again. harvest has no workers, and its agent does the work itself.
+Every Automation starts with its precheck, on a schedule. The precheck is a program that uses no AI by default, and the run ends there when there is nothing to do. A worker's report or your answer wakes the agent again. harvest and hierophant-green have no workers, and their agents do the work themselves. The precheck of hierophant-green reads Slack, not Notion or GitHub.
 
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart TB
-  pre["precheck, on a schedule<br/>reads Notion or GitHub<br/>and decides"]:::prog
-  agent{{"The agent<br/>sorts the work"}}:::ai
-  next["state.py next<br/>picks one that may start"]:::prog
-  worker{{"A worker<br/>does that work"}}:::ai
-  you(["You<br/>answer on the Orca item"]):::you
-  none["The run ends here<br/>No AI wakes up"]:::prog
-  pre -->|"there is work, or an<br/>error stopped it"| agent
-  pre -->|"nothing to do"| none
-  next -->|"may start"| worker
-  worker -->|"report"| agent
-  agent --> next
-  agent -->|"Needs you"| you
-  you -->|"answer"| agent
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-```
+![The precheck, a program, runs on a schedule and reads Notion or GitHub. When there is nothing to do, the run ends there and no AI wakes up. When there is work, or an error stopped the precheck, the agent wakes and sorts the work. The queue, a program, picks one that may start, and a worker, an AI, does that work and reports to the agent. When the agent needs you, it asks on the Orca item, and your answer goes back to it.](./assets/one-run.svg)
 
 ### Verifying and fixing repeat
 
 When crazy-diamond pushes, the new commit goes back to CI and verification. By default, it pushes to one pull request at most 2 times for moody-blues findings, 5 for comments from bots, 10 each for conflicts, CI failures, and comments from people, and 20 in all. The count starts again from 0 when someone else pushes. moody-blues tells you about a `pass` and a `fail` on the Orca item, and asks nothing. With the dotted arrow set up, crazy-diamond fixes the findings and asks you about the ones it cannot decide. Without it, you decide what to do about them.
 
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart TB
-  commit[("New commit on the PR")]:::data
-  moody{{"2. moody-blues<br/>verifies it"}}:::ai
-  file[("Result file")]:::data
-  count["3. crazy-diamond<br/>checks its push count"]:::prog
-  ship(["You<br/>read the result<br/>mark it ready and merge"]):::you
-  ci["CI"]:::prog
-  limit(["You<br/>reset the count,<br/>or take over"]):::you
-  fix{{"3. crazy-diamond<br/>a worker fixes it"}}:::ai
-  file -->|"pass or fail"| ship
-  commit --> ci
-  count -->|"at the limit"| limit
-  ci -->|"failed"| count
-  ci -->|"passed"| moody
-  fix -->|"push"| commit
-  moody --> file
-  count -->|"under the limit"| fix
-  limit -->|"reset"| count
-  file -.->|"findings"| count
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-```
+![A new commit on the pull request goes to CI. When CI passes, a worker of moody-blues, an AI, verifies the commit and saves pass or fail in the result file. You read the result, mark the pull request ready, and merge it. When CI fails, crazy-diamond, a program, checks its push count. Under the limit, a worker, an AI, fixes the failure and pushes, and the new commit goes around again. At the limit, you reset the count or take over. With verifier_artifacts_dir set, the findings in the result file also go to crazy-diamond.](./assets/verify-and-fix.svg)
 
 ## Worker models
 

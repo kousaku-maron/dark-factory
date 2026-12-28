@@ -15,36 +15,9 @@ An Automation in which an Orca Bot maps tracker tickets (Notion first) to GitHub
 
 The status is written by the next precheck after your answer is recorded, and only if the ticket is still as it was when harvest asked. When you set a cause to `auto` in [`fix_status`](#configuration), harvest fixes new differences with that cause without asking. Besides hooks that run when you pick them, `hooks` can hold ones that run without asking.
 
-[How to read the figures](../../README.md#how-the-automations-work) explains the colors and shapes.
+[How to read the pictures](../../README.md#how-the-automations-work) explains the tags and the lines.
 
-```mermaid
-%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 400, "minNodeWidth": 40}}}%%
-flowchart TB
-  src[("Tickets on Notion<br/>issues, PRs on GitHub")]:::data
-  agent{{"The agent<br/>looks for a ticket for<br/>issues and PRs<br/>that have none"}}:::ai
-  you(["You<br/>fix it, link it,<br/>or leave it"]):::you
-  links[("Links in the ticket's body<br/>Notion")]:::data
-  ledger["ledger.py<br/>records your answer"]:::prog
-  none["Nothing to do"]:::prog
-  status[("The ticket's status<br/>Notion")]:::data
-  hook{{"A hook skill<br/>such as creating a ticket"}}:::ai
-  pre["precheck, every 15 min<br/>links and compares them"]:::prog
-  again["The next precheck<br/>writes what you chose"]:::prog
-  you -->|"answer"| ledger
-  you -.->|"hooks"| hook
-  again -->|"if still as asked"| status
-  src --> pre
-  pre -.->|"fix_status: auto"| status
-  pre -->|"a new difference"| agent
-  agent -->|"Needs you"| you
-  pre -->|"no difference, or<br/>you already know"| none
-  ledger --> again
-  again -.->|"append_links"| links
-  classDef data fill:#1a7f37,stroke:#4ac26b,color:#ffffff
-  classDef ai fill:#8250df,stroke:#c297ff,color:#ffffff
-  classDef you fill:#bc4c00,stroke:#ffb77c,color:#ffffff
-  classDef prog fill:#0969da,stroke:#54aeff,color:#ffffff
-```
+![The precheck, a program, reads the issues and pull requests on GitHub and the tickets on Notion every 15 minutes, links them, and compares them. When there is no difference, or you already know it, there is nothing to do. With fix_status set to auto for the cause, it writes the ticket's status without asking. A new difference goes to the agent, an AI, which looks for a ticket for issues and pull requests that have none. It asks you in Orca about the rest: fix it, link it, or leave it. ledger.py, a program, records your answer, and the next precheck writes the status you chose if the ticket is still as it was when harvest asked. With append_links set, it adds your links to the ticket's body. With hooks set, a hook skill, an AI, does other work, such as creating a ticket, when you choose it or on its own.](./assets/flow.svg)
 
 ## Links
 

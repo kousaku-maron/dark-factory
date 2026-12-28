@@ -42,6 +42,10 @@ The template holds only what every Automation has. It leaves out the picture in 
 
 `TODO(template)` marks the text to replace. `dev/check-repo.sh` only notes it on your machine, and fails on it in CI. `orca/automations/tests/test-new-automation.sh` creates an Automation and runs the checks on it, so a change that the template does not follow fails there.
 
+## Change a picture of the flow
+
+The pictures of the flow in `README.md`, `orca/README.md`, and the READMEs of the Automations are drawn by a script. Change the words and the places in the picture's file in `dev/flow-picture/`, and never the SVG. Then run `dev/flow-picture.mjs`, which draws all of them again. The top of that file has the two commands. It writes nothing when a text does not fit, when cards or labels overlap, or when lines cross, and says where. The English and the Japanese README share one SVG, so change the text that describes the picture in both.
+
 ## How long a source file may be
 
 A source file has at most 800 lines (rule 18). An agent changes the file that is already open, so a long file that holds many roles gets longer with every feature, and every change to it touches code that other features use. The limit makes the next feature a file of its own, which you can read, test, and delete without the rest. When the rule came, 95 of 100 source files were shorter than that.
