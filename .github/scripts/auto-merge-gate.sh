@@ -6,10 +6,13 @@ set -euo pipefail
 # merges once the checks the main ruleset requires pass.
 #
 # On (with the auto-merge label) for:
-# - Dependabot's patch and minor updates (UPDATE_TYPE, from
-#   dependabot/fetch-metadata; empty when it could not verify the update) whose
-#   commits are all verified Dependabot commits, and that touch no file of
-#   HELD's deploy group.
+# - Dependabot's npm updates, and its patch and minor updates of actions
+#   (ECOSYSTEM and UPDATE_TYPE, from dependabot/fetch-metadata; empty when it
+#   could not verify the update), that touch no file of HELD's deploy group. A
+#   major update also needs main's rules to require the status MARK, which says
+#   that the update was verified.
+#   When the owner, or a worker as the owner, pushed to such a pull request, it
+#   may touch no file HELD lists at all.
 # - The owner's changes that touch no file HELD lists, at any size.
 # Both must come from a branch of $REPO, target main, be ready for review, and
 # lack the no-auto-merge label. Any other pull request has Auto-merge turned off
@@ -18,11 +21,14 @@ set -euo pipefail
 # Without a required check in main's rules, --auto would merge at once, so then
 # the script turns nothing on.
 #
-#   REPO=o/r PR_NUMBER=7 HEAD_SHA=<sha> OWNER=o [UPDATE_TYPE=...] .github/scripts/auto-merge-gate.sh
+#   REPO=o/r PR_NUMBER=7 HEAD_SHA=<sha> OWNER=o [ECOSYSTEM=... UPDATE_TYPE=...] .github/scripts/auto-merge-gate.sh
 
 : "${REPO:?}" "${PR_NUMBER:?}" "${HEAD_SHA:?}" "${OWNER:?}"
 UPDATE_TYPE="${UPDATE_TYPE:-}"
+ECOSYSTEM="${ECOSYSTEM:-}"
 LABEL="auto-merge"
+MARK="crazy-diamond"
+DEPENDABOT="dependabot[bot]"
 
 # HELD: the files whose change waits for the owner's approval, one
 # "<group><tab><case pattern>" line each; the first pattern a path matches
@@ -129,27 +135,69 @@ EOT
   fi
 }
 
-# dependabot_commits_reason: why the commits keep Auto-merge off, or nothing.
-# dependabot/fetch-metadata verifies only the first commit, so every commit
-# must be a verified one by Dependabot. These reason functions run inside $(),
-# where set -e is off, so a failed call must give a reason itself.
-dependabot_commits_reason() {
-  local others
+# dependabot_reason: why Dependabot's pull request keeps Auto-merge off, or
+# nothing. These reason functions run inside $(), where set -e is off, so a
+# failed call must give a reason itself.
+#
+# Whoever pushes a commit writes its author, so an author proves nothing. GitHub
+# keeps who pushed to the branch, and lets only people and apps with write access
+# to this repository do it, never a fork. So every push must be Dependabot's or
+# the owner's, and the one of this head must be among them.
+dependabot_reason() {
+  local pushes others
+  case "$ECOSYSTEM/$UPDATE_TYPE" in
+    npm_and_yarn/version-update:semver-major)
+      if ! grep -qxF "$MARK" <<< "$required"; then
+        echo "A major update waits for a person until main's rules require the status $MARK."
+        return
+      fi
+      ;;
+    npm_and_yarn/version-update:semver-minor | npm_and_yarn/version-update:semver-patch) ;;
+    github_actions/version-update:semver-minor | github_actions/version-update:semver-patch) ;;
+    *)
+      echo "Dependabot update '$ECOSYSTEM/$UPDATE_TYPE' is not a verified npm update, or patch or minor update of an action."
+      return
+      ;;
+  esac
+
+  pushes=$(gh api --paginate --method GET "repos/$REPO/activity" -f ref="refs/heads/$head_ref" -F per_page=100 \
+    --jq '.[] | [.after, .actor.login // "-"] | @tsv') \
+    || { echo "GitHub did not list the pushes."; return; }
+  if ! grep -q "^$HEAD_SHA$(printf '\t')" <<< "$pushes"; then
+    echo "GitHub does not say who pushed $HEAD_SHA."
+    return
+  fi
+  others=$(cut -f2 <<< "$pushes" | grep -vxF -e "$DEPENDABOT" -e "$OWNER" | sort -u || true)
+  if [ -n "$others" ]; then
+    printf 'Someone other than Dependabot and the owner pushed to it:\n%s\n' "$others"
+    return
+  fi
+
+  # dependabot/fetch-metadata verifies only the first commit.
   others=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/commits?per_page=100" \
-    --jq '.[] | select(.author.login != "dependabot[bot]" or .commit.verification.verified != true) | .sha') \
+    --jq '.[] | select(.author.login != "'"$DEPENDABOT"'" or .commit.verification.verified != true) | [.sha, .author.login // "-"] | @tsv') \
     || { echo "GitHub did not list the commits."; return; }
-  [ -z "$others" ] || printf 'These commits are not verified Dependabot commits:\n%s\n' "$others"
+  if [ -z "$others" ]; then
+    held_files_reason deploy
+  elif cut -f2 <<< "$others" | grep -qvxF "$OWNER"; then
+    printf "These commits are neither verified Dependabot commits nor the owner's:\n%s\n" \
+      "$(awk -F'\t' -v owner="$OWNER" '$2 != owner' <<< "$others")"
+  else
+    held_files_reason
+  fi
 }
 
 # A failed call stops the script here (set -e), before anything changes.
 pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '[
-  .head.sha, .user.login, .head.repo.full_name, .base.ref, .draft,
+  .head.sha, .head.ref, .user.login, .head.repo.full_name, .base.ref, .draft,
   any(.labels[]; .name == "no-auto-merge"), any(.labels[]; .name == "'"$LABEL"'"),
   .auto_merge != null, .changed_files
 ] | @tsv')
-IFS="$(printf '\t')" read -r head_sha author head_repo base draft opted_out labeled auto changed_files <<EOT
+IFS="$(printf '\t')" read -r head_sha head_ref author head_repo base draft opted_out labeled auto changed_files <<EOT
 $pr
 EOT
+required=$(gh api "repos/$REPO/rules/branches/main" \
+  --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context')
 
 # The file list belongs to the head GitHub shows now, so a newer head turns
 # Auto-merge off until the run for that push decides again.
@@ -163,14 +211,8 @@ elif [ "$draft" = true ]; then
   reason="It is a draft."
 elif [ "$opted_out" = true ]; then
   reason="It has the no-auto-merge label."
-elif [ "$author" = "dependabot[bot]" ]; then
-  case "$UPDATE_TYPE" in
-    version-update:semver-patch | version-update:semver-minor)
-      reason=$(dependabot_commits_reason)
-      [ -n "$reason" ] || reason=$(held_files_reason deploy)
-      ;;
-    *) reason="Dependabot update type '$UPDATE_TYPE' is not a verified patch or minor update." ;;
-  esac
+elif [ "$author" = "$DEPENDABOT" ]; then
+  reason=$(dependabot_reason)
 elif [ "$author" = "$OWNER" ]; then
   reason=$(held_files_reason)
 else
@@ -188,8 +230,7 @@ if [ -n "$reason" ]; then
   exit 0
 fi
 
-required=$(gh api repos/"$REPO"/rules/branches/main --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]] | length')
-if [ "${required:-0}" -eq 0 ]; then
+if [ -z "$required" ]; then
   echo "::warning::Auto-merge not turned on. No ruleset requires a status check on main, so GitHub would merge at once."
   exit 0
 fi

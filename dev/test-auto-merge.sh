@@ -23,11 +23,12 @@ FAILURES=0
 # The fake gh prints what the real one prints after --jq. The pull request is
 # FAKE/<field> files: head_sha, author, head_repo, base, draft, opted_out, count
 # (overrides the file count), other_commits (the commits that are not verified
-# Dependabot ones), and files ("<status>\t<path>[\t<previous path>]" lines).
-# FAKE/auto and FAKE/labeled exist while Auto-merge is on and the auto-merge
-# label is set; the fake's merge and label calls change them. FAKE/rules holds
-# the number of required checks in main's rules. Every write is appended to
-# FAKE/calls.
+# Dependabot ones, "<sha>\t<author>" lines), pushes (who pushed which head to
+# its branch, "<sha>\t<login>" lines), and files
+# ("<status>\t<path>[\t<previous path>]" lines). FAKE/auto and FAKE/labeled
+# exist while Auto-merge is on and the auto-merge label is set; the fake's merge
+# and label calls change them. FAKE/rules holds the names of the required checks
+# in main's rules. Every write is appended to FAKE/calls.
 FAKE="$SANDBOX/fake"
 export FAKE
 cat > "$SANDBOX/bin/gh" <<'GH'
@@ -39,7 +40,7 @@ case "$*" in
   "api repos/o/r/pulls/7 --jq "*)
     if [ -f "$FAKE/api-down" ]; then echo "fake gh: HTTP 502" >&2; exit 1; fi
     count=$(get count "$(grep -c . "$FAKE/files" || true)")
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(get head_sha abc123)" "$(get author o)" "$(get head_repo o/r)" \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(get head_sha abc123)" a/branch "$(get author o)" "$(get head_repo o/r)" \
       "$(get base main)" "$(get draft false)" "$(get opted_out false)" \
       "$(has labeled)" "$(has auto)" "$count"
     ;;
@@ -50,7 +51,11 @@ case "$*" in
   "api --paginate repos/o/r/pulls/7/commits?per_page=100 --jq "*)
     if [ -f "$FAKE/lists-down" ]; then echo "fake gh: HTTP 502" >&2; exit 1; fi
     get other_commits "" ;;
-  "api repos/o/r/rules/branches/main --jq "*) get rules 5 ;;
+  "api --paginate --method GET repos/o/r/activity -f ref=refs/heads/a/branch -F per_page=100 --jq "*)
+    if [ -f "$FAKE/lists-down" ]; then echo "fake gh: HTTP 502" >&2; exit 1; fi
+    get pushes "abc123	dependabot[bot]" ;;
+  "api repos/o/r/rules/branches/main --jq "*) get rules "check
+crazy-diamond" ;;
   "pr merge 7 --repo o/r --auto "*) echo "$*" >> "$FAKE/calls"; touch "$FAKE/auto" ;;
   "pr merge 7 --repo o/r --disable-auto") echo "$*" >> "$FAKE/calls"; rm -f "$FAKE/auto" ;;
   "api --method POST repos/o/r/issues/7/labels -f labels[]=auto-merge --silent")
@@ -66,7 +71,7 @@ chmod +x "$SANDBOX/bin/gh"
 f() { if [ -n "${3:-}" ]; then printf '%s\t%s\t%s\n' "$1" "$2" "$3"; else printf '%s\t%s\n' "$1" "$2"; fi; }
 
 # fresh <files>: a new fake pull request. Each VAR=value in the environment
-# named after a FAKE field (HEAD_SHA_NOW, AUTHOR, OTHER_COMMITS, HEAD_REPO, BASE, DRAFT, OPTED_OUT, COUNT,
+# named after a FAKE field (HEAD_SHA_NOW, AUTHOR, OTHER_COMMITS, PUSHES, HEAD_REPO, BASE, DRAFT, OPTED_OUT, COUNT,
 # RULES) sets that field; AUTO=1 starts with Auto-merge on and the label set.
 fresh() {
   rm -rf "$FAKE"
@@ -75,12 +80,13 @@ fresh() {
   [ -z "${HEAD_SHA_NOW:-}" ] || echo "$HEAD_SHA_NOW" > "$FAKE/head_sha"
   [ -z "${AUTHOR:-}" ] || echo "$AUTHOR" > "$FAKE/author"
   [ -z "${OTHER_COMMITS:-}" ] || echo "$OTHER_COMMITS" > "$FAKE/other_commits"
+  [ -z "${PUSHES:-}" ] || echo "$PUSHES" > "$FAKE/pushes"
   [ -z "${HEAD_REPO:-}" ] || echo "$HEAD_REPO" > "$FAKE/head_repo"
   [ -z "${BASE:-}" ] || echo "$BASE" > "$FAKE/base"
   [ -z "${DRAFT:-}" ] || echo "$DRAFT" > "$FAKE/draft"
   [ -z "${OPTED_OUT:-}" ] || echo "$OPTED_OUT" > "$FAKE/opted_out"
   [ -z "${COUNT:-}" ] || echo "$COUNT" > "$FAKE/count"
-  [ -z "${RULES:-}" ] || echo "$RULES" > "$FAKE/rules"
+  [ -z "${RULES+x}" ] || printf '%s' "$RULES" > "$FAKE/rules"
   [ -z "${API_DOWN:-}" ] || touch "$FAKE/api-down"
   [ -z "${LISTS_DOWN:-}" ] || touch "$FAKE/lists-down"
   [ -z "${AUTO:-}" ] || touch "$FAKE/auto" "$FAKE/labeled"
@@ -228,28 +234,68 @@ OPTED_OUT=true expect none "the no-auto-merge label: Auto-merge never comes on" 
 AUTO=1 AUTHOR=someone expect off "an author who is neither the owner nor Dependabot" "$README"
 AUTO=1 AUTHOR=o-impostor expect off "an author whose name only starts like the owner's" "$README"
 WORKFLOW="$(f modified .github/workflows/check.yml)"
-AUTHOR='dependabot[bot]' UPDATE_TYPE=version-update:semver-patch expect on "Dependabot: a patch update" "$WORKFLOW"
-AUTHOR='dependabot[bot]' UPDATE_TYPE=version-update:semver-minor expect on "Dependabot: a minor update" "$(f modified apps/vscode-extension-review-desk/package.json)"
-AUTO=1 AUTHOR='dependabot[bot]' UPDATE_TYPE=version-update:semver-major expect off "Dependabot: a major update" "$WORKFLOW"
-AUTO=1 AUTHOR='dependabot[bot]' expect off "Dependabot: an update fetch-metadata could not verify" "$WORKFLOW"
-AUTO=1 AUTHOR='dependabot[bot]' UPDATE_TYPE=version-update:semver-patch OTHER_COMMITS=def456 expect off "Dependabot: a later commit by someone else" "$WORKFLOW"
-AUTO=1 AUTHOR='dependabot[bot]' UPDATE_TYPE=version-update:semver-patch OPTED_OUT=true expect off "Dependabot: the no-auto-merge label" "$WORKFLOW"
+REVIEW_DESK="$(f modified apps/vscode-extension-review-desk/package.json; f modified apps/vscode-extension-review-desk/package-lock.json)"
+# dependabot <on|off|none> <ecosystem> <size> <description> <files>
+dependabot() {
+  AUTHOR='dependabot[bot]' ECOSYSTEM="$2" UPDATE_TYPE="${3:+version-update:semver-$3}" expect "$1" "Dependabot: $4" "$5"
+}
+for size in patch minor major; do
+  dependabot on npm_and_yarn "$size" "a $size update of npm" "$REVIEW_DESK"
+done
+for size in patch minor; do
+  dependabot on github_actions "$size" "a $size update of an action" "$WORKFLOW"
+done
+AUTO=1 dependabot off github_actions major "a major update of an action" "$WORKFLOW"
+AUTO=1 dependabot off "" "" "an update fetch-metadata could not verify" "$REVIEW_DESK"
+AUTO=1 dependabot off npm_and_yarn "" "an update of no known size" "$REVIEW_DESK"
+AUTO=1 dependabot off "" patch "an update of no known ecosystem" "$REVIEW_DESK"
+AUTO=1 dependabot off docker patch "an update of another ecosystem" "$REVIEW_DESK"
+AUTO=1 dependabot off npm_and_yarn invalid "an update of a size nobody knows" "$REVIEW_DESK"
+AUTO=1 OPTED_OUT=true dependabot off npm_and_yarn patch "the no-auto-merge label" "$REVIEW_DESK"
+AUTO=1 HEAD_REPO=fork/r dependabot off npm_and_yarn patch "a branch from a fork" "$REVIEW_DESK"
+# Without the status that says an update was verified, nothing but CI would stand
+# between a major update and main.
+AUTO=1 RULES=check dependabot off npm_and_yarn major "a major update while main's rules do not require crazy-diamond" "$REVIEW_DESK"
+AUTO=1 RULES=crazy-diamond-2 dependabot off npm_and_yarn major "a major update while main's rules require a longer name" "$REVIEW_DESK"
+RULES=check dependabot on npm_and_yarn minor "a minor update needs no crazy-diamond in main's rules" "$REVIEW_DESK"
+
+# A worker pushes as the owner. Such a pull request may touch no held file.
+WORKED="def456	dependabot[bot]
+abc123	o"
+FIX="abc123	o"
+for size in minor major; do
+  PUSHES="$WORKED" OTHER_COMMITS="$FIX" dependabot on npm_and_yarn "$size" "a $size update with a commit of the owner" "$REVIEW_DESK"
+done
+AUTO=1 PUSHES="$WORKED" OTHER_COMMITS="$FIX" dependabot off npm_and_yarn minor "the owner's commit adds a held file" "$REVIEW_DESK
+$(f modified orca/lib/commit_status.py)"
+AUTO=1 PUSHES="$WORKED" OTHER_COMMITS="$FIX" dependabot off github_actions patch "a commit of the owner on an update of an action" "$WORKFLOW"
+AUTO=1 PUSHES="$WORKED" OTHER_COMMITS="$FIX
+fed789	someone" dependabot off npm_and_yarn minor "a commit of someone else that the owner pushed" "$REVIEW_DESK"
+AUTO=1 PUSHES="$WORKED" OTHER_COMMITS="abc123	-" dependabot off npm_and_yarn minor "a commit of an author GitHub does not know" "$REVIEW_DESK"
+# Whoever pushes writes the author, so a commit that says it is the owner's
+# counts only when the owner pushed it.
+AUTO=1 PUSHES="def456	dependabot[bot]
+abc123	someone" OTHER_COMMITS="$FIX" dependabot off npm_and_yarn minor "a commit in the owner's name that someone else pushed" "$REVIEW_DESK"
+AUTO=1 PUSHES="def456	someone
+$WORKED" OTHER_COMMITS="$FIX" dependabot off npm_and_yarn minor "a push of someone else before the owner's" "$REVIEW_DESK"
+AUTO=1 PUSHES="def456	dependabot[bot]" OTHER_COMMITS="$FIX" dependabot off npm_and_yarn minor "a head nobody is known to have pushed" "$REVIEW_DESK"
+
 # A merge deploys the relay, so its updates wait for the owner at any size.
 RELAY_LOCK="$(f modified apps/bot-network/package-lock.json)"
-for size in patch minor; do
-  AUTO=1 AUTHOR='dependabot[bot]' UPDATE_TYPE="version-update:semver-$size" expect off "Dependabot: a $size update of the relay" "$RELAY_LOCK"
-  AUTO=1 AUTHOR='dependabot[bot]' UPDATE_TYPE="version-update:semver-$size" expect off "Dependabot: a $size update of an action that the deploy workflow uses" "$WORKFLOW
+for size in patch minor major; do
+  AUTO=1 dependabot off npm_and_yarn "$size" "a $size update of the relay" "$RELAY_LOCK"
+  dependabot none npm_and_yarn "$size" "a $size update of the relay never turns Auto-merge on" "$RELAY_LOCK"
+  AUTO=1 dependabot off github_actions "$size" "a $size update of an action that the deploy workflow uses" "$WORKFLOW
 $(f modified .github/workflows/deploy-bot-network.yml)"
-  AUTHOR='dependabot[bot]' UPDATE_TYPE="version-update:semver-$size" expect none "Dependabot: a $size update of the relay never turns Auto-merge on" "$RELAY_LOCK"
 done
-AUTO=1 AUTHOR='dependabot[bot]' UPDATE_TYPE=version-update:semver-patch COUNT=2 expect off "Dependabot: a file list cut short by GitHub" "$WORKFLOW"
+AUTO=1 COUNT=3 dependabot off npm_and_yarn patch "a file list cut short by GitHub" "$REVIEW_DESK"
 AUTO=1 UPDATE_TYPE=version-update:semver-patch expect off "the owner: an update type does not release a held file" "$WORKFLOW"
 
 # What the gate writes.
 expect none "a rejected pull request with Auto-merge off is left alone" "$WORKFLOW"
-RULES=0 expect none "no required check on main: nothing is turned on" "$README"
+RULES='' expect none "no required check on main: nothing is turned on" "$README"
 AUTO=1 LISTS_DOWN=1 expect off "no file list from GitHub: Auto-merge goes off" "$README"
-AUTO=1 LISTS_DOWN=1 AUTHOR='dependabot[bot]' UPDATE_TYPE=version-update:semver-patch expect off "Dependabot: no commit list from GitHub: Auto-merge goes off" "$WORKFLOW"
+AUTO=1 LISTS_DOWN=1 dependabot off npm_and_yarn patch "no list of pushes from GitHub: Auto-merge goes off" "$REVIEW_DESK"
 API_DOWN=1 AUTO=1 expect refused "no pull request from GitHub: the run fails before any change" "$README"
 # A later push: the same pull request, decided again after a push adds a held
 # file.
@@ -318,19 +364,31 @@ AUTO=1 fresh "$(f modified .github/scripts/auto-merge-gate.sh; f modified README
 run_cmd step "$WITH_SCRIPT"
 report off "workflow: a pull request that rewrites the base's held list is turned off"
 
-# The ruleset requires only checks some workflow job reports, by name.
+# The ruleset requires only checks some workflow job reports, by name, and the
+# status crazy-diamond writes. The gate lets a major update through only where
+# main's rules require that one. Its line names no app, because a person's token
+# writes it, while GitHub Actions has to report every other.
+MARK="$(sed -n 's/^MARK="\(.*\)"$/\1/p' "$GATE")"
 RULESET="$ROOT/.github/rulesets/main.json"
 contexts=$(grep -o '"context": "[^"]*"' "$RULESET" | sed 's/^"context": "//; s/"$//')
 missing=""
 while IFS= read -r ctx; do
+  [ "$ctx" != "$MARK" ] || continue
   grep -qxF "    name: $ctx" "$ROOT"/.github/workflows/*.yml || missing="$missing $ctx;"
 done <<EOT
 $contexts
 EOT
 if [ -n "$contexts" ] && [ -z "$missing" ]; then
-  echo "ok   - every required check in main.json is a job a workflow runs"
+  echo "ok   - every required check in main.json but $MARK is a job a workflow runs"
 else
-  echo "FAIL - every required check in main.json is a job a workflow runs (missing:$missing)"
+  echo "FAIL - every required check in main.json but $MARK is a job a workflow runs (missing:$missing)"
+  FAILURES=$((FAILURES + 1))
+fi
+appless=$(grep '"context": ' "$RULESET" | grep -v '"integration_id": 15368' || true)
+if [ -n "$MARK" ] && [ "$(printf '%s' "$appless" | tr -d ' ,')" = "{\"context\":\"$MARK\"}" ]; then
+  echo "ok   - main.json requires the status $MARK from anyone, and every other check from GitHub Actions"
+else
+  echo "FAIL - main.json requires the status $MARK from anyone, and every other check from GitHub Actions (without an app: $appless)"
   FAILURES=$((FAILURES + 1))
 fi
 
