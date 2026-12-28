@@ -33,7 +33,9 @@ import sys
 import time
 
 import hierophant
-from hierophant import Problem
+import slack
+import state_writer
+from hierophant import AdapterError, Problem
 
 BUSY_SECONDS = 20 * 60  # a pending.json this young is being answered; an older one is from a run that died
 JITTER = datetime.timedelta(seconds=15)  # a minute schedule fires a little early or late
@@ -60,7 +62,7 @@ def new_messages(cfg, reg, owner, messages, p):
     """The messages the agent has not answered: after the registration and the last handled message, and
     neither a reply it posted, nor from an ignored user, nor from the owner unless the agent replies to the owner
     in this thread."""
-    since = max(hierophant.parse_iso(reg["created_at"]).timestamp(), float(p.get("handled_ts") or 0))
+    since = hierophant.settled_until(reg, p)
     posted = set(p.get("posted") or ())
     skip = cfg.ignore_users if hierophant.reply_to_owner(cfg, reg) else cfg.ignore_users | {owner}
     return [m for m in messages if float(m["ts"]) > since and m["ts"] not in posted and m.get("user") not in skip]
@@ -81,64 +83,100 @@ def due(cfg, p, at):
     return at - hierophant.parse_iso(p["read_at"]) >= cfg.quiet_every - JITTER
 
 
+def learn_owner(home, cfg, reg):
+    """The owner's Slack user id through this registration's Slack link: from owners.json, or else from the
+    adapter's own_user, kept in owners.json. AdapterError when the adapter cannot tell it."""
+    owner = hierophant.known_owner(home, cfg, reg)
+    if owner:
+        return owner
+    try:
+        out = hierophant.run_adapter(home, cfg, reg, "own_user", {})
+    except AdapterError as e:
+        raise AdapterError(e.kind, f"cannot learn the owner's Slack user id: {e.message}") from None
+    owner = out.get("user")
+    if not isinstance(owner, str) or not hierophant.USER_ID.fullmatch(owner):
+        raise AdapterError(hierophant.PERMANENT, f"cannot learn the owner's Slack user id: own_user answered {owner!r}")
+    with state_writer.locked(home) as writer:
+        writer.write_owners(dict(hierophant.load_owners(home), **{hierophant.owner_key(cfg, reg): owner}))
+    return owner
+
+
 def read_due(home, cfg, threads, progress, at):
-    """Reads the due threads, least recently read first, until Slack's rate limit stops the run."""
+    """Reads the due threads, least recently read first, until Slack's rate limit stops the run. Returns {id:
+    (registration, the progress fields its read sets)} for save()."""
     regs = [r for r in threads if live(r, progress, at) and due(cfg, progress.get(r["id"], {}), at)]
     regs.sort(key=lambda r: progress.get(r["id"], {}).get("read_at", ""))
-    first = True
+    reads = {}
     for reg in regs:
         p = progress.get(reg["id"], {})
         try:
-            hierophant.learn_owner(home, cfg, reg)
-            pages, added, done, error = hierophant.refresh(home, cfg, reg, MAX_PAGES)
-        except hierophant.AdapterError as e:
+            learn_owner(home, cfg, reg)
+            pages, added, done, error = slack.refresh(home, cfg, reg, MAX_PAGES)
+        except AdapterError as e:
             pages, added, done, error = 0, 0, False, e
-        p.update(hierophant.read_fields(at, pages, added, done))
-        p = {k: v for k, v in p.items() if v is not None}
+        fields = slack.read_fields(at, pages, added, done)
+        p = hierophant.with_fields(p, fields)
         if error and hierophant.classify(error) == hierophant.RATE_LIMITED:
-            if first and not pages:  # this thread's own read was refused, not one after another's
-                p["rate_limited"] = p.get("rate_limited", 0) + 1
-                if p["rate_limited"] >= 2:
-                    wait = min(cfg.quiet_every * 2 ** (p["rate_limited"] - 2), MAX_BACKOFF)
-                    p["backoff_until"] = hierophant.iso(at + wait)
-            p["error"] = f"{hierophant.iso(at)} {error}"
-            progress[reg["id"]] = p
+            if not reads and not pages:  # this thread's own read was refused, not one after another's
+                fields["rate_limited"] = p.get("rate_limited", 0) + 1
+                if fields["rate_limited"] >= 2:
+                    wait = min(cfg.quiet_every * 2 ** (fields["rate_limited"] - 2), MAX_BACKOFF)
+                    fields["backoff_until"] = hierophant.iso(at + wait)
+            fields["error"] = f"{hierophant.iso(at)} {error}"
+            reads[reg["id"]] = reg, fields
             print(f"{reg['url']}: rate limited; the next run goes on", file=sys.stderr)
-            return
+            return reads
         if error:
-            p["error"] = f"{hierophant.iso(at)} {error}"
-            p["failures"] = p.get("failures", 0) + 1
-            if hierophant.classify(error) == hierophant.PERMANENT or p["failures"] >= hierophant.MAX_FAILURES:
-                p["stopped"] = {"at": hierophant.iso(at), "reason": str(error)}
+            fields["error"] = f"{hierophant.iso(at)} {error}"
+            fields["failures"] = p.get("failures", 0) + 1
+            if hierophant.classify(error) == hierophant.PERMANENT or fields["failures"] >= hierophant.MAX_FAILURES:
+                fields["stopped"] = {"at": hierophant.iso(at), "reason": str(error)}
                 print(f"{reg['url']}: stopped: {error}", file=sys.stderr)
             else:
                 print(f"{reg['url']}: read failed: {error}", file=sys.stderr)
-        progress[reg["id"]] = p
-        first = False
+        reads[reg["id"]] = reg, fields
+    return reads
 
 
 def live(reg, progress, at):
     return hierophant.is_active(reg, at) and not progress.get(reg["id"], {}).get("stopped")
 
 
-def drop_unregistered_mirrors(home, threads):
-    folder = hierophant.state_path(home, "mirror")
-    for name in os.listdir(folder) if os.path.isdir(folder) else ():
-        if not hierophant.find(threads, name[:-len(".json")]):
-            hierophant.remove(os.path.join(folder, name))
+def busy(home):
+    """Whether a run is answering pending.json."""
+    try:
+        return time.time() - os.path.getmtime(hierophant.state_path(home, "pending.json")) < BUSY_SECONDS
+    except FileNotFoundError:
+        return False
 
 
 def run(home):
-    pending_path = hierophant.state_path(home, "pending.json")
-    if os.path.exists(pending_path) and time.time() - os.path.getmtime(pending_path) < BUSY_SECONDS:
+    if busy(home):
         print("busy: a run is answering pending.json")
         return 1
     cfg = hierophant.load_config(home)
     at = hierophant.now()
+    reads = read_due(home, cfg, hierophant.load_threads(home), hierophant.load_progress(home), at)
+    with state_writer.locked(home) as writer:
+        return save(writer, home, cfg, reads, at)
+
+
+def save(writer, home, cfg, reads, at):
+    """Adds what read_due read to the state as it is now, because the owner and the agent went on meanwhile, and wakes
+    the agent when that leaves it something to do. Returns the exit code."""
     threads = hierophant.load_threads(home)
-    progress_path = hierophant.state_path(home, "progress.json")
     progress = {k: v for k, v in hierophant.load_progress(home).items() if hierophant.find(threads, k)}
-    read_due(home, cfg, threads, progress, at)
+    for reg_id, (read, fields) in reads.items():
+        reg = hierophant.find(threads, reg_id)
+        if reg is None:
+            continue
+        if reg != read:  # registered again meanwhile, maybe with another Slack link: its failures count from now
+            fields = dict(fields, error=None, failures=None, stopped=None)
+        progress[reg_id] = hierophant.with_fields(progress.get(reg_id, {}), fields)
+    if busy(home):  # a run that was taken for dead went on, and still answers the messages of its own pending.json
+        writer.write_progress(progress)
+        print("busy: the run answering pending.json went on while this one read")
+        return 1
     expired = [r for r in threads if not hierophant.is_active(r, at) and not progress.get(r["id"], {}).get("stopped")
                and progress.get(r["id"], {}).get("expiry_reported") != r["expires_at"]]
     stopped = [{"id": r["id"], "registration": r, **progress[r["id"]]["stopped"]} for r in threads
@@ -157,13 +195,12 @@ def run(home):
             woke.append({"id": reg["id"], "registration": reg, "new": new,
                          "reply_to_owner": hierophant.reply_to_owner(cfg, reg)})
             p["woke_ts"] = new[-1]["ts"]
-    hierophant.write_json(progress_path, progress)
-    drop_unregistered_mirrors(home, threads)
+    writer.write_progress(progress)
+    writer.keep_mirrors([r["id"] for r in threads])
     if not woke and not expired and not stopped:
         print("nothing new")
         return 1
-    hierophant.write_json(pending_path, {"created_at": hierophant.iso(at), "threads": woke, "expired": expired,
-                                         "stopped": stopped})
+    writer.write_pending({"created_at": hierophant.iso(at), "threads": woke, "expired": expired, "stopped": stopped})
     print(f"pending: {len(woke)} thread(s) to answer, {len(expired)} expiry(ies) and {len(stopped)} stop(s) to "
           "report")
     return 0
@@ -173,17 +210,17 @@ def main(argv):
     home, rest = hierophant.home_arg(argv)
     if rest:
         return hierophant.usage_exit(__doc__.split("\n\n", 1)[1])
-    held = hierophant.lock(home, wait=False)
-    if held is None:
-        print("busy: another precheck is reading")
-        return 1
+    mine = False
     try:
-        return run(home)
+        with state_writer.reading(home, 0):
+            mine = True
+            return run(home)
+    except state_writer.LockBusy as e:
+        print(f"busy: {e}" if mine else "busy: another precheck is reading")
+        return 1
     except Problem as e:
         print(f"problem: {e}", file=sys.stderr)
         return 1
-    finally:
-        held.close()
 
 
 if __name__ == "__main__":
