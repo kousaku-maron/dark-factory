@@ -21,9 +21,15 @@
 (*                  the run writes (precheck.agent_works) keeps its        *)
 (*                  processing.json                                        *)
 (*   GiveUp         worker_queue.check_workers and worker_runs.check: a    *)
-(*                  record with no dispatch after 15 minutes, or whose     *)
-(*                  worker Orca says ended, goes back; after too many of   *)
-(*                  them it goes and the owner is told                     *)
+(*                  record with no dispatch after 15 minutes goes back in  *)
+(*                  the queue, and so does one whose worker ended: Orca    *)
+(*                  still says so after REPORT_GRACE, or an agent saw it   *)
+(*                  (state.py done without --head-sha, without_report).    *)
+(*                  After too many of them it goes and the owner is told   *)
+(*   WrongEnd       worker_runs.check: after a restart, Orca says of a     *)
+(*                  worker that works that it ended; ended_at is set       *)
+(*   TakeBack       worker_runs.ask_orca and check: asked again within the *)
+(*                  grace, Orca says that it lives; ended_at goes          *)
 (*   PWriteSeen     precheck.run: seen.json after pending.json             *)
 (*   PCrash         the precheck dies between pending.json and seen.json   *)
 (*   Claim          state.py claim: pending.json -> processing.json, and   *)
@@ -65,9 +71,11 @@ CONSTANTS
     MaxTime,          \* the last minute in the model
     MaxMoves,         \* pushes, or moves of the base, by anyone but crazy-diamond's worker
     MaxHolds,         \* hold commands: the first hold plus renewals
-    MaxCrashes,       \* agent session and worker crashes together
+    MaxCrashes,       \* agent session and worker crashes, and wrong ends, together
     MaxLost,          \* outlook.MAX_LOST_WORKERS
     MaxMoved,         \* outlook.MAX_MOVED_STOPS
+    WrongEnds,        \* TRUE: Orca may say of a worker that works that it ended, as after a restart. It says so for less
+                      \* than the 10 minutes of the grace
     PrecheckCrash,    \* TRUE: the precheck may die once between pending.json and seen.json
     SlowRuns,         \* TRUE: minutes may pass in the middle of an agent run, also so many that the precheck gives up
                       \* a start that is still under way. FALSE: the bounded clock
@@ -82,6 +90,7 @@ CONSTANTS
     RetryAfterReject, \* TRUE: a worker whose push is rejected pulls and pushes again
     RouteChecksUntil, \* route removes a hold only when its until matches the event's
     Reconcile,        \* the precheck queues the PR of a lost worker again
+    AskAgain,         \* the precheck asks Orca again about a worker it said has ended, before it gives it up
     KeepUnrouted,     \* the precheck hands on the unrouted events of a run that died
     Fence,            \* a worker whose run is no longer the record's stops before it changes anything
     FenceDone,        \* done takes away only the record of its own run
@@ -98,7 +107,7 @@ NoHold  == 0   \* holds.json has no entry; a hold's until is at least D >= 1
 
 IdleSess == [pc |-> "idle", ev |-> {}, exp |-> 0, snap |-> FALSE, cur |-> FALSE, mine |-> FALSE, dead |-> FALSE]
 IdleWorker == [st |-> "off", by |-> 0, expect |-> 0, local |-> 0, moved |-> FALSE, cur |-> FALSE]
-NoRecord == [st |-> "none", disp |-> FALSE, lost |-> 0, moved |-> 0]
+NoRecord == [st |-> "none", disp |-> FALSE, ended |-> FALSE, lost |-> 0, moved |-> 0]
 NoProc == [on |-> FALSE, owner |-> 0, ev |-> {}]
 
 Held(u, t) == u # NoHold /\ t < u
@@ -120,15 +129,16 @@ VARIABLES
                \* lockless next read), cur (the run id it got from next is still the record's), mine (it claimed
                \* events, so it ends with finish), dead (a precheck took it for dead, which it is not)]
     rec,       \* workers.json's record for the PR: [st: "none" | "queued" | "running" | "moved" (its worker stopped at a
-               \* moved head, which no precheck has read yet), disp (its dispatch is known), lost (workers lost in a row),
-               \* moved (workers in a row that stopped at a moved head)]
+               \* moved head, which no precheck has read yet), disp (its dispatch is known), ended (Orca said of its worker,
+               \* which works, that it ended), lost (workers lost in a row), moved (workers in a row that stopped at a
+               \* moved head)]
     cdw,       \* crazy-diamond's workers: [st, by, expect (head_sha), local (built on), moved (it stopped because the head
                \* moved), cur (its run id is still the record's)]. st is "off", "new" (not yet past state.py started),
                \* "check", "work", or "reported"
     hold,      \* holds.json: the hold's until, or NoHold
     holder,    \* the hold-taker: [st, lease (the until it was given), pend (an until written, not checked)]
     nholds,    \* hold commands run
-    crashes,   \* session crashes
+    crashes,   \* crashes and wrong ends
     notes,     \* ghost: how many times the owner was told each until expired
     badPush,   \* ghost: a worker pushed onto a commit other than the record's head_sha
     stops,     \* ghost: how many times done --moved ended a run
@@ -246,15 +256,33 @@ PCrash == PrecheckCrash /\ ~pcrashed /\ pre = "wrote" /\ pre' = "idle" /\ preSee
           /\ UNCHANGED <<now, gh, moves, heads, seen, pending, proc, sess, rec, cdw, hold,
                          holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
-\* Nobody is behind the record any more, or, in a slow run, it looks so.
+\* The worker of the record works. Of one that does not, Orca is right to say that it ended.
+Works == \E w \in Workers : cdw[w].cur /\ Running(w)
+
+\* The precheck gets the wrong answer, or a later one. Both change only the record. While a right one stands, nothing reads
+\* ended_at before GiveUp, so the two answers that GiveUp takes are one step with it.
+WrongEnd ==
+    /\ WrongEnds /\ crashes < MaxCrashes /\ pre = "idle" /\ ~Busy /\ rec.st = "running" /\ rec.disp /\ Works
+    /\ rec' = [rec EXCEPT !.ended = TRUE] /\ crashes' = crashes + 1
+    /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, cdw, hold, holder, nholds,
+                   notes, badPush, stops, ran, long>>
+
+TakeBack ==
+    /\ AskAgain /\ pre = "idle" /\ ~Busy /\ rec.ended /\ Works
+    /\ rec' = [rec EXCEPT !.ended = FALSE]
+    /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, cdw, hold, holder, nholds,
+                   crashes, notes, badPush, stops, ran, long>>
+
+\* Nobody is behind the record any more, or, in a slow run, it looks so. A worker that works is not gone, whatever Orca
+\* said of it before: the answer that counts is one from after the grace.
 Gone == IF rec.disp THEN \A w \in Workers : cdw[w].cur => (~Running(w) /\ (SlowRuns \/ cdw[w].st = "off"))
         ELSE SlowRuns \/ (/\ \A s \in Sessions : ~sess[s].cur
                           /\ \A w \in Workers : ~cdw[w].cur)
 
 GiveUp ==
-    /\ Reconcile /\ pre = "idle" /\ ~Busy /\ rec.st = "running" /\ Gone
+    /\ Reconcile /\ pre = "idle" /\ ~Busy /\ rec.st = "running" /\ (Gone \/ (rec.ended /\ ~AskAgain))
     /\ rec' = IF rec.lost + 1 >= MaxLost THEN NoRecord
-              ELSE [rec EXCEPT !.st = "queued", !.disp = FALSE, !.lost = @ + 1]
+              ELSE [rec EXCEPT !.st = "queued", !.disp = FALSE, !.ended = FALSE, !.lost = @ + 1]
     /\ heads' = gh.head  \* the same precheck has read GitHub
     /\ sess' = NoSessCur /\ cdw' = NoWorkerCur
     /\ UNCHANGED <<now, gh, moves, seen, pre, preSeen, pcrashed, pending, proc, hold, holder, nholds, crashes, notes,
@@ -341,7 +369,8 @@ Finish(s) ==
 
 \* The record after done --moved: the third stop in a row (MaxMoved) goes to the owner.
 Stopped(r) == IF CapMoved /\ r.moved + 1 >= MaxMoved THEN NoRecord
-              ELSE [r EXCEPT !.st = IF ReadFirst THEN "moved" ELSE "queued", !.disp = FALSE, !.moved = @ + 1]
+              ELSE [r EXCEPT !.st = IF ReadFirst THEN "moved" ELSE "queued", !.disp = FALSE, !.ended = FALSE,
+                                 !.moved = @ + 1]
 
 Done(s) ==
     /\ sess[s].pc = "idle"
@@ -460,7 +489,7 @@ Progress ==
 
 NextStep ==
     \/ Progress
-    \/ BaseMoves \/ OtherPush \/ PCrash
+    \/ BaseMoves \/ OtherPush \/ PCrash \/ WrongEnd \/ TakeBack
     \/ \E s \in Sessions : SessionCrash(s)
     \/ \E w \in Workers : WorkerSkip(w) \/ WorkerCrash(w)
     \/ Hold \/ HoldWrite \/ HoldCheck \/ HolderPush \/ HolderRelease \/ HolderCrash
@@ -476,7 +505,8 @@ Spec == Init /\ [][NextStep]_vars
 
 TypeOK ==
     /\ pre \in {"idle", "reading", "wrote"} /\ long \in 0..MaxLong
-    /\ now \in Times /\ rec.st \in {"none", "queued", "running", "moved"} /\ rec.lost < MaxLost /\ hold \in {NoHold} \cup Times
+    /\ now \in Times /\ rec.st \in {"none", "queued", "running", "moved"} /\ rec.lost < MaxLost
+    /\ (rec.ended => rec.st = "running" /\ rec.disp) /\ hold \in {NoHold} \cup Times
     /\ pending.ev \subseteq Events /\ proc.ev \subseteq Events
 
 \* One crazy-diamond worker at most on the PR at any moment.

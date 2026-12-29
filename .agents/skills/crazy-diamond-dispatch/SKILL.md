@@ -66,7 +66,7 @@ Every config has one PR, one kind of change (a conflict), at most 2 pushes or ba
 |---|---|---|
 | `Base` | One agent session, one hold, no crash | every invariant but `EventsKept` |
 | `Overlap` | Two agent sessions at once: a new run, and an old run that a worker's report woke | every invariant but `EventsKept` |
-| `Crash` | One crash of a session or a worker at any step, and one precheck crash between `pending.json` and `seen.json` | every invariant but `EventsKept` |
+| `Crash` | One crash of a session or a worker at any step, or one time that Orca says of a worker that works that it ended (`WrongEnds`), and one precheck crash between `pending.json` and `seen.json` | every invariant but `EventsKept` |
 | `Renew` | Two hold commands: a renewal, or a second try after `hold` exited 3 | every invariant but `EventsKept` |
 | `Live` | `Base` with `SlowRuns = FALSE` | every liveness rule |
 | `LiveCrash` | `Crash` with `SlowRuns = FALSE` | every liveness rule |
@@ -84,6 +84,7 @@ The other configs each take one guard out of the code, and the rule the guard ke
 | `Retry` | The rule not to pull and push again after a rejected push | `NoPushAfterMove` |
 | `NoUntilCheck` | `route`'s check that the expired hold's `until` matches, with two holds | `NoOverlapWithHold` |
 | `NoReconcile` | `check_workers` in the precheck, which queues the PR of a lost worker again | `ConflictNotLeft`, `SlotComesBack` |
+| `NoAskAgain` | The second question to Orca about a worker it said has ended, after the grace (`worker_runs.ask_orca` and `check`), in `Crash` | `OneWorker` |
 | `NoKeepUnrouted` | `unrouted_events`, which gives the events of a dead run to the next one | `ConflictNotLeft` |
 | `NoFence` | The worker's stop when `state.py started` exits 1 | `OneWorker` |
 | `NoFenceDone` | `done`'s check of `--run` | `OneWorker` |
@@ -144,7 +145,7 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `scripts/state_writer.py`: `locked`
 - `scripts/state.py`: `claim`, `route` and `send` (the queue and `hold_expired`), `next_worker`, `started`, `done`, `hold`, `release`, `finish`, and `main` (which commands take the lock)
 - `skills/crazy-diamond/SKILL.md`: step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
-- `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.check` and `without_report`
+- `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.ask_orca`, `check`, and `without_report`
 
 Sync commit: `7e02118`. The models describe the covered code at this commit, and every config ran there. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
 
@@ -166,7 +167,7 @@ When a verdict changes, replay the path against the real code before you trust i
 - `PLook` and `PRead` are one precheck with an old `pending.json`; `Race.precheck_while` in `test_state_writer.py` runs a step between them, and `os.utime` makes a file old.
 - `PRead` and `PWriteSeen` are one `self.precheck()`. A crash between them is not reachable from a test; write `pending.json` and leave `seen.json` as it was.
 - `Claim`, `Route`, `Next`, `WorkerStarted`, `Done`, and `Finish` are `self.run_script("state.py", "claim" | "route" | "next" | "started" | "done" | "finish", ...)`.
-- `GiveUp` is one `self.precheck()` after `ended_at` or `started_at` in `workers.json` is backdated, as the `LostWorkers` tests do.
+- `GiveUp` is one `self.precheck()` after `ended_at` and `asked_at`, or `started_at`, in `workers.json` are backdated. `WrongEnd` and `TakeBack` are one each while the fake `orca` says that the worker ended, and then that it lives. The `LostWorkers` tests do both.
 - `Hold` and `HolderRelease` are `self.run_script("state.py", "hold" | "release", REPO, target, ...)`.
 
 If the real code does not do what the path says, the model is wrong until you prove otherwise. Fix the model, not the property.
@@ -181,7 +182,9 @@ If the real code does not do what the path says, the model is wrong until you pr
 
 - Only conflicts. CI failures and comments take the same deferral path in `plan`. That a CI failure waits for the other checks of its head, for `WAIT_LIMIT` at most, and that a CI failure or a verifier finding of an old commit goes when its worker stopped at a moved head, are left to the tests. So is that a CI failure on a worker's own push waits for the end of that worker, and that an upper PR waits while GitHub works out whether the lower one has a conflict. `CrazyDiamondStack.tla` has several PRs, but takes the start of a worker as one step and has no round limit, no two PRs from one branch, and no change that waits before it is queued. A PR at its round limit is to the others what a held PR is. The tests cover these.
 - A worker that hangs does so before its first push. One that hangs while it works on a PR above lets its hold run out after 30 minutes, and then only git's refusal of its push keeps it off a second worker's branch.
-- What Orca says about a worker. The models take its end as known for certain. When Orca could say nothing about a worker for 6 hours, `worker_runs.check` gives up a worker that may still be alive, and a second one can start. That worker's check of the head, and git's refusal of a push, are what is left.
+- How long a wrong word of Orca lasts. `CrazyDiamond.tla` lets Orca say of a worker that works that it ended, once, and takes it for granted that Orca says so for less than the 10 minutes of the grace. When the last answer, from after the grace, is still wrong, the worker is given up although it works, and a second one can start. The grace is time on the clock: when the computer stands still for longer than what is left of it, the first answer after that decides. That worker's check of the head, and git's refusal of a push, are what is left.
+- A worker that stopped without a report and whose terminal is still open. Orca says that it lives, so only an agent that sees it (`done` without `--head-sha`) ends its record. The models take such a worker for a dead one that is given up in time, and take the agent to be right that it stopped. That a precheck which began before the agent saw the end leaves the record to the next one, because it may have read an older head, is left to `LostWorkers` in `test_stack_order.py`.
+- When Orca could say nothing about a worker for 6 hours, `worker_runs.check` gives up a worker that may still be alive, and a second one can start. That worker's check of the head, and git's refusal of a push, are what is left.
 - The precheck writes `pending.json` first and removes the old `processing.json` after `seen.json`. The model takes both as one step. After a crash in between, `claim` refuses until a later precheck has put the unrouted events of the old `processing.json` in `pending.json` and removed it.
 - `route` that dies after it queued the event and before it marked it `routed` gives the event out twice. The second worker finds nothing to do.
 - Holds by branch glob: a glob that matches the PR is the same hold as its number. Matching is left to the tests.
