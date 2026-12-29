@@ -3,7 +3,8 @@
 
     state.py [--home DIR] show                   pending.json, progress.json, the registrations, and as `unanswered`, per
                                                  registration that pending.json says expired or stopped, the messages
-                                                 that woke a run and got no answer
+                                                 from before that end that no run answered or marked handled, as far
+                                                 as the thread was read: run slack.py read <id> first
     state.py [--home DIR] handled <id> <ts> [<reply ts>]
                                                  nothing to post: the messages that woke you need no reply. <ts>
                                                  is that of the last one (pending `new`). <reply ts> is that of a
@@ -182,15 +183,20 @@ def done(home, created_at):
 
 
 def unanswered(home, pending, progress):
-    """{id: the messages that woke a run and were never settled}, for the registrations whose end pending.json tells of.
-    No later run answers them, because a post to an ended registration is refused."""
-    ended = (pending.get("expired") or []) + [e["registration"] for e in pending.get("stopped") or []]
-    cfg, found = hierophant.load_config(home) if ended else None, {}
-    for reg in ended:
-        p = progress.get(reg["id"], {})
-        new = hierophant.new_messages(cfg, reg, hierophant.known_owner(home, cfg, reg),
-                                      hierophant.mirrored(home, reg["id"]), p)
-        found[reg["id"]] = [m for m in new if float(m["ts"]) <= float(p.get("woke_ts") or 0)]
+    """{id: the messages posted before the end and never settled}, for the registrations whose end pending.json tells of.
+    No later run answers them, because a post to an ended registration is refused. They come from the mirror, so what was
+    posted after its last read, such as during a consult wait, is there only once slack.py read ran. A message that woke a
+    run counts also when Slack's clock is ahead, and a reply that nobody knows to be in the thread is none of them."""
+    ends = [(r, r["expires_at"]) for r in pending.get("expired") or []]
+    ends += [(e["registration"], e["at"]) for e in pending.get("stopped") or []]
+    cfg, found = hierophant.load_config(home) if ends else None, {}
+    for reg, end in ends:
+        p, owner = progress.get(reg["id"], {}), hierophant.known_owner(home, cfg, reg)
+        last = max(hierophant.parse_iso(end).timestamp(), float(p.get("woke_ts") or 0))
+        lost = [r["text"] for r in (p.get("posting"), p.get("unmatched_reply"), *(p.get("lost_follow_ups") or ())) if r]
+        new = hierophant.new_messages(cfg, reg, owner, hierophant.mirrored(home, reg["id"]), p)
+        found[reg["id"]] = [m for m in new if float(m["ts"]) <= last and not (
+            m["user"] == owner and any(hierophant.same_text(m["text"], text) for text in lost))]
     return {reg_id: messages for reg_id, messages in found.items() if messages}
 
 

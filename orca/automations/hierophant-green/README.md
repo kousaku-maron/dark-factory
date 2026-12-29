@@ -46,7 +46,7 @@ The agent follows `skills/hierophant-green/SKILL.md`. A registration's note over
 - For what needs your judgment, is not in any record, promises a date, or changes who does what, it replies only that you will check and answer later. It then puts the question on the thread's Orca item as Needs you.
 - It sees the images, PDFs, and text files attached to the new messages, each up to 10 MB: `slack.py files` asks the adapter for the attachments of those messages and saves them under `state/hierophant-green/files/<id>/`, the agent reads them, and `state.py done` deletes them at the end of the run. It skips other types and larger files, and answers a question that depends on one as not in any record.
 - When it does not know and the registration has a consult bot, it asks that bot and answers after the reply arrives. The precheck does not wake it for that thread while it waits (2 hours). A late run cannot start that wait after a newer message woke another one, or after the message it asks about was answered.
-- When a registration expires, it comments once on the thread's Orca item. When a message that woke it calls for an answer and has none in the thread, such as when a reply was lost or came too late, the comment names the message and sets the item to Needs you.
+- When a registration expires, it comments once on the thread's Orca item. Before that it reads the thread once more. When a message from before the deadline calls for an answer and has none in the thread, such as when a reply was lost or came too late, or when the message arrived during the wait for a consult bot, the comment names the message and sets the item to Needs you. When that read fails, it sets the item to Needs you too, and says that newer messages may have no answer.
 - When a registration stops because its thread cannot be read, it sets the thread's Orca item to Needs you, once, with the error, how to start it again, and the messages left without an answer, as for an expiry.
 - When an answer it posted for later (`--follow-up`) is not in the thread and the run that posted it did not say so, the next run sets the thread's Orca item to Needs you, once, with the text of the answer. It posts nothing in the thread.
 - It never adds, extends, or stops a registration, even when a message in the thread asks it to.
@@ -62,11 +62,9 @@ When Slack or the adapter refuses the post, the claim ends and the next run trie
 
 A lost `--follow-up` is never posted again on its own. The agent that posted it reports it on the thread's Orca item. When that run died before it did, the precheck wakes the agent to report it, with the text of the answer, once 10 minutes passed since the post began and the thread does not show it. A run that dies while it reports leaves that to the next one, and `state.py ack-lost` ends it. When Slack changed the letters or digits of the answer, this can wake the agent for an answer that is there; the agent reads the thread first. To have the answer posted, reply on the item. `/emerald-splash stop` ends these reports too.
 
-Two cases wake nobody again: a message that woke the agent and had no answer when its registration ended, also when its reply was lost or was being tried again, which the agent reports with the expiry or the stop; and a message that arrived before a reply for which Slack gave no ts ([Adapters](#adapters), `post_reply`).
+Two cases wake nobody again: a message that had no answer when its registration ended, also when it never woke the agent, or when its reply was lost or was being tried again, which the agent reports with the expiry or the stop; and a message that arrived before a reply for which Slack gave no ts ([Adapters](#adapters), `post_reply`).
 
 A new registration, which is not an extension, does not wait for a lost reply from before it: a new message wakes the agent at once, and the messages from before get no reply. The precheck still looks for the lost reply, among your messages only, until 10 minutes after its post began, so that it does not wake the agent. A lost `--follow-up` from before it is still reported.
-
-A message that came too late to wake the agent before the registration ended gets no reply and is not reported.
 
 ## Reading Slack
 

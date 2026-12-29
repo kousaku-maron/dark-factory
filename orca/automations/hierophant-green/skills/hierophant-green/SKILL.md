@@ -18,7 +18,7 @@ The Automation runs with `--results-to none`, so your final message reaches no o
 
 Run `python3 S/state.py show`. If `pending` is null (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .`. Exit 1 means nothing to do: finish. Exit 0: run `show` again.
 
-`pending` has `created_at`, which names this run in "5. Finish", `threads` (each with its `id`, its `registration`, the new messages as `new`, and `reply_to_owner`), `expired` (registrations whose deadline passed), `stopped` (registrations whose thread could not be read, each with its `id`, `registration`, `at`, and `reason`), and `lost_follow_ups` (answers posted with `--follow-up` that are not in the thread, whose run may have died before it said so, each with its `id`, `registration`, `up_to`, `at`, and `text`). Next to `pending`, `unanswered.<id>` holds the messages of a registration in `expired` or `stopped` that woke a run and got no answer; an `<id>` with none is not there.
+`pending` has `created_at`, which names this run in "5. Finish", `threads` (each with its `id`, its `registration`, the new messages as `new`, and `reply_to_owner`), `expired` (registrations whose deadline passed), `stopped` (registrations whose thread could not be read, each with its `id`, `registration`, `at`, and `reason`), and `lost_follow_ups` (answers posted with `--follow-up` that are not in the thread, whose run may have died before it said so, each with its `id`, `registration`, `up_to`, `at`, and `text`). Next to `pending`, `unanswered.<id>` holds the messages of a registration in `expired` or `stopped` that were posted before that end and that no run answered or marked handled; an `<id>` with none is not there. It knows only what was read from Slack so far, so step 1 reads the thread first.
 
 ## 1. Report each expiry, stop, and lost follow-up once
 
@@ -26,12 +26,16 @@ For each registration in `expired`, find its Orca item with `orca bot item list 
 
 For each entry in `stopped`, find or add its Orca item the same way. Run `orca bot item set <n> --status needs-you --comment 'hierophant-green stopped answering this thread at <at>, because reading it failed: <reason>. Fix the cause, such as the Slack link for its workspace in config/automations/hierophant-green.yaml (slack.workspaces) or a Slack account whose own user id cannot be read, then /emerald-splash <url> registers it again.'`, then run `python3 S/state.py ack-stopped <id> <at>` with the `at` you told. When it exits 1 and says `not stopped` or `stopped again`, the owner registered the thread again meanwhile: go on. A newer stop wakes you again.
 
-Before you report the expiry or the stop of one of these registrations, look for messages left without an answer, because no later run answers them:
+Before you report the expiry or the stop of one of these registrations, look for messages left without an answer, because no later run answers them. Nobody reads a thread while a run waits on a consult answer, so first run `python3 S/slack.py read <id>`. When it prints `"complete": false` and says to run it again in a minute, do that, up to three times. When it still prints `"complete": false`, or exits 1, the read failed. Then run `python3 S/state.py show` again, also after a failed read, and take from it:
 
 - `unanswered.<id>`: of these messages, take those that call for an answer (step 3).
 - `progress.<id>.posting`: a run lost track of a reply. `text` is the reply, and `up_to` is the `ts` of the last message it answers. Take that message, unless `told` is true: the owner knows already.
 
-When you took any, run `python3 S/slack.py read <id>` and look below each for its answer, which for `posting` is its `text`. When every one has its answer, or you took none, report as above. When one has none, or the read fails, report with `orca bot item set <n> --status needs-you --comment '<the text above> No reply to <the link of each such message> is known to be in the thread.'` instead, and run the same `ack-expired` or `ack-stopped`. When `posting` is there, end the comment with `The reply was: <text>`.
+Look in the thread below each for its answer, which for `posting` is its `text`. When the read did not fail, and every one has its answer or you took none, report as above. Otherwise report with `orca bot item set <n> --status needs-you --comment '<the text above> <what is left>'` instead, and run the same `ack-expired` or `ack-stopped`. `<what is left>` has these sentences, each only when it holds:
+
+- One you took has no answer: `No reply to <the link of each such message> is known to be in the thread.`
+- That one is the message of `posting`: `The reply was: <text>`
+- The read failed: `The end of the thread could not be read, so look there for newer messages without an answer.`
 
 For each entry in `lost_follow_ups`, run `python3 S/slack.py read <id>` and look for its `text` below the message `up_to`, also with characters that Slack changed. When it is there, report nothing. When it is not, or the read fails, find or add the thread's Orca item the same way and run `orca bot item set <n> --status needs-you --comment 'The answer to <the link of the message up_to> is not known to be in the thread, and nobody posts it again on its own. Reply here when I should post it. The answer was: <text>'`. Post nothing in the thread. In both cases, then run `python3 S/state.py ack-lost <id> <at>`. When it exits 1 and says `no lost follow-up`, it was told or found meanwhile: go on.
 

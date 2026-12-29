@@ -5,6 +5,7 @@ import os
 import shlex
 import signal
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -388,6 +389,65 @@ class Dies(OneReply):
                 self.assertEqual(self.precheck().returncode, 0)
                 mine = ["mine?"] if reply_to_owner == "true" else []
                 self.assertEqual(self.unanswered(), {ID: mine + ["another question?"]})
+
+    def asked(self, minutes_ago, text, user=ALICE):
+        return dict(msg(0, user, text), ts=f"{time.time() - minutes_ago * 60:.6f}")
+
+    def registered_hours_ago(self, *messages):
+        """A run that these messages woke, in a thread registered 5 hours ago, so that the deadline can come after them."""
+        threads = self.state("threads.json")
+        threads["threads"][0]["created_at"] = hierophant.iso(hierophant.now() - datetime.timedelta(hours=5))
+        self.save("threads.json", threads)
+        self.wake(*messages)
+
+    def read_and_told(self):
+        """What the run that reports the end is told once it has read the thread, as SKILL.md says."""
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertTrue(json.loads(self.ok("slack.py", "read", ID).stdout)["complete"])
+        return self.unanswered()
+
+    def test_the_run_that_reports_an_expiry_is_told_what_was_asked_during_a_consult_wait(self):
+        first, second = self.asked(100, "question?"), self.asked(50, "asked while it waits?")
+        self.registered_hours_ago(first)
+        self.ok("state.py", "consult", ID, first["ts"])
+        self.end_run()
+        self.threads({ID: [PARENT, first, second, self.asked(0, "asked after the deadline?")]})
+        self.assertEqual(self.precheck().returncode, 1, "it waits for the consult answer")
+        self.expire()
+        self.assertEqual(self.read_and_told(), {ID: ["question?", "asked while it waits?"]})
+
+    def test_the_run_that_reports_an_expiry_is_told_what_was_asked_during_the_wait_for_a_lost_reply(self):
+        for posted in (False, True):
+            with self.subTest(posted=posted):
+                self.start_over()
+                first = self.asked(100, "question?")
+                self.registered_hours_ago(first)
+                self.lost(first, posted=posted)
+                with open(self.fixture, encoding="utf-8") as f:
+                    thread = json.load(f)["threads"][ID]
+                self.threads({ID: thread + [self.asked(50, "asked while it waits?")]})
+                self.assertEqual(self.precheck().returncode, 1, "it waits for the reply")
+                self.expire()
+                self.assertEqual(self.read_and_told(), {ID: ["question?", "asked while it waits?"]},
+                                 "the lost reply itself is no message to answer")
+
+    def test_the_run_that_reports_an_expiry_is_told_what_was_asked_right_before_it(self):
+        first = self.asked(100, "question?")
+        self.registered_hours_ago(first)
+        self.assertEqual(self.answer(first).returncode, 0)
+        self.end_run()
+        self.threads({ID: [PARENT, first, self.asked(2, "asked too late?")]})
+        self.expire()
+        self.assertEqual(self.read_and_told(), {ID: ["asked too late?"]})
+
+    def test_the_run_that_reports_a_stop_is_told_what_was_asked_before_it(self):
+        first = self.asked(100, "question?")
+        self.registered_hours_ago(first)
+        self.assertEqual(self.answer(first).returncode, 0)
+        self.end_run()
+        self.threads({ID: [PARENT, first, self.asked(2, "asked before the stop?"), self.asked(-2, "asked after it?")]})
+        self.fail_op("read_thread", kind="permanent", message="channel_not_found", times=1)
+        self.assertEqual(self.read_and_told(), {ID: ["asked before the stop?"]})
 
 
 class LostFollowUp(OneReply):
