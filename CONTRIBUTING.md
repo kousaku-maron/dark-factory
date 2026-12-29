@@ -20,6 +20,24 @@ To run every check and test:
 
 This runs the checks in `dev/`, the tests that span the repository in `dev/test-*.sh`, and every component's tests in `<component>/tests/test-*.sh`, such as the framework's in `apps/pstack-out-of-tree/tests/`. The relay's test, `apps/bot-network/tests/test-bot-network.sh`, needs Node.js 22.19 or later and installs its npm packages on the first run. `run-all.sh` does not build or test `apps/vscode-extension-review-desk/`, which has [npm commands of its own](./apps/vscode-extension-review-desk/README.md#development). `.github/workflows/review-desk.yml` runs on every pull request, runs them when that folder changes, and keeps the `.vsix` as an artifact.
 
+### Waiting for a turn
+
+Several runs at once slow each other down until the machine stands still, so on your machine `run-all.sh` first waits for its turn (`orca/lib/machine_gate.py`). When no other run is going, it starts at once. Otherwise it starts 60 seconds or more after the last start, when the CPU and the memory have room. While it waits, it says once a minute what it waits for. After 45 minutes it starts as soon as no other run has started for 60 seconds. A run whose tests take longer than 90 minutes is stopped and fails with exit code 124. CI never waits, and neither do `--list`, `--plan`, and `--cost`. When the queue itself breaks, the tests run without it, after a warning.
+
+To start without waiting, and without the 90 minutes:
+
+```bash
+DARK_FACTORY_GATE=off ./dev/run-all.sh --changed
+```
+
+To see how long runs waited, how many ran at once, and what went wrong:
+
+```bash
+python3 orca/lib/machine_gate.py report
+```
+
+The locks and the log are in `/tmp/dark-factory-gate-<uid>/` and may be gone after a restart. The numbers above are in `Limits` at the top of `machine_gate.py`. Every checkout of one user shares the queue, but a checkout from before it existed runs without it.
+
 ## What may read what in `orca/`
 
 An Automation reads its own folder and `orca/lib/`. `orca/lib/` reads no Automation other than its `settings.py`, and no Automation reads the code of another (rule 15 in [`AGENTS.md`](./AGENTS.md)). This way you can change or delete one bot without reading the others, and an error in one bot does not break the rest.

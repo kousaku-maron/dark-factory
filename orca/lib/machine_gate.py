@@ -1,0 +1,597 @@
+"""Lets heavy work start on this machine only when there is room for it, one start at a time.
+
+    python3 orca/lib/machine_gate.py run <command>...   # waits for its turn, then runs the command (dev/run-all.sh)
+    python3 orca/lib/machine_gate.py report             # sums up the log: waits, runs at once, what went wrong
+
+Everything is in one folder per machine and user (Place), which may vanish at any time nothing runs:
+
+    gate.lock    held by the one that is first in the queue, while it looks at the machine
+    running/     one file per run that started, locked for as long as it runs. A file nobody locks is left over
+    last-start   its modification time is when the last run started
+    log.jsonl    one line per event; log.1.jsonl holds the older ones
+
+There is no process that manages this. flock frees the lock of a process that dies, however it dies, and Python opens
+files so that no child gets them, so a program that a test leaves behind holds nothing.
+
+A failure of the gate never stops the work: run() then says so, logs it, and runs the command without a turn.
+
+It does not see work that starts without it, other than by the load it makes. Python standard library only, and one
+file, so that `python3 -I` runs it.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import dataclasses
+import fcntl
+import json
+import os
+import re
+import select
+import signal
+import stat
+import statistics
+import subprocess
+import sys
+import time
+import uuid
+
+# Any value skips the gate. A run sets "<pid of the gate>.<run>" for its command, so a run inside it never waits.
+SKIP = "DARK_FACTORY_GATE"
+FOLDER = "DARK_FACTORY_GATE_DIR"  # another folder, for tests
+
+
+@dataclasses.dataclass(frozen=True)
+class Limits:
+    start_gap: float = 60  # between two starts, because the load of a run shows only after a while
+    look_every: float = 10
+    longest_wait: float = 45 * 60  # then the load and the queue count no more, but start_gap still does
+    # The longest of the runs that passed before there was a gate took 40 minutes, at a load average of 80 on 6 CPUs.
+    longest_run: float = 90 * 60
+    stop_grace: float = 10  # for each step of _stop_all()
+    say_every: float = 60
+    log_bytes: int = 1_000_000  # of log.jsonl, about 1000 runs
+    # There is room when the CPU and the memory are both below these percentages of their Load.
+    room: dict = dataclasses.field(default_factory=lambda: {"psi": (40, 5), "loadavg": (80, 85)})
+
+
+LIMITS = Limits()
+
+
+# --- how busy the machine is ---
+
+@dataclasses.dataclass(frozen=True)
+class Load:
+    """"psi": the time in which something waited for the CPU or for memory, in the last 10 seconds (Linux).
+    "loadavg": the load average per CPU, and the memory in use. All in percent."""
+    source: str
+    cpu: float
+    memory: float
+
+    def __str__(self):
+        if self.source == "psi":
+            return f"CPU pressure {self.cpu:.0f}%, memory pressure {self.memory:.0f}%"
+        return f"load average {self.cpu:.0f}% of the CPUs, memory {self.memory:.0f}% used"
+
+
+def read_load():
+    """The Load, or OSError or ValueError when this machine tells neither kind."""
+    try:
+        return Load("psi", _pressure("cpu"), _pressure("memory"))
+    except (OSError, ValueError):
+        return Load("loadavg", os.getloadavg()[0] / (os.cpu_count() or 1) * 100, _memory_used())
+
+
+def _pressure(what):
+    with open(f"/proc/pressure/{what}", encoding="ascii") as f:
+        return _number(r"^some avg10=([\d.]+)", f.read())
+
+
+def _memory_used():
+    if os.path.exists("/proc/meminfo"):
+        with open("/proc/meminfo", encoding="ascii") as f:
+            text = f.read()
+        return 100 - 100 * _number(r"^MemAvailable:\s+(\d+)", text) / _number(r"^MemTotal:\s+(\d+)", text)
+    return memory_used_on_macos(_output("vm_stat"), int(_output("sysctl", "-n", "hw.memsize")))
+
+
+def memory_used_on_macos(vm_stat, total):
+    size = _number(r"page size of (\d+) bytes", vm_stat)
+    pages = sum(_number(rf"^Pages {kind}:\s+(\d+)", vm_stat) for kind in ("free", "inactive", "speculative"))
+    return 100 - 100 * pages * size / total
+
+
+def _number(pattern, text):
+    found = re.search(pattern, text, re.MULTILINE)
+    if not found:
+        raise ValueError(f"no {pattern} in {text[:200]!r}")
+    return float(found[1])
+
+
+def _output(*command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=10, check=True).stdout
+    except subprocess.SubprocessError as e:
+        raise OSError(f"{command[0]}: {e}") from None
+
+
+# --- the decision ---
+
+@dataclasses.dataclass(frozen=True)
+class Answer:
+    start: bool
+    why: str
+
+
+def decide(running, since_start, load, limits=LIMITS):
+    """running: how many runs go on. since_start: seconds since the last start, None when there was none, and below 0
+    when the clock went back, which counts as long ago. load: None when it cannot be read."""
+    if not running:
+        return Answer(True, "idle")
+    if since_start is not None and 0 <= since_start < limits.start_gap:
+        return Answer(False, "just-started")
+    if load is None:
+        return Answer(True, "unmeasured")
+    cpu, memory = limits.room[load.source]
+    if load.cpu < cpu and load.memory < memory:
+        return Answer(True, "room")
+    return Answer(False, "busy")
+
+
+WAITS_FOR = {
+    "not-first": "another run is first in the queue",
+    "just-started": "a run has only just started",
+    "busy": "the machine is busy",
+}
+
+
+# --- the folder ---
+
+class Place:
+    def __init__(self, path=None):
+        self.path = path or os.environ.get(FOLDER) or f"/tmp/dark-factory-gate-{os.getuid()}"
+        self.gate, self.running_dir, self.last_start, self.log, self.old_log = (
+            os.path.join(self.path, name) for name in ("gate.lock", "running", "last-start", "log.jsonl", "log.1.jsonl"))
+
+    def create(self):
+        try:
+            os.mkdir(self.path, 0o700)
+        except FileExistsError:
+            found = os.lstat(self.path)
+            if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
+                raise PermissionError(f"{self.path} is not a folder of this user") from None
+        os.makedirs(self.running_dir, exist_ok=True)
+
+    def running(self):
+        """What take_slot() wrote for each run that goes on. Deletes the files nobody locks. Many may do this at once:
+        the shared lock keeps nobody from seeing that a file is free, and take_slot() notices a deleted file."""
+        found = []
+        for name in sorted(os.listdir(self.running_dir)):
+            path = os.path.join(self.running_dir, name)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    if _try_lock(f, fcntl.LOCK_SH):
+                        os.unlink(path)
+                    else:
+                        found.append(_parse(f.read()))
+            except FileNotFoundError:
+                pass
+        return found
+
+    def take_slot(self, about):
+        while True:
+            # A new name each time: running() may still be about to delete the last one.
+            path = os.path.join(self.running_dir, uuid.uuid4().hex)
+            f = open(path, "x", encoding="utf-8")
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                if os.path.exists(path):  # else running() saw it before the lock. Now nobody can delete it.
+                    f.write(json.dumps(about))
+                    f.flush()
+                    return Slot(path, f)
+            except BaseException:
+                f.close()
+                raise
+            f.close()
+
+    def since_start(self, now):
+        try:
+            return now - os.stat(self.last_start).st_mtime
+        except FileNotFoundError:
+            return None
+
+    def mark_start(self, now):
+        with open(self.last_start, "a", encoding="utf-8"):
+            os.utime(self.last_start, (now, now))
+
+
+class Slot:
+    def __init__(self, path, file):
+        self.path, self.file = path, file
+
+    def release(self):
+        try:
+            os.unlink(self.path)
+        except OSError:
+            pass
+        self.file.close()
+
+
+def _try_lock(f, kind=fcntl.LOCK_EX):
+    try:
+        fcntl.flock(f, kind | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def _parse(text):
+    """The JSON object in the text, or {}: a line or a file can be cut off."""
+    try:
+        found = json.loads(text)
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+class Log:
+    """The events of one run: "wait", "start", and "end" once each, and "trouble" for each kind of thing that went
+    wrong. A line that cannot be written is only said."""
+
+    def __init__(self, place, run, wall, say):
+        self.place, self.run, self.wall, self.say = place, run, wall, say
+        self.troubles = set()
+
+    def add(self, event, **more):
+        line = json.dumps({"event": event, "run": self.run, "at": round(self.wall(), 1), **more}) + "\n"
+        try:
+            fd = os.open(self.place.log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            try:
+                os.write(fd, line.encode())  # one write, so lines of two runs never mix
+            finally:
+                os.close(fd)
+        except OSError as e:
+            self.say(f"cannot log {event}: {e}")
+
+    def trouble(self, kind, detail, about=None):
+        """Once per run for each kind and what it is about."""
+        if (kind, about) not in self.troubles:
+            self.troubles.add((kind, about))
+            self.say(f"{kind}: {detail}")
+            self.add("trouble", kind=kind, detail=str(detail)[:300], about=about)
+
+    def rotate(self, most):
+        """Only the first in the queue does this, or two could each push the other's lines out."""
+        try:
+            if os.path.getsize(self.place.log) > most:
+                os.replace(self.place.log, self.place.old_log)
+        except FileNotFoundError:
+            pass
+
+
+# --- waiting for a turn ---
+
+@dataclasses.dataclass(frozen=True)
+class View:
+    answer: Answer
+    running: list
+    load: Load | None
+    problem: str | None  # why the load is None
+
+
+def look(place, now, read=read_load, limits=LIMITS):
+    running = place.running()
+    load = problem = None
+    try:
+        load = read()
+    except (OSError, ValueError) as e:
+        problem = str(e)
+    return View(decide(len(running), place.since_start(now), load, limits), running, load, problem)
+
+
+def ask(place=None, read=read_load, limits=LIMITS, wall=time.time):
+    """Whether work may start now, for a caller that comes again later instead of waiting. It takes no turn and leaves no
+    trace: the next one that asks gets the same answer. No when somebody waits for a turn already, and yes when the gate
+    fails."""
+    place = place or Place()
+    try:
+        place.create()
+        with open(place.gate, "a", encoding="utf-8") as gate:
+            return look(place, wall(), read, limits).answer if _try_lock(gate) else Answer(False, "not-first")
+    except Exception as e:  # pylint: disable=broad-except # whatever it is, the work goes on
+        return Answer(True, f"gate-failed: {e}")
+
+
+class Interrupted(Exception):
+    pass
+
+
+class Machine:
+    """The clocks, the load, and the signals. Tests have one of their own. The signals only end a sleep: whoever slept
+    asks for stop_signal, so none arrives in the middle of something."""
+    wall = staticmethod(time.time)
+    steady = staticmethod(time.monotonic)
+    load = staticmethod(read_load)
+    stop_signal = None
+
+    def __init__(self):
+        self.woken, wake = os.pipe()
+        os.set_blocking(wake, False)
+        signal.set_wakeup_fd(wake, warn_on_full_buffer=False)
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(number) != signal.SIG_IGN:  # as nohup and a background job want
+                signal.signal(number, self._stop)
+        signal.signal(signal.SIGCHLD, lambda *_: None)
+
+    def _stop(self, number, _frame):
+        self.stop_signal = number
+
+    def sleep(self, seconds):
+        """Until the time is over, a signal comes, or a child ends."""
+        if select.select([self.woken], [], [], max(0, seconds))[0]:
+            os.read(self.woken, 4096)
+
+
+def wait_for_turn(place, about, machine, limits, log, say):
+    """The Slot of this run, once it may start. Raises Interrupted."""
+    began = machine.steady()
+    said = None
+    first = False
+    with open(place.gate, "a", encoding="utf-8") as gate:
+        while True:
+            if machine.stop_signal:
+                raise Interrupted
+            first = first or _try_lock(gate)
+            view = look(place, machine.wall(), machine.load, limits)
+            for run in view.running:
+                if "pid" in run and not _alive(run["pid"]):
+                    log.trouble("lock-left", f"process {run['pid']} is gone, but something holds its lock", run["run"])
+            if view.problem:
+                log.trouble("load-unreadable", view.problem)
+            waited = machine.steady() - began
+            left = limits.longest_wait - waited
+            answer = view.answer if first else Answer(False, "not-first")
+            # Not all at once: those that wait since the same jam also reach the limit together.
+            if left <= 0 and not answer.start and view.answer.why != "just-started":
+                log.trouble("waited-too-long", f"starts after {_duration(waited)} without a turn")
+                answer = Answer(True, "waited-too-long")
+            if answer.start:
+                slot = place.take_slot({**about, "at": machine.wall()})
+                place.mark_start(machine.wall())
+                if first:
+                    log.rotate(limits.log_bytes)
+                log.add("start", why=answer.why, waited=round(waited, 1), others=len(view.running),
+                        load=view.load and dataclasses.asdict(view.load))
+                if said is not None:
+                    say(f"starts after {_duration(waited)}")
+                return slot
+            if said is None or waited - said >= limits.say_every:
+                said = waited
+                say(_waiting_line(waited, answer, view, machine.wall()))
+            machine.sleep(min(limits.look_every, left) if left > 0 else limits.look_every)
+
+
+def _waiting_line(waited, answer, view, now):
+    runs = ", ".join(f"{os.path.basename(run.get('where', '?'))} for {_duration(now - run.get('at', now))}"
+                     for run in view.running)
+    return (f"waited {_duration(waited)}: {WAITS_FOR[answer.why]}. Running: {runs or 'nothing'}. "
+            f"{view.load or 'load unknown'}. {SKIP}=off starts without waiting.")
+
+
+def _duration(seconds):
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes = seconds // 60
+    return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60:02}m"
+
+
+# --- running the command ---
+
+TIMEOUT = 124  # the exit code of timeout(1) too
+
+
+def say(text):
+    """Straight to stderr, and to nowhere when nobody can read it: a warning must not stop the tests."""
+    try:
+        os.write(2, f"machine-gate: {text}\n".encode())
+    except OSError:
+        pass
+
+
+def run(command, place, machine, limits=LIMITS):
+    """Waits for a turn and runs the command. Returns its exit code, TIMEOUT, or minus the signal that ended the run."""
+    about = {"run": uuid.uuid4().hex[:12], "pid": os.getpid(), "where": os.getcwd()}
+    log = Log(place, about["run"], machine.wall, say)
+    slot = None
+    try:
+        place.create()
+        log.add("wait", pid=about["pid"], where=about["where"], command=" ".join(command)[:200])
+        slot = wait_for_turn(place, about, machine, limits, log, say)
+    except Interrupted:
+        log.add("end", outcome="interrupted")
+        return -machine.stop_signal
+    except Exception as e:  # pylint: disable=broad-except # whatever it is, the tests must run
+        log.trouble("gate-failed", f"{type(e).__name__}: {e}. The command starts without a turn")
+    try:
+        outcome, code = _supervise(command, about["run"], machine, limits)
+    finally:
+        if slot:
+            slot.release()
+    if outcome == "timeout":
+        say(f"stopped the command and what it started, because it took over {_duration(limits.longest_run)}")
+    log.add("end", outcome=outcome, code=code)
+    return code
+
+
+def _supervise(command, run_id, machine, limits):
+    # In the process group of this process, so that Ctrl-C, Ctrl-Z, and a kill of the group reach the tests as they
+    # would without the gate. No file of this process is inheritable; others the caller opened are for the command.
+    mark = f"{os.getpid()}.{run_id}"
+    child = subprocess.Popen(command, env={**os.environ, SKIP: mark}, close_fds=False)
+    stop_at = machine.steady() + limits.longest_run
+    while child.poll() is None and not machine.stop_signal and machine.steady() < stop_at:
+        machine.sleep(stop_at - machine.steady())
+    code = child.returncode
+    if code is None and not machine.stop_signal:
+        _stop_all(child, mark, machine, limits)
+        return "timeout", TIMEOUT
+    if code is not None and code < 0:
+        code = 128 - code
+    # The command may end on a signal before this process gets it, or without it. Its tests can still run then.
+    if code is None or code in (128 + signal.SIGINT, 128 + signal.SIGTERM, 128 + signal.SIGKILL):
+        _stop_all(child, mark, machine, limits)
+        return "interrupted", -machine.stop_signal if machine.stop_signal else code
+    return "failed" if code else "passed", code
+
+
+def _stop_all(child, mark, machine, limits):
+    """Ends the command, then what it started: SIGTERM once for each, so that the cleanup a test starts on it can end,
+    and SIGKILL for what is left. The first step is for the command alone, because after Ctrl-C the tests may be
+    cleaning up already."""
+    known = _processes_of({child.pid} if child.poll() is None else set(), mark)
+    for number, whom in ((signal.SIGTERM, {child.pid}), (signal.SIGTERM, None), (signal.SIGKILL, None)):
+        for pid in known if whom is None else whom & known:
+            _send(pid, number)
+        stop_at = machine.steady() + limits.stop_grace
+        while machine.steady() < stop_at:
+            child.poll()  # or it stays as a zombie
+            known = _processes_of({pid for pid in known if _alive(pid)}, mark)
+            if not known:
+                return
+            if number == signal.SIGKILL:
+                for pid in known:
+                    _send(pid, number)
+            machine.sleep(0.2)
+
+
+def _processes_of(known, mark):
+    """The known processes and all that came from them. A process whose parent is gone is found by the mark in its
+    environment. That works only on Linux, and not when a test took the mark away."""
+    found = known | {int(pid) for pid in _listed("/proc") if pid.isdigit() and _has_mark(pid, mark)}
+    try:
+        table = [tuple(map(int, line.split())) for line in _output("ps", "-A", "-o", "pid=", "-o", "ppid=").splitlines()]
+    except (OSError, ValueError):
+        return found
+    size = 0
+    while size != len(found):
+        size = len(found)
+        found |= {pid for pid, parent in table if parent in found}
+    return found
+
+
+def _listed(folder):
+    try:
+        return os.listdir(folder)
+    except OSError:
+        return []
+
+
+def _has_mark(pid, mark):
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            return f"{SKIP}={mark}".encode() in f.read().split(b"\0")
+    except OSError:
+        return False
+
+
+def _send(pid, number):
+    try:
+        os.kill(pid, number)
+    except OSError:
+        pass
+
+
+# --- the report ---
+
+def report(place):
+    lines = []
+    for path in (place.old_log, place.log):
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines += [_parse(line) for line in f]
+        except FileNotFoundError:
+            pass
+    runs, troubles = {}, collections.Counter()
+    left = set()
+    for line in lines:
+        event = line.get("event")
+        if event == "wait":
+            runs[line["run"]] = {event: line}
+        elif event == "trouble":
+            if line["kind"] == "lock-left":
+                left.add(line["about"])
+            else:
+                troubles[line["kind"]] += 1
+        elif line.get("run") in runs:
+            runs[line["run"]][event] = line
+    if not lines:
+        return f"No runs in {place.path}."
+
+    ends = collections.Counter(_state(events) for events in runs.values())
+    starts = [events["start"] for events in runs.values() if "start" in events]
+    at_once = collections.Counter(start["others"] + 1 for start in starts)
+    waits = [start["waited"] for start in starts]
+    whys = collections.Counter(start["why"] for start in starts)
+    times = [time.strftime("%Y-%m-%d %H:%M", time.localtime(line["at"])) for line in lines if "at" in line]
+    out = [f"{len(runs)} runs from {times[0]} to {times[-1]} ({place.path})",
+           f"  how they ended: {_counts(ends)}",
+           f"  why they started: {_counts(whys)}"]
+    if waits:
+        out.append(f"  waited: median {_duration(statistics.median(waits))}, longest {_duration(max(waits))}, "
+                   f"{sum(wait >= 1 for wait in waits)} of {len(waits)} at all")
+        out.append(f"  running at once, counted at each start: most {max(at_once)}; "
+                   + ", ".join(f"{n} at once {count} times" for n, count in sorted(at_once.items())))
+    for name in ("timeout", "interrupted", NO_END):
+        if ends[name]:
+            troubles[name] = ends[name]
+    out.append(f"  exceptions: {_counts(troubles) or 'none'}")
+    out.append(f"  locks that something may have kept after its run: {len(left)}")
+    return "\n".join(out)
+
+
+NO_END = "no end in the log"
+
+
+def _state(events):
+    if "end" in events:
+        return events["end"]["outcome"]
+    if _alive(events["wait"]["pid"]):
+        return "running now" if "start" in events else "waiting now"
+    return NO_END
+
+
+def _counts(counter):
+    return ", ".join(f"{name} {count}" for name, count in counter.most_common())
+
+
+def main(limits=LIMITS):
+    parser = argparse.ArgumentParser(description="One start of heavy work at a time on this machine.")
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("check", help="exits 0: this Python can run the gate")
+    actions.add_parser("report", help="sums up the log")
+    actions.add_parser("run", help="waits for a turn and runs the command").add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.action == "run":
+        code = run(args.command, Place(), Machine(), limits)
+        if code < 0:  # ends as the signal does, so that a loop around this ends too
+            signal.signal(-code, signal.SIG_DFL)
+            os.kill(os.getpid(), -code)
+        return code
+    if args.action == "report":
+        print(report(Place()))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
