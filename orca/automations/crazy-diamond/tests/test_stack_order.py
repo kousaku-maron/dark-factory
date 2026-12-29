@@ -418,6 +418,21 @@ class LostWorkers(StackCase):
         self.done(1)
         self.assertEqual(self.workers(), {})
 
+    def test_a_worker_that_lives_after_orca_said_it_ended_gets_no_second_one(self):
+        self.settle(None)
+        self.age(1, "asked_at", 11)
+        self.orca(workers={self.dispatch: LIVE})
+        self.assertEqual(self.tick()[0], [])
+        record = self.workers()[key(1)]
+        self.assertEqual((record["state"], record["run"], record["ended_at"]), ("running", self.run_of_1, None))
+
+    def test_an_end_without_a_report_stands_although_orca_says_the_worker_lives(self):
+        self.orca(workers={self.dispatch: LIVE})
+        self.age(1, "asked_at", 6)
+        self.assertEqual(self.run_script("state.py", "done", key(1), "--run", self.run_of_1).returncode, 0)
+        self.assertEqual(self.tick()[0], [key(1)])
+        self.assertNotEqual(self.workers()[key(1)]["run"], self.run_of_1)
+
     def test_a_live_worker_is_left_alone_and_asked_about_every_five_minutes(self):
         self.orca(workers={self.dispatch: LIVE})
         self.tick()
