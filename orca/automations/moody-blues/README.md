@@ -13,7 +13,7 @@ Like Moody Blues replaying a scene to uncover what went wrong, it verifies a PR'
 - PRs are filtered by baseline `seen.json`, `exclude`, `require_ci_green`, optional `path_globs`, and whether an artifact already exists for the PR's current `head_sha`.
 - PRs stacked on each other are verified from the bottom up. PRs that are not in one stack are verified at the same time. See [Which PR is verified next](#which-pr-is-verified-next).
 - When a new head only took in the base branch and the PR's own diff is the same byte for byte, the precheck carries the previous result over, with no worker. See [Carrying a result over](#carrying-a-result-over).
-- Each matching PR is verified in a separate worker context. By default the worker only reads, by the review prompt that OpenAI publishes for Codex. You can add three skills of `pstack`, which may run code. See [What verifies a PR](#what-verifies-a-pr).
+- Each matching PR is verified in a separate worker context. By default the worker only reads, by the review prompt that OpenAI publishes for Codex. [Another read-only review](#add-a-read-only-review) is one more folder. You can add three skills of `pstack`, which may run code. See [What verifies a PR](#what-verifies-a-pr).
 - Workers never edit files, commit, push, comment on PRs, submit reviews, change labels, or close/merge PRs.
 - Results are stored as immutable `1 PR x 1 SHA = 1 JSON` files under `artifacts_dir` (default `state/verifications/`). A new commit (`head_sha`) triggers a fresh verification automatically. The first review runs in `full` mode, and subsequent commits run in `incremental` mode against the latest verified artifact SHA when that commit is still an ancestor.
 
@@ -69,6 +69,8 @@ Edit `<bot home>/config/automations/moody-blues.yaml`.
 
 ### What verifies a PR
 
+A check is a read-only review or a skill of `pstack`. A read-only review is a folder in `prompts/`; its key in `checks` is the name of the folder with `_` for `-`.
+
 | Key in `checks` | Name in the results | What the worker does |
 |---|---|---|
 | `codex_review` | `codex-review` | Reads the diff and the code around it, by the review prompt of Codex. It runs no code and no test, and starts no other agent |
@@ -78,15 +80,36 @@ Edit `<bot home>/config/automations/moody-blues.yaml`.
 
 **`codex_review` does not need Codex.** It uses only the prompt that OpenAI publishes in the source of Codex, and the worker follows it with the model you set for [workers](#worker-models). A copy of the prompt is in this repository, so there is nothing to install.
 
-It takes much less time than the skills of `pstack`, and it finds less. It reports only what the PR itself broke, and proves nothing by running it. Turn on a skill of `pstack` where a missed problem costs more than the wait. With both kinds on, the worker finishes `codex-review` without running anything, and then runs the skills under their own rules.
+It takes much less time than the skills of `pstack`, and it finds less. It reports only what the PR itself broke, and proves nothing by running it. Turn on a skill of `pstack` where a missed problem costs more than the wait. With both kinds on, the worker finishes the read-only reviews without running anything, and then runs the skills under their own rules.
 
-The prompt is in `prompts/codex-review/`:
+#### The folder of a read-only review
 
-- `upstream.md` is an unmodified copy, and `upstream.json` says which file and commit it comes from. It is under the Apache License 2.0, in `LICENSE` and `NOTICE` beside it.
-- `substitutions.json` lists the texts that are replaced because only Codex understands them, each with the reason. What the review looks for stays as OpenAI wrote it.
-- `scripts/codex_prompt.py` makes the replacements and prints the prompt for the worker. It refuses a copy whose sha256 is not the one in `upstream.json`, a text to replace that is not in the copy exactly once, and an entry without a reason. The tests run the same checks.
+Everything that sets one read-only review apart is in its folder, such as `prompts/codex-review/`. The scripts treat every folder alike; only the default, `codex_review: true`, names one.
+
+- `upstream.md` is an unmodified copy of a public prompt, and `upstream.json` says which file and commit it comes from. `LICENSE` is its license, and `NOTICE` its notice when it has one. The prompt of Codex is under the Apache License 2.0.
+- `substitutions.json` lists the texts that are replaced, each with the reason: those only the original tool understands, and the output format when it is not JSON. What the review looks for stays as its author wrote it.
+- `review.json` holds what moody-blues adds. All four keys are required:
+
+  | Key | Holds |
+  |---|---|
+  | `severities` | Each severity in the words of the review, and whether it is `blocking` or `suggestion` here. `{}` for a review that gives none |
+  | `without_severity` | `blocking` or `suggestion`, for a finding the review gave no severity |
+  | `worker_rules` | Rules for the worker in this review only, such as starting no subagent; may be `[]` |
+  | `settings_hint` | The hint that Bot Config shows below the setting, in Japanese |
+
+For Codex, `P0` and `P1` are `blocking`, and `P2`, `P3`, and no priority are `suggestion`.
+
+`scripts/review_prompt.py <review>` makes the replacements and prints the prompt for the worker, with the rules and the severities of `review.json` after it. It refuses a folder that lacks a file, a copy whose sha256 is not the one in `upstream.json`, a text to replace that is not in the copy exactly once, an entry without a reason, and a `review.json` with a wrong key or value. The tests run the same checks on every folder.
 
 To take a newer prompt, replace `upstream.md`, and update `commit` and `sha256` in `upstream.json`.
+
+#### Add a read-only review
+
+1. Add a folder with the files above. Its name is words of lowercase letters and digits, joined by `-`, and does not start with `pstack-`. The setting, its place in Bot Config, and the checks of the worker's input follow from the folder. The setting is off until someone turns it on.
+2. **The review must end with JSON.** moody-blues saves [the original](#originals) only as JSON. When the prompt answers in Markdown or prose, change its output part to JSON with `substitutions.json`. Take out in the same way what a worker must not do, such as posting comments.
+3. Name the setting in `config.example.yaml` and in the table above.
+
+It fits a review whose findings each have a file. What moody-blues saves of a finding is the same for every review.
 
 ### Whose PRs
 
@@ -98,7 +121,7 @@ authors:
   - "dependabot[bot]"
 ```
 
-- **The code of whoever you list in `authors` can run on this computer.** The skills of `pstack` run the code of a PR to verify it. For `codex_review` the worker is told to run none, but nothing blocks it. List only those you would let do that.
+- **The code of whoever you list in `authors` can run on this computer.** The skills of `pstack` run the code of a PR to verify it. For a read-only review the worker is told to run none, but nothing blocks it. List only those you would let do that.
 - A PR from a fork is verified only when it is your own.
 - The open PRs of an author you add later count as new and are verified. The baseline holds only the PRs of the first run.
 - The limit of the 20 most recently updated PRs is one limit for all authors together.
@@ -292,7 +315,8 @@ Each completed verification writes one immutable file:
 | `source` | `kind` (`owner`, `design`, `external`, `ai`, or `unknown`) and `ref`, with an optional `url` and `date` (`YYYY-MM-DD`) | | |
 | `checked` | `{"by", "text"}` rows; `by` is `verifier` (ran it), `pr_test`, or `code_read`. Not empty when anything in `checks` ran | | |
 | `unchecked` | What nobody checked; may be `[]` | | |
-| `findings[].priority` | Only for `codex-review`, which has no `severity` in the input: how urgent the review calls it, 0 to 3, or `null`. See [Noise prevention](#noise-prevention) | | |
+| `findings[].severity` | `blocking` or `suggestion`. In the input only for a skill of `pstack`. See [Noise prevention](#noise-prevention) | | |
+| `findings[].original_severity` | Only in the input and only for a read-only review, where it is required: the severity in the words of the review, such as `"P1"`, or `null`. It is not saved | | |
 | `findings[].summary` | The harm, as a heading | 50 | `failure_path` |
 | `findings[].situation` | When it happens | 90 | `failure_path` |
 | `findings[].impact` | What people see | 70 | `failure_path` |
@@ -302,6 +326,22 @@ Each completed verification writes one immutable file:
 | `findings[].decision_ids` | Ids of `spec.decisions` the finding comes from, the closest first; may be `[]` | | |
 
 `write-artifact` adds `base_sha`, the base commit that `state.py next` gave the worker of `--run`, and refuses it in the input. Without `--run`, as after a verification by hand, it is `null`.
+
+The saved fields of a finding are the same for every read-only review and every skill of `pstack`. What only one review has, such as its own severity or a confidence, is in the original.
+
+### Originals
+
+The JSON that a read-only review ended with is saved too, as the review gave it, one file for each review:
+
+```text
+state/verification-originals/<owner>__<repo>__<pr_number>__<sha>__<review>.json
+```
+
+- It is for a person who wants to see what the review said. No program reads it, and it is not on the PR, in a commit status, in Notion, or in a report. No setting moves the folder.
+- It is always JSON. `write-original` refuses Markdown and prose. It checks nothing else: the keys are those of the review.
+- The worker saves it before the artifact, also when the review found nothing. `write-artifact` refuses an artifact whose `skills_run` names a read-only review without an original for that commit. It looks only whether the file is there.
+- It is never overwritten. When a worker ended between the original and the artifact, the next worker of that commit goes on with the saved original, so that the two agree.
+- A skill of `pstack` has none, and neither has a run that ran no review.
 
 ### Finding numbers
 
@@ -347,7 +387,7 @@ When `precheck.py` selects a PR, it inspects `artifacts_dir` for the latest vali
 
 `normalize_artifact` enforces four mechanical rules before writing:
 
-1. **Severity of `codex-review`:** it follows from `priority`. 0 and 1 are `"blocking"`, and 2, 3, and `null` are `"suggestion"`. An input with a `severity` is refused, and so is a 0 or 1 without a `failure_path`, so the two always agree in the saved artifact.
+1. **Severity of a read-only review:** it follows from `original_severity`, by the table in the [folder of the review](#the-folder-of-a-read-only-review). A word that is not in the table is refused. With `null`, a finding raised again keeps the severity of the last artifact that raised it, and a new one gets `without_severity`. An input with a `severity` is refused, and so is a finding that comes out `"blocking"` without a `failure_path`.
 2. **Demotion:** a finding of a `pstack` skill with `severity: "blocking"` whose `failure_path` is missing, `null`, empty, or whitespace-only is automatically demoted to `"suggestion"`.
 3. **Verdict recomputation:** `verdict` is always recomputed from the final findings: `"fail"` if at least one finding remains `"blocking"`, otherwise `"pass"`.
 4. **Review metadata validation:** `review_mode: "full"` requires `previous_sha` to be absent or `null`; `review_mode: "incremental"` requires a valid `previous_sha` different from `target_sha`. `skills_run: []` is allowed only when `review_mode` is `"incremental"` and `findings` is empty.
@@ -358,7 +398,7 @@ Writes use a temp file in `artifacts_dir` with `flush()`, `os.fsync()`, `os.repl
 
 ### `pstack` skill availability precheck
 
-When the Coding Agent is known (`claude`, `antigravity`, or `codex`), `precheck.py` verifies before querying PRs that every `pstack` skill enabled under `checks` exists in that agent's environment. `codex-review` needs nothing installed, so with it alone there is nothing to check:
+When the Coding Agent is known (`claude`, `antigravity`, or `codex`), `precheck.py` verifies before querying PRs that every `pstack` skill enabled under `checks` exists in that agent's environment. A read-only review needs nothing installed, so without a skill of `pstack` there is nothing to check:
 
 | Agent | Paths checked (under `--skills-home`, `MOODY_BLUES_SKILLS_HOME`, or `HOME`) |
 |---|---|
@@ -415,6 +455,7 @@ python3 scripts/moody-blues/state.py --home . unreported-stop
 python3 scripts/moody-blues/state.py --home . ack-missing-skills
 python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
 python3 scripts/moody-blues/state.py --home . show
+python3 scripts/moody-blues/state.py --home . write-original <OWNER/REPO> <PR_NUMBER> <SHA> <review> [--run R] [--input-file PATH]
 python3 scripts/moody-blues/state.py --home . write-artifact [--run R] [--input-file PATH] [--review-mode MODE] [--previous-sha SHA]
 python3 scripts/moody-blues/state.py --home . list-artifacts [--repo OWNER/REPO] [--pr NUMBER]
 python3 scripts/moody-blues/state.py --home . earlier-findings <OWNER/REPO> <PR_NUMBER>
@@ -422,6 +463,8 @@ python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUM
 ```
 
 `next` marks the first PR of `pending.json` running in `workers.json` and prints what its worker needs, or exits `1` when no PR is left or no slot is free. When `pending.json` has `outlook_unreadable`, it prints only that, until `ack-outlook-unreadable` marks it reported. `started` records the worker's dispatch, and `done` deletes the record. Both exit `1` and change nothing when `<run>` is no longer the PR's worker.
+
+`write-original` saves [the original](#originals) from `--input-file` or stdin and prints its path. It exits `0` on success, `3` when that original already exists, `1` when the input is no JSON, the review has no folder, or `<run>` is no longer the PR's worker, and `2` on usage error.
 
 `write-artifact` reads JSON from `--input-file` or stdin, normalizes and writes it atomically, and prints the final artifact JSON. It exits `0` on success, `3` if the artifact already exists, `1` on validation/path/IO error, and `2` on usage error.
 
