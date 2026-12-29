@@ -80,7 +80,7 @@ class ReportCase(ScriptCase):
         return state_files.read_json(os.path.join(self.home, "state", "moody-blues", "reports.json")) or {}
 
     def ten_minutes_pass(self):
-        """Until then a report without a page is not tried again (report_queue.ready)."""
+        """Until then a report whose last write failed is not tried again (report_queue.ready)."""
         reports = self.reports()
         for entry in reports.values():
             if entry["tried_at"]:
