@@ -1,0 +1,104 @@
+name: remote-run
+run-name: "remote-run ${{ inputs.kind }}: ${{ inputs.names }}"
+
+# Runs the tests or the TLA+ configs somebody names, for whoever develops this
+# repository on a computer that is too small or too busy for them.
+# dev/remote-run.sh starts it on a pushed branch, waits, and fetches the logs.
+#
+# It says nothing about whether a pull request may merge. A workflow_dispatch run
+# is not in the statusCheckRollup of its commit, so neither the main ruleset nor
+# the bots see it. Keep its job names unlike every check that
+# .github/rulesets/main.json requires all the same: the ruleset knows a check by
+# its name.
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: What the names are
+        type: choice
+        options: [tests, tla]
+        required: true
+      names:
+        description: Entry points, or <skill>[/<config>], separated by spaces
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# A group per run, so two runs of one commit both go on.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Check the names
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.plan.outputs.tests }}
+      shards: ${{ steps.plan.outputs.shards }}
+      configs: ${{ steps.plan.outputs.configs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          KIND: ${{ inputs.kind }}
+          NAMES: ${{ inputs.names }}
+        run: |
+          set -f -o pipefail
+          # shellcheck disable=SC2086 # split at spaces, and set -f expands no glob
+          .github/scripts/plan-remote-run.sh "$KIND" $NAMES | tee -a "$GITHUB_OUTPUT"
+
+  tests:
+    name: remote tests (${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.shards != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/scripts/install-shellcheck.sh
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - env:
+          SHARD: ${{ matrix.shard }}
+          TESTS: ${{ needs.plan.outputs.tests }}
+        run: |
+          # shellcheck disable=SC2086 # entry points hold no spaces
+          ./dev/run-all.sh --shard "$SHARD" $TESTS
+
+  # ubuntu-latest has a JDK on PATH, four CPUs, and 16 GB.
+  tla:
+    name: remote TLA+ (${{ matrix.config }})
+    needs: plan
+    if: needs.plan.outputs.configs != '[]'
+    strategy:
+      fail-fast: false
+      # The account runs 20 jobs at once, and check.yml needs them too.
+      max-parallel: 4
+      matrix:
+        config: ${{ fromJSON(needs.plan.outputs.configs) }}
+    runs-on: ubuntu-latest
+    # GitHub's own limit. run-tla-config.sh stops before it.
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          CONFIG: ${{ matrix.config }}
+          TLC_WORKERS: auto
+          TLC_HEAP: 12g
+        run: .github/scripts/run-tla-config.sh "$CONFIG"
