@@ -64,6 +64,6 @@ To save something new, add a method for its file to the writer. To put another A
 
 CI runs only the tests your change needs on a pull request, and every test on `main`. When a test fails on `main`, it opens the issue "Tests fail on main".
 
-GitHub merges the owner's pull request on its own once the required checks pass, unless it is a draft or touches a held file. To merge one yourself, add the `no-auto-merge` label before you open it. A person merges a pull request that changes a held file.
+GitHub merges the owner's pull request on its own once the required checks pass, unless it is a draft or touches a held file. While the ruleset on GitHub does not require the status `crazy-diamond`, it merges none of them, and the owner does. To merge one yourself, add the `no-auto-merge` label before you open it. A person merges a pull request that changes a held file.
 
 [`dev/ci.md`](./dev/ci.md) holds the table of tests, the shards, and the conditions of Auto-merge.
