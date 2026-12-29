@@ -71,13 +71,15 @@ shellcheck は、シャードが `dev/check-repo.sh`、`dev/test-check-repo.sh`�
   - GitHub の ruleset が `crazy-diamond` のステータスを必須にしていない間の、npm の major 更新。それまでは、CI のほかに誰も見ていないためです。
   - オーナーか、オーナーとして動く `crazy-diamond` の worker が push した更新のうち、どれかのグループの止めるファイルに触れるもの。action の更新は必ず触れます。
   - ほかの誰かが push した更新。commit の作者は push する人が自由に書けるので、ゲートはその branch に誰が push したかを GitHub に聞きます。push にはこのリポジトリへの書き込みの権限が要るので、フォークからはできません。
-- オーナーが `main` に出した、ドラフトでない PR のうち、止めるファイル（held file）を追加・変更・名前変更・削除しないもの。大きさは問いません。ほかの変更は、CI が通り、検証と修正が終わったことを `crazy-diamond` のステータスが示せばマージされます。あとから見つかった問題は、issue を立てて直します。止めるファイルは `.github/scripts/auto-merge-gate.sh` の `HELD` に 4 つのグループで並んでおり、ゲートの notice は当たったファイルをグループの名前つきで示します。
+- オーナーが `main` に出した、ドラフトでない PR のうち、止めるファイル（held file）を追加・変更・名前変更・削除しないもの。大きさは問いません。GitHub の ruleset が `crazy-diamond` のステータスを必須にしていない間は、README だけの PR も含めて、オーナーがマージするまで待ちます。必須の間は、CI が通り、検証と修正が終わったことを `crazy-diamond` のステータスが示せばマージされます。あとから見つかった問題は、issue を立てて直します。止めるファイルは `.github/scripts/auto-merge-gate.sh` の `HELD` に 4 つのグループで並んでおり、ゲートの notice は当たったファイルをグループの名前つきで示します。
   - `hook`: `apps/pstack-out-of-tree/` の下の、Markdown と `tests/` 以外すべて。`install.sh` がフレームワークを `~/.config` にリンクし、その hook を各 wrapper に登録するので、マージした変更はこの PC のすべてのエージェントで動きます。
   - `mark`: bot のコミットステータスの状態を決めて、GitHub に書くコード。`orca/lib/commit_status.py` と、`crazy-diamond` と `moody-blues` の `pr_statuses.py` です。ここを間違えると、そのあとの PR がどれも検証なしでマージされるおそれがあります。`crazy-diamond` の `outlook.py` のように、判断の材料を渡すだけのファイルは止めません。worker が誰の PR を扱うか、つまり誰のコードがオーナーの PC で動くかを決める `orca/lib/pr_authors.py` も、このグループに入れています。
   - `deploy`: `.github/workflows/deploy-bot-network.yml` と、`apps/bot-network/` の下のうち、テスト、Markdown、README の画像（`assets/`）、`tsconfig.node.json`、オーナーが使うコマンド（`scripts/` の `bots.ts`、`printable.ts`、`webhook-input.ts`）を除くすべて。`main` へのマージで中継が Cloudflare にデプロイされるので、マージがオーナーの承認になります。このワークフローが使う action の更新も、このファイルを変えるので止まります。
   - `github`: `.github/` の下すべて。ゲート自身、CI、ruleset です。
 
-ruleset は `crazy-diamond` のステータスを必須にします。書くのは[同じ名前の Automation](../orca/automations/crazy-diamond/README.ja.md#pr-のコミットステータス) で、オーナーのトークンを使います。GitHub Actions が書くものではないので、`main.json` のその行にはアプリを書きません。`main.json` を自動で反映する仕組みはありません。変えたあとは、オーナーが GitHub の ruleset を変えます。ステータスを必須にするのは、開いている PR に Automation がそれを書くようになってからにしてください。先に必須にすると、どの PR もマージできなくなります。必須にしたあと、それまで止まっていた PR をゲートに判定し直させるには、ラベルを 1 つ付けるか push します。
+ruleset は `crazy-diamond` のステータスを必須にします。書くのは[同じ名前の Automation](../orca/automations/crazy-diamond/README.ja.md#pr-のコミットステータス) で、オーナーのトークンを使います。GitHub Actions が書くものではないので、`main.json` のその行にはアプリを書きません。`main.json` を自動で反映する仕組みはありません。変えたあとは、オーナーが GitHub の ruleset を変えます。ステータスを必須にするのは、開いている PR に Automation がそれを書くようになってからにしてください。先に必須にすると、どの PR もマージできなくなります。必須にしたあと、それまで止まっていた PR をゲートに判定し直させるには、PR ごとに、`no-auto-merge` 以外のラベルを 1 つ付けるか push します。
+
+`crazy-diamond` を ruleset の必須から外す前に、Auto-merge がオンの開いている PR を、すべて手でオフにしてください。ruleset を変えてもゲートは動かないので、そのままにすると、CI のほかに誰も見ていない PR がマージされることがあります。
 
 `no-auto-merge` ラベルを付けた PR は自動ではマージされません。Auto-merge がすでにオンの PR に付けるとオフになり、外すと改めて判定します。使う前に、リポジトリのラベルのページでこのラベルを一度作ってください。
 

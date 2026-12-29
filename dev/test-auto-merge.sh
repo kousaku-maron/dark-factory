@@ -252,6 +252,15 @@ AUTO=1 OPTED_OUT=true expect off "the no-auto-merge label" "$README"
 OPTED_OUT=true expect none "the no-auto-merge label: Auto-merge never comes on" "$README"
 AUTO=1 AUTHOR=someone expect off "an author who is neither the owner nor Dependabot" "$README"
 AUTO=1 AUTHOR=o-impostor expect off "an author whose name only starts like the owner's" "$README"
+# The owner's pull request waits for the owner while main's rules do not require
+# the status that says a change was verified, whatever it touches.
+for rules in check crazy-diamond-2 ''; do
+  AUTO=1 RULES="$rules" expect off "the owner: only Markdown while main's rules require '$rules'" "$README"
+  RULES="$rules" expect none "the owner: Auto-merge never comes on while main's rules require '$rules'" "$README"
+done
+AUTO=1 RULES=check expect off "the owner: a bot's code and skill while main's rules do not require crazy-diamond" \
+  "$(f modified orca/automations/crazy-diamond/scripts/precheck.py; f modified orca/automations/aerosmith/skills/aerosmith/SKILL.md)"
+RULES=crazy-diamond expect on "the owner: main's rules require crazy-diamond" "$README"
 WORKFLOW="$(f modified .github/workflows/check.yml)"
 REVIEW_DESK="$(f modified apps/vscode-extension-review-desk/package.json; f modified apps/vscode-extension-review-desk/package-lock.json)"
 # dependabot <on|off|none> <ecosystem> <size> <description> <files>
@@ -312,7 +321,7 @@ AUTO=1 UPDATE_TYPE=version-update:semver-patch expect off "the owner: an update 
 
 # What the gate writes.
 expect none "a rejected pull request with Auto-merge off is left alone" "$WORKFLOW"
-RULES='' expect none "no required check on main: nothing is turned on" "$README"
+RULES='' dependabot none npm_and_yarn patch "no required check on main: nothing is turned on" "$REVIEW_DESK"
 AUTO=1 LISTS_DOWN=1 expect off "no file list from GitHub: Auto-merge goes off" "$README"
 AUTO=1 LISTS_DOWN=1 dependabot off npm_and_yarn patch "no list of pushes from GitHub: Auto-merge goes off" "$REVIEW_DESK"
 API_DOWN=1 AUTO=1 expect refused "no pull request from GitHub: the run fails before any change" "$README"
@@ -341,10 +350,18 @@ report off "the label added later: the labeled event turns Auto-merge off"
 rm "$FAKE/opted_out"
 run_cmd "$GATE"
 report on "the label removed: the unlabeled event turns Auto-merge on again"
-if grep -qE '^    types: \[.*labeled, unlabeled\]$' "$WF"; then
-  echo "ok   - auto-merge.yml runs on labeled and unlabeled"
+
+# main's rules require crazy-diamond again: the next event decides again.
+RULES=check fresh "$README"
+run_cmd "$GATE"
+report none "the status required again: Auto-merge stays off before"
+rm "$FAKE/rules"
+run_cmd "$GATE"
+report on "the status required again: the next event turns Auto-merge on"
+if grep -qE '^    types: \[.*synchronize, .*labeled, unlabeled\]$' "$WF"; then
+  echo "ok   - auto-merge.yml runs on a push, labeled, and unlabeled"
 else
-  echo "FAIL - auto-merge.yml runs on labeled and unlabeled"
+  echo "FAIL - auto-merge.yml runs on a push, labeled, and unlabeled"
   FAILURES=$((FAILURES + 1))
 fi
 
@@ -384,9 +401,10 @@ run_cmd step "$WITH_SCRIPT"
 report off "workflow: a pull request that rewrites the base's held list is turned off"
 
 # The ruleset requires only checks some workflow job reports, by name, and the
-# status crazy-diamond writes. The gate lets a major update through only where
-# main's rules require that one. Its line names no app, because a person's token
-# writes it, while GitHub Actions has to report every other.
+# status crazy-diamond writes. The gate lets a major update and the owner's
+# changes through only where main's rules require that one. Its line names no
+# app, because a person's token writes it, while GitHub Actions has to report
+# every other.
 MARK="$(sed -n 's/^MARK="\(.*\)"$/\1/p' "$GATE")"
 RULESET="$ROOT/.github/rulesets/main.json"
 contexts=$(grep -o '"context": "[^"]*"' "$RULESET" | sed 's/^"context": "//; s/"$//')

@@ -13,7 +13,8 @@ set -euo pipefail
 #   that the update was verified.
 #   When the owner, or a worker as the owner, pushed to such a pull request, it
 #   may touch no file HELD lists at all.
-# - The owner's changes that touch no file HELD lists, at any size.
+# - The owner's changes that touch no file HELD lists, at any size, while main's
+#   rules require the status MARK. Without it nothing but CI has looked at them.
 # Both must come from a branch of $REPO, target main, be ready for review, and
 # lack the no-auto-merge label. Any other pull request has Auto-merge turned off
 # (and the label removed), so a later push that adds a held file stops it.
@@ -125,6 +126,9 @@ EOT
   fi
 }
 
+# mark_required: whether main's rules require the status MARK.
+mark_required() { grep -qxF "$MARK" <<< "$required"; }
+
 # dependabot_reason: why Dependabot's pull request keeps Auto-merge off, or
 # nothing. These reason functions run inside $(), where set -e is off, so a
 # failed call must give a reason itself.
@@ -137,7 +141,7 @@ dependabot_reason() {
   local pushes others
   case "$ECOSYSTEM/$UPDATE_TYPE" in
     npm_and_yarn/version-update:semver-major)
-      if ! grep -qxF "$MARK" <<< "$required"; then
+      if ! mark_required; then
         echo "A major update waits for a person until main's rules require the status $MARK."
         return
       fi
@@ -203,6 +207,8 @@ elif [ "$opted_out" = true ]; then
   reason="It has the no-auto-merge label."
 elif [ "$author" = "$DEPENDABOT" ]; then
   reason=$(dependabot_reason)
+elif [ "$author" = "$OWNER" ] && ! mark_required; then
+  reason="The owner's changes wait for the owner until main's rules require the status $MARK."
 elif [ "$author" = "$OWNER" ]; then
   reason=$(held_files_reason)
 else
