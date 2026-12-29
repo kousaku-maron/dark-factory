@@ -45,7 +45,15 @@ def waiting(reports):
 def ready(reports, now):
     """The keys of waiting that may be written now. One whose last write has no known end, so that it has no digest, is left
     alone for a while: Notion may still make the page, and the next run a second one, or put the old text over a newer one."""
-    return [key for key in waiting(reports) if reports[key]["digest"] or not _just_tried(reports[key]["tried_at"], now)]
+    return [key for key in waiting(reports) if waits_until(reports, key, now) is None]
+
+
+def waits_until(reports, key, now):
+    """The time from which ready has that report, or None when it does not have to wait."""
+    digest, tried_at = reports[key]["digest"], reports[key]["tried_at"]
+    if digest or not _just_tried(tried_at, now):
+        return None
+    return (datetime.datetime.fromisoformat(tried_at) + WAIT_FOR_PAGE).isoformat()
 
 
 def new_page(reports, key, now):

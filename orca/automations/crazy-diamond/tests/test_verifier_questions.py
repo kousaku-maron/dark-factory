@@ -60,7 +60,7 @@ def record(summary, disposition="fixed", **changes):
 class QuestionHome(base.BotHome):
     def setUp(self):
         super().setUp()
-        self.configure(publish_pr_artifact="true")
+        self.configure(report_to="github")
 
     def configure(self, **extra):
         self.write_config(dict(base.base_config(), verifier_artifacts_dir=ARTIFACTS, **extra))
@@ -443,10 +443,10 @@ class QuestionTests(QuestionHome):
                       f"- **検証で確かめた結果**: **直っている**（動かして確かめた、`{SHA2[:12]}`）。\n", body)
         self.assertEqual(len(self.triage()), 1)
 
-        # Running it again asks GitHub nothing and publishes nothing.
+        # Running it again asks GitHub only for the PRs and the visibility, and publishes nothing.
         before = len(self.calls())
         self.assert_quiet()
-        self.assertEqual([c["argv"][1] for c in self.calls()[before:]], ["graphql"])
+        self.assertEqual([c["argv"][1] for c in self.calls()[before:]], ["graphql"] * 2)
         self.assertEqual(self.publish_triage()["result"], "current")
         self.assertEqual(len(self.on(SHA2)), 1)
 
@@ -484,19 +484,21 @@ class QuestionTests(QuestionHome):
         self.assertIn("**誤検知**（オーナーの判断）", bodies[-1])
 
     def precheck_asked(self, warned):
-        """What one precheck asks GitHub besides its own search: "read", "visibility", or "put"."""
+        """What one precheck asks GitHub for the report: "read", "visibility", or "put"."""
         before = len(self.calls())
         r = self.run_script("precheck.py")
         self.assertEqual((r.returncode, "failed to publish PR artifact" in r.stderr), (1, warned), r.stderr)
         asked = [" ".join(c["full_argv"]) for c in self.calls()[before:]]
-        return ["put" if "PUT" in a else "visibility" if "{ visibility }" in a else "read"
-                for a in asked if "/artifacts" in a or "{ visibility }" in a]
+        of_config, *of_report = ["put" if "PUT" in a else "visibility" if "{ visibility }" in a else "read"
+                                 for a in asked if "/artifacts" in a or "{ visibility }" in a]
+        self.assertEqual(of_config, "visibility")  # report_to: github stops when a repository is public
+        return of_report
 
-    def test_a_public_repository_is_asked_about_a_report_once_a_day(self):
+    def test_a_repository_that_is_not_private_is_asked_about_a_report_once_a_day(self):
         self.decline()
         self.verify_later(SHA2, 21, self.past(SPLIT, "remains"))
-        private, public = dict(self.fx), dict(self.fx, visibility={REPO: "PUBLIC"})
-        self.write_fixture(public)
+        private = dict(self.fx)
+        self.write_fixture(dict(self.fx, visibility={REPO: "NEW_WORD"}))  # with PUBLIC the precheck stops before
         self.assertEqual(self.precheck_asked(warned=True), ["read", "visibility"])
         for _ in range(2):
             self.assertEqual(self.precheck_asked(warned=False), [])
@@ -676,15 +678,15 @@ class QuestionTests(QuestionHome):
     def test_the_standing_report_follows_the_config_and_a_failure_is_tried_again(self):
         self.decline()
         self.verify_later(SHA2, 21, self.past(SPLIT, "remains"))
-        for extra in ({}, {"publish_pr_artifact": "true", "exclude": {"branches": ["*"]}},
-                      {"publish_pr_artifact": "true", "actions": {"verifier": "ignore"}}):
+        for extra in ({}, {"report_to": "github", "exclude": {"branches": ["*"]}},
+                      {"report_to": "github", "actions": {"verifier": "ignore"}}):
             self.configure(**extra)
             self.assert_quiet()
         self.assertEqual(self.on(SHA2), [])
         self.configure()
         self.assertEqual(self.publish_triage(), {
-            "result": "nothing", "why": "the config lacks publish_pr_artifact: true or verifier_artifacts_dir"})
-        self.configure(publish_pr_artifact="true")
+            "result": "nothing", "why": "the config has report_to: none, or lacks verifier_artifacts_dir"})
+        self.configure(report_to="github")
         self.write_fixture(dict(self.fx, fail_put={"exit": 1, "stderr": "HTTP 503"}))
         self.assertIn("HTTP 503", self.publish_triage(code=1)["why"])
         self.write_fixture(dict(self.fx, fail_put=None))
@@ -774,7 +776,13 @@ class QuestionTests(QuestionHome):
         self.needs_you(code=1)
         body = self.reports()[-1]["body"]
         self.assertRegex(body, r"- \*\*聞く必要がなくなった\*\*（AI の判断、.* UTC）: 注文の画面を消した\n")
-        self.assertIn("**決めてほしいこと: なし。** 指摘 2 件のうち、聞く必要がなくなった 2 件（指摘1、指摘2）。どれも AI の判断。", body)
+        self.assertIn("**決めてほしいこと: なし。** 指摘 2 件のうち、質問を取り下げたがまだある 2 件（指摘1、指摘2）。番号は", body)
+
+        # Only a run that does not see the findings any more settles them.
+        self.verify(SHA3, created_at="2026-12-28T10:00:00Z", past_findings=[
+            {"fingerprint": fp(s), "status": "resolved", "checked_by": "verifier"} for s in (CRASH, SPLIT)])
+        self.precheck()
+        self.assertIn("指摘 2 件のうち、聞く必要がなくなった 2 件（指摘1、指摘2）。どれも AI の判断。", self.reports()[-1]["body"])
 
         # What a worker records after that is the worker's decision.
         self.verify(SHA2, (CRASH, "blocking"))
@@ -834,7 +842,7 @@ class QuestionTests(QuestionHome):
         self.assertEqual(self.reports(), [])
 
     def test_the_report_of_the_precheck_leads_with_the_open_question(self):
-        self.configure(publish_pr_artifact="true", round_limits={"verifier": "1"})
+        self.configure(report_to="github", round_limits={"verifier": "1"})
         self.verify(SHA1, (CRASH, "blocking"))
         self.assertEqual(self.precheck().returncode, 0)
         self.route_all()

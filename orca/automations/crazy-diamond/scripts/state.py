@@ -62,7 +62,9 @@
     state.py [--home DIR] publish-triage --repo <OWNER/REPO> --pr <N>
                                                                   publishes the report on the PR's newest verified
                                                                   commit when it has past findings, or findings
-                                                                  that wait for no worker; safe to run again
+                                                                  that wait for no worker; safe to run again. With
+                                                                  report_to: notion, a process it does not wait for
+                                                                  writes the page
     state.py [--home DIR] hold <OWNER/REPO> <target> --for <n>m|h|d
                                                                   no worker starts on matching PRs until then;
                                                                   target is a PR number or a head branch glob;
@@ -492,7 +494,7 @@ def run_command(argv):
     if cmd == "answer-question":
         return verifier_commands.answer_question(home, state, args, *verifier_commands.verifier_config(home))
     if cmd == "publish-triage":
-        return verifier_commands.publish_triage(state, args, *verifier_commands.verifier_config(home))
+        return verifier_commands.publish_triage(home, state, args, *verifier_commands.verifier_config(home))
     if cmd == "list-triage":
         return verifier_commands.list_log(cmd, args, lambda: verifier_triage.read_log(state.verifier_triage))
     if cmd == "list-questions":

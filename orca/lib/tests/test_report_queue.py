@@ -73,6 +73,8 @@ class ReportQueueTest(unittest.TestCase):
                                ("2026-12-28T09:00:00+00:00", [c, a, b, d])):  # the clock was wrong before
                 with self.subTest(now=now):
                     self.assertEqual(queue.ready(after, now), ready)
+                    self.assertEqual({key: queue.waits_until(after, key, now) for key in (a, b, c, d)}, {
+                        **dict.fromkeys((a, b), None if a in ready else "2026-12-28T10:10:00+00:00"), c: None, d: None})
 
     def test_a_page_is_new_for_ten_minutes_after_it_was_written(self):
         reports = added(KEY1, KEY2)

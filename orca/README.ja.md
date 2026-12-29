@@ -83,7 +83,7 @@ crazy-diamond が push すると、新しい commit がまた CI と検証に戻
 
 ## Notion のレポート
 
-moody-blues と crazy-diamond は、扱った PR ごとにレポートを書く。検証で見つかったことと、指摘ごとに決めたことが載る。moody-blues のレポートの出し先は、その設定ファイルの `report_to` で決める。crazy-diamond はまだ `report_to` を読まず、設定ファイルに書くと設定エラーで止まる。
+moody-blues と crazy-diamond は、扱った PR ごとにレポートを書く。検証で見つかったことと、指摘ごとに決めたことが載る。出し先は、それぞれの設定ファイルの `report_to` で決める。
 
 | `report_to` | レポートの出し先 |
 |---|---|

@@ -166,7 +166,7 @@ class World:
         found = {} if fields is None else {KEY: open_comments.find(self.cfg, "alice", model.comments(node), records)}
         _, triage, questions, _ = VERIFIER[verifier]
         self.facts = pr_statuses.Facts(prs=(self.pr,), open_comments=found, known_heads={KEY: HEAD if known else OLD_HEAD},
-                                       replies={"prs": {KEY: {"comments": records}}}, questions=questions, triage=triage)
+                                       replies={"prs": {KEY: {"comments": records}}}, questions=questions, triage=triage, reports={})
         worker = RECORDS[record][0]
         # seen says that every change on the PR was given to a worker: what the status finds left has no other trace.
         self.board = outlook.Outlook(

@@ -42,7 +42,7 @@ class FindingNumbersOfBothBotsTests(unittest.TestCase):
         config = os.path.join(self.home, "config", "automations")
         os.makedirs(config)
         for bot, extra in (("moody-blues", "report_to: github\n"),
-                           ("crazy-diamond", "publish_pr_artifact: true\nverifier_artifacts_dir: state/verifications\n")):
+                           ("crazy-diamond", "report_to: github\nverifier_artifacts_dir: state/verifications\n")):
             with open(os.path.join(config, f"{bot}.yaml"), "w", encoding="utf-8") as f:
                 f.write(f"repositories:\n  - {REPO}\n{extra}")
 

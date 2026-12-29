@@ -19,6 +19,7 @@ import outlook
 import pr_holds
 import pr_search
 import reply_ledger
+import report_queue
 import state_files
 import state_writer
 import status_text
@@ -26,6 +27,7 @@ import verifier_findings
 import verifier_questions
 import verifier_triage
 import worker_queue
+from report_to import NOTION
 from verification_artifacts import earlier_findings, list_pr_artifacts, standing_findings
 from verifier_log import SUGGESTION
 
@@ -54,6 +56,7 @@ class Facts:
     replies: dict    # replies.json
     questions: list  # verifier_questions.fold
     triage: list
+    reports: dict    # reports.json
 
 
 @dataclasses.dataclass
@@ -188,6 +191,13 @@ def judge(cfg, facts, board, pr, *, can_start=True):
     return "success", status_text.done(left.suggestions)
 
 
+def _link(cfg, facts, pr):
+    """The page of the report on the PR's head, or the PR while there is none."""
+    if cfg.report_to.to != NOTION:
+        return pr.url
+    return report_queue.link_of(facts.reports, report_queue.key_of(pr.repo, pr.number, pr.head_sha)) or pr.url
+
+
 def publish(cfg, facts, board, started, *, can_start=True, only_lower=False):
     """What commit_status.publish returns for the statuses of the PRs. started is the time.monotonic() at which the
     precheck began. only_lower is for a run that judged nothing: it only takes back a success."""
@@ -197,7 +207,7 @@ def publish(cfg, facts, board, started, *, can_start=True, only_lower=False):
         if only_lower and wanted and wanted[0] == "failure":
             wanted = "pending", status_text.WAITS  # the next full run finds out whether a worker comes
         if wanted:
-            heads.append(commit_status.Head(pr.repo, pr.number, pr.url, pr.head_sha, pr.checks, *wanted))
+            heads.append(commit_status.Head(pr.repo, pr.number, _link(cfg, facts, pr), pr.head_sha, pr.checks, *wanted))
     stop_at = min(time.monotonic() + WRITE_SECONDS, started + LAST_WRITE_AT)
     return commit_status.publish(AUTOMATION, cfg.commit_status, heads, stop_at, only_lower=only_lower)
 
@@ -220,6 +230,7 @@ def _read_facts(cfg, state, found, known_heads, started):
     replies, triage = reply_ledger.load(state), verifier_triage.read_log(state.verifier_triage)
     return Facts(prs=found.prs, open_comments=_find_open_comments(cfg, found, replies, started),
                  known_heads={key: head["head_sha"] for key, head in known_heads.items()}, replies=replies, triage=triage,
+                 reports=state_files.read_json(state.reports, {}),
                  questions=verifier_questions.fold(verifier_questions.read_log(state.verifier_questions), triage))
 
 

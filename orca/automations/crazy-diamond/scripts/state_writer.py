@@ -35,6 +35,14 @@ def locked_replies(state):
         yield writer
 
 
+@contextlib.contextmanager
+def sending(state):
+    """Holds <state>/reports.lock for the one process that writes pages to Notion, or raises LockBusy at once when another
+    one does. It gives no writer: what became of a page is saved under state.lock."""
+    with holding(state.reports_lock, Writer(), 0):
+        yield
+
+
 def write_text(path, text):
     """Writes a file the caller of a command named, such as --comment-file. It is no state, so it needs no lock."""
     with open(path, "w", encoding="utf-8") as f:
@@ -79,6 +87,9 @@ class _Writer(Writer):
 
     def write_triage_reports(self, data):
         self._put(self._state.triage_reports, data)
+
+    def write_reports(self, data):
+        self._put(self._state.reports, data)
 
     def write_outlook(self, data):
         self._put(self._state.outlook, data)

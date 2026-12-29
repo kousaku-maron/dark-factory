@@ -14,6 +14,7 @@ SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(SCRIPTS_DIR, "..", "..", "..", "lib")))
 from commit_status import parse_name  # noqa: E402
 from pr_authors import DEFAULT_AUTHORS, parse_authors  # noqa: E402
+from report_to import ReportTo, parse as parse_report_to  # noqa: E402
 from worker_model import (  # noqa: E402
     ALLOWED_ENTRY_KEYS,
     BOT_JSON_REL,
@@ -49,7 +50,6 @@ DEFAULT_ACTIONS = {"conflict": FIX, "ci_failed": FIX, "comment": TRIAGE_FIX, "ve
 SKILL_PREFIX = "skill:"
 SKILL_ACTION_RE = SKILL_PREFIX + r"[A-Za-z0-9_.:-]+"
 
-DEFAULT_PUBLISH_PR_ARTIFACT = False
 DEFAULT_PUBLISH_COMMIT_STATUS = False
 DEFAULT_COMMIT_STATUS = "crazy-diamond"
 
@@ -87,7 +87,7 @@ class Config:
     round_limits: "RoundLimits"
     verifier_artifacts_dir: str | None = None
     verifier_artifacts_dir_rel: str | None = None
-    publish_pr_artifact: bool = DEFAULT_PUBLISH_PR_ARTIFACT
+    report_to: ReportTo = ReportTo()  # where the verification-triage goes
     publish_commit_status: bool = DEFAULT_PUBLISH_COMMIT_STATUS
     commit_status: str = DEFAULT_COMMIT_STATUS  # the name GitHub shows
     authors: tuple = DEFAULT_AUTHORS
@@ -178,7 +178,7 @@ class Replies:
 
 
 _KNOWN = {"repositories", "exclude", "comment_authors", "actions", "max_parallel_workers", "state_dir",
-          "replies", "worker_models", "round_limits", "verifier_artifacts_dir", "publish_pr_artifact",
+          "replies", "worker_models", "round_limits", "verifier_artifacts_dir", "report_to", "notion",
           "publish_commit_status", "commit_status", "authors"}
 REPO_RE = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 
@@ -259,7 +259,7 @@ def parse_config(data, home):
             problems.append(f"{name}: must be true or false, not {value!r}")
         return value == "true"
 
-    publish_pr_artifact = boolean("publish_pr_artifact", DEFAULT_PUBLISH_PR_ARTIFACT)
+    report_to = parse_report_to(data, problems)
     publish_commit_status = boolean("publish_commit_status", DEFAULT_PUBLISH_COMMIT_STATUS)
     commit_status = parse_name(data.get("commit_status", DEFAULT_COMMIT_STATUS), problems)
     authors = parse_authors(data.get("authors"), problems)
@@ -280,7 +280,7 @@ def parse_config(data, home):
         round_limits=round_limits,
         verifier_artifacts_dir=verifier_dir,
         verifier_artifacts_dir_rel=verifier_dir_rel,
-        publish_pr_artifact=publish_pr_artifact,
+        report_to=report_to,
         publish_commit_status=publish_commit_status,
         commit_status=commit_status,
         authors=authors,
