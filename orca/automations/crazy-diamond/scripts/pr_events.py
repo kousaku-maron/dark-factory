@@ -73,8 +73,9 @@ def plan(cfg, viewer, seen_prs, prs, blocked=frozenset(), ci_waits=frozenset(), 
          verifier_artifacts=None):
     """(events, new seen prs, new limit notifications, leftovers) from the last seen state and the PRs the search
     returned. leftovers is {pr key: bucket} of the PRs whose suggestions a round limit kept from a worker, which
-    is not a limit notification. A PR key in blocked fires nothing and leaves what would have fired unrecorded, and one
-    in ci_waits does so with its CI failures. Pure: no I/O."""
+    is not a limit notification, and {pr key: crazy_diamond.ISSUE} of those whose suggestions go into an issue. A PR key
+    in blocked fires nothing and leaves what would have fired unrecorded, and one in ci_waits does so with its CI failures.
+    Pure: no I/O."""
     round_limits = round_limits if round_limits is not None else cfg.round_limits
     rounds_prs = rounds_prs or {}
     verifier_artifacts = verifier_artifacts or {}
@@ -116,7 +117,9 @@ def plan(cfg, viewer, seen_prs, prs, blocked=frozenset(), ci_waits=frozenset(), 
         verifier_sha = prev_verifier_sha
         artifact = verifier_artifacts.get(pr.key)
         only_suggestions = bool(artifact) and not artifact["blocking"]
-        if only_suggestions and cfg.actions["verifier"] == crazy_diamond.NOTIFY:
+        to_issue = (only_suggestions and cfg.only_suggestions == crazy_diamond.ISSUE
+                    and cfg.actions["verifier"] != crazy_diamond.IGNORE)
+        if to_issue or (only_suggestions and cfg.actions["verifier"] == crazy_diamond.NOTIFY):
             artifact = None
         if artifact and prev_verifier_sha != pr.head_sha:
             found.append(("verifier", pr.head_sha, artifact))
@@ -128,6 +131,8 @@ def plan(cfg, viewer, seen_prs, prs, blocked=frozenset(), ci_waits=frozenset(), 
                 mergeable = prev.get("mergeable", "UNKNOWN")
             failing, comments, verifier_sha = [], prev_comments, prev_verifier_sha
         elif not excluded:
+            if to_issue:
+                leftovers[pr.key] = crazy_diamond.ISSUE
             round_entry = rounds_prs.get(pr.key) or {}
             rounds = round_entry.get("rounds") or round_counts.empty_round_counts()
             notified = round_entry.get("limit_notified") or {}

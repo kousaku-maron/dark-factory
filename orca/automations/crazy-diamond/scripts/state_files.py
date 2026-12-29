@@ -23,6 +23,7 @@ FILE_NAMES = {
     "outlook": "outlook.json",
     "replies": "replies.json",
     "reply_notices": "reply-notices.json",
+    "suggestion_issues": "suggestion-issues.json",
 }
 FILES = tuple(FILE_NAMES)
 
@@ -35,6 +36,7 @@ class State:
         self.lock = os.path.join(state_dir, "state.lock")
         self.replies_lock = os.path.join(state_dir, "replies.lock")
         self.reports_lock = os.path.join(state_dir, "reports.lock")
+        self.issues_lock = os.path.join(state_dir, "issues.lock")
 
 
 def read_json(path, default=None):

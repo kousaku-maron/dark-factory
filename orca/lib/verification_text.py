@@ -30,6 +30,8 @@ from verification_artifacts import (
 
 HAPPENS_BASES = ("fact", "guess", "not_checked")
 DECLINE_RETURNS = ("by_itself", "by_release")
+# The reason of a not_triaged record that no round limit caused.
+LEFT_FOR_ISSUE = "no worker looks at a suggestion alone, and it goes into an issue once the PR is merged"
 SOURCE_KINDS = ("owner", "design", "external", "ai", "unknown")
 
 _SOURCE = {
@@ -768,7 +770,9 @@ def render_verification_triage(repo, pr_number, title, entries, questions, label
         elif state == _STILL_THERE:
             what = f"{_bold(state)}。上の「決まったこと」で取り下げた質問の指摘が、最新の検証に残っている。"
         elif state == _NOT_TRIAGED:
-            what = f"{_bold(state)}。AI が指摘に対応できる回数の上限に先に達したので、AI はこの指摘をまだ見ていない。"
+            why_not = ("提案だけが残ったときは直さず、マージの後に issue に残す設定なので" if entry["reason"] == LEFT_FOR_ISSUE else
+                       "AI が指摘に対応できる回数の上限に先に達したので")
+            what = f"{_bold(state)}。{why_not}、AI はこの指摘をまだ見ていない。"
         elif state == _NO_RECORD:
             what = f"{_bold(state)}。直すか見送るかを、誰かが決めた記録がない。"
         elif fingerprint in past and fingerprint not in unasked:
