@@ -4,7 +4,7 @@
 repositories:                   # Required: OWNER/REPO list
   - example-org/example-app
 
-# authors:                      # Optional. Omitted: only you. The code of whoever is listed runs on this computer
+# authors:                      # Optional. Omitted: only you. The code of whoever is listed can run on this computer
 #   - "@me"                     # You, as gh is logged in
 #   - "dependabot[bot]"         # A PR from a fork counts only when it is yours
 

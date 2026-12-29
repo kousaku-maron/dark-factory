@@ -4,16 +4,16 @@
 
 > **English (`README.md`)** | [日本語 (`README.ja.md`)](./README.ja.md)
 
-An Automation in which an Orca Bot has a worker in a separate context verify your open PRs and stores proven findings as immutable JSON artifacts. The worker is told not to change code, push, or post. That is an instruction only: nothing in its environment blocks a write.
+An Automation in which an Orca Bot has a worker in a separate context verify your open PRs and stores the findings as immutable JSON artifacts. The worker is told not to change code, push, or post. That is an instruction only: nothing in its environment blocks a write.
 
-Like Moody Blues replaying a scene to uncover what went wrong, it verifies a PR's changes in a separate context and records proven failures as artifacts.
+Like Moody Blues replaying a scene to uncover what went wrong, it verifies a PR's changes in a separate context and records the failures it finds as artifacts.
 
-- A precheck (no LLM) checks that enabled `pstack` skills exist for the resolved Coding Agent, then runs one GitHub GraphQL call on a schedule to inspect your open PRs in the configured repositories, and those of the [other authors you list](#whose-prs).
+- A precheck (no LLM) checks that the `pstack` skills you enabled exist for the resolved Coding Agent, then runs one GitHub GraphQL call on a schedule to inspect your open PRs in the configured repositories, and those of the [other authors you list](#whose-prs).
 - On its first run (when `seen.json` does not exist), the precheck records the current `head_sha` of those PRs, at most the 20 most recently updated, as a baseline and wakes no one. Only new PRs or new commits (`head_sha` changes) start verification after that.
 - PRs are filtered by baseline `seen.json`, `exclude`, `require_ci_green`, optional `path_globs`, and whether an artifact already exists for the PR's current `head_sha`.
 - PRs stacked on each other are verified from the bottom up. PRs that are not in one stack are verified at the same time. See [Which PR is verified next](#which-pr-is-verified-next).
 - When a new head only took in the base branch and the PR's own diff is the same byte for byte, the precheck carries the previous result over, with no worker. See [Carrying a result over](#carrying-a-result-over).
-- Each matching PR is verified in a separate worker context using the enabled `pstack` verification skills (`interrogate`, `blast-radius`, `thermos`).
+- Each matching PR is verified in a separate worker context. By default the worker only reads, by the review prompt that OpenAI publishes for Codex. You can add three skills of `pstack`, which may run code. See [What verifies a PR](#what-verifies-a-pr).
 - Workers never edit files, commit, push, comment on PRs, submit reviews, change labels, or close/merge PRs.
 - Results are stored as immutable `1 PR x 1 SHA = 1 JSON` files under `artifacts_dir` (default `state/verifications/`). A new commit (`head_sha`) triggers a fresh verification automatically. The first review runs in `full` mode, and subsequent commits run in `incremental` mode against the latest verified artifact SHA when that commit is still an ancestor.
 
@@ -56,7 +56,7 @@ Edit `<bot home>/config/automations/moody-blues.yaml`.
 | `exclude.labels` | none | PRs with any of these labels are skipped |
 | `exclude.branches` | none | PRs whose head branch matches any of these globs are skipped |
 | `exclude.drafts` | `"false"` | `"true"` skips draft PRs |
-| `checks` | `interrogate: true`, others `false` | Skill toggles (`interrogate`, `blast_radius`, `thermos`). At least one must be `true`. If `checks` is present in the YAML, omitted keys default to `false` |
+| `checks` | `codex_review: true`, others `false` | [What verifies a PR](#what-verifies-a-pr) (`codex_review`, `pstack_interrogate`, `pstack_blast_radius`, `pstack_thermos`). At least one must be `true`. If `checks` is present in the YAML, omitted keys default to `false` |
 | `require_ci_green` | `true` | Verify only PRs whose latest commit checks all passed |
 | `max_parallel_workers` | `4` | Verification workers running at once (`>= 1`), as a safety valve. See [Which PR is verified next](#which-pr-is-verified-next) |
 | `state_dir` | `state/moody-blues` | State directory relative to the bot home |
@@ -66,6 +66,27 @@ Edit `<bot home>/config/automations/moody-blues.yaml`.
 | `publish_commit_status` | `false` | When `true`, the precheck shows the state of the verification on each PR. See [The commit status on a PR](#the-commit-status-on-a-pr) |
 | `commit_status` | `moody-blues` | The name of that commit status, in one line |
 | `worker_models` | inherit | Optional `default`-only worker model overrides (same structure as `aerosmith`) |
+
+### What verifies a PR
+
+| Key in `checks` | Name in the results | What the worker does |
+|---|---|---|
+| `codex_review` | `codex-review` | Reads the diff and the code around it, by the review prompt of Codex. It runs no code and no test, and starts no other agent |
+| `pstack_interrogate` | `interrogate` | Runs that skill of `pstack`, which may run code to prove a finding |
+| `pstack_blast_radius` | `blast-radius` | The same with that skill |
+| `pstack_thermos` | `thermos` | The same with that skill |
+
+**`codex_review` does not need Codex.** It uses only the prompt that OpenAI publishes in the source of Codex, and the worker follows it with the model you set for [workers](#worker-models). A copy of the prompt is in this repository, so there is nothing to install.
+
+It takes much less time than the skills of `pstack`, and it finds less. It reports only what the PR itself broke, and proves nothing by running it. Turn on a skill of `pstack` where a missed problem costs more than the wait. With both kinds on, the worker finishes `codex-review` without running anything, and then runs the skills under their own rules.
+
+The prompt is in `prompts/codex-review/`:
+
+- `upstream.md` is an unmodified copy, and `upstream.json` says which file and commit it comes from. It is under the Apache License 2.0, in `LICENSE` and `NOTICE` beside it.
+- `substitutions.json` lists the texts that are replaced because only Codex understands them, each with the reason. What the review looks for stays as OpenAI wrote it.
+- `scripts/codex_prompt.py` makes the replacements and prints the prompt for the worker. It refuses a copy whose sha256 is not the one in `upstream.json`, a text to replace that is not in the copy exactly once, and an entry without a reason. The tests run the same checks.
+
+To take a newer prompt, replace `upstream.md`, and update `commit` and `sha256` in `upstream.json`.
 
 ### Whose PRs
 
@@ -77,7 +98,7 @@ authors:
   - "dependabot[bot]"
 ```
 
-- **The code of whoever you list in `authors` runs on this computer**, because a worker runs the code of a PR to verify it. List only those you would let do that.
+- **The code of whoever you list in `authors` can run on this computer.** The skills of `pstack` run the code of a PR to verify it. For `codex_review` the worker is told to run none, but nothing blocks it. List only those you would let do that.
 - A PR from a fork is verified only when it is your own.
 - The open PRs of an author you add later count as new and are verified. The baseline holds only the PRs of the first run.
 - The limit of the 20 most recently updated PRs is one limit for all authors together.
@@ -267,8 +288,9 @@ Each completed verification writes one immutable file:
 | `spec.exceptions[].money_loss` | When a user of the product loses money by it though it works as designed: who, how much, and how it is put right. The report shows every such row, with the `when` of the row before it, which may then have 60 characters and one line. `null` otherwise | 70 | `what` |
 | `spec.decisions` | The choices that shape the behavior, each with `id`, `summary`, `topic`, `value`, `reason`, and `source`; may be `[]` | `summary` 60 | `value`, `reason` |
 | `source` | `kind` (`owner`, `design`, `external`, `ai`, or `unknown`) and `ref`, with an optional `url` and `date` (`YYYY-MM-DD`) | | |
-| `checked` | `{"by", "text"}` rows; `by` is `verifier` (ran it), `pr_test`, or `code_read`. Not empty when a skill ran | | |
+| `checked` | `{"by", "text"}` rows; `by` is `verifier` (ran it), `pr_test`, or `code_read`. Not empty when anything in `checks` ran | | |
 | `unchecked` | What nobody checked; may be `[]` | | |
+| `findings[].priority` | Only for `codex-review`, which has no `severity` in the input: how urgent the review calls it, 0 to 3, or `null`. See [Noise prevention](#noise-prevention) | | |
 | `findings[].summary` | The harm, as a heading | 50 | `failure_path` |
 | `findings[].situation` | When it happens | 90 | `failure_path` |
 | `findings[].impact` | What people see | 70 | `failure_path` |
@@ -321,11 +343,12 @@ When `precheck.py` selects a PR, it inspects `artifacts_dir` for the latest vali
 
 ### Noise prevention
 
-`normalize_artifact` enforces three mechanical rules before writing:
+`normalize_artifact` enforces four mechanical rules before writing:
 
-1. **Demotion:** any finding with `severity: "blocking"` whose `failure_path` is missing, `null`, empty, or whitespace-only is automatically demoted to `"suggestion"`.
-2. **Verdict recomputation:** `verdict` is always recomputed from the final findings: `"fail"` if at least one finding remains `"blocking"`, otherwise `"pass"`.
-3. **Review metadata validation:** `review_mode: "full"` requires `previous_sha` to be absent or `null`; `review_mode: "incremental"` requires a valid `previous_sha` different from `target_sha`. `skills_run: []` is allowed only when `review_mode` is `"incremental"` and `findings` is empty.
+1. **Severity of `codex-review`:** it follows from `priority`. 0 and 1 are `"blocking"`, and 2, 3, and `null` are `"suggestion"`. An input with a `severity` is refused, and so is a 0 or 1 without a `failure_path`, so the two always agree in the saved artifact.
+2. **Demotion:** a finding of a `pstack` skill with `severity: "blocking"` whose `failure_path` is missing, `null`, empty, or whitespace-only is automatically demoted to `"suggestion"`.
+3. **Verdict recomputation:** `verdict` is always recomputed from the final findings: `"fail"` if at least one finding remains `"blocking"`, otherwise `"pass"`.
+4. **Review metadata validation:** `review_mode: "full"` requires `previous_sha` to be absent or `null`; `review_mode: "incremental"` requires a valid `previous_sha` different from `target_sha`. `skills_run: []` is allowed only when `review_mode` is `"incremental"` and `findings` is empty.
 
 Writes use a temp file in `artifacts_dir` with `flush()`, `os.fsync()`, `os.replace()`, and directory fsync. If the file for `(repo, pr_number, target_sha)` already exists, writing fails with exit code `3`.
 
@@ -333,7 +356,7 @@ Writes use a temp file in `artifacts_dir` with `flush()`, `os.fsync()`, `os.repl
 
 ### `pstack` skill availability precheck
 
-When the Coding Agent is known (`claude`, `antigravity`, or `codex`), `precheck.py` verifies before querying PRs that every skill enabled under `checks` exists in that agent's environment:
+When the Coding Agent is known (`claude`, `antigravity`, or `codex`), `precheck.py` verifies before querying PRs that every `pstack` skill enabled under `checks` exists in that agent's environment. `codex-review` needs nothing installed, so with it alone there is nothing to check:
 
 | Agent | Paths checked (under `--skills-home`, `MOODY_BLUES_SKILLS_HOME`, or `HOME`) |
 |---|---|
@@ -412,7 +435,7 @@ orca automations edit <id> --enabled
 
 The Automation runs with `--results-to none`, so the final message of a run it starts reaches no one, and the run ends with `NO_REPLY`. Updates go on each case's Orca item (looked up via `orca bot item list --link <link>`), and a run with nothing to verify writes nothing.
 
-moody-blues only verifies. Either verdict adds a comment to the PR's item, for a `fail` with the PR's URL and each proven `blocking` finding, and parks the item as Waiting. When a question to you on the item, such as one from crazy-diamond, is still unanswered, the item stays Needs you with that question. After a `fail`, the agent's last message in its conversation in Orca also says that verification failed.
+moody-blues only verifies. Either verdict adds a comment to the PR's item, for a `fail` with the PR's URL and each `blocking` finding, and parks the item as Waiting. When a question to you on the item, such as one from crazy-diamond, is still unanswered, the item stays Needs you with that question. After a `fail`, the agent's last message in its conversation in Orca also says that verification failed.
 
 It never asks what to do about a finding. crazy-diamond decides that when its [`verifier_artifacts_dir`](../crazy-diamond/README.md#configuration) names the folder of the results; without it, the finding waits for you. moody-blues asks you something only when it cannot verify or cannot write the [commit status](#the-commit-status-on-a-pr): the precheck stopped on an error, a [`pstack` skill is missing](#pstack-skill-availability-precheck), or [the state of crazy-diamond cannot be read](#when-the-state-of-crazy-diamond-cannot-be-read).
 

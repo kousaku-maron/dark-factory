@@ -4,16 +4,16 @@
 
 > [English (`README.md`)](./README.md) | **日本語 (`README.ja.md`)**
 
-自分の open な PR を Orca Bot が別コンテキストの worker に検証させ、証明できた指摘を不変な JSON 証跡として保存する Automation。worker には、コードを変えず、push も投稿もしないように指示する。指示だけで、環境に書き込みの制限はない。
+自分の open な PR を Orca Bot が別コンテキストの worker に検証させ、見つけた指摘を不変な JSON 証跡として保存する Automation。worker には、コードを変えず、push も投稿もしないように指示する。指示だけで、環境に書き込みの制限はない。
 
 スタンドのムーディー・ブルースが現場を再生して真実を暴くように、PR の変更を別コンテキストで検証し、見落とした破綻を証跡として残す。
 
-- precheck（LLM を使わない）が、解決された Coding Agent の環境に有効な `pstack` スキルが実在することを確認したうえで、定期的に GitHub の GraphQL を 1 回呼び、設定したリポジトリにある自分の open な PR と、[`authors` に書いた作者](#誰の-pr-を検証するか)の open な PR を取得する。
+- precheck（LLM を使わない）が、解決された Coding Agent の環境に、有効にした `pstack` のスキルが実在することを確認したうえで、定期的に GitHub の GraphQL を 1 回呼び、設定したリポジトリにある自分の open な PR と、[`authors` に書いた作者](#誰の-pr-を検証するか)の open な PR を取得する。
 - 初回実行時（`seen.json` がないとき）は、現在 open な PR のうち更新の新しい20件までの `head_sha` を baseline として記録し、誰も起こさない。以降は新規 PR と新しいコミット（`head_sha` の変化）だけが検証対象になる。
 - baseline の `seen.json`、`exclude`、`require_ci_green`、任意の `path_globs`、および現在の `head_sha` の証跡ファイルがすでにあるかどうかで対象を絞る。
 - 積み重なった PR は下から順に検証する。同じスタックにない PR は並行して検証する。[次に検証する PR](#次に検証する-pr) を見る。
 - 新しい head がベースブランチを取り込んだだけで、PR 自身の差分が 1 バイトも変わっていなければ、precheck が worker なしで前回の結果を引き継ぐ。[結果の引き継ぎ](#結果の引き継ぎ) を見る。
-- 対象になった PR を、有効にした `pstack` の検証スキル（`interrogate`、`blast-radius`、`thermos`）を使って別コンテキストの worker で検証する。
+- 対象になった PR を、別コンテキストの worker で検証する。既定では、OpenAI が Codex 用に公開しているレビューのプロンプトに従って、読むだけで検証する。コードを動かすこともある `pstack` のスキルを 3 つ足せる。[何で検証するか](#何で検証するか) を見る。
 - ワーカーはファイル編集、コミット、push、PR コメント、レビュー送信、ラベル変更、close/merge を一切しない。
 - 結果は `artifacts_dir`（既定 `state/verifications/`）に不変な `1 PR x 1 SHA = 1 JSON` ファイルとして残る。新しいコミット（`head_sha`）が積まれると、自動で再検証の対象になる。初回は `full` モードで全体検証し、2 回目以降のコミットは直近の検証済み証跡 SHA が祖先であれば `incremental` モードで差分検証する。
 
@@ -56,7 +56,7 @@ orca/automations/moody-blues/install.sh ~/.orca/bots/<bot> --bot "<ボットの�
 | `exclude.labels` | なし | 指定したラベルを持つ PR を除外する |
 | `exclude.branches` | なし | head ブランチが指定した glob に一致する PR を除外する |
 | `exclude.drafts` | `"false"` | `"true"` にすると draft PR を除外する |
-| `checks` | `interrogate: true`、ほか `false` | 有効にするスキル（`interrogate`、`blast_radius`、`thermos`）。最低 1 つは `true` が必須。`checks` を書いた場合は省略したキーを `false` とみなす |
+| `checks` | `codex_review: true`、ほか `false` | [何で検証するか](#何で検証するか)（`codex_review`、`pstack_interrogate`、`pstack_blast_radius`、`pstack_thermos`）。最低 1 つは `true` が必須。`checks` を書いた場合は省略したキーを `false` とみなす |
 | `require_ci_green` | `true` | 最新コミットのチェックがすべて通った PR だけを検証する |
 | `max_parallel_workers` | `4` | 同時に動かす検証ワーカー数（`1` 以上）。安全弁。[次に検証する PR](#次に検証する-pr) を見る |
 | `state_dir` | `state/moody-blues` | ボットホームからの相対パスでの状態ディレクトリ |
@@ -66,6 +66,27 @@ orca/automations/moody-blues/install.sh ~/.orca/bots/<bot> --bot "<ボットの�
 | `publish_commit_status` | `false` | `true` にすると、precheck が検証の状態を PR に出す。[PR のコミットステータス](#pr-のコミットステータス) を見る |
 | `commit_status` | `moody-blues` | そのコミットステータスの名前。1 行で書く |
 | `worker_models` | 引き継ぎ | 任意の `default` 専用モデル上書き（`aerosmith` と同じ形式） |
+
+### 何で検証するか
+
+| `checks` のキー | 結果に残る名前 | worker がすること |
+|---|---|---|
+| `codex_review` | `codex-review` | Codex のレビューのプロンプトに従って、差分とその周りのコードを読む。コードもテストも動かさず、ほかの AI も起こさない |
+| `pstack_interrogate` | `interrogate` | `pstack` のそのスキルを使う。指摘を証明するためにコードを動かすことがある |
+| `pstack_blast_radius` | `blast-radius` | 同じく、そのスキルを使う |
+| `pstack_thermos` | `thermos` | 同じく、そのスキルを使う |
+
+**`codex_review` に Codex は要らない。** 使うのは、OpenAI が Codex のソースコードの中で公開しているプロンプトだけ。worker が、[worker に設定したモデル](#worker-のモデル設定)でそれに従う。プロンプトの写しはこのリポジトリにあるので、何も入れなくてよい。
+
+`pstack` のスキルよりずっと短い時間で終わり、見つかる問題は少ない。報告するのは、その PR が壊したものだけで、動かして証明することもない。待ち時間より見落としのほうが高くつく所では、`pstack` のスキルも有効にする。両方を有効にすると、worker は何も動かさずに `codex-review` を終えてから、それぞれのスキルをその決まりで動かす。
+
+プロンプトは `prompts/codex-review/` にある。
+
+- `upstream.md` は、手を加えていない写し。どのファイルのどのコミットかは `upstream.json` にある。Apache License 2.0 で公開されていて、隣の `LICENSE` と `NOTICE` がその表示。
+- `substitutions.json` は、Codex にしか通じないので置き換える文言の一覧。それぞれに理由を書く。何を問題とみなすかは、OpenAI が書いたまま変えない。
+- `scripts/codex_prompt.py` が置き換えて、worker に渡すプロンプトを出力する。写しの sha256 が `upstream.json` と違うとき、置き換える文言が写しにちょうど 1 回出てこないとき、理由がないときは、エラーで止まる。テストも同じ検査をする。
+
+新しい版にするときは、`upstream.md` を差し替え、`upstream.json` の `commit` と `sha256` を直す。
 
 ### 誰の PR を検証するか
 
@@ -77,7 +98,7 @@ authors:
   - "dependabot[bot]"
 ```
 
-- **`authors` に載せた相手のコードは、この PC で動く。** worker が、PR のコードを動かして検証するため。そうしてよい相手だけを載せる。
+- **`authors` に載せた相手のコードは、この PC で動くことがある。** `pstack` のスキルは、PR のコードを動かして検証する。`codex_review` では動かさないように指示するが、指示だけで、動かせないようにはしていない。動いてよい相手だけを載せる。
 - fork からの PR は、自分のものだけを検証する。
 - 作者を後から足すと、その作者の open な PR は新しい PR として検証される。baseline に入るのは、初回の PR だけ。
 - 更新の新しい 20 件までという上限は、全員の PR を合わせて数える。
@@ -267,8 +288,9 @@ worker を始めるたびに、別の `run` の id が付く。worker は最初�
 | `spec.exceptions[].money_loss` | 設計どおりに動いても、利用者のお金に損が出るとき、誰に、いくら（何が）起き、どう戻すか。レポートはこの行をすべて、同じ行の `when` を前に付けて出すので、その `when` は 60 文字までの 1 行にする。なければ `null` | 70 | `what` |
 | `spec.decisions` | 動きを決める選択。それぞれ `id`、`summary`、`topic`、`value`、`reason`、`source` を持つ。`[]` でもよい | `summary` は 60 | `value`、`reason` |
 | `source` | `kind`（`owner`、`design`、`external`、`ai`、`unknown` のどれか）と `ref`。`url` と `date`（`YYYY-MM-DD`）は任意 | | |
-| `checked` | `{"by", "text"}` の一覧。`by` は `verifier`（動かした）、`pr_test`、`code_read` のどれか。スキルを流したら空にできない | | |
+| `checked` | `{"by", "text"}` の一覧。`by` は `verifier`（動かした）、`pr_test`、`code_read` のどれか。`checks` のどれかを流したら空にできない | | |
 | `unchecked` | 確かめていないこと。`[]` でもよい | | |
+| `findings[].priority` | `codex-review` の指摘だけに書く。レビューが付けた急ぎ具合で、0〜3 か `null`。この指摘の入力には `severity` を書かない。[ノイズ抑止ルール](#ノイズ抑止ルール) を見る | | |
 | `findings[].summary` | 起きる害。見出しになる | 50 | `failure_path` |
 | `findings[].situation` | いつ起きるか | 90 | `failure_path` |
 | `findings[].impact` | 人から何が見えるか | 70 | `failure_path` |
@@ -321,11 +343,12 @@ worker を始めるたびに、別の `run` の id が付く。worker は最初�
 
 ### ノイズ抑止ルール
 
-`normalize_artifact` は保存前に 3 つの機械的なルールを適用する。
+`normalize_artifact` は保存前に 4 つの機械的なルールを適用する。
 
-1. **自動降格:** `severity: "blocking"` でも `failure_path` が未指定・`null`・空文字・空白のみの場合は `"suggestion"` に自動降格する。
-2. **`verdict` の再計算:** `verdict` は最終的な `findings` から毎回機械的に再計算する。`"blocking"` が 1 件以上残れば `"fail"`、そうでなければ `"pass"`。
-3. **検証メタデータの検査:** `review_mode: "full"` では `previous_sha` は未指定または `null` のみ許可する。`review_mode: "incremental"` では `target_sha` と異なる有効な `previous_sha` が必須。`skills_run: []` は `review_mode` が `"incremental"` かつ `findings` が空のときだけ許可する。
+1. **`codex-review` の重さ:** `priority` で決まる。0 と 1 は `"blocking"`、2 と 3 と `null` は `"suggestion"`。`severity` を書いた入力は拒否する。`failure_path` のない 0 と 1 も拒否するので、保存された証跡では、この 2 つがいつも合う。
+2. **自動降格:** `pstack` のスキルの指摘は、`severity: "blocking"` でも `failure_path` が未指定・`null`・空文字・空白のみの場合は `"suggestion"` に自動降格する。
+3. **`verdict` の再計算:** `verdict` は最終的な `findings` から毎回機械的に再計算する。`"blocking"` が 1 件以上残れば `"fail"`、そうでなければ `"pass"`。
+4. **検証メタデータの検査:** `review_mode: "full"` では `previous_sha` は未指定または `null` のみ許可する。`review_mode: "incremental"` では `target_sha` と異なる有効な `previous_sha` が必須。`skills_run: []` は `review_mode` が `"incremental"` かつ `findings` が空のときだけ許可する。
 
 書き込みは `artifacts_dir` 内の一時ファイルへ `flush()`・`os.fsync()`・`os.replace()`・ディレクトリ fsync で行う。同じ `(repo, pr_number, target_sha)` のファイルがすでにある場合は上書きせず終了コード `3` で拒否する。
 
@@ -333,7 +356,7 @@ worker を始めるたびに、別の `run` の id が付く。worker は最初�
 
 ### `pstack` スキルの事前実在チェック
 
-Coding Agent が判明している場合（`claude`、`antigravity`、`codex`）、`precheck.py` は PR 照会前に `checks` で有効な各スキルが環境に実在するか確認する。
+Coding Agent が判明している場合（`claude`、`antigravity`、`codex`）、`precheck.py` は PR 照会前に、`checks` で有効にした `pstack` の各スキルが環境に実在するか確認する。`codex-review` は何も入れなくてよいので、これだけなら確認するものはない。
 
 | Agent | 探索パス（`--skills-home`、`MOODY_BLUES_SKILLS_HOME`、または `HOME` 配下） |
 |---|---|
@@ -412,7 +435,7 @@ orca automations edit <id> --enabled
 
 `--results-to none` で動かすため、Automation が始めた実行の最終メッセージは誰にも届かず、その実行は `NO_REPLY` で終わる。結果は各ケースの Orca item（`orca bot item list --link <link>` で検索）に書く。検証対象がない実行は何も書かない。
 
-moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item にコメントを残して Waiting にする。`fail` のコメントには、PR の URL と、証明できた `blocking` の指摘を書く。crazy-diamond からの質問など、その item にまだ答えていない質問があれば、質問を残して Needs you のままにする。`fail` のときは、Orca に残る会話の最後のメッセージでも、不合格だったことを伝える。
+moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item にコメントを残して Waiting にする。`fail` のコメントには、PR の URL と、`blocking` の指摘を書く。crazy-diamond からの質問など、その item にまだ答えていない質問があれば、質問を残して Needs you のままにする。`fail` のときは、Orca に残る会話の最後のメッセージでも、不合格だったことを伝える。
 
 指摘をどうするかは聞かない。crazy-diamond の [`verifier_artifacts_dir`](../crazy-diamond/README.ja.md#設定) に結果のフォルダを書いてあれば、crazy-diamond が決める。書いていなければ、指摘は人が決めるまでそのまま残る。moody-blues が人に聞くのは、検証できないときと、[コミットステータス](#pr-のコミットステータス)を書けないときだけ。precheck がエラーで止まったとき、[`pstack` のスキルがないとき](#pstack-スキルの事前実在チェック)、[crazy-diamond の状態が読めないとき](#crazy-diamond-の状態が読めないとき)がこれに当たる。
 

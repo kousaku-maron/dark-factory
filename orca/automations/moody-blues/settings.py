@@ -19,7 +19,7 @@ SETTINGS = AutomationSettingsSpec(
         SettingFieldSpec(
             key="authors",
             label="対象の作者",
-            hint="@me は自分です。ここに載せた相手の PR のコードは、この PC で動きます。fork からの PR は、自分のものだけが"
+            hint="@me は自分です。ここに載せた相手の PR のコードは、この PC で動くことがあります。fork からの PR は、自分のものだけが"
                  "対象です。",
             group="general",
             field_type="string_list",
