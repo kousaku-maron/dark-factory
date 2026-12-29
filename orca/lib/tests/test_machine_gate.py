@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -221,7 +222,7 @@ print(machine.looks)
 
 class RealWait(Case):
     def test_a_program_that_tells_the_load_does_not_cut_the_time_between_two_looks_short(self):
-        self.other_run()
+        self.other_run(started=time.time() - 600)  # not NOW, because the real Machine has the real clock
         done = subprocess.run([sys.executable, "-c", REAL_WAIT, self.place.path], check=True, capture_output=True,
                               text=True, timeout=60, env={**os.environ, "PYTHONPATH": os.path.dirname(machine_gate.__file__)})
         self.assertLessEqual(int(done.stdout), 5)  # at 0, 0.5, 1, 1.5, and 2 seconds
