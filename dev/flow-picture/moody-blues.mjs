@@ -4,7 +4,7 @@ import { AI, COLUMNS, FOCUS, FRAMES, FRAME_W, HEAD, MARGIN, PAD, PROGRAM, QUIET,
 export const file = "orca/automations/moody-blues/assets/flow.svg";
 export const height = 860;
 export const title = "The flow of moody-blues";
-export const description = "The precheck, a program, looks every minute for commits to verify on your open pull requests, drafts too, and on those of the authors you list. It verifies nothing now when CI is not green, when a pull request below in the stack still changes, or when the commit is already verified. When the commit only took in its base and no finding is undecided, a program carries the last result over to the result file. All others go to a verifying worker, another AI that is told not to edit; at most four work at once. state.py write-artifact, a program, turns unproven findings into suggestions, sets the verdict, and saves the result file, one per commit. With report_to set, a program also writes a report, on the pull request or as a page in Notion. The agent, an AI, reads the result after the worker's report and comments pass or fail on the Orca item. It asks nothing, and you read it. With verifier_artifacts_dir set, crazy-diamond reads the result file.";
+export const description = "The precheck, a program, looks every minute for commits to verify on your open pull requests, drafts too, and on those of the authors you list. It verifies nothing now when CI is not green, when a pull request below in the stack still changes, or when the commit is already verified. When the commit only took in its base and no finding is undecided, a program carries the last result over to the result file. All others go to a verifying worker, another AI that is told not to edit; at most four work at once. state.py write-artifact, a program, lets findings of P0 and P1 block the merge and makes those of P2 and P3 suggestions, sets the verdict, and saves the result file, one per commit. With report_to set, a program also writes a report, on the pull request or as a page in Notion. The agent, an AI, reads the result after the worker's report and comments pass or fail on the Orca item. It asks nothing, and you read it. With verifier_artifacts_dir set, crazy-diamond reads the result file.";
 
 export function draw(p) {
   const [left, main, side] = COLUMNS;
@@ -28,7 +28,7 @@ export function draw(p) {
   const wait = p.card(side, level(row1, 3), "Not now", ["CI is not green, a PR", "below still changes, or", "already verified"], "clock", QUIET);
   const worker = p.card(main, level(row2, 2), "Worker", ["Another AI, 4 at most", "Told not to edit"], "sparkles", AI);
   const result = p.card(left, row3, "Result file", "One per commit", "file-text", QUIET);
-  const verdict = p.card(main, level(row3, 3), "Verdict", ["state.py write-artifact", "Unproven findings turn", "into suggestions"], "terminal", PROGRAM);
+  const verdict = p.card(main, level(row3, 3), "Verdict", ["state.py write-artifact", "P0, P1: block merging", "P2, P3: suggestions"], "terminal", PROGRAM);
   const agent = p.card(side, row3, "The agent", "Reads the result", "sparkles", AI);
   const crazy = p.card(left, level(last + 8, 1), "Findings", "Fixed, declined, asked", "list-checks");
   const orca = p.card(main, last, "Orca", ["A comment to read,", "with no question"], "message-circle");

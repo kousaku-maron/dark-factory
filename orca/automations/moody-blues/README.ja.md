@@ -23,7 +23,7 @@
 
 札と線の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
 
-![moody-blues の流れ。プログラムの precheck が、1分ごとに、自分の open な PR（draft も含む）と、設定した作者の PR から、検証する commit を探す。CI が通っていないとき、下に積まれた PR がまだ変わるとき、検証済みのときは、いまは検証しない（Not now）。base を取り込んだだけで、未決の指摘もない commit には、プログラムが前の結果を引き継ぐ（Carry over）。それ以外は worker が検証する。worker は、編集しないように指示された別の AI で、同時に4つまで動く。プログラムの state.py write-artifact が、証明のない指摘を提案に下げ、判定し、commit ごとに1つの検証結果のファイル（Result file）に残す。report_to を設定すると、プログラムが、PR か Notion のページにレポートも書く。worker の報告のあと、AI のエージェント（The agent）が結果を読み、pass か fail を Orca の item にコメントする。質問はせず、人は読むだけでよい。verifier_artifacts_dir を設定すると、crazy-diamond が検証結果のファイルを読む。](./assets/flow.svg)
+![moody-blues の流れ。プログラムの precheck が、1分ごとに、自分の open な PR（draft も含む）と、設定した作者の PR から、検証する commit を探す。CI が通っていないとき、下に積まれた PR がまだ変わるとき、検証済みのときは、いまは検証しない（Not now）。base を取り込んだだけで、未決の指摘もない commit には、プログラムが前の結果を引き継ぐ（Carry over）。それ以外は worker が検証する。worker は、編集しないように指示された別の AI で、同時に4つまで動く。プログラムの state.py write-artifact が、P0 と P1 の指摘はマージを止めるもの、P2 と P3 は提案とし、判定し、commit ごとに1つの検証結果のファイル（Result file）に残す。report_to を設定すると、プログラムが、PR か Notion のページにレポートも書く。worker の報告のあと、AI のエージェント（The agent）が結果を読み、pass か fail を Orca の item にコメントする。質問はせず、人は読むだけでよい。verifier_artifacts_dir を設定すると、crazy-diamond が検証結果のファイルを読む。](./assets/flow.svg)
 
 ## 必要なもの
 
