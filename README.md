@@ -69,7 +69,7 @@ Once you enable them, the bots do these without asking: open a draft pull reques
 
 ## Start
 
-You need Linux or WSL2, Orca and a bot you made in it, `gh` signed in with `gh auth login`, and Python 3. aerosmith and harvest read Notion, so they also need Codex with Notion connected. moody-blues verifies with [pstack](https://github.com/michael-denyer/pstack-claude), and aerosmith's workers record the screen with `capture` from [`mstack`](./plugins/README.md#install).
+You need Linux or WSL2, Orca and a bot you made in it, `gh` signed in with `gh auth login`, and Python 3. aerosmith and harvest read Notion, so they also need Codex with Notion connected. The skills that you can add to moody-blues' verification are from [pstack](https://github.com/michael-denyer/pstack-claude), and aerosmith's workers record the screen with `capture` from [`mstack`](./plugins/README.md#install).
 
 Clone this repository first:
 

@@ -1,0 +1,316 @@
+"""The decisions of machine_gate.py, with a made-up clock and load. dev/test-run-queue.sh tests it with real processes."""
+import dataclasses
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import machine_gate  # noqa: E402
+from machine_gate import Answer, Load, decide  # noqa: E402
+
+CALM = Load("psi", 39.9, 4.9)
+BUSY = Load("psi", 98, 4)
+NOW = 1_800_000_000
+
+
+class Machine:
+    """A clock that only sleep() moves. later is [(seconds, what happens then)]."""
+    stop_signal = None
+
+    def __init__(self, load, later=()):
+        self.busy, self.passed, self.later = load, 0, sorted(later, key=lambda pair: pair[0])
+
+    def wall(self):
+        return NOW + self.passed
+
+    def steady(self):
+        return self.passed
+
+    def load(self):
+        if isinstance(self.busy, Exception):
+            raise self.busy
+        return self.busy
+
+    def sleep(self, seconds):
+        assert seconds > 0, "would spin"
+        self.passed += seconds
+        while self.later and self.later[0][0] <= self.passed:
+            self.later.pop(0)[1]()
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        self.place = machine_gate.Place(os.path.join(folder, "gate"))
+        self.place.create()
+        self.said = []
+
+    def other_run(self, started=NOW - 600, pid=os.getpid()):
+        slot = self.place.take_slot({"run": "other", "pid": pid, "where": "/work/other", "at": started})
+        self.addCleanup(slot.file.close)
+        self.place.mark_start(started)
+        return slot
+
+    def wait(self, machine):
+        """Waits as a new run does, and returns its "start" line."""
+        log = machine_gate.Log(self.place, "mine", machine.wall, self.said.append)
+        about = {"run": "mine", "pid": os.getpid(), "where": "/work/mine"}
+        slot = machine_gate.wait_for_turn(self.place, about, machine, machine_gate.LIMITS, log, self.said.append)
+        self.addCleanup(slot.file.close)
+        return self.lines("start")[-1]
+
+    def lines(self, event):
+        with open(self.place.log, encoding="utf-8") as f:
+            return [line for line in map(json.loads, f) if line["event"] == event]
+
+
+class Decide(unittest.TestCase):
+    def test_nothing_running_starts_whatever_the_rest_says(self):
+        self.assertEqual(decide(0, 1, BUSY), Answer(True, "idle"))
+        self.assertEqual(decide(0, None, None), Answer(True, "idle"))
+
+    def test_the_minute_after_a_start_waits_even_on_a_calm_machine(self):
+        self.assertEqual(decide(1, 0, CALM), Answer(False, "just-started"))
+        self.assertEqual(decide(1, 59.9, CALM), Answer(False, "just-started"))
+        self.assertEqual(decide(1, 60, CALM), Answer(True, "room"))
+
+    def test_a_start_in_the_future_or_none_counts_as_long_ago(self):
+        self.assertEqual(decide(1, -5, CALM), Answer(True, "room"))
+        self.assertEqual(decide(1, None, CALM), Answer(True, "room"))
+
+    def test_both_the_cpu_and_the_memory_need_room(self):
+        for load, room in [(Load("psi", 39.9, 4.9), True), (Load("psi", 40, 0), False), (Load("psi", 0, 5), False),
+                           (Load("loadavg", 79, 84), True), (Load("loadavg", 80, 0), False),
+                           (Load("loadavg", 0, 85), False)]:
+            self.assertEqual(decide(3, 600, load), Answer(True, "room") if room else Answer(False, "busy"), load)
+
+
+class Wait(Case):
+    def test_an_idle_machine_starts_at_once(self):
+        start = self.wait(Machine(BUSY))
+        self.assertEqual((start["why"], start["waited"], start["others"], start["load"]),
+                         ("idle", 0, 0, dataclasses.asdict(BUSY)))
+        self.assertEqual(self.said, [])
+
+    def test_a_start_is_seen_by_the_next_one(self):
+        self.wait(Machine(CALM))
+        self.assertEqual([run["run"] for run in self.place.running()], ["mine"])
+        self.assertEqual(self.place.since_start(NOW + 7), 7)
+        self.assertEqual(self.wait(Machine(CALM))["waited"], 60)
+
+    def test_waits_for_the_running_one_to_end(self):
+        slot = self.other_run()
+        start = self.wait(Machine(BUSY, [(300, slot.release)]))
+        self.assertEqual((start["why"], start["waited"], start["others"]), ("idle", 300, 0))
+
+    def test_waits_for_the_machine_to_calm_down(self):
+        self.other_run()
+        machine = Machine(BUSY)
+        machine.later = [(120, lambda: setattr(machine, "busy", CALM))]
+        start = self.wait(machine)
+        self.assertEqual((start["why"], start["waited"], start["others"]), ("room", 120, 1))
+
+    def test_starts_without_a_turn_after_45_minutes(self):
+        self.other_run()
+        start = self.wait(Machine(BUSY))
+        self.assertEqual((start["why"], start["waited"]), ("waited-too-long", 2700))
+        self.assertEqual([line["kind"] for line in self.lines("trouble")], ["waited-too-long"])
+
+    def test_waits_behind_the_first_one_even_when_there_is_room(self):
+        first = open(self.place.gate, "a", encoding="utf-8")
+        self.assertTrue(machine_gate._try_lock(first))
+        self.assertEqual(self.wait(Machine(CALM, [(30, first.close)]))["waited"], 30)
+
+    def test_behind_a_first_one_that_never_goes_it_starts_after_45_minutes_and_is_counted(self):
+        with open(self.place.gate, "a", encoding="utf-8") as first:
+            machine_gate._try_lock(first)
+            self.assertEqual(self.wait(Machine(CALM))["why"], "waited-too-long")
+        self.assertEqual([run["run"] for run in self.place.running()], ["mine"])
+
+    def test_those_that_reach_the_45_minutes_together_still_start_a_minute_apart(self):
+        self.other_run()
+        machine = Machine(BUSY, [(2695, lambda: self.place.mark_start(NOW + 2695))])
+        self.assertEqual(self.wait(machine)["waited"], 2760)
+
+    def test_the_file_of_a_dead_run_does_not_count_and_goes_away(self):
+        self.other_run().file.close()
+        self.assertEqual(self.wait(Machine(BUSY))["why"], "idle")
+        self.assertEqual(len(os.listdir(self.place.running_dir)), 1)
+
+    def test_a_load_nobody_can_read_does_not_hold_a_run_up(self):
+        self.other_run()
+        start = self.wait(Machine(ValueError("no numbers")))
+        self.assertEqual((start["why"], start["load"]), ("unmeasured", None))
+        self.assertEqual([(line["kind"], line["detail"]) for line in self.lines("trouble")],
+                         [("load-unreadable", "no numbers")])
+
+    def test_a_lock_whose_run_is_gone_is_logged_once(self):
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.other_run(pid=gone.pid)
+        self.wait(Machine(BUSY))
+        self.assertEqual([line["about"] for line in self.lines("trouble") if line["kind"] == "lock-left"], ["other"])
+
+    def test_says_each_minute_what_it_waits_for(self):
+        slot = self.other_run(started=NOW - 600)
+        self.wait(Machine(BUSY, [(150, slot.release)]))
+        self.assertEqual(len(self.said), 4)  # at 0, 60 and 120 seconds, and the start
+        self.assertIn("other for 10m", self.said[0])
+        self.assertIn("CPU pressure 98%", self.said[0])
+        self.assertIn("other for 11m", self.said[1])
+        self.assertIn("starts after 2m", self.said[3])
+
+    def test_stops_waiting_on_a_signal_and_leaves_nothing(self):
+        self.other_run()
+        machine = Machine(BUSY)
+        machine.later = [(20, lambda: setattr(machine, "stop_signal", 15))]
+        with self.assertRaises(machine_gate.Interrupted):
+            self.wait(machine)
+        self.assertEqual([run["run"] for run in self.place.running()], ["other"])
+        with open(self.place.gate, "a", encoding="utf-8") as gate:
+            self.assertTrue(machine_gate._try_lock(gate))
+
+    def test_a_run_is_counted_from_its_start_while_others_clean_up(self):
+        stop = threading.Event()
+
+        def clean():
+            while not stop.is_set():
+                self.place.running()
+
+        cleaners = [threading.Thread(target=clean) for _ in range(3)]
+        for cleaner in cleaners:
+            cleaner.start()
+        try:
+            for i in range(300):
+                slot = self.place.take_slot({"run": i})
+                self.assertEqual([run["run"] for run in self.place.running()], [i])
+                slot.release()
+        finally:
+            stop.set()
+            for cleaner in cleaners:
+                cleaner.join()
+
+
+# With the real Machine, in a process of its own because it sets signal handlers. Its load comes from a program, as on a
+# Mac.
+REAL_WAIT = """
+import dataclasses, subprocess, sys
+import machine_gate as gate
+
+class Machine(gate.Machine):
+    looks = 0
+
+    def load(self):
+        self.looks += 1
+        subprocess.run(["true"], check=True)
+        return gate.Load("loadavg", 98, 4)
+
+machine, place = Machine(), gate.Place(sys.argv[1])
+limits = dataclasses.replace(gate.LIMITS, look_every=0.5, longest_wait=2)
+log = gate.Log(place, "mine", machine.wall, gate.say)
+gate.wait_for_turn(place, {"run": "mine"}, machine, limits, log, gate.say)
+print(machine.looks)
+"""
+
+
+class RealWait(Case):
+    def test_a_program_that_tells_the_load_does_not_cut_the_time_between_two_looks_short(self):
+        self.other_run(started=time.time() - 600)  # not NOW, because the real Machine has the real clock
+        done = subprocess.run([sys.executable, "-c", REAL_WAIT, self.place.path], check=True, capture_output=True,
+                              text=True, timeout=60, env={**os.environ, "PYTHONPATH": os.path.dirname(machine_gate.__file__)})
+        self.assertLessEqual(int(done.stdout), 5)  # at 0, 0.5, 1, 1.5, and 2 seconds
+
+
+class Ask(Case):
+    def ask(self, load=CALM):
+        return machine_gate.ask(self.place, read=lambda: load, wall=lambda: NOW)
+
+    def test_answers_as_the_first_in_the_queue_would_and_leaves_no_trace(self):
+        self.assertEqual(self.ask(), Answer(True, "idle"))
+        self.other_run()
+        self.assertEqual(self.ask(), Answer(True, "room"))
+        self.assertEqual(self.ask(), Answer(True, "room"))
+        self.assertEqual(self.ask(BUSY), Answer(False, "busy"))
+
+    def test_no_while_another_one_waits(self):
+        with open(self.place.gate, "a", encoding="utf-8") as first:
+            machine_gate._try_lock(first)
+            self.assertEqual(self.ask(), Answer(False, "not-first"))
+
+    def test_yes_when_the_gate_fails(self):
+        shutil.rmtree(self.place.path)
+        with open(self.place.path, "w", encoding="utf-8"):
+            pass
+        self.assertTrue(self.ask(BUSY).start)
+
+
+class Report(Case):
+    def log(self, run, *events):
+        log = machine_gate.Log(self.place, run, lambda: NOW, self.said.append)
+        for event, more in events:
+            log.add(event, **more)
+        return log
+
+    def test_sums_up_what_the_log_has(self):
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+
+        def wait(pid=gone.pid):
+            return "wait", {"pid": pid, "where": "/work/a", "command": "x"}
+
+        def start(waited, others=0, why="idle"):
+            return "start", {"why": why, "waited": waited, "others": others, "load": None}
+
+        self.log("a", wait(), start(0), ("end", {"outcome": "passed"}))
+        self.log("b", wait(), start(120, 1, "room"), ("end", {"outcome": "failed"}))
+        self.log("c", wait(), start(2700, 2, "waited-too-long"), ("end", {"outcome": "timeout"})) \
+            .trouble("waited-too-long", "x")
+        self.log("d", wait(), start(60))
+        self.log("e", wait(os.getpid()))
+        for reader in ("f", "g"):  # two runs saw the same lock
+            self.log(reader, wait(), ("end", {"outcome": "interrupted"})).trouble("lock-left", "x", "b")
+        with open(self.place.log, "a", encoding="utf-8") as f:
+            f.write('{"event": "wai')
+        text = machine_gate.report(self.place)
+        for part in ("7 runs", "interrupted 2, passed 1, failed 1, timeout 1, no end in the log 1, waiting now 1",
+                     "median 1m, longest 45m, 3 of 4 at all", "most 3; 1 at once 2 times, 2 at once 1 times",
+                     "exceptions: interrupted 2, waited-too-long 1, timeout 1, no end in the log 1",
+                     "may have kept after its run: 1"):
+            self.assertIn(part, text)
+
+    def test_an_empty_log(self):
+        self.assertIn("No runs", machine_gate.report(self.place))
+
+    def test_a_long_log_moves_aside_and_still_counts(self):
+        limits = dataclasses.replace(machine_gate.LIMITS, log_bytes=100)
+        for run in ("a", "b"):
+            log = self.log(run, ("wait", {"pid": os.getpid(), "where": "/", "command": "x" * 100}))
+            log.rotate(limits.log_bytes)
+        self.assertFalse(os.path.exists(self.place.log))
+        self.assertIn("1 runs", machine_gate.report(self.place))
+
+
+class ReadLoad(unittest.TestCase):
+    def test_this_machine_tells_its_load(self):
+        load = machine_gate.read_load()
+        self.assertGreaterEqual(load.cpu, 0)
+        self.assertTrue(0 <= load.memory <= 100, load)
+
+    def test_the_memory_of_a_mac(self):
+        vm_stat = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+                   "Pages free:                               10000.\n"
+                   "Pages active:                            300000.\n"
+                   "Pages inactive:                          200000.\n"
+                   "Pages speculative:                         2144.\n")
+        self.assertAlmostEqual(machine_gate.memory_used_on_macos(vm_stat, 16 * 2 ** 30), 79.8, places=1)
+
+
+if __name__ == "__main__":
+    unittest.main()

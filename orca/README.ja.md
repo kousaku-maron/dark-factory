@@ -7,7 +7,7 @@ Orca のボットに入れる部品。ボットの持ち主が、Automation を�
 | Automation | すること | 動く間隔の既定 |
 |---|---|---|
 | [`aerosmith`](./automations/aerosmith/README.ja.md) | 自分に割り当てられた Notion のチケットから draft PR を作る | 30分 |
-| [`moody-blues`](./automations/moody-blues/README.ja.md) | 自分の open な PR を、コードを変えないよう指示した別コンテキストの worker に検証させ、証明できた破綻を証跡として残す | 1分 |
+| [`moody-blues`](./automations/moody-blues/README.ja.md) | 自分の open な PR を、コードを変えないよう指示した別コンテキストの worker に検証させ、見つけた問題を証跡として残す | 1分 |
 | [`crazy-diamond`](./automations/crazy-diamond/README.ja.md) | 自分の open な PR を見張り、新しいコンフリクト、CI の失敗、コメントを worker に片付けさせる | 1分 |
 | [`harvest`](./automations/harvest/README.ja.md) | チケット・PR・issue を紐付けて、チケットの状態を管理する。状態の食い違いは、設定した原因のものだけ自動で直し、ほかは人に聞く | 15分 |
 | [`hierophant-green`](./automations/hierophant-green/README.ja.md) | 登録した Slack のスレッドの、答えるべき書き込みに、期限まで代わりに答える | 1分 |

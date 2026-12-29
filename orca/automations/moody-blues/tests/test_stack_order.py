@@ -636,6 +636,16 @@ class LostWorkers(TurnCase):
         self.verify(7)
         self.assertEqual(self.tick(), [1])
 
+    def test_a_worker_that_lives_after_orca_said_it_ended_keeps_its_slot(self):
+        self.orca()
+        self.age(started_at=ago(minutes=6))
+        self.assertEqual((self.tick(), self.running()), ([], [1]))
+        self.age(ended_at=ago(minutes=11), asked_at=ago(minutes=11))
+        self.orca(**{self.record["dispatch"]: LIVE})
+        self.assertEqual((self.tick(), self.running()), ([], [1]))
+        record = self.workers()[key(1)]
+        self.assertEqual((record["run"], record["ended_at"]), (self.record["run"], None))
+
     def test_an_agent_that_died_before_it_recorded_a_dispatch(self):
         self.age(dispatch=None, started_at=ago(minutes=14))
         self.assertEqual((self.tick(), self.running()), ([], [1]))

@@ -4,6 +4,7 @@ findings relate to the earlier ones of the PR, and what it must not leave out. P
 from __future__ import annotations
 
 import datetime
+import os
 
 from artifact_fields import (
     TEXT_LIMITS,
@@ -21,7 +22,8 @@ from artifact_fields import (
     validate_repo,
     validate_sha,
 )
-from moody_blues import VALID_SKILLS
+from moody_blues import REVIEWS, VALID_SKILLS
+from reviews import SEVERITIES, ReviewError, load as load_review
 from state_files import utcnow
 from verification_artifacts import (
     CHECKED_BY,
@@ -41,7 +43,6 @@ from verification_artifacts import (
 )
 
 REVIEW_MODES = ("full", "incremental")
-SEVERITIES = ("blocking", "suggestion")
 VERDICTS = ("pass", "fail")
 _MISSING = object()
 
@@ -68,6 +69,7 @@ _ARTIFACT_KEYS = {
 _FINDING_KEYS = {
     "skill",
     "severity",
+    "original_severity",
     "file",
     "line",
     "summary",
@@ -198,6 +200,41 @@ def _normalize_decision_ids(raw, where, known_decisions):
         if not isinstance(decision_id, str) or decision_id not in known_decisions:
             raise ArtifactError(f"{where}[{n}]: must be the id of a spec decision, got {decision_id!r}")
     return raw
+
+
+def _normalize_severity(finding, skill, failure_path, severity_before, where, problems):
+    """The severity to save. severity_before is the one the finding had when it was last raised, or None."""
+    proven = bool(failure_path.strip())
+    if skill not in REVIEWS:
+        if "original_severity" in finding:
+            raise ArtifactError(f"{where}.original_severity: leave it out; a finding of {skill} has a severity")
+        severity = finding.get("severity")
+        if not isinstance(severity, str) or severity not in SEVERITIES:
+            raise ArtifactError(f"{where}.severity: must be one of {', '.join(SEVERITIES)}, got {severity!r}")
+        return severity if proven else "suggestion"
+    if "severity" in finding:
+        raise ArtifactError(f"{where}.severity: leave it out; it follows from the original_severity of a {skill} finding")
+    severity = _severity_of_review(finding, skill, severity_before, where)
+    if severity == "blocking" and not proven:
+        problems.append(f"{where}.failure_path: required, because this finding is saved as blocking; write the conditions "
+                        "and the code path that lead to the failure, and leave original_severity as the review gave it")
+    return severity
+
+
+def _severity_of_review(finding, skill, severity_before, where):
+    try:
+        review = load_review(skill)
+    except ReviewError as e:
+        raise ArtifactError(str(e)) from None
+    if "original_severity" not in finding:
+        raise ArtifactError(f"{where}.original_severity: required; null when the review gave none")
+    given = finding["original_severity"]
+    if given is None:
+        return severity_before if severity_before in SEVERITIES else review.without_severity
+    if not isinstance(given, str) or given not in review.severities:
+        allowed = " or ".join((*review.severities, "null"))
+        raise ArtifactError(f"{where}.original_severity: must be {allowed}, exactly as the review gave it, got {given!r}")
+    return review.severities[given]
 
 
 def _normalize_status(item, where, skills_run, problems):
@@ -339,6 +376,7 @@ def normalize_artifact(raw, artifacts_dir, base_sha=None):
         raise ArtifactError("checked: must be a non-empty list when skills_run is not empty")
     known_decisions = {decision["id"]: decision["topic"] for decision in report["spec"]["decisions"]}
     said = said_about(saved)
+    raised_as = {e.fingerprint: e.finding.get("severity") for e in earlier_findings(saved)}
 
     normalized_findings = []
     for idx, finding in enumerate(require_list(raw.get("findings"), "findings")):
@@ -349,13 +387,11 @@ def normalize_artifact(raw, artifacts_dir, base_sha=None):
         if not isinstance(skill, str) or skill not in VALID_SKILLS:
             raise ArtifactError(f"{where}.skill: must be one of {', '.join(VALID_SKILLS)}, got {skill!r}")
 
-        severity = finding.get("severity")
-        if not isinstance(severity, str) or severity not in SEVERITIES:
-            raise ArtifactError(f"{where}.severity: must be one of {', '.join(SEVERITIES)}, got {severity!r}")
-
         file_path = require_text(finding.get("file"), f"{where}.file")
         if not is_one_line(file_path):
             raise ArtifactError(f"{where}.file: must be one line")
+        if skill in REVIEWS and os.path.isabs(file_path):  # a review prompt may ask for the path on this computer
+            raise ArtifactError(f"{where}.file: must be the path from the root of the repository, got {file_path!r}")
 
         line = finding.get("line")
         if line is not None and (isinstance(line, bool) or not isinstance(line, int) or line < 1):
@@ -390,13 +426,11 @@ def normalize_artifact(raw, artifacts_dir, base_sha=None):
             raise ArtifactError(f"{where}.failure_path: must be a string or null")
 
         decision_ids = _normalize_decision_ids(finding.get("decision_ids"), f"{where}.decision_ids", known_decisions)
-
-        if severity == "blocking" and not failure_path.strip():
-            severity = "suggestion"
+        severity_before = raised_as.get(finding_fingerprint(finding))
 
         normalized_findings.append({
             "skill": skill,
-            "severity": severity,
+            "severity": _normalize_severity(finding, skill, failure_path, severity_before, where, problems),
             "file": file_path,
             "line": line,
             "summary": summary,

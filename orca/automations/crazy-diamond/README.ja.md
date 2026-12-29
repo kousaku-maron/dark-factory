@@ -456,6 +456,8 @@ authors:
 
 `workers.json` で動いていることになっている worker について、precheck は 5 分ごとに Orca に聞く。worker が終わっていて、10 分たっても誰も `state.py done` を実行していなければ、枠を空け、その PR を同じイベントのまま元の順番で待ち行列に戻す。dispatch を記録する前にエージェントの実行が落ちた PR は 15 分後に、Orca が何も答えないまま 6 時間たった worker も、同じように戻す。エージェントが先に気づいたときは、`--head-sha` を付けずに `state.py done --run` を実行し、次の precheck が同じように戻す。続けて 3 回失われた PR と、ラウンド上限で失われた PR は待ち行列から外し、エージェントが一度だけ、その PR の Orca item を Needs you にする。新しい変化が来れば、失われた worker が持っていた変化も合わせて、また試す。
 
+再起動の後は、まだ動いている worker を Orca が終わったと答えるおそれがある。そのため precheck は、この 10 分の間も聞き直し、10 分たったときにもう一度聞く。動いているという答えが来れば、worker の記録をそのまま残す。10 分たったときに Orca がはっきり答えなければ、答えが来るまで待つ（長くて 6 時間）。`--head-sha` を付けない `state.py done` の後は、もう聞かない。
+
 Orca が動いていると答える worker は、どれだけ長く動いていても、端末で答えを待っていても、枠を持ち続ける。止めるには `orca orchestration worker-stop` を使う。
 
 worker を始めるたびに、別の `run` の id が付く。worker は最初に、その id で `state.py started` を実行する。失敗したら、その PR には別の worker がいるので、何も変えない。

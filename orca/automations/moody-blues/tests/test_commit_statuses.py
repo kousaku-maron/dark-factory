@@ -11,7 +11,7 @@ from unittest import mock
 from test_authors import BOT, by
 from test_moody_blues import (OTHER_REPO, REPO, SHA1, SHA2, SHA3, check_run, make_artifact, make_finding, make_past, model,
                               moody_blues, pr_node, status_ctx)
-from test_refusals import CONFIG, KEY, ScriptCase
+from test_refusals import CONFIG, INTERROGATE, KEY, ScriptCase
 import commit_status
 import pr_statuses
 import state_files
@@ -63,7 +63,7 @@ class Config(unittest.TestCase):
 class StatusCase(ScriptCase):
     def setUp(self):
         super().setUp()
-        self.write_config(ON)
+        self.write_config(ON + INTERROGATE)
         self.seed_seen()
 
     def precheck(self, *args, code=None, **kwargs):
@@ -274,7 +274,7 @@ class Writing(StatusCase):
         self.assertEqual([pr["key"] for pr in json.loads(r.stdout)["prs"]], [KEY])
 
     def test_without_the_setting_nothing_is_written_and_a_stop_goes_away(self):
-        self.write_config(CONFIG)
+        self.write_config(CONFIG + INTERROGATE)
         self.write_state("stop.json", json.dumps({"kind": "status"}))
         self.github(pr_node(1), pr_node(2, sha=SHA2, contexts=[check_run("ci"), mark(None)]))
         self.precheck(code=0)

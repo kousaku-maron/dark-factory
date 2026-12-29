@@ -1,4 +1,5 @@
-"""The one place that writes what moody-blues saves: its state files and the verification artifacts.
+"""The one place that writes what moody-blues saves: its state files, the verification artifacts, and the originals of the
+reviews.
 
 `with locked(state) as writer` is the only way to get a writer, so nothing is written without <state>/state.lock. Read
 what a write depends on inside the same block: another command may have changed it before. Each saved file has one
@@ -73,6 +74,16 @@ class _Writer(Writer):
             raise ArtifactExistsError(f"artifact already exists: {os.path.basename(path)}")
         self._put(path, artifact)
 
+    def write_original(self, path, text):
+        """What a review printed never changes either: raises ArtifactExistsError when the file is there."""
+        if os.path.lexists(path):
+            raise ArtifactExistsError(f"original already exists: {path}")
+        self._put_text(path, text)
+
     def _put(self, path, data):
         if not self._dry_run:
             super()._put(path, data)
+
+    def _put_text(self, path, text):
+        if not self._dry_run:
+            super()._put_text(path, text)

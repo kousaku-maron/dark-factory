@@ -211,6 +211,38 @@ class NothingOfAReportLeaks(ReportCase):
         self.in_notion(env={"CODEX_BIN": "/nonexistent/codex"})
 
 
+class TheOriginalOfAReviewStaysHere(ReportCase):
+    """What a read-only review ended with goes nowhere, while the finding saved from it goes where report_to says."""
+    ORIGINAL = "ZQXORIGINAL"
+
+    def verify(self, **github):
+        self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": [pr_node(1)], **github})
+        r = self.run_script("state.py", "write-original", REPO, "1", SHA1, "codex-review",
+                            stdin_text=json.dumps({"findings": [{"title": self.ORIGINAL, "priority": 1}]}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        finding = secret_finding(skill="codex-review", original_severity="P1")
+        del finding["severity"]
+        self.write(skills_run=["codex-review"], findings=[finding])
+        for _ in range(2):
+            self.precheck()
+            self.settle()
+        self.assertEqual(self.status()[0], FAILED)
+        self.assertNotIn(self.ORIGINAL, json.dumps(self.calls()))
+
+    def test_notion_has_the_finding_only(self):
+        self.verify(visibility={REPO: "PUBLIC"})
+        self.assertNotIn(SECRET, json.dumps(self.calls()))
+        told = json.dumps(self.notion.calls)
+        self.assertIn(SECRET, told)
+        self.assertNotIn(self.ORIGINAL, told)
+
+    def test_a_private_pull_request_has_the_finding_only(self):
+        self.report_to("report_to: github\n")
+        self.verify()
+        self.assertEqual(len(self.puts()), 1)
+        self.assertIn(SECRET, self.puts()[0]["stdin"])
+
+
 class TheLinkOfTheStatus(ReportCase):
     def setUp(self):
         super().setUp()
