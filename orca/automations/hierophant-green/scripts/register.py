@@ -66,11 +66,13 @@ def kept(threads, at):
 def ended_waits(p):
     """The progress fields that end every wait for messages from before a new registration, which never wake the agent:
     the consult wait, and the claim of a post nobody knows the end of. No run answers the claim's messages any more, and
-    the precheck knows its reply by the text when that still shows up (precheck.settle_unmatched)."""
+    the precheck knows its reply by the text when that still shows up (precheck.settle_unmatched). A follow-up that does
+    not show up is still told to the owner (precheck.settle_lost)."""
     claim = p.get("posting")
     if not claim:
         return {"consult_until": None}
     return dict(hierophant.settled_fields(p, claim["up_to"]), consult_until=None, posting=None,
+                lost_follow_ups=hierophant.with_lost(p, claim),
                 unmatched_reply=hierophant.unmatched_reply(claim["text"], claim["at"]))
 
 

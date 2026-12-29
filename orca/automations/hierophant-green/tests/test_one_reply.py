@@ -38,6 +38,8 @@ class OneReply(Race):
         progress = self.state("progress.json")
         if "posting" in progress[ID]:
             progress[ID]["posting"]["at"] = f"{float(progress[ID]['posting']['at']) - minutes * 60:.6f}"
+        for lost in progress[ID].get("lost_follow_ups", ()):
+            lost["at"] = f"{float(lost['at']) - minutes * 60:.6f}"
         if "unmatched_reply" in progress[ID]:
             at = hierophant.parse_iso(progress[ID]["unmatched_reply"]["at"]) - datetime.timedelta(minutes=minutes)
             progress[ID]["unmatched_reply"]["at"] = hierophant.iso(at)
@@ -57,7 +59,7 @@ class OneReply(Race):
         with mock.patch.object(hierophant, "run_adapter", slowly):
             return self.main(slack, *self.command(*args, **more)[1:])
 
-    def killed(self, *, after_post):
+    def killed(self, command=None, *, after_post):
         """Kills a run's slack.py post while its adapter runs, before or after the reply is in the thread."""
         adapter = os.path.join(self.home, "killing_adapter.py")
         with open(adapter, "w", encoding="utf-8") as f:
@@ -76,7 +78,7 @@ sys.exit(code)
             before = f.read()
         with open(config, "w", encoding="utf-8") as f:
             f.write(before.replace(os.path.join(HERE, "fake_slack.py"), adapter))
-        self.assertEqual(self.answer().returncode, -signal.SIGKILL)
+        self.assertEqual(self.run_script(*(command or self.command())).returncode, -signal.SIGKILL)
         with open(config, "w", encoding="utf-8") as f:
             f.write(before)
 
@@ -220,6 +222,7 @@ class Dies(OneReply):
         lost = self.run_script("slack.py", "post", ID, "--text-file", self.reply("Friday"), "--follow-up", FIRST["ts"])
         self.assertEqual(lost.returncode, 1)
         self.assertIn("no run posts a follow-up again, so say it on the thread's Orca item", lost.stderr)
+        self.ok("state.py", "ack-lost", ID, self.state("progress.json")[ID]["posting"]["at"])
         self.later(minutes=11)
         self.assertEqual(self.precheck().returncode, 1)
         self.assertNotIn("posting", self.state("progress.json")[ID])
@@ -385,6 +388,154 @@ class Dies(OneReply):
                 self.assertEqual(self.precheck().returncode, 0)
                 mine = ["mine?"] if reply_to_owner == "true" else []
                 self.assertEqual(self.unanswered(), {ID: mine + ["another question?"]})
+
+
+class LostFollowUp(OneReply):
+    """The answer that a reply promised for later does not reach the thread, and no run is left to say so."""
+
+    def follow_up(self, text="Friday"):
+        return "slack.py", "post", ID, "--text-file", self.reply(text), "--follow-up", FIRST["ts"]
+
+    def promise(self):
+        self.wake(FIRST)
+        self.assertEqual(self.answer(text="I will check").returncode, 0)
+        self.end_run()
+
+    def promise_and_die(self, *, after_post=False):
+        self.promise()
+        self.killed(self.follow_up(), after_post=after_post)
+
+    def told(self):
+        """The texts of the lost answers that the precheck wakes a run for now."""
+        code = self.precheck().returncode
+        lost = (self.state("pending.json") or {}).get("lost_follow_ups", [])
+        self.assertEqual(code, 0 if lost else 1)
+        return [e["text"] for e in lost]
+
+    def ack(self):
+        [lost] = self.state("pending.json")["lost_follow_ups"]
+        return self.run_script("state.py", "ack-lost", ID, lost["at"])
+
+    def show_in_thread(self, text="Friday"):
+        with open(self.fixture, encoding="utf-8") as f:
+            messages = json.load(f)["threads"][ID]
+        self.threads({ID: [*messages, msg(9, OWNER, text)]})
+
+    def test_wakes_a_run_once_which_posts_nothing(self):
+        self.promise_and_die()
+        self.assertEqual(self.told(), [], "it may still arrive")
+        self.later(minutes=11)
+        self.assertEqual(self.told(), ["Friday"])
+        [lost] = self.state("pending.json")["lost_follow_ups"]
+        self.assertEqual((lost["id"], lost["registration"]["url"], lost["up_to"]), (ID, LINK, FIRST["ts"]))
+        self.assertEqual(self.ack().returncode, 0)
+        self.end_run()
+        self.later(minutes=30)
+        self.assertEqual((self.told(), self.replies()), ([], ["I will check"]))
+
+    def test_wakes_the_next_run_too_when_the_one_that_tells_dies(self):
+        self.promise_and_die()
+        self.later(minutes=11)
+        self.assertEqual(self.told(), ["Friday"])
+        self.later(minutes=25)
+        self.assertEqual(self.told(), ["Friday"])
+
+    def test_in_the_thread_after_all_wakes_nobody(self):
+        self.promise_and_die(after_post=True)
+        self.later(minutes=11)
+        self.assertEqual(self.told(), [])
+
+    def test_that_shows_up_before_the_next_run_tells_wakes_nobody(self):
+        self.config(max_active=5, reply_to_owner="false")
+        self.promise_and_die()
+        self.later(minutes=11)
+        self.assertEqual(self.told(), ["Friday"])
+        self.show_in_thread()
+        self.later(minutes=25)
+        self.save("pending.json", None, minutes_old=25)
+        self.assertEqual(self.precheck().returncode, 1)
+
+    def test_posted_again_before_the_next_run_tells_wakes_nobody(self):
+        self.promise_and_die()
+        self.later(minutes=11)
+        self.assertEqual(self.told(), ["Friday"])
+        self.ok(*self.follow_up())
+        self.end_run()
+        self.assertEqual(self.told(), [])
+
+    def test_whose_run_lost_the_answer_and_then_died_wakes_a_run(self):
+        self.promise()
+        self.fail_op("post_reply", kind="adapter", message="timed out")
+        self.assertEqual(self.run_script(*self.follow_up()).returncode, 1)
+        self.later(minutes=11)
+        self.assertEqual(self.told(), ["Friday"])
+
+    def test_is_told_after_a_new_registration_which_does_not_wait_for_it(self):
+        self.promise_and_die()
+        self.ok("register.py", "stop", LINK)
+        self.ok("register.py", "add", LINK)
+        self.assertEqual(self.told(), [], "it may still arrive")
+        self.later(minutes=11)
+        self.assertEqual(self.told(), ["Friday"])
+
+    def test_that_arrives_after_a_new_registration_wakes_nobody(self):
+        self.promise_and_die()
+        self.ok("register.py", "stop", LINK)
+        self.ok("register.py", "add", LINK)
+        self.show_in_thread()
+        self.assertEqual(self.told(), [])
+        self.later(minutes=11)
+        self.assertEqual(self.told(), [])
+
+    def test_is_told_after_the_registration_expired(self):
+        self.promise_and_die()
+        self.later(minutes=11)
+        self.assertEqual(self.told(), ["Friday"])
+        self.expire()
+        self.later(minutes=25)
+        self.assertEqual(self.told(), ["Friday"])
+
+    def test_told_with_the_expiry_is_not_told_again_after_a_new_registration(self):
+        self.promise_and_die()
+        self.expire()
+        self.assertEqual(self.precheck().returncode, 0)
+        self.ack_expired()
+        self.end_run()
+        self.ok("register.py", "add", LINK)
+        self.later(minutes=11)
+        self.assertEqual(self.told(), [])
+
+    def test_told_with_the_stop_is_not_told_again_after_a_new_registration(self):
+        self.promise_and_die()
+        fixture = json.loads(open(self.fixture, encoding="utf-8").read())["threads"]
+        self.fail_op("read_thread", kind="permanent", message="channel_not_found")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.ack_stopped()
+        self.end_run()
+        self.threads(fixture)
+        self.ok("register.py", "add", LINK)
+        self.later(minutes=11)
+        self.assertEqual(self.told(), [])
+
+    def test_is_told_while_the_thread_waits_on_the_consult_bot(self):
+        self.promise_and_die()
+        self.ok("register.py", "stop", LINK)
+        self.ok("register.py", "add", LINK)
+        progress = self.state("progress.json")
+        waits_until = hierophant.now() + datetime.timedelta(hours=2)
+        progress[ID]["consult_until"] = hierophant.iso(waits_until)
+        self.save("progress.json", progress)
+        self.later(minutes=11)
+        self.assertEqual(self.told(), ["Friday"])
+
+    def test_told_by_two_runs_is_acknowledged_once(self):
+        self.promise_and_die()
+        self.later(minutes=11)
+        self.assertEqual(self.told(), ["Friday"])
+        self.assertEqual(self.ack().returncode, 0)
+        late = self.ack()
+        self.assertEqual(late.returncode, 1)
+        self.assertIn("no lost follow-up", late.stderr)
 
 
 if __name__ == "__main__":

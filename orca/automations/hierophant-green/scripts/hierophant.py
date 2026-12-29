@@ -487,6 +487,15 @@ def with_posted(p, ts):
     return ([t for t in p.get("posted") or [] if t != ts] + [ts])[-POSTED_KEPT:]
 
 
+def with_lost(p, claim):
+    """`lost_follow_ups` once a claim (state.claim_post) ends with no reply in the thread. Only a follow-up is added, whose
+    message wakes no run again, and only when no run told the owner (`told`)."""
+    lost = p.get("lost_follow_ups") or []
+    if claim.get("follow_up") and not claim.get("told"):
+        lost = lost + [{k: claim[k] for k in ("up_to", "at", "text")}]
+    return lost or None
+
+
 def unmatched_reply(text, posted_at):
     """The `unmatched_reply` of a reply posted at the time posted_at whose ts is not known, which
     precheck.settle_unmatched ends."""
