@@ -2,7 +2,7 @@
 
 > [English (`ci.md`)](./ci.md) | **日本語 (`ci.ja.md`)**
 
-CI がどのテストを動かすか、どの PR が自動でマージされるかを調べるときに読みます。PR を出すだけなら、[CONTRIBUTING.ja.md](../CONTRIBUTING.ja.md) で足ります。
+CI がどのテストを動かすか、どの PR が自動でマージされるか、重いテストを GitHub でどう流すかを調べるときに読みます。PR を出すだけなら、[CONTRIBUTING.ja.md](../CONTRIBUTING.ja.md) で足ります。
 
 ## main で動くテスト
 
@@ -77,6 +77,27 @@ shellcheck は、シャードが `dev/check-repo.sh`、`dev/test-check-repo.sh`�
 各テストのコストと分割数は `dev/run-all.sh` の `cost_of` にあります。`dev/test-check-repo.sh`、`apps/pstack-out-of-tree/tests/test-pre-tool-use.sh`、`apps/pstack-out-of-tree/tests/test-guardrail-runner.sh`、`orca/` の下のテストは `TEST_PART=<k>/<n>` を読み、その部分のケースだけを実行します。`--shard` は、コストの大きい部分から順に、その時点でコストの合計がいちばん小さいシャードへ割り当てます。
 
 `main` の ruleset が求める `check-repo (ubuntu-latest)` は、Ubuntu と Bash 3.2 のシャードがすべて成功したときに成功します。macOS を待つものはありません。ジョブの中では、テストはすべての CPU を使います。`dev/test-check-repo.sh` はケースを同時に実行し、`dev/check-repo.sh` は shellcheck を 4 ファイルずつ並列に実行し、`orca/` の下のテストは `dev/lib/unittest_parallel.py` で CPU ごとに 1 プロセスずつ実行します。
+
+## 重いテストと TLA+ を GitHub で流す
+
+手元のマシンが混んでいるときや、TLA+ の設定に時間がかかるときは、GitHub のマシンで流します。コマンドは終わるまで待ち、成否を終了コードで返し、失敗したもののログを出します。ログはすべて `.cache/remote-run/<run id>/` に残ります。
+
+```bash
+./dev/remote-run.sh tests --changed                      # ブランチに要るテスト
+./dev/remote-run.sh tests dev/test-check-repo.sh         # 名前を挙げたテスト
+./dev/remote-run.sh tla crazy-diamond-dispatch/Base      # TLA+ の設定 1 つ
+./dev/remote-run.sh tla bot-network-delivery             # スキルの設定すべて
+./dev/remote-run.sh watch <run id>                       # 流した実行に戻る
+```
+
+- 先に commit して push します。流すのは push 済みのブランチの先頭で、コマンドが代わりに push することはありません。このリポジトリは公開されているので、push した内容も、実行の記録とログも公開されます。
+- 指定できる名前は `--list` で出ます。それ以外は受け付けません。
+- Ctrl-C を押しても、待つ時間（テストは 60 分、TLA+ は 420 分。`--wait <分>` で変えられます）が過ぎても、GitHub での実行は続きます。戻り方と止め方は、コマンドが表示します。終了コードの一覧は `--help` にあります。
+- TLA+ は設定ごとに 1 つのジョブになり、同時に 4 つまで動きます。GitHub はジョブを 6 時間で打ち切るので、その前に、345 分で TLC を止めます。そこまでに終わった規則はログに残ります。
+- 同じ commit を 2 人が同時に流しても、互いに影響しません。必須チェックにも Auto-merge の判定にも数えられず、PR の CI はこれまでどおり動きます。
+- GitHub の規約により、GitHub のマシンはこのリポジトリの開発に関係する計算にだけ使えます。ほかのものは流さないでください。
+
+ワークフローは `.github/workflows/remote-run.yml` です。GitHub はブランチにあるものを使うので、これが入る前のブランチには、先に `main` を取り込んでください。
 
 ## Auto-merge
 
