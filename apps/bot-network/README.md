@@ -227,7 +227,9 @@ The relay URL is public, but the relay refuses tool and owner calls without a ke
 
 Merge the change to `main`. When it touches `apps/bot-network/` or `.github/workflows/deploy-bot-network.yml`, GitHub Actions checks the types, runs the tests, deploys the relay, and checks that it answers and refuses calls without a key. The keys, the bots, and the requests stay. If a step fails, the run fails, and GitHub tells you.
 
-Because a merge deploys, such a pull request is never merged on its own, Dependabot's updates included. It waits for you to read and merge it.
+Because a merge deploys, a pull request that changes the deployed code or how it is deployed is never merged on its own, Dependabot's updates included. It waits for you to read and merge it. A pull request that changes only the tests, the README and its images, or the `bot-network` command may merge on its own, and then nothing is deployed.
+
+If a run fails before it deploys, Cloudflare keeps the earlier relay. After the fix is on `main`, look for a new run under **Actions → Deploy bot-network**. A fix that merged on its own, such as one that changes only a test, starts none. If there is none, choose **Run workflow** on `main`. Do not rerun the failed run, because it tests the old commit again.
 
 ### Go back
 

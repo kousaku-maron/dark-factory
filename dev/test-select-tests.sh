@@ -99,6 +99,7 @@ OWNER_CONTACT=orca/automations/tests/test-owner-contact.sh
 owner_contact() { file "$OWNER_CONTACT" '#!/usr/bin/env bash' 'node "$HERE/cards.test.js"' "$@"; }
 owner_contact "# test-reads: orca/automations/<bot>/scripts/run.py orca/automations/<bot>/README.md" 'for bot in "$DIR"/*/; do cat "$bot/README.md"; done'
 file orca/plugins/panel/panel.js "show()"
+file apps/bot-network/scripts/deploy.ts "export {}"
 # The tools: dev/test-check-repo.sh copies the repository to run check-repo.sh,
 # which reads two files and names new-automation.sh, and that copies the
 # template. dev/test-auto-merge.sh reads the gate and every workflow.
@@ -308,6 +309,14 @@ changed "the relay: its tests, ubuntu only" "dev/check-repo.sh apps/bot-network/
   apps/bot-network/src/index.ts
 changed "the relay's shell script: its tests, and only dev/check-repo.sh under Bash 3.2" \
   "dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh" dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh
+UBUNTU_SHARDS=3
+RELAY_AND_GATE="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh dev/test-auto-merge.sh"
+changed "a deleted file of the relay: its tests, and the one that checks that the files the gate names exist" "$RELAY_AND_GATE" "" \
+  apps/bot-network/src/gone.ts
+changed "a renamed file of the relay: as a deleted one" "$RELAY_AND_GATE" "" \
+  apps/bot-network/scripts/gone.ts apps/bot-network/src/index.ts
+changed "the relay's deploy.ts: its tests, and the one that compares its list with the gate's" "$RELAY_AND_GATE" "" \
+  apps/bot-network/scripts/deploy.ts
 unset UBUNTU_SHARDS
 changed "orca/ and plugins/mstack together: both sets, and Bash 3.2 without orca/'s" \
   "dev/check-repo.sh dev/test-marketplace.sh orca/automations/bot-a/tests/test-bot-a.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh" \
