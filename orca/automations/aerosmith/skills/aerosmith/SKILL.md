@@ -58,7 +58,7 @@ Run `python3 S/state.py claim`. When it exits 1 and says `processing.json holds 
 - `generated_at`: names this claim in "8. Finish".
 - `triage`: tickets with tasks that need a label or a goal, each as `{"ticket", "tasks": [{"id", "kind", "ref", "title", "needs"}]}`. `needs` holds `label`, `target`, or both. An issue task also carries `candidates` (goal PR numbers the precheck found) and `retarget` (a worker's reason when it sent the task back).
 - `route`: goals with open tasks to put in a bundle.
-- `changed`: status, assignee, or membership changes of tickets with an open bundle (`reason`, `before`, `ticket`, `bundles`).
+- `changed`: status, assignee, or membership changes of tickets with an open bundle (`reason`, `before`, `ticket`, `bundles`), oldest first. A ticket that changed again before an agent handled the first change has an entry for each. Read them all before you act: the last one has the ticket as it is now.
 - `events`, each with `kind`, `ticket` (the lead ticket), `tickets`, `item`, `pr`, and `tasks`:
   - `pr_closed`: a bundle's PR closed without merging (`bundle`). Its tasks are already stopped.
   - `order_broken`: a PR the bundle's PR had to merge before (`before`) merged first (`bundle`).
@@ -68,11 +68,11 @@ Run `python3 S/state.py claim`. When it exits 1 and says `processing.json holds 
 - `worker_model` (optional): the resolved worker model (`agent`, `model`, `effort`, `source`). Present when `<bot home>/bot.json` exists or `--agent <agent>` was passed to `precheck.py`.
 - `worker_start_args` (optional): the CLI flags for `orca orchestration worker-start` (`["--agent", "<agent>", ...]`), present with `worker_model`.
 
-One run lasts from the claim to the `release` in step 8, and the precheck does not start another run in between.
+One run lasts from the claim to the `release` in step 8, and the precheck does not start another run in between, unless the run takes over an hour: then its agent counts as dead, and the next agent gets its `changed` and `events` again, also those the dead one had handled.
 
 ## 2. Changes and events
 
-1. For each entry in `changed`, pass its `reason` to the worker of each running bundle in `bundles` (`orca orchestration send --to dispatch:<dispatch> --type handoff`), and have it stop or replan. For a queued bundle or one whose PR is open, decide whether its tasks still need work. To stop one, run `python3 S/state.py stop <bundle> '<reason>'`.
+1. For each entry in `changed`, pass its `reason` to the worker of each running bundle in `bundles` (`orca orchestration send --to dispatch:<dispatch> --type handoff`), and have it stop or replan. For a queued bundle, one whose PR is open, or a running one with no `dispatch` yet (`state.py show`), decide whether its tasks still need work. To stop one, run `python3 S/state.py stop <bundle> '<reason>'`.
 2. For each `pr_closed` event, comment on the ticket's item (`item`) that the PR was closed without merging and that its tasks were stopped. The owner can open a task again with `state.py reopen-task <task>`.
 3. For each `order_broken` event, set the ticket's item to Needs you: the bundle's PR (`pr`) had to merge before `before`, which merged first. Ask whether to merge the fix now or change its base.
 4. For each `target_closed` event, set the ticket's item to Needs you: the goal PR (`pr`) closed without merging. Ask, per task, for another goal PR or none (`--option` for each), and record each answer with `target <task> <N|none> --source owner` as in step 3.
@@ -105,7 +105,7 @@ Run `python3 S/state.py route`. It puts each goal's open tasks where the state s
 - `asked`: the owner has not answered yet. Do nothing.
 - `awaiting_target`: the ticket's tasks have no goal yet; the owner was asked in step 3. Do nothing.
 - `target_closed`: the goal PR closed without merging; the owner is told through the event. Do nothing.
-- `wait`: the tickets are no longer ones to work on. Do nothing.
+- `wait`: the tickets are no longer ones to work on, or another agent is starting the worker of the goal's bundle (`bundle`). Do nothing.
 
 When the owner answers on the item, run `python3 S/state.py answer <goal> merge` (that PR) or `python3 S/state.py answer <goal> new` (a new PR; for an open goal PR, one on its head branch). The next run's route follows it. If the PR merged or closed before the answer, `answer` says so and route goes on without it.
 
@@ -113,13 +113,20 @@ When the owner answers on the item, run `python3 S/state.py answer <goal> merge`
 
 Run at most the config's `max_parallel_workers` workers at once. Bundles over the limit stay queued and start oldest first on a later run once a worker frees up. Do not create items for queued bundles.
 
-Repeat `python3 S/state.py next` until its exit code is 1 (both `precheck.py` and `state.py next` accept `--agent <agent>` to pick or override the agent). Each time it exits 0, start the bundle in its JSON output (`bundle`, `goal`, `mode`, `base`, `before`, `target` (the goal PR as gh last read it), `ticket`, `url`, `title`, `item` (the lead ticket's), `tickets` (each ticket's `url` and `item`), `run`, `pr`, `tasks` (each with its `ticket` and `goal`), `fix_comments` (whether `done` will comment on the PR at the line of each fix), and when resolved, `worker_model` and `worker_start_args`). `next` marks it running, so no bundle starts twice. A bundle with a `pr` already has an open PR: its worker adds `tasks` to that PR.
+Repeat `python3 S/state.py next` until its exit code is 1 (both `precheck.py` and `state.py next` accept `--agent <agent>` to pick or override the agent). Each time it exits 0, start the bundle in its JSON output (`bundle`, `goal`, `mode`, `base`, `before`, `target` (the goal PR as gh last read it), `ticket`, `url`, `title`, `item` (the lead ticket's), `tickets` (each ticket's `url` and `item`), `run`, `pr`, `tasks` (each with its `ticket` and `goal`), `fix_comments` (whether `done` will comment on the PR at the line of each fix), and when resolved, `worker_model` and `worker_start_args`). `next` marks it running, and `run` names this start, so no bundle starts twice. A run that has no worker recorded 15 minutes later is given up, and the bundle is queued again. A bundle with a `pr` already has an open PR: its worker adds `tasks` to that PR.
 
 1. Find the lead ticket's item, or add it, by its link as in "Telling the owner".
-2. Hand the bundle to a worker with `orca orchestration worker-start <worker_start_args> --item <number> --spec-file <file> --json`, passing `worker_start_args` from `state.py next` (`--agent ... [--model ...] [--effort ...]`) instead of hardcoding `--agent`, `--model`, or `--effort`. When `worker_start_args` is omitted (only when `<bot home>/bot.json` is missing and `--agent` was not passed), pass `--agent <agent>` explicitly. Put the instructions in step 6, the bundle's `tasks`, and its `fix_comments` in the spec file.
-3. Run `python3 S/state.py started <bundle> --item <number> --dispatch <dispatch id from the JSON output>`.
+2. Hand the bundle to a worker with `orca orchestration worker-start <worker_start_args> --item <number> --spec-file <file> --json`, passing `worker_start_args` from `state.py next` (`--agent ... [--model ...] [--effort ...]`) instead of hardcoding `--agent`, `--model`, or `--effort`. When `worker_start_args` is omitted (only when `<bot home>/bot.json` is missing and `--agent` was not passed), pass `--agent <agent>` explicitly. Put the instructions in step 6, the bundle's `bundle`, `run`, and `tasks`, and its `fix_comments` in the spec file, with `<bot home>` replaced by this bot's home (`$PWD`).
+3. Run `python3 S/state.py started <bundle> --run <run> --item <number> --dispatch <dispatch id from the JSON output>`. When it exits 1, first compare the command you ran with the JSON outputs of `next` and `worker-start`. When its bundle, run, or dispatch id differs, you mistyped it: stop no worker, and run the command again with the right values. When they are all right, what it says decides:
+   - Still `nothing was changed: another process holds ...` after the tries: do not stop your worker. It records itself, or it changes nothing. Go on as if the command had exited 0.
+   - `run <run> of <bundle> has the worker <other>`, where `<other>` is not your worker's dispatch id: stop yours with `orca orchestration worker-stop --dispatch <dispatch id>`. Then run `orca orchestration brief --dispatch <other>`. When it prints a spec with this `bundle` and `run`, that worker has the bundle: leave the bundle as it is. When it says `dispatch_not_found`, or prints another spec, your worker recorded itself under a wrong id, and no one has the bundle now: run the `done` at the start of step 7, with this `run`, which frees the slot. But when `worker-stop` or `brief` fails in another way, do not run `done`, because a worker may still be at work: say so on the ticket's item, with the bundle.
+   - Anything else: this run was given up. Stop yours in the same way.
+
+   Then go on with the next bundle.
 
 ## 6. Worker instructions
+
+Before anything else, the worker runs `python3 <bot home>/scripts/aerosmith/state.py --home <bot home> started <bundle> --run <run> --dispatch <its own dispatch id>`, with the `bundle` and `run` of its spec. When that exits 1 and says `nothing was changed: another process holds ...`, it runs it again, up to three times. When it exits 1 for any other reason, or still does, it is not the bundle's worker: it changes nothing, on GitHub too, and reports only that, with the `bundle` and `run` of its spec, without the JSON below.
 
 The worker settles every task of the bundle in one PR. For each task, follow its `action`. First read the SKILL.md of mstack's `/capture`. Save images and videos to files and put their paths in the report. Do not merge.
 
@@ -146,11 +153,11 @@ The PR description has a "Target PR" section: the goal PR's URL and each task's 
 The description closes the issues the PR fixes, for a new PR and for one you add to, also when its base is not the default branch:
 
 - An issue belongs in the report's `handled` exactly when this PR fixes all of it. Give each of those issues, and no other, a `Closes #N` line of its own, outside code blocks (`Closes owner/repo#N` when the issue is in another repository than the PR). The ticket's body task gets no line.
-- An issue the PR fixes only in part gets `Part of #N` and no closing keyword (`Closes`, `Fixes`, `Resolves`). List it in neither `handled` nor `left`, and say in the report what remains: it opens again for a later worker, and stops when a second one does not finish it either.
+- An issue the PR fixes only in part gets `Part of #N` and no closing keyword (`Closes`, `Fixes`, `Resolves`). List it in neither `handled` nor `left`, and say in the report what remains: it opens again for a later worker, and stops when a second one does not finish it either. `left` is only for a task you did no work on, such as one that arrived too late: it does not count as a try.
 
 When the spec's `fix_comments` is true, give each issue in `handled` an entry in the report's `fixes`: the pushed commit (all 40 digits), the file's path from the repository's root, the line or lines that fix it, and why they do, in one sentence in the language of the PR. Do not comment on the PR yourself; `done` posts them.
 
-The report ends with this JSON, written to a file:
+The report names the `bundle` and `run` of the spec, says for each task the worker got what it did with it or that it did no work on it, and ends with this JSON, written to a file:
 
 ```json
 {"pr": "<PR URL, or null when no PR was opened>", "handled": ["<task id the PR fixes completely>"], "left": ["<task id not worked on, such as one that arrived too late>"], "retarget": {"<task id>": "<the PR that caused it, and how you found it>"}, "fixes": {"<issue task id>": {"commit": "<40 digits>", "path": "<file>", "lines": "<12 or 12-20>", "reason": "<why this fixes it>"}}, "reason": "<why there is no PR, when there is none>"}
@@ -158,9 +165,16 @@ The report ends with this JSON, written to a file:
 
 ## 7. When a worker reports
 
+When a worker reports that it is not the bundle's worker, it did no work, so skip the steps below. No one has the bundle in two cases:
+
+- `state.py show` has the worker's own dispatch as the bundle's `dispatch`.
+- `state.py show` has the bundle still running the `run` of the worker's spec, but with another `dispatch`, and `orca orchestration brief --dispatch <that dispatch>` says `dispatch_not_found` or prints a spec without this `bundle` and `run`. The agent that started the worker recorded a wrong id.
+
+In both, run `python3 S/state.py done <bundle> --run <run> --report <file>`, with the `run` of the worker's spec, every task of the bundle in `left`, and `pr` null, which frees the slot and opens the tasks for a later worker. This worker does not count as a try. When the output names tasks in `idle`, set their tickets' items to Needs you as in step 3 below. In any other case than these two, leave the bundle as it is. When `brief` fails in another way, leave it too, and say so on the ticket's item, with the bundle.
+
 1. For each ticket of the bundle (`tickets`), append the work once to the end of its body (`append` with the bundle id in `bundle`), naming only that ticket's tasks. Give it one heading (`heading`), and under it (`text`) list the bundle's tasks in the PR (each issue's URL, or "the ticket body"), what was happening, how it was fixed, and the PR URL. If a task did not reproduce, say so and say what was tried. Name no other GitHub issue. Pass the before-and-after images and videos the worker saved as paths in `files`. The adapter uploads them to Notion and places them under the heading. Pass nothing but images and videos (the adapter refuses anything else). Refer to other pages with links, not tags such as `<page>` (the adapter refuses tags). Do not pass a file over 20 MiB; put a link to the image attached to the PR in `text` instead.
 2. Write in Japanese, as the owner, with no bot-style preamble. Do not change the original body. The adapter writes only to a ticket whose bundle has a running worker, and once per run of that bundle.
-3. Run `python3 S/state.py done <bundle> --report <file>`. With a PR (the report's, or the one an earlier run of the bundle opened), the `handled` tasks are in it and every other task of the run opens again; a task left out twice stops. Without one, the bundle and its tasks stop, but those in `left`. A task in `retarget` opens again with no goal; the next run's triage asks the owner for it.
+3. First look for tasks that joined the bundle after the worker wrote its report: those of the bundle that are `bundled` in `state.py show` and that the report says nothing about, neither in its text nor in its JSON. Add them to `left` in the report's JSON, because no worker saw them. Leave out of `left` a task that the report's text says was fixed in part or did not reproduce. Then run `python3 S/state.py done <bundle> --run <run> --report <file>`, with the `run` of the worker's spec. When it exits 1 and says `<bundle> is at run <other>`, compare your `<run>` with the worker's spec. When it differs, you mistyped it: run the command again with the right one. When it is right, the bundle went on to a later run, and nothing was changed: leave the bundle as it is. With a PR (the report's, or the one an earlier run of the bundle opened), the `handled` tasks are in it and every other task of the run opens again; a task that two workers did not finish stops. Without one, the bundle and its tasks stop, but those in `left`. A task in `left` or `retarget` does not count as a try, but one that three workers put in `left` stops, and the output names it in `idle`: set the item of its ticket to Needs you, say that three workers did no work on it and why, and ask whether to open it again (`--option` for each answer; `state.py reopen-task <task>` opens it). A task in `retarget` opens again with no goal; the next run's triage asks the owner for it.
 
    It records the report first, then checks on GitHub that the PR closes the issues it fixes (`links`), and, when the config says so, comments on their fixes (`comments`). Exit codes `3` and `4` both mean the report is recorded: never start the work again.
    - `3`: fix what stderr names, in the PR's description or in the report, and run the same `done` again. When the line is in the description and GitHub still does not link the issue after one more run, leave it and say so on the item. When the PR has merged already, do not run it again: put what stderr says on the item.

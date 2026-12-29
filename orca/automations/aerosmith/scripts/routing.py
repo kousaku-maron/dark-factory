@@ -52,7 +52,7 @@ def route_plan(cfg, ledger, goal):
     - A bundle whose worker runs or whose PR is open: join it (worker: hand the tasks to the running worker;
       reopen: queue the bundle again on the same PR) when cfg.merge says auto for its PR's state and the PR is
       the owner's, or when the owner answered merge; ask the owner once otherwise. The answer new makes a new
-      bundle beside it."""
+      bundle beside it. While the bundle runs with no worker recorded, the tasks it would take wait."""
     tasks = open_tasks(ledger, goal)
     plan = {"goal": goal, "tasks": tasks}
     if not tasks:
@@ -69,7 +69,7 @@ def route_plan(cfg, ledger, goal):
         pr_state = (b.get("pr") or {}).get("state") or "draft"
         own = b["mode"] == work_ledger.NEW_PR or bool((target or {}).get("own"))
         plan.update(bundle=bid, pr=(b.get("pr") or {}).get("url"), pr_state=pr_state, own=own)
-        join = WORKER if b["state"] == work_ledger.RUNNING else REOPEN
+        join = REOPEN if b["state"] == work_ledger.PR_OPEN else WORKER if b["dispatch"] else WAIT
         answer = q.get("answer") if q and q.get("bundle") == bid else None
         asked = bool(q and q.get("bundle") == bid)
     elif number is None:

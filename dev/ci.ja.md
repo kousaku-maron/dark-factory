@@ -10,35 +10,52 @@ CI がどのテストを動かすか、どの PR が自動でマージされる�
 
 ## PR で動くテスト
 
-PR では macOS を実行しません。Ubuntu で `dev/check-repo.sh` と、変わった部品のテストだけを実行します。変更によっては、同じテストを `bash:3.2` のコンテナでも実行します（`.github/scripts/run-bash32.sh`）。macOS に入っている Bash が 3.2 だからです。このコンテナでは、`orca/` と `apps/bot-network/` の下のテストを飛ばします。中継のテストが起動する workerd が、そこでは動きません。何を実行するかは `dev/select-tests.sh` が決めます。
+PR では macOS を実行しません。Ubuntu で `dev/check-repo.sh` と `dev/test-selection-size.sh`、そして変えたファイルに要るテストだけを実行します。変更によっては、同じテストを `bash:3.2` のコンテナでも実行します（`.github/scripts/run-bash32.sh`）。macOS に入っている Bash が 3.2 だからです。このコンテナでは、`orca/` と `apps/bot-network/` の下のテストを飛ばします。中継のテストが起動する workerd が、そこでは動きません。何を実行するかは、CI でも `./dev/run-all.sh --changed` でも `dev/select-tests.sh` が決めます。
+
+| PR が変えるもの | 実行するもの（ほかに、そのファイルを使うもののテスト） | Bash 3.2 |
+|---|---|---|
+| `orca/automations/<Bot>/` | その Bot のテスト | 飛ばす |
+| `orca/automations/<Bot>/settings.py` | その Bot のテストは実行しない（読み込むテストがないため） | 飛ばす |
+| `orca/lib/` のモジュールかパッケージ、`orca/lib/tests/` | `orca/lib/tests/` | 飛ばす |
+| `orca/plugins/<プラグイン>/` | そのプラグインのテスト | 飛ばす |
+| `orca/automations/tests/` か `dev/` のテスト | そのテスト | 飛ばす。`dev/` なら実行する |
+| `dev/` か `.github/` のスクリプトとワークフロー | ほかにはなし | 実行する |
+| `README.md`、`README.ja.md`、`assets/` の画像。`plugins/` の下のプラグインの README は除く | ほかにはなし（それを読むテストだけ） | 飛ばす |
+
+次の行では、そのファイルを何が使っているかを調べません。
 
 | PR が変えるもの | 実行するもの | Bash 3.2 |
 |---|---|---|
-| `orca/automations/<Bot>/` | その Bot のテスト、`orca/automations/tests/`、`orca/lib/tests/`、その Bot を使うもののテスト | 飛ばす |
-| `orca/automations/tests/` | そのテスト、`orca/lib/tests/`、プラグインのテスト（プラグインはすべてを使っているとみなすため） | 飛ばす |
-| `orca/lib/` のモジュールかパッケージ | `orca/lib/tests/` と、それを使うもののテスト | 飛ばす |
-| `orca/plugins/<プラグイン>/` | そのプラグインのテストと、それを使うもののテスト | 飛ばす |
-| `orca/README.md`、`orca/README.ja.md` | `dev/check-repo.sh` だけ | 飛ばす |
-| `orca/lib/` のファイルの削除か名前の変更、Bot かプラグインの削除、`orca/` の下のそれ以外 | `orca/` の下のすべてのテスト | 飛ばす |
-| `orca/` の下のファイルの削除か名前の変更（すべて） | 上の行のテストと、書かれたファイルがあるかを確かめる `plugins/mstack/tests/test-add-formal-verification-oracle.sh` と `dev/test-auto-merge.sh` | 飛ばす |
 | `.agents/skills/` または `.claude/skills/` のプロジェクトのスキル | 名前の先頭が Bot の名前なら（`harvest-status-writes` など）その Bot のテストと、`plugins/mstack/tests/test-add-formal-verification-oracle.sh` | 飛ばす |
-| `apps/pstack-out-of-tree/` | そのテスト | Markdown 以外なら実行する |
-| `plugins/mstack/` | そのテストと `dev/test-marketplace.sh` | Markdown 以外なら実行する |
-| `plugins/README.md`、`plugins/README.ja.md`、`.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | 飛ばす |
-| `apps/vscode-extension-review-desk/` | `dev/check-repo.sh` だけ | 飛ばす |
-| `apps/bot-network/` | そのテスト | 飛ばす |
-| `dev/new-automation.sh`、`dev/lib/automation-template.sh`、`dev/automation-template/` | Automation を作ってみる `orca/automations/tests/test-new-automation.sh` と `dev/test-check-repo.sh` | `dev/test-check-repo.sh` を実行する |
-| `dev/japanese-allowlist.txt` | `dev/test-check-repo.sh` | 飛ばす |
-| それ以外の Markdown、`.agents/capture/` | `dev/check-repo.sh` だけ | 飛ばす |
-| それ以外のファイル（`dev/`、`.github/`、リポジトリ直下のファイルなど） | すべてのテスト | 実行する |
+| `apps/pstack-out-of-tree/` | そのテスト。`scripts/lib/cleanliness.sh` なら `dev/test-check-repo.sh` も | Markdown 以外なら実行する |
+| `plugins/mstack/` と、`plugins/` のほかのプラグインの Markdown | そのプラグインのテストと `dev/test-marketplace.sh` | Markdown 以外なら実行する |
+| `.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | 飛ばす |
+| `apps/bot-network/` | そのテスト。`scripts/deploy.ts` なら、その一覧を Auto-merge のゲートと比べる `dev/test-auto-merge.sh` も | 飛ばす |
+| `apps/vscode-extension-review-desk/`、`dev/flow-picture.mjs`、`dev/flow-picture/`、`.github/dependabot.yml`、`.agents/capture/`、それ以外の Markdown | ほかにはなし（読むテストがないため） | 飛ばす |
+| `dev/run-all.sh` と、CI がテストを動かすのに使うもの（`.github/workflows/` の `check.yml`、`.github/scripts/` の `run-bash32.sh` と `install-shellcheck.sh`） | すべてのテスト | 実行する |
+| それ以外のファイル（リポジトリ直下のファイルなど） | すべてのテスト | 実行する |
+
+どのテストにも届かないファイルを変えると、すべてのテストを実行します。`orca/` の下のファイルなら、`orca/` の下のすべてのテストです。`dev/`、`.github/`、`orca/` のファイルを削除したときと名前を変えたときも同じですが、残っている Bot とプラグインのファイル、README は除きます。すべてを使っているとみなすテスト（後述）はどのファイルにも届くので、それだけに届いたときは「届いた」と数えません。どのファイルでも、削除したときは `dev/test-auto-merge.sh` も実行します。`dev/test-check-repo.sh` にそのファイルの名前があればそのテストも、`orca/` の下なら `plugins/mstack/tests/test-add-formal-verification-oracle.sh` も実行します。どれも、名前を書いたファイルがないと落ちるテストです。
 
 ### 使っているものの見つけ方
 
-Bot、プラグイン、`orca/lib/` のモジュールを何が使っているかは、`dev/lib/orca-users.awk` が調べます。コード、パス、シェルの呼び出しのどこかに、その名前が単語として出てくるファイルを「使っている」とみなします。使っているものを、さらに使っているものも数えます。Markdown、画像、コメントの行は数えません。`importlib` や `f"{name}.py"` のように、実行時にモジュールの名前を組み立てるファイルは、すべてを使っているとみなします。次のものは見つけられません。
+ファイルを何が使っているかは、`dev/lib/test-users.awk` が調べます。Bot、プラグイン、`orca/lib/` のモジュールは、それぞれ 1 つのまとまりとして数えます。コード、パス、シェルの呼び出しのどこかに、その名前が単語として出てくるファイルを「使っている」とみなします。使っているものを、さらに使っているものも数えます。`dev/` のテストは、`"$ROOT/<パス>"` の形で開くものを使っているとみなします。Markdown、ワークフロー、画像、コメントの行は、何も使っていないとみなします。決まりのすべては、このファイルの先頭にあります。
+
+`importlib` や `f"{name}.py"` のように、実行時にモジュールの名前を組み立てるファイルは、すべてを使っているとみなします。Bot の一覧を取る共通のテストも同じです。実際に読むものを 1 つ上の行のコメントに書くと、それだけを数えます。コメントは続けて何行書いてもかまいません。
+
+```python
+# test-reads: orca/automations/<bot>/settings.py
+spec = importlib.util.spec_from_file_location("settings", path)
+```
+
+`dev/test-selection-size.sh` は、すべての PR で動きます。よくある変更がこのリポジトリで実行するテストの一覧を持ち、ほかのテストまで選ばれるようになると落ちます。落ちたときは、それぞれのテストが選ばれた理由も表示します。
+
+次のものは見つけられません。
 
 - 実行時に組み立てた名前のうち、このファイルの `COMPUTED` にある目印がないもの
-- フォルダの一覧を取り、見つけたファイルを読むもの
-- Markdown にだけ出てくる名前
+- 共通のテスト以外で、フォルダの一覧を取り、見つけたファイルを読むもの
+- Bot 自身のテストのように、フォルダの名前を書かずに README を開くもの。Bot の README の例は、代わりに `orca/automations/tests/test_bot_config_forms.py` で確かめます
+- 書き足りない `test-reads:` のコメント
 - シンボリックリンクを通した使い方と、名前にタブ、引用符、バックスラッシュを含むファイルの中の使い方
 
 こうして漏れたテストは、マージのあとの `main` と、毎日の定期実行で動きます。選ばれたテストごとの理由は、`./dev/select-tests.sh --branch --why` で確認できます。
@@ -70,14 +87,17 @@ shellcheck は、シャードが `dev/check-repo.sh`、`dev/test-check-repo.sh`�
   - GitHub の ruleset が `crazy-diamond` のステータスを必須にしていない間の、npm の major 更新。それまでは、CI のほかに誰も見ていないためです。
   - オーナーか、オーナーとして動く `crazy-diamond` の worker が push した更新のうち、どれかのグループの止めるファイルに触れるもの。action の更新は必ず触れます。
   - ほかの誰かが push した更新。commit の作者は push する人が自由に書けるので、ゲートはその branch に誰が push したかを GitHub に聞きます。push にはこのリポジトリへの書き込みの権限が要るので、フォークからはできません。
-- オーナーが `main` に出した、ドラフトでない PR のうち、止めるファイル（held file）を追加・変更・名前変更・削除しないもの。大きさは問いません。止めるファイルは `.github/scripts/auto-merge-gate.sh` の `HELD` に 4 つのグループで並んでおり、ゲートの notice は当たったファイルをグループの名前つきで示します。
+- オーナーが `main` に出した、ドラフトでない PR のうち、止めるファイル（held file）を追加・変更・名前変更・削除しないもの。大きさは問いません。GitHub の ruleset が `crazy-diamond` のステータスを必須にしていない間は、README だけの PR も含めて、オーナーがマージするまで待ちます。必須の間は、CI が通り、検証と修正が終わったことを `crazy-diamond` のステータスが示せばマージされます。あとから見つかった問題は、issue を立てて直します。止めるファイルは `.github/scripts/auto-merge-gate.sh` の `HELD` に 5 つのグループで並んでおり、ゲートの notice は当たったファイルをグループの名前つきで示します。
   - `hook`: `apps/pstack-out-of-tree/` の下の、Markdown と `tests/` 以外すべて。`install.sh` がフレームワークを `~/.config` にリンクし、その hook を各 wrapper に登録するので、マージした変更はこの PC のすべてのエージェントで動きます。
-  - `write`: オーナーの名前でチームの Notion・GitHub・Slack に書くコードとエージェントへの指示。コネクタとの通信（`orca/lib/codex_connector/`、`orca/lib/notion_codex.py`）、すべての bot のスキル（`orca/automations/*/skills/`）、`aerosmith` と `harvest` の Notion アダプタ、レポートのページ（`orca/lib/report_pages.py`、`orca/lib/report_sender.py`）、`aerosmith` の PR コメント（`pr_links.py`）、コミットステータス（`orca/lib/commit_status.py`、`moody-blues` の `pr_statuses.py`）、`harvest-status-writes` と `crazy-diamond-dispatch` のモデルが確かめるファイル（`harvest` の `ledger.py` と `precheck.py` と `state_writer.py`、その precheck だけが使う `reading.py`、`tracker_reads.py`、`github_reads.py`、`findings.py`、`status_fixes.py`、`url_appends.py`、`drift_events.py`、`hook_runs.py`、`crazy-diamond/scripts/` のすべて、`orca/lib/locked_files.py`、`orca/lib/pr_stack.py`、`orca/lib/worker_runs.py`）、`hierophant-green` の Slack への投稿（`slack_codex.py`、`hierophant.py`）です。worker が誰の PR を扱うか、つまり誰のコードがオーナーの PC で動くかを決める `orca/lib/pr_authors.py` も、このグループに入れています。PR のレポートを GitHub に出してよいかを決めるファイル（`orca/lib/pr_artifact.py`、`orca/lib/repo_visibility.py`、`orca/lib/report_to.py`）も同じです。
-  - `deploy`: `apps/bot-network/` の下すべてと、`.github/workflows/deploy-bot-network.yml`。`main` へのマージで中継が Cloudflare にデプロイされるので、マージがオーナーの承認になります。このワークフローが使う action の更新も、このファイルを変えるので止まります。
+  - `mark`: bot のコミットステータスの状態を決めて、GitHub に書くコード。`orca/lib/commit_status.py` と、`crazy-diamond` と `moody-blues` の `pr_statuses.py` です。ここを間違えると、そのあとの PR がどれも検証なしでマージされるおそれがあります。`crazy-diamond` の `outlook.py` のように、判断の材料を渡すだけのファイルは止めません。worker が誰の PR を扱うか、つまり誰のコードがオーナーの PC で動くかを決める `orca/lib/pr_authors.py` も、このグループに入れています。
+  - `leak`: PR のレポートを GitHub に出してよいかを決めるコード。`orca/lib/pr_artifact.py`、`orca/lib/repo_visibility.py`、`orca/lib/report_to.py` です。レポートには指摘の再現手順まで載り、公開リポジトリに一度出たものは取り消せません。`orca/lib/report_pages.py` のように、レポートを Notion に書くコードは止めません。
+  - `deploy`: `.github/workflows/deploy-bot-network.yml` と、`apps/bot-network/` の下のうち、テスト、Markdown、README の画像（`assets/`）、`tsconfig.node.json`、オーナーが使うコマンド（`scripts/` の `bots.ts`、`printable.ts`、`webhook-input.ts`）を除くすべて。`main` へのマージで中継が Cloudflare にデプロイされるので、マージがオーナーの承認になります。このワークフローが使う action の更新も、このファイルを変えるので止まります。
   - `github`: `.github/` の下すべて。ゲート自身、CI、ruleset です。
 
-ruleset は `crazy-diamond` のステータスを必須にします。書くのは[同じ名前の Automation](../orca/automations/crazy-diamond/README.ja.md#pr-のコミットステータス) で、オーナーのトークンを使います。GitHub Actions が書くものではないので、`main.json` のその行にはアプリを書きません。`main.json` を自動で反映する仕組みはありません。変えたあとは、オーナーが GitHub の ruleset を変えます。ステータスを必須にするのは、開いている PR に Automation がそれを書くようになってからにしてください。先に必須にすると、どの PR もマージできなくなります。必須にしたあと、それまで止まっていた PR をゲートに判定し直させるには、ラベルを 1 つ付けるか push します。
+ruleset は `crazy-diamond` のステータスを必須にします。書くのは[同じ名前の Automation](../orca/automations/crazy-diamond/README.ja.md#pr-のコミットステータス) で、オーナーのトークンを使います。GitHub Actions が書くものではないので、`main.json` のその行にはアプリを書きません。`main.json` を自動で反映する仕組みはありません。変えたあとは、オーナーが GitHub の ruleset を変えます。ステータスを必須にするのは、開いている PR に Automation がそれを書くようになってからにしてください。先に必須にすると、どの PR もマージできなくなります。必須にしたあと、それまで止まっていた PR をゲートに判定し直させるには、PR ごとに、`no-auto-merge` 以外のラベルを 1 つ付けるか push します。
+
+`crazy-diamond` を ruleset の必須から外す前に、Auto-merge がオンの開いている PR を、すべて手でオフにしてください。ruleset を変えてもゲートは動かないので、そのままにすると、CI のほかに誰も見ていない PR がマージされることがあります。
 
 `no-auto-merge` ラベルを付けた PR は自動ではマージされません。Auto-merge がすでにオンの PR に付けるとオフになり、外すと改めて判定します。使う前に、リポジトリのラベルのページでこのラベルを一度作ってください。
 
-Auto-merge は `GITHUB_TOKEN` でマージするので、GitHub は push のワークフローを起動しません。そこで `.github/workflows/main-tests.yml` が、必須のチェックを持つワークフローが PR で終わるたびと、コミットステータスが `success` になるたびに動きます。ステータスの名前は問いません。マージを最大 3 分待ち（`.github/scripts/wait-for-auto-merge.sh`）、`main` で `check.yml` を起動します（`.github/scripts/start-main-tests.sh`）。起動は 1 つずつ行います。`GITHUB_TOKEN` で書いたステータスはワークフローを起動しないので、必須にしないでください。ruleset を変えただけでは、GitHub は何もマージしません。新しい条件を満たした PR は、次のチェックかステータスが届いたときにマージされます。Auto-merge がマージしなかったときと、`main` の先頭にもう実行があるときは起動しません。起動できなかったときは失敗します。`main` への push で動くほかのワークフロー（`security.yml`、`review-desk.yml`、`deploy-bot-network.yml`）は、このマージのあとには動きません。`deploy-bot-network.yml` を起動するファイルは Auto-merge の対象にならないので、これで困ることはありません。
+Auto-merge は `GITHUB_TOKEN` でマージするので、GitHub は push のワークフローを起動しません。そこで `.github/workflows/main-tests.yml` が、必須のチェックを持つワークフローが PR で終わるたびと、コミットステータスが `success` になるたびに動きます。ステータスの名前は問いません。マージを最大 3 分待ち（`.github/scripts/wait-for-auto-merge.sh`）、`main` で `check.yml` を起動します（`.github/scripts/start-main-tests.sh`）。起動は 1 つずつ行います。`GITHUB_TOKEN` で書いたステータスはワークフローを起動しないので、必須にしないでください。ruleset を変えただけでは、GitHub は何もマージしません。新しい条件を満たした PR は、次のチェックかステータスが届いたときにマージされます。Auto-merge がマージしなかったときと、`main` の先頭にもう実行があるときは起動しません。起動できなかったときは失敗します。`main` への push で動くほかのワークフロー（`security.yml`、`review-desk.yml`、`deploy-bot-network.yml`）は、このマージのあとには動きません。デプロイされるものを変える PR は Auto-merge の対象にならないので、`deploy-bot-network.yml` が動かなくて困ることはほとんどありません。`scripts/deploy.ts` は、`main` に中継の新しい版があるとそのコミットを飛ばしますが、Auto-merge がマージしてよいファイルは新しい版に数えません。手で起動するのは、デプロイの前に失敗した実行があり、中継のテストだけを直すような修正を Auto-merge がマージしたときです。起動のしかたは[あとから中継を変える](../apps/bot-network/README.ja.md#あとから中継を変える)にあります。

@@ -102,14 +102,20 @@ test("deploy without a secret fails and names what is missing", async (t) => {
 test("a commit that main has moved past is not deployed, unless the relay is the same", async (t) => {
   const main = checkout(t);
   main.push("README.md", "another part of the repository\n");
+  for (const path of ["tests/new.test.ts", "tests/deep/er.ts", "assets/hero.svg", "README.ja.md", "scripts/bots.ts", "tsconfig.node.json"]) {
+    main.push(`apps/bot-network/${path}`, "// not deployed\n");
+  }
   assert.equal((await main.deploy()).output, `url=https://${HOST}\n`);
 
-  const old = checkout(t);
-  old.push("apps/bot-network/src/index.ts", "// 2\n");
-  const { code, log, calls, output } = await old.deploy();
-  assert.equal(code, 0, log);
-  assert.match(log, /::notice::main has a newer version/);
-  assert.deepEqual([calls, output], ["", ""]);
+  for (const path of ["src/index.ts", "scripts/deploy.ts", "wrangler.jsonc", ".npmrc"]) {
+    const old = checkout(t);
+    old.push(`apps/bot-network/${path}`, "// 2\n");
+    old.push("apps/bot-network/tests/new.test.ts", "// not deployed\n");
+    const { code, log, calls, output } = await old.deploy();
+    assert.equal(code, 0, log);
+    assert.match(log, /::notice::main has a newer version/, path);
+    assert.deepEqual([calls, output], ["", ""]);
+  }
 });
 
 test("deploy fails when wrangler fails, and does nothing when it cannot see main", async (t) => {

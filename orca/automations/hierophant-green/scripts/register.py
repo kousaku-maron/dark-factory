@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The registrations behind /emerald-splash. The only writer of state/hierophant-green/threads.json.
+"""The registrations behind /emerald-splash. The only command that changes threads.json.
 
     register.py [--home DIR] add <thread link> [--for 5h | --until ISO-8601] [--note TEXT] [--consult bot:<id>]
                                                [--reply-to-owner yes|no] [--adapter codex|orca|<path>]
@@ -19,6 +19,7 @@ import datetime
 import sys
 
 import hierophant
+import state_writer
 from hierophant import Problem
 
 USAGE = __doc__.split("\n\n", 1)[1]
@@ -62,6 +63,19 @@ def kept(threads, at):
     return [r for r in threads if hierophant.parse_iso(r["expires_at"]) + KEEP_EXPIRED > at]
 
 
+def ended_waits(p):
+    """The progress fields that end every wait for messages from before a new registration, which never wake the agent:
+    the consult wait, and the claim of a post nobody knows the end of. No run answers the claim's messages any more, and
+    the precheck knows its reply by the text when that still shows up (precheck.settle_unmatched). A follow-up that does
+    not show up is still told to the owner (precheck.settle_lost)."""
+    claim = p.get("posting")
+    if not claim:
+        return {"consult_until": None}
+    return dict(hierophant.settled_fields(p, claim["up_to"]), consult_until=None, posting=None,
+                lost_follow_ups=hierophant.with_lost(p, claim),
+                unmatched_reply=hierophant.unmatched_reply(claim["text"], claim["at"]))
+
+
 def add(home, args, at):
     cfg = hierophant.load_config(home)
     opts, rest = options(args, ("--for", "--until", "--note", "--consult", "--reply-to-owner", "--adapter",
@@ -73,28 +87,28 @@ def add(home, args, at):
     consult = opts.get("--consult", "")
     if consult and not consult.startswith("bot:"):
         raise Problem("--consult: a bot id as Orca prints it, bot:<id>")
-    threads = kept(hierophant.load_threads(home), at)
-    old = hierophant.find(threads, reg_id)
     reg = {"id": reg_id, "workspace": workspace, "channel": channel, "thread_ts": thread_ts,
            "url": f"https://{workspace}.slack.com/archives/{channel}/p{thread_ts.replace('.', '')}",
            "expires_at": hierophant.iso(deadline(opts, at)), "note": opts.get("--note", ""), "consult": consult,
            "reply_to_owner": (hierophant.parse_yes_no(opts["--reply-to-owner"], "--reply-to-owner")
                               if "--reply-to-owner" in opts else None),
-           "slack": {k[2:].replace("-", "_"): opts[k] for k in ("--adapter", "--link-name") if k in opts},
-           "created_at": old["created_at"] if old and hierophant.is_active(old, at) else hierophant.iso(at)}
-    chosen = hierophant.slack_link(cfg, reg)
-    progress = hierophant.load_progress(home)
-    threads = [r for r in threads if r["id"] != reg_id]
-    active = [r for r in threads if hierophant.is_active(r, at) and not progress.get(r["id"], {}).get("stopped")]
-    if len(active) >= cfg.max_active:
-        raise Problem(f"{len(active)} threads are registered, the most max_active allows; stop one first")
-    held = hierophant.lock(home, wait=True)
-    try:
-        hierophant.write_json(hierophant.state_path(home, "threads.json"), {"threads": threads + [reg]})
+           "slack": {k[2:].replace("-", "_"): opts[k] for k in ("--adapter", "--link-name") if k in opts}}
+    with state_writer.locked(home) as writer:
+        threads = kept(hierophant.load_threads(home), at)
+        old = hierophant.find(threads, reg_id)
+        extends = old and hierophant.is_active(old, at)
+        reg["created_at"] = old["created_at"] if extends else hierophant.iso(at)
+        chosen = hierophant.slack_link(cfg, reg)
+        progress = hierophant.load_progress(home)
+        threads = [r for r in threads if r["id"] != reg_id]
+        active = [r for r in threads if hierophant.is_active(r, at) and not progress.get(r["id"], {}).get("stopped")]
+        if len(active) >= cfg.max_active:
+            raise Problem(f"{len(active)} threads are registered, the most max_active allows; stop one first")
+        writer.write_threads(threads + [reg])
         if reg_id in progress:
-            hierophant.update_progress(home, reg_id, stopped=None, stop_reported=None, failures=None, error=None)
-    finally:
-        held.close()
+            waits = {} if extends else ended_waits(progress[reg_id])
+            hierophant.update_progress(writer, home, reg_id, stopped=None, stop_reported=None, failures=None,
+                                       error=None, **waits)
     print(f"registered {reg['url']} until {reg['expires_at']} ({hierophant.remaining(reg['expires_at'], at)} left)"
           f" through {describe(chosen)}")
     return 0
@@ -105,12 +119,12 @@ def stop(home, args, at):
         raise Problem("stop takes one thread link")
     _, channel, thread_ts = hierophant.parse_thread_link(args[0])
     reg_id = hierophant.thread_id(channel, thread_ts)
-    threads = hierophant.load_threads(home)
-    if hierophant.find(threads, reg_id) is None:
-        print(f"not registered: {args[0]}")
-        return 0
-    hierophant.write_json(hierophant.state_path(home, "threads.json"),
-                       {"threads": [r for r in kept(threads, at) if r["id"] != reg_id]})
+    with state_writer.locked(home) as writer:
+        threads = hierophant.load_threads(home)
+        if hierophant.find(threads, reg_id) is None:
+            print(f"not registered: {args[0]}")
+            return 0
+        writer.write_threads([r for r in kept(threads, at) if r["id"] != reg_id])
     print(f"stopped {args[0]}")
     return 0
 
@@ -152,7 +166,7 @@ def main(argv):
             return stop(home, rest[1:], at)
         if rest == ["list"]:
             return show(home, at)
-    except Problem as e:
+    except (Problem, state_writer.LockBusy) as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
     return hierophant.usage_exit(USAGE)

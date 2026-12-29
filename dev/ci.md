@@ -10,35 +10,52 @@ Read this to find out which tests CI runs, or which pull requests merge on their
 
 ## Tests in a pull request
 
-A pull request never runs macOS. On Ubuntu it runs `dev/check-repo.sh` and only the tests of the components it changes. Some changes also run the same tests in a `bash:3.2` container (`.github/scripts/run-bash32.sh`), because macOS ships Bash 3.2. That container skips the tests under `orca/` and `apps/bot-network/`: the relay's tests start workerd, which does not run there. `dev/select-tests.sh` decides:
+A pull request never runs macOS. On Ubuntu it runs `dev/check-repo.sh`, `dev/test-selection-size.sh`, and only the tests that its files need. Some changes also run the same tests in a `bash:3.2` container (`.github/scripts/run-bash32.sh`), because macOS ships Bash 3.2. That container skips the tests under `orca/` and `apps/bot-network/`: the relay's tests start workerd, which does not run there. `dev/select-tests.sh` decides, for CI and for `./dev/run-all.sh --changed`:
+
+| A pull request that changes | Runs, with the tests of what uses the file | Bash 3.2 |
+|---|---|---|
+| `orca/automations/<bot>/` | that bot's tests | skipped |
+| `orca/automations/<bot>/settings.py` | none of the bot's own: no test there loads it | skipped |
+| a module or package in `orca/lib/`, `orca/lib/tests/` | `orca/lib/tests/` | skipped |
+| `orca/plugins/<plugin>/` | that plugin's tests | skipped |
+| a test in `orca/automations/tests/` or `dev/` | itself | skipped, but runs for `dev/` |
+| a script or workflow in `dev/` or `.github/` | nothing more | runs |
+| a `README.md` or `README.ja.md`, or a picture in `assets/`, but not a README in a plugin under `plugins/` | nothing more: only the tests that read it | skipped |
+
+These rows do not look for what uses the file:
 
 | A pull request that changes | Runs | Bash 3.2 |
 |---|---|---|
-| `orca/automations/<bot>/` | that bot's tests, `orca/automations/tests/`, `orca/lib/tests/`, and the tests of what uses the bot | skipped |
-| `orca/automations/tests/` | its tests, `orca/lib/tests/`, and the tests of the plugins, which count as using everything | skipped |
-| a module or package in `orca/lib/` | `orca/lib/tests/` and the tests of what uses it | skipped |
-| `orca/plugins/<plugin>/` | that plugin's tests and the tests of what uses it | skipped |
-| `orca/README.md`, `orca/README.ja.md` | `dev/check-repo.sh` only | skipped |
-| a deleted or renamed file in `orca/lib/`, a deleted bot or plugin, or anything else under `orca/` | every test under `orca/` | skipped |
-| any deleted or renamed file under `orca/` | the tests above, `plugins/mstack/tests/test-add-formal-verification-oracle.sh`, and `dev/test-auto-merge.sh`, which check that the files they name exist | skipped |
 | a project skill in `.agents/skills/` or `.claude/skills/` | the tests of the bot its name starts with, as `harvest-status-writes` does, and `plugins/mstack/tests/test-add-formal-verification-oracle.sh` | skipped |
-| `apps/pstack-out-of-tree/` | its tests | runs, except for Markdown |
-| `plugins/mstack/` | its tests and `dev/test-marketplace.sh` | runs, except for Markdown |
-| `plugins/README.md`, `plugins/README.ja.md`, `.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | skipped |
-| `apps/vscode-extension-review-desk/` | `dev/check-repo.sh` only | skipped |
-| `apps/bot-network/` | its tests | skipped |
-| `dev/new-automation.sh`, `dev/lib/automation-template.sh`, `dev/automation-template/` | `orca/automations/tests/test-new-automation.sh` and `dev/test-check-repo.sh`, which both create an Automation | runs `dev/test-check-repo.sh` |
-| `dev/japanese-allowlist.txt` | `dev/test-check-repo.sh` | skipped |
-| any other Markdown file, `.agents/capture/` | `dev/check-repo.sh` only | skipped |
-| any other file, such as `dev/`, `.github/`, or a file at the root | every entry point | runs |
+| `apps/pstack-out-of-tree/` | its tests, and `dev/test-check-repo.sh` for `scripts/lib/cleanliness.sh` | runs, except for Markdown |
+| `plugins/mstack/`, and Markdown in any other plugin under `plugins/` | the tests of that plugin and `dev/test-marketplace.sh` | runs, except for Markdown |
+| `.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | skipped |
+| `apps/bot-network/` | its tests, and `dev/test-auto-merge.sh` for `scripts/deploy.ts`, whose list it compares with the Auto-merge gate's | skipped |
+| `apps/vscode-extension-review-desk/`, `dev/flow-picture.mjs`, `dev/flow-picture/`, `.github/dependabot.yml`, `.agents/capture/`, any other Markdown file | nothing more: no test reads them | skipped |
+| `dev/run-all.sh`, and what CI starts the tests with: `check.yml` in `.github/workflows/`, `run-bash32.sh` and `install-shellcheck.sh` in `.github/scripts/` | every entry point | runs |
+| any other file, such as one at the root | every entry point | runs |
 
-### How the users of a part are found
+A file that no test reaches runs every entry point, or every test under `orca/` when it is there. So does a deleted or renamed file in `dev/`, `.github/`, or `orca/`, except one of a bot or a plugin that is still there, and a README. A test that counts as using everything (see below) reaches every file, so it alone does not count here. Any deleted file also runs `dev/test-auto-merge.sh`, `dev/test-check-repo.sh` when that test has the name of the file, and, under `orca/`, `plugins/mstack/tests/test-add-formal-verification-oracle.sh`. They need the files they name.
 
-`dev/lib/orca-users.awk` finds what uses a bot, a plugin, or a module in `orca/lib/`. A file uses it when the file has its name as a whole word, in code, a path, or a shell call. Users of users count too. Markdown, images, and comment lines do not count. A file that builds a module name at run time, such as one with `importlib` or `f"{name}.py"`, counts as using everything. The search does not see:
+### How the users of a file are found
+
+`dev/lib/test-users.awk` finds what uses a file. A bot, a plugin, and a module of `orca/lib/` each count as one. A file uses another when it has its name as a whole word, in code, a path, or a shell call, and users of users count too. A test in `dev/` uses what it opens as `"$ROOT/<path>"`. Markdown, workflows, pictures, and comment lines use nothing. The top of that file has all the rules.
+
+A file that builds a module name at run time, such as one with `importlib` or `f"{name}.py"`, counts as using everything, and so does a shared test that lists the bots. Write what it really reads in a comment on the line above, or in several such comments in a row, and only that counts:
+
+```python
+# test-reads: orca/automations/<bot>/settings.py
+spec = importlib.util.spec_from_file_location("settings", path)
+```
+
+`dev/test-selection-size.sh` runs in every pull request. It holds the tests that a few common changes run in this repository, and fails when one of them starts to run another. Its message says why each was picked.
+
+The search does not see:
 
 - a name built at run time without one of the signs that `COMPUTED` in that file lists
-- a file that lists a folder and reads what it finds
-- a name that is only in Markdown
+- a file that lists a folder and reads what it finds, outside the shared tests
+- a README that a test opens without its folder's name, as a bot's own test would. Check the examples of a bot's README in `orca/automations/tests/test_bot_config_forms.py` instead
+- a comment `test-reads:` that names too little
 - a use through a symlink, or in a file whose name has a tab, a quote, or a backslash
 
 A test missed that way runs on `main` after the merge, and in the daily run. To see the reason for each picked test, run `./dev/select-tests.sh --branch --why`.
@@ -70,14 +87,17 @@ A job installs shellcheck only when its shard runs `dev/check-repo.sh`, `dev/tes
   - A major npm update while the ruleset on GitHub does not require the status `crazy-diamond`. Until then nothing but CI has looked at it.
   - An update that the owner pushed to, or a worker of `crazy-diamond` as the owner, when it touches a held file of any group. Every update of an action does.
   - An update that anyone else pushed to. The gate asks GitHub who pushed to the branch, because whoever pushes a commit can write any author into it. A push needs write access to this repository, so no fork can make one.
-- The owner's ready pull requests to `main`, at any size, that add, edit, rename, or remove no held file. `HELD` in `.github/scripts/auto-merge-gate.sh` lists the held files in four groups, and the gate's notice names each held file with its group:
+- The owner's ready pull requests to `main`, at any size, that add, edit, rename, or remove no held file. While the ruleset on GitHub does not require the status `crazy-diamond`, all of them wait for the owner, even one that changes only a README. While it does, any other change merges once CI passes and the status `crazy-diamond` says that its verification and fixes are done, and a problem found later gets an issue and a fix. `HELD` in `.github/scripts/auto-merge-gate.sh` lists the held files in five groups, and the gate's notice names each held file with its group:
   - `hook`: everything under `apps/pstack-out-of-tree/` but its Markdown and `tests/`. `install.sh` links the framework into `~/.config` and wires its hooks into every wrapper, so a merged change runs for every agent on the machine.
-  - `write`: the code and agent instructions that write to the team's Notion, GitHub, or Slack as the owner. These are the connector transport (`orca/lib/codex_connector/`, `orca/lib/notion_codex.py`), every bot skill (`orca/automations/*/skills/`), the Notion adapters of `aerosmith` and `harvest`, the pages of the reports (`orca/lib/report_pages.py`, `orca/lib/report_sender.py`), `aerosmith`'s PR comments (`pr_links.py`), the commit statuses (`orca/lib/commit_status.py`, `moody-blues`'s `pr_statuses.py`), the files the `harvest-status-writes` and `crazy-diamond-dispatch` models check (`harvest`'s `ledger.py`, `precheck.py`, and `state_writer.py`, the files only that precheck uses, `reading.py`, `tracker_reads.py`, `github_reads.py`, `findings.py`, `status_fixes.py`, `url_appends.py`, `drift_events.py`, and `hook_runs.py`, all of `crazy-diamond/scripts/`, `orca/lib/locked_files.py`, `orca/lib/pr_stack.py`, and `orca/lib/worker_runs.py`), and `hierophant-green`'s Slack post (`slack_codex.py`, `hierophant.py`). The group also has `orca/lib/pr_authors.py`, which decides whose pull requests a worker takes, and so whose code runs on the owner's computer, and the files that decide whether a report about a pull request may reach GitHub (`orca/lib/pr_artifact.py`, `orca/lib/repo_visibility.py`, `orca/lib/report_to.py`).
-  - `deploy`: everything under `apps/bot-network/`, and `.github/workflows/deploy-bot-network.yml`. A merge to `main` deploys the relay to Cloudflare, so the merge is the owner's approval. An update of an action that this workflow uses changes the file too, so it waits as well.
+  - `mark`: the code that decides the state of a bot's commit status and writes it to GitHub: `orca/lib/commit_status.py`, and the `pr_statuses.py` of `crazy-diamond` and `moody-blues`. A mistake there could let every later pull request merge unverified. The files that only supply the facts, such as `crazy-diamond`'s `outlook.py`, are not held. The group also has `orca/lib/pr_authors.py`, which decides whose pull requests a worker takes, and so whose code runs on the owner's computer.
+  - `leak`: the code that decides whether a report about a pull request may reach GitHub: `orca/lib/pr_artifact.py`, `orca/lib/repo_visibility.py`, and `orca/lib/report_to.py`. A report says how to reproduce each finding, and what a public repository has shown cannot be taken back. The code that writes the reports to Notion, such as `orca/lib/report_pages.py`, is not held.
+  - `deploy`: `.github/workflows/deploy-bot-network.yml`, and everything under `apps/bot-network/` but its tests, its Markdown, the images of its README (`assets/`), `tsconfig.node.json`, and the owner's command (`bots.ts`, `printable.ts`, and `webhook-input.ts` in `scripts/`). A merge to `main` deploys the relay to Cloudflare, so the merge is the owner's approval. An update of an action that this workflow uses changes the file too, so it waits as well.
   - `github`: everything under `.github/`: the gate itself, CI, and the ruleset.
 
-The ruleset requires the status `crazy-diamond`, which the [Automation of that name](../orca/automations/crazy-diamond/README.md#the-commit-status-on-a-pr) writes with the owner's token. Its line in `main.json` names no app, because GitHub Actions does not write it. Nothing applies `main.json` by itself: after a change to it, the owner changes the ruleset on GitHub. Do that for a status only once the Automation writes it on the open pull requests, or none of them can merge. Then the gate has to decide again on a pull request it held for that: add a label to it, or push.
+The ruleset requires the status `crazy-diamond`, which the [Automation of that name](../orca/automations/crazy-diamond/README.md#the-commit-status-on-a-pr) writes with the owner's token. Its line in `main.json` names no app, because GitHub Actions does not write it. Nothing applies `main.json` by itself: after a change to it, the owner changes the ruleset on GitHub. Do that for a status only once the Automation writes it on the open pull requests, or none of them can merge. Then the gate has to decide again on each pull request it held for that: add a label other than `no-auto-merge` to it, or push.
+
+Before you take `crazy-diamond` out of the ruleset, turn Auto-merge off by hand on every open pull request that has it on. A change of the ruleset does not start the gate, so such a pull request could merge with nothing but CI having looked at it.
 
 A pull request with the `no-auto-merge` label is never auto-merged. Adding the label to one that already has Auto-merge on turns it off, and removing the label decides again. Create the label once in the repository's labels page before you use it.
 
-Auto-merge merges with `GITHUB_TOKEN`, and GitHub starts no push workflow for that. So `.github/workflows/main-tests.yml` runs each time a workflow with a required check completes on a pull request, and each time a commit status turns to `success`, whatever its name. It waits up to 3 minutes for the merge (`.github/scripts/wait-for-auto-merge.sh`) and starts `check.yml` on `main` (`.github/scripts/start-main-tests.sh`), one start at a time. A status written with `GITHUB_TOKEN` starts no workflow, so do not require one. A change of the ruleset merges nothing by itself: a pull request that meets the new rules merges with its next check or status. It starts nothing when Auto-merge did not merge the pull request or when the head of `main` has a run already, and it fails when it cannot start the run. The other workflows that run on a push to `main`, `security.yml`, `review-desk.yml`, and `deploy-bot-network.yml`, do not run after such a merge. For `deploy-bot-network.yml` that changes nothing, because Auto-merge never merges a file that starts it.
+Auto-merge merges with `GITHUB_TOKEN`, and GitHub starts no push workflow for that. So `.github/workflows/main-tests.yml` runs each time a workflow with a required check completes on a pull request, and each time a commit status turns to `success`, whatever its name. It waits up to 3 minutes for the merge (`.github/scripts/wait-for-auto-merge.sh`) and starts `check.yml` on `main` (`.github/scripts/start-main-tests.sh`), one start at a time. A status written with `GITHUB_TOKEN` starts no workflow, so do not require one. A change of the ruleset merges nothing by itself: a pull request that meets the new rules merges with its next check or status. It starts nothing when Auto-merge did not merge the pull request or when the head of `main` has a run already, and it fails when it cannot start the run. The other workflows that run on a push to `main`, `security.yml`, `review-desk.yml`, and `deploy-bot-network.yml`, do not run after such a merge. That seldom delays a deploy of the relay, because Auto-merge never merges a change to what `deploy-bot-network.yml` deploys. `scripts/deploy.ts` skips a commit when `main` has a newer version of the relay, and it does not count the files that Auto-merge may merge. In one case you start it by hand: a run failed before it deployed, and Auto-merge merged the fix, such as a change to only the relay's tests. [Change the relay later](../apps/bot-network/README.md#change-the-relay-later) says how.

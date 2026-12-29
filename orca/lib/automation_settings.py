@@ -140,6 +140,7 @@ def load_automation_settings() -> dict[str, AutomationSettingsSpec]:
 def _load(path: str) -> AutomationSettingsSpec:
     folder = os.path.dirname(path)
     scripts = os.path.join(folder, "scripts")
+    # test-reads: orca/automations/<bot>/settings.py
     spec = importlib.util.spec_from_file_location("settings", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {path}")

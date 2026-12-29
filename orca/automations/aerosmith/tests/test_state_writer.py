@@ -3,6 +3,7 @@
 orca/lib/tests/races.py runs the real scripts in an order that is the same in every run.
 """
 import contextlib
+import datetime
 import fcntl
 import io
 import json
@@ -130,6 +131,178 @@ class Tickets(Race):
         found = self.ledger()
         self.assertEqual(found["bundles"][other]["state"], "stopped")
         self.assertEqual([w["heading"] for w in found["tickets"][A]["own_writes"]], ["Bot: fixed"])
+
+
+class Starts(Race):
+    """`next` starts a run of a bundle, and `started` records its worker."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_fixture(dict(self.fx, rows=[row(A)]))
+        self.assertEqual(self.precheck().returncode, 0)
+        self.agent_run()
+        self.bundle = self.ok("next")["bundle"]
+
+    def started(self, run, dispatch, *item):
+        """(exit code, stderr) of `started`."""
+        r = self.run_script("state.py", "started", self.bundle, "--run", str(run), "--dispatch", dispatch, *item)
+        return r.returncode, r.stderr
+
+    def saved(self):
+        b = self.ledger()["bundles"][self.bundle]
+        return b["state"], b["run"], b["dispatch"]
+
+    def minutes_pass(self, minutes):
+        ledger = self.ledger()
+        b = ledger["bundles"][self.bundle]
+        b["started_at"] = (datetime.datetime.fromisoformat(b["started_at"])
+                           - datetime.timedelta(minutes=minutes)).isoformat()
+        self.save("state", ledger)
+
+    def test_a_precheck_does_not_give_a_bundle_to_a_second_agent_while_its_worker_starts(self):
+        self.minutes_pass(10)
+        self.assertEqual(self.precheck().returncode, 1)
+        self.assertIsNone(self.read("pending"))
+        self.assertEqual(self.run_script("state.py", "next").returncode, 1)
+        self.assertEqual(self.started(1, "first", "--item", "3"), (0, ""))
+        self.assertEqual((self.saved(), self.ledger()["tickets"][A]["item"]), (("running", 1, "first"), 3))
+
+    def test_a_run_that_got_no_worker_is_given_up_and_its_late_worker_refused(self):
+        self.minutes_pass(15)
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.saved(), ("queued", 2, None))
+        self.assertEqual(self.started(1, "late"), (1, f"{self.bundle} is queued, not running\n"))
+        self.assertEqual(self.ok("next")["run"], 2)
+        refused = (1, f"run 1 of {self.bundle} was given up, and run 2 took its place; change nothing\n")
+        self.assertEqual(self.started(1, "late"), refused)
+        self.assertEqual(self.started(2, "second"), (0, ""))
+        self.assertEqual(self.started(1, "late"), refused)
+        self.assertEqual(self.saved(), ("running", 2, "second"))
+
+    def test_a_run_has_one_worker(self):
+        self.assertEqual(self.started(1, "first"), (0, ""))
+        self.assertEqual(self.started(1, "second", "--item", "4"),
+                         (1, f"run 1 of {self.bundle} has the worker first; change nothing\n"))
+        self.assertEqual((self.saved(), self.ledger()["tickets"][A]["item"]), (("running", 1, "first"), None))
+
+    def test_a_worker_that_recorded_itself_keeps_its_bundle_when_its_agent_dies(self):
+        self.assertEqual(self.started(1, "first"), (0, ""))
+        self.minutes_pass(90)
+        self.assertEqual(self.precheck().returncode, 1)
+        self.assertEqual(self.saved(), ("running", 1, "first"))
+        self.assertEqual(self.started(1, "first", "--item", "3"), (0, ""), "its agent was only late")
+        self.assertEqual(self.ledger()["tickets"][A]["item"], 3)
+        self.assertEqual(self.started(1, "first"), (0, ""))
+        self.assertEqual(self.ledger()["tickets"][A]["item"], 3)
+
+    def test_a_bundle_whose_worker_did_no_work_frees_its_slot_and_its_tasks_go_to_a_later_worker(self):
+        self.assertEqual(self.started(1, "first"), (0, ""))
+        self.assertEqual(self.started(1, "the id the worker takes for its own")[0], 1)
+        self.report(self.bundle, pr=None, left=[body(A)])
+        self.assertEqual(self.precheck().returncode, 0)
+        self.agent_run()
+        self.assertEqual([t["id"] for t in self.start()["tasks"]], [body(A)])
+
+    def test_two_workers_of_one_run_that_record_themselves_at_the_same_time(self):
+        command = ("state.py", "started", self.bundle, "--run", "1", "--dispatch")
+        ended = self.race((*command, "first"), "state.json", (*command, "second"))
+        self.assertEqual([r.returncode for r in ended], [0, 1])
+        self.assertEqual(self.saved(), ("running", 1, "first"))
+
+    def test_new_tasks_wait_while_the_worker_of_their_bundle_starts(self):
+        self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"}})
+        self.assertEqual(self.precheck().returncode, 0)
+        _, routes = self.agent_run()
+        self.assertEqual([(r["to"], r["bundle"], r["tasks"]) for r in routes], [("wait", self.bundle, [key(1)])])
+        self.assertEqual(self.ledger()["tasks"][key(1)]["state"], "open")
+        self.assertEqual(self.precheck().returncode, 1, "nothing to wake for")
+        self.assertEqual(self.started(1, "first"), (0, ""))
+        self.assertEqual(self.precheck().returncode, 0)
+        _, [route] = self.agent_run()
+        self.assertEqual((route["to"], route["dispatch"], route["tasks"]), ("worker", "first", [key(1)]))
+
+    def test_started_takes_a_run_and_a_dispatch(self):
+        for args in ((), (self.bundle,), (self.bundle, "--run", "1"), (self.bundle, "--dispatch", "d"),
+                     (self.bundle, "--run", "x", "--dispatch", "d"), (self.bundle, "--run", "1", "--dispatch", ""),
+                     (self.bundle, "--run", "1", "--dispatch", "d", "--item", "x"),
+                     (self.bundle, "--run", "1", "--dispatch", "d", "--item"),
+                     (self.bundle, "--run", "1", "--dispatch", "d", "--dispatch", "e")):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_script("state.py", "started", *args).returncode, 2)
+        self.assertEqual(self.saved(), ("running", 1, None))
+
+
+class DeadAgents(Race):
+    """An agent claims the news that A's PR closed and that D is no longer assigned to the owner, and dies."""
+
+    TOLD = ([(D, "assignee removed")], [f"pr_closed:{A}-b1"])
+
+    def setUp(self):
+        super().setUp()
+        self.write_fixture(dict(self.fx, rows=[row(A), row(D)]))
+        self.assertEqual(self.precheck().returncode, 0)
+        self.agent_run()
+        first, _ = self.start(), self.start()
+        self.report(first["bundle"], pr=PR, handled=[body(A)])
+        self.set_pr(PR, state="CLOSED", draft=False)
+        self.edit_rows(**{D: {"assignees": []}})
+        self.assertEqual(self.precheck().returncode, 0)
+        self.ok("claim")
+        self.assertEqual(self.news("processing"), self.TOLD)
+        self.age("processing")
+
+    def news(self, name):
+        batch = self.read(name) or {"changed": [], "events": []}
+        return [(c["id"], c["reason"]) for c in batch["changed"]], [e["id"] for e in batch["events"]]
+
+    def test_the_next_agent_is_told_what_a_dead_one_was(self):
+        dead = self.read("processing")
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.news("pending"), self.TOLD)
+        self.assertEqual([self.read("pending")[k] for k in ("changed", "events")], [dead[k] for k in ("changed", "events")])
+        self.assertIsNone(self.read("processing"))
+        self.ok("claim")
+        self.ok("release", self.read("processing")["generated_at"])
+        self.assertEqual(self.precheck().returncode, 1, "told once")
+
+    def test_a_precheck_that_stops_or_records_the_baseline_loses_nothing(self):
+        self.write_config(dict(base_config(), adapter="no-such-adapter"))
+        self.assertEqual(self.precheck().returncode, 13)
+        self.write_config(base_config())
+        self.assertEqual(self.run_script("precheck.py", "--baseline").returncode, 0)
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.news("pending"), self.TOLD)
+
+    def test_a_ticket_that_changed_again_keeps_the_reason_the_dead_agent_had(self):
+        self.edit_rows(**{D: {"status": "In review"}})
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.news("pending"), ([(D, "assignee removed"), (D, "status changed")],
+                                                self.TOLD[1]))
+
+    def test_a_ticket_that_changed_again_before_the_next_agent_came_keeps_that_reason_too(self):
+        self.assertEqual(self.precheck().returncode, 0)
+        self.age("pending")
+        self.edit_rows(**{D: {"status": "In review"}})
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual(self.news("pending"), ([(D, "assignee removed"), (D, "status changed")],
+                                                self.TOLD[1]))
+
+    def test_a_precheck_that_dies_before_it_drops_the_dead_batch_tells_it_once(self):
+        with mock.patch.object(state_writer._Writer, "write_processing", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.main(precheck)
+        self.assertEqual((self.news("pending"), self.news("processing")), (self.TOLD, self.TOLD))
+        self.assertEqual(self.run_script("state.py", "claim").returncode, 1)
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual((self.news("pending"), self.read("processing")), (self.TOLD, None))
+
+    def test_an_agent_that_only_took_long_ends_its_batch_after_a_precheck_that_stopped(self):
+        self.write_config(dict(base_config(), adapter="no-such-adapter"))
+        self.assertEqual(self.precheck().returncode, 13)
+        self.write_config(base_config())
+        self.ok("release", self.read("processing")["generated_at"])
+        self.assertEqual(self.precheck().returncode, 1)
+        self.assertIsNone(self.read("pending"))
 
 
 class Goals(Race):
@@ -353,8 +526,9 @@ class HeldLock(Race):
                     (state_command, "ack-stop", LONG_AGO), (state_command, "label", body(A), "bug"),
                     (state_command, "stop-task", body(A), "why"), (state_command, "reopen-task", body(A)),
                     (state_command, "ask-target", key(1)), (state_command, "route"), (state_command, "answer", A, "new"),
-                    (state_command, "next"), (state_command, "started", bundle, "--item", "1", "--dispatch", "d"),
-                    (state_command, "done", bundle, "--report", report), (state_command, "stop", bundle, "why")):
+                    (state_command, "next"), (state_command, "started", bundle, "--run", "1", "--dispatch", "d"),
+                    (state_command, "done", bundle, "--run", "1", "--report", report),
+                    (state_command, "stop", bundle, "why")):
                 with self.subTest(command=(script.__name__, *args)):
                     code, out, err = self.main(script, *args)
                     self.assertEqual(code, 1, err)
