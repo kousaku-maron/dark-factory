@@ -18,6 +18,7 @@ import state_writer
 
 KEY = f"{REPO}#1"
 CONFIG = f"repositories:\n  - {REPO}\n"
+INTERROGATE = "checks:\n  pstack_interrogate: true\n"  # a check that needs an installed skill
 CONFIG_PATH = os.path.join("config", "automations", "moody-blues.yaml")
 
 
@@ -234,7 +235,7 @@ class ArtifactRefusals(ScriptCase):
             with self.subTest(field=field):
                 self.assertEqual(self.refused(make_artifact(**{field: value})), message)
         for field, value, message in (
-                ("skill", "nope", "must be one of interrogate, blast-radius, thermos, got 'nope'"),
+                ("skill", "nope", "must be one of codex-review, interrogate, blast-radius, thermos, got 'nope'"),
                 ("file", "a\nb", "must be one line"), ("failure_path", 3, "must be a string or null"),
                 ("line", 0, "must be a positive integer or null, got 0")):
             with self.subTest(finding=field):
@@ -377,6 +378,7 @@ class BrokenFiles(ScriptCase):
 
 class Selection(ScriptCase):
     def test_skills_are_looked_up_under_home_when_nothing_names_another_folder(self):
+        self.write_config(CONFIG + INTERROGATE)
         self.seed_seen()
         self.github(pr_node(1))
         r = self.run_script("precheck.py", "--agent", "claude", extra_env={"HOME": self.skills_home.name})

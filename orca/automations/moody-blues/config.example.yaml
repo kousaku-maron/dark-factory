@@ -19,10 +19,12 @@ repositories:                   # Required: OWNER/REPO list
 #     - release/*
 #   drafts: "false"             # Default false (draft PRs are verified too)
 
-checks:                         # Individual skill toggles (at least one true required)
-  interrogate: true
-  blast_radius: false
-  thermos: false
+checks:                         # What verifies a PR (at least one true required)
+  codex_review: true            # Reads only, by the public review prompt of Codex, with the model of your workers. The
+                                # Codex tool is not needed
+  pstack_interrogate: false     # The skills of pstack may run code. They find more and take much longer
+  pstack_blast_radius: false
+  pstack_thermos: false
 
 require_ci_green: true          # Default true: verify only PRs whose latest commit checks all passed
 max_parallel_workers: 4         # Default 4. Only a safety valve for the computer and the usage quota; which PRs may be

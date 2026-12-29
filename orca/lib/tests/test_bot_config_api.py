@@ -1622,9 +1622,10 @@ repositories:
 #   - "**/migrations/**"
 
 checks:
-  interrogate: true # inline bool comment
-  blast_radius: false
-  thermos: false
+  codex_review: true # inline bool comment
+  pstack_interrogate: false
+  pstack_blast_radius: false
+  pstack_thermos: false
 
 require_ci_green: true
 max_parallel_workers: 1
@@ -1763,9 +1764,10 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
                 "exclude.labels": ["no-moody-blues"],
                 "exclude.branches": ["release/*"],
                 "exclude.drafts": True,
-                "checks.interrogate": False,
-                "checks.blast_radius": True,
-                "checks.thermos": True,
+                "checks.codex_review": False,
+                "checks.pstack_interrogate": False,
+                "checks.pstack_blast_radius": True,
+                "checks.pstack_thermos": True,
                 "require_ci_green": False,
                 "max_parallel_workers": 3,
                 "state_dir": "state/mb",
@@ -1785,7 +1787,8 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
         self.assertEqual(cfg.exclude_labels, ("no-moody-blues",))
         self.assertEqual(cfg.exclude_branches, ("release/*",))
         self.assertTrue(cfg.exclude_drafts)
-        self.assertEqual(cfg.checks, {"interrogate": False, "blast_radius": True, "thermos": True})
+        self.assertEqual(cfg.checks, {"codex_review": False, "pstack_interrogate": False, "pstack_blast_radius": True,
+                                      "pstack_thermos": True})
         self.assertFalse(cfg.require_ci_green)
         self.assertEqual(cfg.max_parallel_workers, 3)
         self.assertEqual(cfg.state_dir, os.path.join(self.bot, "state/mb"))
@@ -1798,26 +1801,27 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
         text = _read(self.mb_path)
         self.assertIn("# mb top comment\n", text)
         self.assertIn('# path_globs:\n#   - "**/migrations/**"\n', text)
-        self.assertIn("  interrogate: false # inline bool comment\n", text)
+        self.assertIn("  codex_review: false # inline bool comment\n", text)
         self.assertTrue(text.endswith(MOODY_BLUES_SAMPLE[MOODY_BLUES_SAMPLE.index("worker_models:"):]))
 
     def test_moody_blues_checks_follow_its_all_or_defaults_rule(self) -> None:
         # Once `checks` is written, moody-blues runs only the checks written as true.
-        _write(self.mb_path, "repositories:\n  - example-org/example-app\nchecks:\n  thermos: true\n")
+        _write(self.mb_path, "repositories:\n  - example-org/example-app\nchecks:\n  pstack_thermos: true\n")
         settings = self.entry("moody-blues")["settings"]
         self.assertEqual(
             {k: v for k, v in settings.items() if k.startswith("checks.")},
-            {"checks.interrogate": False, "checks.blast_radius": False, "checks.thermos": True},
+            {"checks.codex_review": False, "checks.pstack_interrogate": False, "checks.pstack_blast_radius": False,
+             "checks.pstack_thermos": True},
         )
 
-        # Without `checks`, interrogate runs by default, and turning another check on keeps it running.
+        # Without `checks`, codex-review runs by default, and turning another check on keeps it running.
         _write(self.mb_path, "repositories:\n  - example-org/example-app\n")
-        self.assertTrue(self.entry("moody-blues")["settings"]["checks.interrogate"])
-        code, res = self.save("moody-blues", {"checks.thermos": True})
+        self.assertTrue(self.entry("moody-blues")["settings"]["checks.codex_review"])
+        code, res = self.save("moody-blues", {"checks.pstack_thermos": True})
         self.assertEqual(code, 0, res)
         self.assertEqual(
             moody_blues.load_config(self.bot).checks,
-            {"interrogate": True, "blast_radius": False, "thermos": True},
+            {"codex_review": True, "pstack_interrogate": False, "pstack_blast_radius": False, "pstack_thermos": True},
         )
 
     def test_moody_blues_clears_path_globs_back_to_every_pr(self) -> None:
@@ -1850,7 +1854,7 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
             {"repositories": ["not-a-repo"]},
             {"repositories": ["../example-app"]},
             {"path_globs": ["  "]},
-            {"checks.interrogate": False},  # the only check that is on
+            {"checks.codex_review": False},  # the only check that is on
             {"max_parallel_workers": 0},
             {"state_dir": ""},
             {"artifacts_dir": " "},

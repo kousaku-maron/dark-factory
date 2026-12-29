@@ -30,14 +30,16 @@ from yaml_subset import YamlError, parse_yaml  # noqa: E402
 
 CONFIG_REL = os.path.join("config", "automations", "moody-blues.yaml")
 
-CHECKS = ("interrogate", "blast_radius", "thermos")
+CODEX_REVIEW = "codex-review"
 CHECK_TO_SKILL = {
-    "interrogate": "interrogate",
-    "blast_radius": "blast-radius",
-    "thermos": "thermos",
+    "codex_review": CODEX_REVIEW,
+    "pstack_interrogate": "interrogate",
+    "pstack_blast_radius": "blast-radius",
+    "pstack_thermos": "thermos",
 }
-VALID_SKILLS = ("interrogate", "blast-radius", "thermos")
-DEFAULT_CHECKS = {"interrogate": True, "blast_radius": False, "thermos": False}
+CHECKS = tuple(CHECK_TO_SKILL)
+VALID_SKILLS = tuple(CHECK_TO_SKILL.values())
+DEFAULT_CHECKS = {check: check == "codex_review" for check in CHECKS}
 DEFAULT_REQUIRE_CI_GREEN = True
 DEFAULT_MAX_PARALLEL_WORKERS = 4
 DEFAULT_STATE_DIR = "state/moody-blues"
@@ -91,6 +93,10 @@ class Config:
 
     def enabled_skills(self):
         return tuple(CHECK_TO_SKILL[k] for k in CHECKS if self.checks.get(k))
+
+    def pstack_skills(self):
+        """The enabled skills that the worker's Coding Agent needs installed; codex-review comes with moody-blues."""
+        return tuple(skill for skill in self.enabled_skills() if skill != CODEX_REVIEW)
 
 
 def is_valid_repo(repo):

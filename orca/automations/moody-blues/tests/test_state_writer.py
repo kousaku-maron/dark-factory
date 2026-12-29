@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from test_moody_blues import HERE, REPO, SCRIPTS, SHA1, SHA2, make_artifact, make_finding, make_past, pr_node
-from test_refusals import CONFIG, KEY, ScriptCase
+from test_refusals import CONFIG, INTERROGATE, KEY, ScriptCase
 import precheck
 import state as state_command
 import state_files
@@ -28,6 +28,7 @@ LONG_AGO = "2026-01-01T00:00:00+00:00"
 class RaceCase(ScriptCase):
     def setUp(self):
         super().setUp()
+        self.write_config(CONFIG + INTERROGATE)
         self.seed_seen()
         self.github(pr_node(1))
 

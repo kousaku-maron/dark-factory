@@ -30,13 +30,21 @@ SETTINGS = AutomationSettingsSpec(
         *(
             SettingFieldSpec(
                 key=f"checks.{check}",
-                label=f"検証: {moody_blues.CHECK_TO_SKILL[check]}",
+                label=label,
+                hint=hint,
                 group="checks",
                 field_type="bool",
                 default=moody_blues.DEFAULT_CHECKS[check],
                 quote_bool=False,
             )
-            for check in moody_blues.CHECKS
+            for check, label, hint in (
+                ("codex_review", "検証: codex-review（読むだけ）",
+                 "OpenAI Codex の公開レビュープロンプトを、設定した worker のモデルで使います。Codex というツールは要りません。"
+                 "コードもテストも動かしません。"),
+                ("pstack_interrogate", "検証: interrogate（pstack）", None),
+                ("pstack_blast_radius", "検証: blast-radius（pstack）", None),
+                ("pstack_thermos", "検証: thermos（pstack）", None),
+            )
         ),
         SettingFieldSpec(
             key="require_ci_green",
