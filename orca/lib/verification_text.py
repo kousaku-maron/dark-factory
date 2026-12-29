@@ -205,7 +205,7 @@ def _numbered(artifact, numbers):
 
 
 def _open_blocking(past):
-    """What the verdict does not say: the blocking findings of earlier runs nobody has seen solved in this run."""
+    """The blocking findings of earlier runs that this run did not see solved, in words, or "" without any."""
     blocking = [p for p in past if p.found.finding.get("severity") == "blocking"]
     remains = [p.name for p in blocking if p.entry["status"] == "remains"]
     unknown = [p for p in blocking if p.entry["status"] == "not_checked"]
@@ -217,11 +217,18 @@ def _open_blocking(past):
     return text
 
 
-def _result_line(artifact, findings, past):
+def _result_line(artifact, findings, past, standing):
+    """A past blocking finding among standing, the standing_findings of artifact, fails the result too, although the
+    verdict of this run leaves it out. The commit status and the Notion column count the same way."""
     blocking = [name for name, f in findings if f["severity"] == "blocking"]
     unsolved = _open_blocking(past)
-    also = ("また、" if blocking else "ただし、") if unsolved else ""
-    text = _bold(f"結果: {'不合格' if blocking else '合格'}。{also}{unsolved}")
+    if blocking:
+        result = "不合格。" + ("また、" if unsolved else "")
+    elif any(p.found.finding.get("severity") == "blocking" and p.found.fingerprint in standing for p in past):
+        result = "不合格。"
+    else:
+        result = "合格。" + ("ただし、" if unsolved else "")
+    text = _bold(f"結果: {result}{unsolved}")
     text += f" 今回の指摘は、マージを止めるもの {_count_and_names(blocking)}、止めないもの {len(findings) - len(blocking)} 件。"
     if not artifact["skills_run"]:
         text += "今回のコミットは base ブランチの取り込みだけなので、検証は何も流していない。"
@@ -374,7 +381,7 @@ def render_verification_report(artifact, history=()):
         "",
         f"対象: {_pr_link(artifact['repo'], artifact['pr_number'], artifact['pr_title'])}",
         "",
-        _result_line(artifact, findings, past),
+        _result_line(artifact, findings, past, standing_findings(artifact, earlier)),
         "",
         _impact_line(artifact["production_impact"]),
         "",

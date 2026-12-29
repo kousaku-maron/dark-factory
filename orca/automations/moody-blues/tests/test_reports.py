@@ -310,6 +310,22 @@ class ThePages(ReportCase):
         for sha in (SHA1, SHA2, SHA3):
             self.assertIn(sha[:12], third["content"])
 
+    def test_the_page_says_the_same_result_in_its_column_and_its_first_line(self):
+        merge = {"skills_run": [], "review_mode": "incremental"}
+        unchecked = make_past("F1", status="not_checked", checked_by=None, status_note=None)
+        self.write(findings=[make_finding()])
+        self.write(target_sha=SHA2, previous_sha=SHA1, past_findings=[unchecked], **merge)
+        self.write(target_sha=SHA3, past_findings=[
+            make_past("F1", status="resolved", checked_by="verifier", status_note="It is gone")])
+        self.write(target_sha="4" * 14, previous_sha=SHA3, past_findings=[unchecked], **merge)
+        self.assertEqual(self.run_script("send_reports.py").returncode, 0)
+        self.assertEqual([(p["properties"]["結果"], p["properties"]["マージを止める指摘"],
+                           re.search(r"結果: (.*?)。", p["content"])[1]) for p in self.notion.pages],
+                         [("不合格", 1, "不合格"), ("不合格", 1, "不合格"), ("合格", 0, "合格"), ("合格", 0, "合格")])
+        # The table keeps the verdict of each run alone.
+        self.assertRegex(self.notion.pages[1]["content"], rf"{SHA2[:12]}.*なし（base の取り込みだけ）.*合格")
+        self.assertNotRegex(self.notion.pages[1]["content"], rf"{SHA2[:12]}.*不合格")
+
     def test_a_report_without_an_artifact_is_dropped(self):
         self.write_state("reports.json", json.dumps(report_queue.add({}, report_queue.key_of(REPO, 1, SHA1))))
         self.assertEqual(self.run_script("send_reports.py").returncode, 0)
