@@ -1,0 +1,6 @@
+OpenAI Codex
+Copyright 2025 OpenAI
+
+upstream.md is an unmodified copy of the file that upstream.json names, under the Apache License 2.0 in LICENSE.
+When scripts/codex_prompt.py prints the prompt, it changes the texts that substitutions.json lists.
+The rest of the upstream NOTICE is about code that is not in this folder.

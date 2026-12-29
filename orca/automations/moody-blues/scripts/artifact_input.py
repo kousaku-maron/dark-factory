@@ -4,6 +4,7 @@ findings relate to the earlier ones of the PR, and what it must not leave out. P
 from __future__ import annotations
 
 import datetime
+import os
 
 from artifact_fields import (
     TEXT_LIMITS,
@@ -21,7 +22,7 @@ from artifact_fields import (
     validate_repo,
     validate_sha,
 )
-from moody_blues import VALID_SKILLS
+from moody_blues import CODEX_REVIEW, VALID_SKILLS
 from state_files import utcnow
 from verification_artifacts import (
     CHECKED_BY,
@@ -42,6 +43,7 @@ from verification_artifacts import (
 
 REVIEW_MODES = ("full", "incremental")
 SEVERITIES = ("blocking", "suggestion")
+SEVERITY_OF_PRIORITY = {0: "blocking", 1: "blocking", 2: "suggestion", 3: "suggestion", None: "suggestion"}
 VERDICTS = ("pass", "fail")
 _MISSING = object()
 
@@ -67,6 +69,7 @@ _ARTIFACT_KEYS = {
 
 _FINDING_KEYS = {
     "skill",
+    "priority",
     "severity",
     "file",
     "line",
@@ -198,6 +201,29 @@ def _normalize_decision_ids(raw, where, known_decisions):
         if not isinstance(decision_id, str) or decision_id not in known_decisions:
             raise ArtifactError(f"{where}[{n}]: must be the id of a spec decision, got {decision_id!r}")
     return raw
+
+
+def _normalize_severity(finding, skill, failure_path, where, problems):
+    """The severity to save, with the priority it follows from when the skill is codex-review."""
+    proven = bool(failure_path.strip())
+    if skill != CODEX_REVIEW:
+        if "priority" in finding:
+            raise ArtifactError(f"{where}.priority: leave it out; only a {CODEX_REVIEW} finding has one")
+        severity = finding.get("severity")
+        if not isinstance(severity, str) or severity not in SEVERITIES:
+            raise ArtifactError(f"{where}.severity: must be one of {', '.join(SEVERITIES)}, got {severity!r}")
+        return {"severity": severity if proven else "suggestion"}
+    if "severity" in finding:
+        raise ArtifactError(f"{where}.severity: leave it out; it follows from the priority of a {CODEX_REVIEW} finding")
+    priority = finding.get("priority")
+    # By type, because True and 1.0 are equal to 1.
+    if type(priority) not in (int, type(None)) or priority not in SEVERITY_OF_PRIORITY:
+        raise ArtifactError(f"{where}.priority: must be 0, 1, 2, 3, or null, got {priority!r}")
+    severity = SEVERITY_OF_PRIORITY[priority]
+    if severity == "blocking" and not proven:
+        problems.append(f"{where}.failure_path: required for priority {priority}; write the conditions and the code path "
+                        "that lead to the failure, and leave the priority as the review gave it")
+    return {"priority": priority, "severity": severity}
 
 
 def _normalize_status(item, where, skills_run, problems):
@@ -349,13 +375,11 @@ def normalize_artifact(raw, artifacts_dir, base_sha=None):
         if not isinstance(skill, str) or skill not in VALID_SKILLS:
             raise ArtifactError(f"{where}.skill: must be one of {', '.join(VALID_SKILLS)}, got {skill!r}")
 
-        severity = finding.get("severity")
-        if not isinstance(severity, str) or severity not in SEVERITIES:
-            raise ArtifactError(f"{where}.severity: must be one of {', '.join(SEVERITIES)}, got {severity!r}")
-
         file_path = require_text(finding.get("file"), f"{where}.file")
         if not is_one_line(file_path):
             raise ArtifactError(f"{where}.file: must be one line")
+        if skill == CODEX_REVIEW and os.path.isabs(file_path):  # its prompt asks for the path on this computer
+            raise ArtifactError(f"{where}.file: must be the path from the root of the repository, got {file_path!r}")
 
         line = finding.get("line")
         if line is not None and (isinstance(line, bool) or not isinstance(line, int) or line < 1):
@@ -391,12 +415,9 @@ def normalize_artifact(raw, artifacts_dir, base_sha=None):
 
         decision_ids = _normalize_decision_ids(finding.get("decision_ids"), f"{where}.decision_ids", known_decisions)
 
-        if severity == "blocking" and not failure_path.strip():
-            severity = "suggestion"
-
         normalized_findings.append({
             "skill": skill,
-            "severity": severity,
+            **_normalize_severity(finding, skill, failure_path, where, problems),
             "file": file_path,
             "line": line,
             "summary": summary,

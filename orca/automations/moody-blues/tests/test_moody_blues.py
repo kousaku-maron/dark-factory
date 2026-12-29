@@ -212,8 +212,9 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.exclude_labels, ())
         self.assertEqual(cfg.exclude_branches, ())
         self.assertFalse(cfg.exclude_drafts)
-        self.assertEqual(cfg.checks, {"interrogate": True, "blast_radius": False, "thermos": False})
-        self.assertEqual(cfg.enabled_skills(), ("interrogate",))
+        self.assertEqual(cfg.checks, {"codex_review": True, "pstack_interrogate": False, "pstack_blast_radius": False,
+                                      "pstack_thermos": False})
+        self.assertEqual((cfg.enabled_skills(), cfg.pstack_skills()), (("codex-review",), ()))
         self.assertTrue(cfg.require_ci_green)
         self.assertEqual(cfg.max_parallel_workers, 4)
         self.assertEqual(cfg.state_dir, os.path.join(self.tmp.name, "state/moody-blues"))
@@ -247,20 +248,21 @@ class ConfigTests(unittest.TestCase):
 
     def test_checks_validation(self):
         # Partial checks fills omitted keys with False
-        cfg = self.parse({"repositories": [REPO], "checks": {"thermos": "true"}})
-        self.assertEqual(cfg.checks, {"interrogate": False, "blast_radius": False, "thermos": True})
-        self.assertEqual(cfg.enabled_skills(), ("thermos",))
+        cfg = self.parse({"repositories": [REPO], "checks": {"pstack_thermos": "true"}})
+        self.assertEqual(cfg.checks, {"codex_review": False, "pstack_interrogate": False, "pstack_blast_radius": False,
+                                      "pstack_thermos": True})
+        self.assertEqual((cfg.enabled_skills(), cfg.pstack_skills()), (("thermos",), ("thermos",)))
 
         # Invalid forms
         bad_cases = [
             None,
             {},
-            "interrogate",
-            {"interrogate": "false"},
-            {"interrogate": False, "blast_radius": False, "thermos": False},
-            {"interrogate": "true", "unknown": "true"},
-            {"interrogate": "yes"},
-            {"interrogate": 1},
+            "codex_review",
+            {"codex_review": "false"},
+            {"codex_review": False, "pstack_interrogate": False, "pstack_blast_radius": False, "pstack_thermos": False},
+            {"codex_review": "true", "unknown": "true"},
+            {"codex_review": "yes"},
+            {"codex_review": 1},
         ]
         for bad in bad_cases:
             with self.subTest(checks=bad):
@@ -489,7 +491,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         payload = json.loads(r.stdout)
         self.assertEqual([p["number"] for p in payload["prs"]], [1, 9])
-        self.assertEqual(payload["skills"], ["interrogate"])
+        self.assertEqual(payload["skills"], ["codex-review"])
         self.assertNotIn("worker_model", payload)
         self.assertNotIn("worker_start_args", payload)
 
@@ -566,7 +568,6 @@ class PrecheckAndStateTests(unittest.TestCase):
         )
         with open(os.path.join(self.home, "bot.json"), "w", encoding="utf-8") as f:
             json.dump({"agent": "claude"}, f)
-        self.install_skill(".claude/skills/interrogate/SKILL.md")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": [pr_node(1)]})
         r = self.run_script("precheck.py", "--skills-home", self.skills_home.name)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -592,8 +593,6 @@ class PrecheckAndStateTests(unittest.TestCase):
         )
         with open(os.path.join(self.home, "bot.json"), "w", encoding="utf-8") as f:
             json.dump({"agent": "antigravity"}, f)
-        for skill in ("interrogate", "blast-radius", "thermos"):
-            self.install_skill(f".gemini/skills/{skill}/SKILL.md")
         env = {"MOODY_BLUES_SKILLS_HOME": self.skills_home.name}
         agy, agy_log = os.path.join(self.bin, "agy"), os.path.join(self.home, "agy-calls")
         groups = [{"name": "Gemini Models", "buckets": [{"remaining_fraction": 0.02}]},
@@ -619,9 +618,9 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.write_config(
             f"repositories:\n  - {REPO}\n"
             "checks:\n"
-            "  interrogate: true\n"
-            "  blast_radius: true\n"
-            "  thermos: false\n"
+            "  pstack_interrogate: true\n"
+            "  pstack_blast_radius: true\n"
+            "  pstack_thermos: false\n"
         )
         with open(os.path.join(self.home, "bot.json"), "w", encoding="utf-8") as f:
             json.dump({"agent": "claude"}, f)
@@ -855,7 +854,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         )
 
     def test_missing_skills_does_not_write_baseline_until_installed(self):
-        self.write_config(f"repositories:\n  - {REPO}\n")
+        self.write_config(f"repositories:\n  - {REPO}\nchecks:\n  pstack_interrogate: true\n")
         with open(os.path.join(self.home, "bot.json"), "w", encoding="utf-8") as f:
             json.dump({"agent": "claude"}, f)
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": [pr_node(1, sha=SHA1)]})

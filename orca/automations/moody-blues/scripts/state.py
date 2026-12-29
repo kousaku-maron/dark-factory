@@ -289,6 +289,7 @@ def earlier_findings(artifacts_dir, args):
             "id": f"F{found.number}",
             "found_in": {key: found.found_in[key] for key in ("target_sha", "created_at")},
             **{key: found.finding.get(key) for key in ("skill", "severity", "file", "line", "summary", "failure_path")},
+            **({"priority": found.finding["priority"]} if "priority" in found.finding else {}),
             **artifact_input.known_texts(said[found.fingerprint]),
             "decisions": artifact_input.known_decisions_of(said[found.fingerprint]),
             "last_status": status and {"target_sha": status[0]["target_sha"],
