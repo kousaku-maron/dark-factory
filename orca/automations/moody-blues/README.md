@@ -157,6 +157,8 @@ moody-blues reads the crazy-diamond states from the file `crazy_diamond_outlook`
 
 The precheck asks Orca every 5 minutes about each worker that `workers.json` says runs. When the worker ended and nobody ran `state.py done` for it within 10 minutes, the slot is free again and the PR goes to the back of the line. The same happens to a PR whose agent died before it recorded a dispatch, after 15 minutes, and to a worker Orca could say nothing about for 6 hours. A saved artifact frees the slot at once. A worker that Orca says is alive keeps its slot, however long it runs; stop it with `orca orchestration worker-stop`. A head whose workers failed twice waits 30 minutes before the third try, and 30 minutes more before each further one.
 
+After a restart, Orca may say that a worker ended which still works. So the precheck keeps asking during those 10 minutes, and once more at their end. When Orca says that the worker is alive, the worker keeps its record. When Orca gives no clear answer at the end, the precheck waits for one, for up to 6 hours.
+
 Each start has its own `run` id. A worker's first step is `state.py started` with that id. When it fails, the PR has another worker, and this one writes nothing. `write-artifact --run` refuses a run that is no longer the PR's worker.
 
 ### Carrying a result over
