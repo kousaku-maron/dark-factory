@@ -23,7 +23,8 @@ FAILURES=0
 # The fake gh prints what the real one prints after --jq. The pull request is
 # FAKE/<field> files: head_sha, author, head_repo, base, draft, opted_out, count
 # (overrides the file count), other_commits (the commits that are not verified
-# Dependabot ones, "<sha>\t<author>" lines), pushes (who pushed which head to
+# Dependabot ones, "<sha>\t<author>" lines, after one that is), commit_count
+# (overrides the number of commits), pushes (who pushed which head to
 # its branch, "<sha>\t<login>" lines), and files
 # ("<status>\t<path>[\t<previous path>]" lines). FAKE/auto and FAKE/labeled
 # exist while Auto-merge is on and the auto-merge label is set; the fake's merge
@@ -40,17 +41,19 @@ case "$*" in
   "api repos/o/r/pulls/7 --jq "*)
     if [ -f "$FAKE/api-down" ]; then echo "fake gh: HTTP 502" >&2; exit 1; fi
     count=$(get count "$(grep -c . "$FAKE/files" || true)")
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(get head_sha abc123)" a/branch "$(get author o)" "$(get head_repo o/r)" \
+    commits=$(get commit_count "$(get other_commits "" | awk 'NF { n++ } END { print n + 1 }')")
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(get head_sha abc123)" a/branch "$(get author o)" "$(get head_repo o/r)" \
       "$(get base main)" "$(get draft false)" "$(get opted_out false)" \
-      "$(has labeled)" "$(has auto)" "$count"
+      "$(has labeled)" "$(has auto)" "$count" "$commits"
     ;;
   "api --paginate repos/o/r/pulls/7/files?per_page=100 --jq "*)
     if [ -f "$FAKE/lists-down" ]; then echo "fake gh: HTTP 502" >&2; exit 1; fi
     cat "$FAKE/files" ;;
-  # The commits that are not verified Dependabot ones.
+  # Each commit, and whether it is a verified Dependabot one.
   "api --paginate repos/o/r/pulls/7/commits?per_page=100 --jq "*)
     if [ -f "$FAKE/lists-down" ]; then echo "fake gh: HTTP 502" >&2; exit 1; fi
-    get other_commits "" ;;
+    printf 'fed000\tdependabot[bot]\ttrue\n'
+    get other_commits "" | awk 'NF { print $0 "\tfalse" }' ;;
   "api --paginate --method GET repos/o/r/activity -f ref=refs/heads/a/branch -F per_page=100 --jq "*)
     if [ -f "$FAKE/lists-down" ]; then echo "fake gh: HTTP 502" >&2; exit 1; fi
     get pushes "abc123	dependabot[bot]" ;;
@@ -72,7 +75,7 @@ f() { if [ -n "${3:-}" ]; then printf '%s\t%s\t%s\n' "$1" "$2" "$3"; else printf
 
 # fresh <files>: a new fake pull request. Each VAR=value in the environment
 # named after a FAKE field (HEAD_SHA_NOW, AUTHOR, OTHER_COMMITS, PUSHES, HEAD_REPO, BASE, DRAFT, OPTED_OUT, COUNT,
-# RULES) sets that field; AUTO=1 starts with Auto-merge on and the label set.
+# COMMIT_COUNT, RULES) sets that field; AUTO=1 starts with Auto-merge on and the label set.
 fresh() {
   rm -rf "$FAKE"
   mkdir -p "$FAKE"
@@ -86,6 +89,7 @@ fresh() {
   [ -z "${DRAFT:-}" ] || echo "$DRAFT" > "$FAKE/draft"
   [ -z "${OPTED_OUT:-}" ] || echo "$OPTED_OUT" > "$FAKE/opted_out"
   [ -z "${COUNT:-}" ] || echo "$COUNT" > "$FAKE/count"
+  [ -z "${COMMIT_COUNT:-}" ] || echo "$COMMIT_COUNT" > "$FAKE/commit_count"
   [ -z "${RULES+x}" ] || printf '%s' "$RULES" > "$FAKE/rules"
   [ -z "${API_DOWN:-}" ] || touch "$FAKE/api-down"
   [ -z "${LISTS_DOWN:-}" ] || touch "$FAKE/lists-down"
@@ -318,6 +322,24 @@ $(f modified .github/workflows/deploy-bot-network.yml)"
 done
 AUTO=1 COUNT=3 dependabot off npm_and_yarn patch "a file list cut short by GitHub" "$REVIEW_DESK"
 AUTO=1 UPDATE_TYPE=version-update:semver-patch expect off "the owner: an update type does not release a held file" "$WORKFLOW"
+
+# The first and the last commit count as much as any other, however many there are.
+# many_commits <on|off> <description> <first author> <last author>: the owner
+# wrote every commit between the two.
+many_commits() {
+  AUTO="$([ "$1" = on ] || echo 1)" AUTHOR='dependabot[bot]' PUSHES="$WORKED" fresh "$REVIEW_DESK"
+  awk -v first="$3" -v last="$4" 'BEGIN {
+    n = 100000
+    for (i = 1; i <= n; i++) print i "\t" (i == 1 ? first : i == n ? last : "o")
+  }' > "$FAKE/other_commits"
+  ECOSYSTEM=npm_and_yarn UPDATE_TYPE=version-update:semver-minor run_cmd "$GATE"
+  report "$1" "Dependabot: many commits, $2"
+}
+many_commits on "all of the owner" o o
+many_commits off "the first of someone else" someone o
+many_commits off "the last of someone else" o someone
+AUTO=1 COMMIT_COUNT=2 dependabot off npm_and_yarn minor "a commit list cut short by GitHub" "$REVIEW_DESK"
+AUTO=1 COMMIT_COUNT=3 PUSHES="$WORKED" OTHER_COMMITS="$FIX" dependabot off npm_and_yarn minor "a commit list with the owner's commit cut short by GitHub" "$REVIEW_DESK"
 
 # What the gate writes.
 expect none "a rejected pull request with Auto-merge off is left alone" "$WORKFLOW"
