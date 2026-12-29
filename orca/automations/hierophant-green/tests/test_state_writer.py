@@ -155,7 +155,8 @@ class Runs(Race):
         self.settles_only_its_own(lambda ts: self.ok("state.py", "handled", ID, ts))
 
     def test_its_reply_leaves_the_newer_message_of_the_next_run(self):
-        self.settles_only_its_own(lambda ts: self.ok("slack.py", "post", ID, "--text-file", self.fixture, "--up-to", ts))
+        self.settles_only_its_own(lambda ts: self.ok("slack.py", "post", ID, "--text-file", self.fixture,
+                                                  "--from", ts, "--up-to", ts))
 
     def settles_only_its_own(self, settle):
         self.wake(FIRST)
@@ -192,7 +193,9 @@ class Runs(Race):
                 self.assertEqual((late.returncode, late.stderr), (
                     1, f"refused: {ID}: a newer message, {SECOND['ts']}, woke another run meanwhile; no wait was "
                        "recorded\n"))
-                self.ok("slack.py", "post", ID, "--text-file", self.fixture, "--up-to", FIRST["ts"])
+                posted = self.run_script("slack.py", "post", ID, "--text-file", self.fixture, "--from", FIRST["ts"],
+                                         "--up-to", FIRST["ts"])
+                self.assertEqual(posted.returncode, 1 if second_run_answers else 0)
                 self.wake(FIRST, SECOND, msg(9, ALICE, "a third question?"))
                 self.assertIn("a third question?", self.new_texts())
                 self.end_run()
@@ -429,7 +432,8 @@ class HeldLock(Race):
                     (precheck,), (state_command, "handled", ID, FIRST["ts"]), (state_command, "consult", ID, FIRST["ts"]),
                     (state_command, "ack-expired", ID, LONG_AGO), (state_command, "ack-stopped", ID, LONG_AGO),
                     (state_command, "done", LONG_AGO), (slack, "read", ID), (slack, "files", ID),
-                    (slack, "post", ID, "--text-file", self.fixture, "--up-to", FIRST["ts"]),
+                    (slack, "post", ID, "--text-file", self.fixture, "--from", FIRST["ts"],
+                        "--up-to", FIRST["ts"]),
                     (register, "add", LINK), (register, "stop", LINK)):
                 with self.subTest(command=(script.__name__, *args)):
                     code, out, err = self.main(script, *args)
@@ -469,7 +473,8 @@ class HeldLock(Race):
                 after.enter_context(failing())
                 return out
             with mock.patch.object(hierophant, "run_adapter", post_then_fail):
-                code, _, err = self.main(slack, "post", ID, "--text-file", path, "--up-to", FIRST["ts"])
+                code, _, err = self.main(slack, "post", ID, "--text-file", path, "--from", FIRST["ts"],
+                                         "--up-to", FIRST["ts"])
         self.assertEqual((code, len(self.calls("post_reply")) - posts), (1, 1))
         self.assertIn("the reply is in the thread, but progress.json has no record of it", err)
         command = shlex.split(err.strip().split("run state.py ")[1])

@@ -325,6 +325,13 @@ class AdapterError(Exception):
         self.message = message
 
 
+class NoAnswer(AdapterError):
+    """The adapter ended, or was stopped, without an answer of its own, so nobody knows what it did."""
+
+    def __init__(self, message):
+        super().__init__("adapter", message)
+
+
 def adapter_command(home, adapter):
     bundled = BUNDLED_ADAPTERS.get(adapter)
     if bundled:
@@ -334,7 +341,7 @@ def adapter_command(home, adapter):
 
 def run_adapter(home, cfg, reg, op, payload):
     """Runs the registration's adapter as `<adapter> --home DIR <op>`, with JSON on stdin and the Link's link_name
-    in it; returns its JSON or raises AdapterError."""
+    in it; returns its JSON, or raises the AdapterError it answered, or NoAnswer."""
     try:
         chosen = slack_link(cfg, reg)
     except Problem as e:
@@ -345,7 +352,7 @@ def run_adapter(home, cfg, reg, op, payload):
         p = subprocess.run(cmd, input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True,
                            timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise AdapterError("adapter", f"cannot run {cmd[0]}: {e}") from None
+        raise NoAnswer(f"cannot run {cmd[0]}: {e}") from None
     try:
         out = json.loads(p.stdout or "null")
     except ValueError:
@@ -356,7 +363,7 @@ def run_adapter(home, cfg, reg, op, payload):
     if isinstance(err, dict):
         raise AdapterError(err.get("kind", "adapter"), err.get("message", ""))
     detail = (p.stderr or p.stdout or "").strip().splitlines()
-    raise AdapterError("adapter", f"{op} exited {p.returncode}: {detail[-1] if detail else 'no output'}")
+    raise NoAnswer(f"{op} exited {p.returncode}: {detail[-1] if detail else 'no output'}")
 
 
 def owner_key(cfg, reg):
@@ -393,6 +400,13 @@ def classify(error):
     """rate_limited, permanent, or slack for an AdapterError: its kind, or else what its message names, for an
     adapter of your own that does not tell the kinds apart."""
     return error.kind if error.kind in (RATE_LIMITED, PERMANENT) else error_kind(str(error))
+
+
+def surely_not_posted(error):
+    """Whether an AdapterError of post_reply says that no reply is in the thread: the adapter refused to send, or Slack
+    refused the post. After any other error, such as a timeout, the reply may be there."""
+    return not isinstance(error, NoAnswer) and (error.kind == "refused" or
+                                                classify(error) in (RATE_LIMITED, PERMANENT))
 
 
 def emit_error(kind, message):
@@ -446,6 +460,46 @@ def settled_until(reg, p):
     """The time up to which no message of a registration wakes the agent: it was handled, or posted before the thread
     was registered."""
     return max(parse_iso(reg["created_at"]).timestamp(), float(p.get("handled_ts") or 0))
+
+
+def new_messages(cfg, reg, owner, messages, p):
+    """The messages the agent has not answered: after the registration and the last handled message, and
+    neither a reply it posted, nor from an ignored user, nor from the owner unless the agent replies to the owner
+    in this thread."""
+    since = settled_until(reg, p)
+    posted = set(p.get("posted") or ())
+    skip = cfg.ignore_users if reply_to_owner(cfg, reg) else cfg.ignore_users | {owner}
+    return [m for m in messages if float(m["ts"]) > since and m["ts"] not in posted and m.get("user") not in skip]
+
+
+def settled_fields(p, up_to):
+    """The progress fields once the messages up to up_to are answered, or need no answer. up_to is the last of the
+    messages that woke a run. The consult wait ends too, unless a newer message (woke_ts) woke another run meanwhile:
+    that message and that run's wait stay. slack.py post answers nothing up to answered_ts a second time; handled_ts can
+    be later (state.mark_handled)."""
+    woke = float(p.get("woke_ts") or 0)
+    fields = {k: f"{max(min(float(up_to), woke), float(p.get(k) or 0)):.6f}" for k in ("handled_ts", "answered_ts")}
+    return dict(fields, consult_until=None) if float(up_to) >= woke else fields
+
+
+def with_posted(p, ts):
+    """`posted` with the ts of one more reply."""
+    return ([t for t in p.get("posted") or [] if t != ts] + [ts])[-POSTED_KEPT:]
+
+
+def with_lost(p, claim):
+    """`lost_follow_ups` once a claim (state.claim_post) ends with no reply in the thread. Only a follow-up is added, whose
+    message wakes no run again, and only when no run told the owner (`told`)."""
+    lost = p.get("lost_follow_ups") or []
+    if claim.get("follow_up") and not claim.get("told"):
+        lost = lost + [{k: claim[k] for k in ("up_to", "at", "text")}]
+    return lost or None
+
+
+def unmatched_reply(text, posted_at):
+    """The `unmatched_reply` of a reply posted at the time posted_at whose ts is not known, which
+    precheck.settle_unmatched ends."""
+    return {"text": text, "at": iso(datetime.datetime.fromtimestamp(float(posted_at), datetime.timezone.utc))}
 
 
 def update_progress(writer, home, reg_id, **fields):

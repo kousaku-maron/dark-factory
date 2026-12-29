@@ -9,6 +9,8 @@ newer, and only when the thread is due:
 - A thread with a new message (from anyone) seen in the last poll.quiet_after is read on every run.
 - A quieter thread is read once every poll.quiet_every; on other runs it is not read, and Codex never starts.
 - A thread waiting on a consult answer, or backing off after Slack's rate limit, is not read.
+- A thread with a post nobody knows the end of (progress `posting`) is read on every run, and wakes nobody until a read
+  shows the reply, which settles the messages it answers, or SETTLE_SECONDS passed without it, which drops the claim.
 
 A rate limit ends this run's reads; the next run goes on, least recently read thread first. A thread whose
 first read of a run was refused twice in a row backs off (poll.quiet_every, doubling, at most 30 minutes).
@@ -23,7 +25,9 @@ registered and after the last message the agent handled, from anyone, the owner 
 posted (its ts is in progress `posted`), one from config ignore_users, or, unless reply_to_owner holds for the
 registration, one from the owner. The owner is the user its Slack link's adapter names with own_user, asked the
 first time a thread is read through that link and kept in owners.json; a link that cannot name it fails the read
-as above. An expired or stopped registration whose end the agent has not reported wakes it too. Writes
+as above. An expired or stopped registration whose end the agent has not reported wakes it too, and so does a follow-up
+(slack.py post --follow-up) that is not in the thread SETTLE_SECONDS after its post began, until the agent has told the
+owner (progress `lost_follow_ups`). Writes
 state/hierophant-green/pending.json and exits 0 when there is anything; exits 1 when there is nothing, when
 another precheck holds the lock, when a run is still working on pending.json, or on a problem (printed on stderr).
 """
@@ -41,31 +45,65 @@ BUSY_SECONDS = 20 * 60  # a pending.json this young is being answered; an older 
 JITTER = datetime.timedelta(seconds=15)  # a minute schedule fires a little early or late
 MAX_BACKOFF = datetime.timedelta(minutes=30)
 MAX_PAGES = 20  # per thread per run; the rest waits for the next run
-OWN_REPLY_SKEW = 5 * 60  # seconds Slack's clock may be ahead of this one when matching a reply posted with no ts
+SETTLE_SECONDS = 10 * 60  # a post begun this long ago is in the thread or never will be, also when its run died
+OWN_REPLY_SKEW = 5 * 60  # seconds Slack's clock may be ahead of this one when matching a reply whose ts is not known
 
 
-def claim_own_reply(p, messages):
-    """Moves a reply posted with no ts into `posted` once a read shows it: the first message from a few minutes
-    before the post on whose text matches it."""
+def own_reply(p, owner, messages, text, after):
+    """The ts of the first message after that time which is the reply with this text: from the owner, as whom replies are
+    posted, and not known as another reply. None when there is none."""
+    return next((m["ts"] for m in messages if m["user"] == owner and float(m["ts"]) > after
+                 and m["ts"] not in (p.get("posted") or ()) and hierophant.same_text(m["text"], text)), None)
+
+
+def in_thread(p, owner, messages, claim):
+    """The ts of the reply of a claim (state.claim_post) as own_reply finds it, or None."""
+    return own_reply(p, owner, messages, claim["text"], max(float(claim["up_to"]), float(claim["at"]) - OWN_REPLY_SKEW))
+
+
+def can_arrive(p, at):
+    """Whether a reply begun at the time at may still turn up in the thread after the last read."""
+    return hierophant.parse_iso(p["read_at"]).timestamp() < at + SETTLE_SECONDS
+
+
+def settle_claim(p, owner, messages):
+    """Ends the claim of a post (state.claim_post) once the thread's messages tell whether the reply is there. Returns
+    the progress; its `posting` stays while they do not tell yet. Not finding the reply after SETTLE_SECONDS wakes the
+    agent for the messages again: a question nobody answers goes unseen, and a second reply does not. A follow-up's
+    message was answered already and wakes nobody, so the follow-up goes to `lost_follow_ups` instead."""
+    claim = p.get("posting")
+    if not claim:
+        return p
+    up_to, at = float(claim["up_to"]), float(claim["at"])
+    ts = in_thread(p, owner, messages, claim)
+    if ts:
+        return hierophant.with_fields(p, dict(hierophant.settled_fields(p, up_to), posting=None,
+                                              posted=hierophant.with_posted(p, ts)))
+    if can_arrive(p, at):
+        return p
+    ended = {"posting": None, "consult_until": None} if up_to >= float(p.get("woke_ts") or 0) else {"posting": None}
+    return hierophant.with_fields(p, dict(ended, lost_follow_ups=hierophant.with_lost(p, claim)))
+
+
+def settle_lost(p, owner, messages):
+    """Forgets each lost follow-up that the thread shows after all. Returns the progress. Call it before settle_unmatched,
+    which moves the reply of the same follow-up into `posted`, where in_thread does not look."""
+    lost = [f for f in p.get("lost_follow_ups") or () if not in_thread(p, owner, messages, f)]
+    return hierophant.with_fields(p, {"lost_follow_ups": lost or None})
+
+
+def settle_unmatched(p, owner, messages):
+    """Moves a reply whose ts is not known into `posted` once a read shows it, or forgets it after SETTLE_SECONDS.
+    Returns the progress. Call it after settle_claim: of two replies in the same words, the claim's own comes first,
+    because not finding that one posts it again."""
     reply = p.get("unmatched_reply")
     if not reply:
-        return
-    since = hierophant.parse_iso(reply["at"]).timestamp() - OWN_REPLY_SKEW
-    for m in messages:
-        if float(m["ts"]) >= since and hierophant.same_text(m["text"], reply["text"]):
-            p["posted"] = ((p.get("posted") or []) + [m["ts"]])[-hierophant.POSTED_KEPT:]
-            del p["unmatched_reply"]
-            return
-
-
-def new_messages(cfg, reg, owner, messages, p):
-    """The messages the agent has not answered: after the registration and the last handled message, and
-    neither a reply it posted, nor from an ignored user, nor from the owner unless the agent replies to the owner
-    in this thread."""
-    since = hierophant.settled_until(reg, p)
-    posted = set(p.get("posted") or ())
-    skip = cfg.ignore_users if hierophant.reply_to_owner(cfg, reg) else cfg.ignore_users | {owner}
-    return [m for m in messages if float(m["ts"]) > since and m["ts"] not in posted and m.get("user") not in skip]
+        return p
+    at = hierophant.parse_iso(reply["at"]).timestamp()
+    ts = own_reply(p, owner, messages, reply["text"], at - OWN_REPLY_SKEW)
+    if ts:
+        return hierophant.with_fields(p, {"unmatched_reply": None, "posted": hierophant.with_posted(p, ts)})
+    return p if can_arrive(p, at) else hierophant.with_fields(p, {"unmatched_reply": None})
 
 
 def after(p, key, at):
@@ -74,7 +112,11 @@ def after(p, key, at):
 
 def due(cfg, p, at):
     """Whether a thread is read on this run."""
-    if after(p, "consult_until", at) or after(p, "backoff_until", at):
+    if after(p, "backoff_until", at):
+        return False
+    if p.get("posting") or p.get("lost_follow_ups"):
+        return True
+    if after(p, "consult_until", at):
         return False
     if not p.get("complete") or not p.get("changed_at") or not p.get("read_at"):
         return True
@@ -182,27 +224,37 @@ def save(writer, home, cfg, reads, at):
     stopped = [{"id": r["id"], "registration": r, **progress[r["id"]]["stopped"]} for r in threads
                if progress.get(r["id"], {}).get("stopped")
                and progress[r["id"]].get("stop_reported") != progress[r["id"]]["stopped"]["at"]]
-    woke = []
+    woke, lost = [], []
     for reg in threads:
         p = progress.get(reg["id"], {})
         owner = hierophant.known_owner(home, cfg, reg)
-        if not live(reg, progress, at) or not p.get("complete") or not owner or after(p, "consult_until", at):
+        if not live(reg, progress, at):  # it is not read any more, so only the time tells that nothing arrives
+            lost += [{"id": reg["id"], "registration": reg, **f} for f in p.get("lost_follow_ups") or ()
+                     if float(f["at"]) + SETTLE_SECONDS <= at.timestamp()]
+            continue
+        if not p.get("complete") or not owner:
             continue
         messages = hierophant.mirrored(home, reg["id"])
-        claim_own_reply(p, messages)
-        new = new_messages(cfg, reg, owner, messages, p)
+        p = settle_lost(settle_claim(p, owner, messages), owner, messages)
+        p = progress[reg["id"]] = settle_unmatched(p, owner, messages)
+        lost += [{"id": reg["id"], "registration": reg, **f} for f in p.get("lost_follow_ups") or ()
+                 if not can_arrive(p, float(f["at"]))]
+        if p.get("posting") or after(p, "consult_until", at):
+            continue
+        new = hierophant.new_messages(cfg, reg, owner, messages, p)
         if new:
             woke.append({"id": reg["id"], "registration": reg, "new": new,
                          "reply_to_owner": hierophant.reply_to_owner(cfg, reg)})
             p["woke_ts"] = new[-1]["ts"]
     writer.write_progress(progress)
     writer.keep_mirrors([r["id"] for r in threads])
-    if not woke and not expired and not stopped:
+    if not woke and not expired and not stopped and not lost:
         print("nothing new")
         return 1
-    writer.write_pending({"created_at": hierophant.iso(at), "threads": woke, "expired": expired, "stopped": stopped})
-    print(f"pending: {len(woke)} thread(s) to answer, {len(expired)} expiry(ies) and {len(stopped)} stop(s) to "
-          "report")
+    writer.write_pending({"created_at": hierophant.iso(at), "threads": woke, "expired": expired, "stopped": stopped,
+                          "lost_follow_ups": lost})
+    print(f"pending: {len(woke)} thread(s) to answer, {len(expired)} expiry(ies), {len(stopped)} stop(s) and "
+          f"{len(lost)} lost follow-up(s) to report")
     return 0
 
 

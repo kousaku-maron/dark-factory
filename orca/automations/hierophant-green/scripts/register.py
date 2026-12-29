@@ -63,6 +63,19 @@ def kept(threads, at):
     return [r for r in threads if hierophant.parse_iso(r["expires_at"]) + KEEP_EXPIRED > at]
 
 
+def ended_waits(p):
+    """The progress fields that end every wait for messages from before a new registration, which never wake the agent:
+    the consult wait, and the claim of a post nobody knows the end of. No run answers the claim's messages any more, and
+    the precheck knows its reply by the text when that still shows up (precheck.settle_unmatched). A follow-up that does
+    not show up is still told to the owner (precheck.settle_lost)."""
+    claim = p.get("posting")
+    if not claim:
+        return {"consult_until": None}
+    return dict(hierophant.settled_fields(p, claim["up_to"]), consult_until=None, posting=None,
+                lost_follow_ups=hierophant.with_lost(p, claim),
+                unmatched_reply=hierophant.unmatched_reply(claim["text"], claim["at"]))
+
+
 def add(home, args, at):
     cfg = hierophant.load_config(home)
     opts, rest = options(args, ("--for", "--until", "--note", "--consult", "--reply-to-owner", "--adapter",
@@ -83,7 +96,8 @@ def add(home, args, at):
     with state_writer.locked(home) as writer:
         threads = kept(hierophant.load_threads(home), at)
         old = hierophant.find(threads, reg_id)
-        reg["created_at"] = old["created_at"] if old and hierophant.is_active(old, at) else hierophant.iso(at)
+        extends = old and hierophant.is_active(old, at)
+        reg["created_at"] = old["created_at"] if extends else hierophant.iso(at)
         chosen = hierophant.slack_link(cfg, reg)
         progress = hierophant.load_progress(home)
         threads = [r for r in threads if r["id"] != reg_id]
@@ -92,8 +106,9 @@ def add(home, args, at):
             raise Problem(f"{len(active)} threads are registered, the most max_active allows; stop one first")
         writer.write_threads(threads + [reg])
         if reg_id in progress:
+            waits = {} if extends else ended_waits(progress[reg_id])
             hierophant.update_progress(writer, home, reg_id, stopped=None, stop_reported=None, failures=None,
-                                       error=None)
+                                       error=None, **waits)
     print(f"registered {reg['url']} until {reg['expires_at']} ({hierophant.remaining(reg['expires_at'], at)} left)"
           f" through {describe(chosen)}")
     return 0

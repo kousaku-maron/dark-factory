@@ -117,7 +117,8 @@ class Home(unittest.TestCase):
         path = os.path.join(self.home, "reply.txt")
         with open(path, "w") as f:
             f.write(text)
-        return self.run_script("slack.py", "post", reg_id, "--text-file", path, "--up-to", self.woke_ts(reg_id))
+        return self.run_script("slack.py", "post", reg_id, "--text-file", path, "--from", self.woke_ts(reg_id),
+                               "--up-to", self.woke_ts(reg_id))
 
     def woke_ts(self, reg_id=ID):
         """The ts of the last message that woke the agent, as pending `new` told it."""
@@ -183,6 +184,25 @@ class Register(Home):
         self.expire()
         self.ok("register.py", "add", LINK)
         self.assertNotEqual(self.registered()[0]["created_at"], first["created_at"])
+
+    def test_a_new_registration_wakes_for_a_new_question_and_an_extension_goes_on_waiting(self):
+        def expired():
+            self.expire()
+        def stopped():
+            self.ok("register.py", "stop", LINK)
+        for end, wakes in ((expired, True), (stopped, True), (lambda: None, False)):
+            with self.subTest(end=end.__name__):
+                shutil.rmtree(os.path.join(self.home, "state"), ignore_errors=True)
+                self.ok("register.py", "add", LINK)
+                self.threads({ID: [PARENT, msg(1, ALICE, "question?")]})
+                self.ok("precheck.py")
+                self.ok("state.py", "consult", ID, self.woke_ts())
+                self.end_run()
+                end()
+                self.ok("register.py", "add", LINK, "--for", "9h")
+                self.threads({ID: [PARENT, msg(1, ALICE, "question?"), msg(2, ALICE, "a new question?")]})
+                self.assertEqual(self.precheck().returncode, 0 if wakes else 1)
+                self.assertEqual("consult_until" in self.state("progress.json")[ID], not wakes)
 
     def test_refuses_a_thread_over_max_active(self):
         self.config(max_active=2)
