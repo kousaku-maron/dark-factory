@@ -331,15 +331,25 @@ class Machine:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             if signal.getsignal(number) != signal.SIG_IGN:  # as nohup and a background job want
                 signal.signal(number, self._stop)
-        signal.signal(signal.SIGCHLD, lambda *_: None)
+        signal.signal(signal.SIGCHLD, signal.SIG_DFL)  # when the caller ignores it, a child loses its exit code
 
     def _stop(self, number, _frame):
         self.stop_signal = number
 
     def sleep(self, seconds):
-        """Until the time is over, a signal comes, or a child ends."""
+        """Until the time is over or a signal comes. The end of a child does not count: read_load() and _stop_all()
+        start programs between two sleeps, and each would cut the next sleep short."""
         if select.select([self.woken], [], [], max(0, seconds))[0]:
             os.read(self.woken, 4096)
+
+    def sleep_until_end(self, child, seconds):
+        """sleep() that the end of the child ends too."""
+        signal.signal(signal.SIGCHLD, lambda *_: None)
+        try:
+            if child.poll() is None:  # else it ended before the line above
+                self.sleep(seconds)
+        finally:
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
 
 
 def wait_for_turn(place, about, machine, limits, log, say):
@@ -441,7 +451,7 @@ def _supervise(command, run_id, machine, limits):
     child = subprocess.Popen(command, env={**os.environ, SKIP: mark}, close_fds=False)
     stop_at = machine.steady() + limits.longest_run
     while child.poll() is None and not machine.stop_signal and machine.steady() < stop_at:
-        machine.sleep(stop_at - machine.steady())
+        machine.sleep_until_end(child, stop_at - machine.steady())
     code = child.returncode
     if code is None and not machine.stop_signal:
         _stop_all(child, mark, machine, limits)

@@ -197,6 +197,36 @@ class Wait(Case):
                 cleaner.join()
 
 
+# With the real Machine, in a process of its own because it sets signal handlers. Its load comes from a program, as on a
+# Mac.
+REAL_WAIT = """
+import dataclasses, subprocess, sys
+import machine_gate as gate
+
+class Machine(gate.Machine):
+    looks = 0
+
+    def load(self):
+        self.looks += 1
+        subprocess.run(["true"], check=True)
+        return gate.Load("loadavg", 98, 4)
+
+machine, place = Machine(), gate.Place(sys.argv[1])
+limits = dataclasses.replace(gate.LIMITS, look_every=0.5, longest_wait=2)
+log = gate.Log(place, "mine", machine.wall, gate.say)
+gate.wait_for_turn(place, {"run": "mine"}, machine, limits, log, gate.say)
+print(machine.looks)
+"""
+
+
+class RealWait(Case):
+    def test_a_program_that_tells_the_load_does_not_cut_the_time_between_two_looks_short(self):
+        self.other_run()
+        done = subprocess.run([sys.executable, "-c", REAL_WAIT, self.place.path], check=True, capture_output=True,
+                              text=True, timeout=60, env={**os.environ, "PYTHONPATH": os.path.dirname(machine_gate.__file__)})
+        self.assertLessEqual(int(done.stdout), 5)  # at 0, 0.5, 1, 1.5, and 2 seconds
+
+
 class Ask(Case):
     def ask(self, load=CALM):
         return machine_gate.ask(self.place, read=lambda: load, wall=lambda: NOW)
