@@ -22,7 +22,7 @@ SHELLCHECK="$(command -v shellcheck)"
 docker run --rm \
   -v "$ROOT:/src:ro" \
   -v "$(dirname -- "$SHELLCHECK"):/opt/shellcheck:ro" \
-  -e TESTS_SHARD="$1" \
+  -e TESTS_SHARD="$1" -e GITHUB_ACTIONS \
   "$IMAGE" bash -c '
     set -e
     apk add --quiet --no-progress git perl python3 coreutils curl procps nodejs > /dev/null

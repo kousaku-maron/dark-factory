@@ -25,6 +25,13 @@ set -euo pipefail
 # parts runs once per part with TEST_PART=<i>/<parts>, and each part goes to
 # a shard on its own. Each test works in its own mktemp -d, so the parts share
 # no files.
+#
+# Before it runs a test, it waits until this machine has room for one more run
+# (orca/lib/machine_gate.py), for at most 45 minutes, and it stops a run after
+# 90 minutes. DARK_FACTORY_GATE=off skips both, and so does CI, whose machines
+# have one run each. What the waits were like:
+#
+#   python3 orca/lib/machine_gate.py report
 
 # cost_of <entry point>: prints the CPU seconds the entry point takes, measured
 # with /usr/bin/time on a six-CPU Linux machine, and the number of parts it
@@ -48,6 +55,7 @@ cost_of() {
     plugins/mstack/tests/test-image-skills.sh) echo 18 1 ;;
     apps/pstack-out-of-tree/tests/test-opencode-plugin.sh) echo 12 1 ;;
     dev/test-scan-secrets.sh) echo 18 1 ;;
+    dev/test-run-queue.sh) echo 40 1 ;;
     dev/check-repo.sh) echo 12 1 ;;
     orca/automations/tests/test-new-automation.sh) echo 25 1 ;;
     plugins/mstack/tests/test-add-pr-supplements.sh) echo 10 1 ;;
@@ -60,6 +68,7 @@ usage() {
   exit 2
 }
 
+ARGS=("$@")
 mode="" shard="" only=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -85,7 +94,36 @@ done
 
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 
+# take_turn: hands this run to the gate, which starts it again with the same
+# arguments when it is its turn, and with DARK_FACTORY_GATE set. A gate that
+# cannot even start, for example without python3, leaves a line in its log, in
+# the folder that Place names there.
+take_turn() {
+  [[ -z "${DARK_FACTORY_GATE:-}" && -z "${GITHUB_ACTIONS:-}" ]] || return 0
+  # Python sets LC_CTYPE when no locale is set. The tests get the one from here.
+  local env_args=(-u LC_CTYPE) dir="${DARK_FACTORY_GATE_DIR:-/tmp/dark-factory-gate-$(id -u)}"
+  if [[ -n "${LC_CTYPE+set}" ]]; then env_args=("LC_CTYPE=$LC_CTYPE"); fi
+  if python3 -I orca/lib/machine_gate.py check; then
+    exec python3 -I orca/lib/machine_gate.py run env "${env_args[@]}" ./dev/run-all.sh ${ARGS[@]+"${ARGS[@]}"}
+  fi
+  echo "run-all: warning: orca/lib/machine_gate.py does not start, so the tests run without waiting for a turn." >&2
+  export DARK_FACTORY_GATE=off
+  mkdir -m 700 "$dir" 2>/dev/null || true
+  if [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]]; then
+    { echo "{\"event\": \"trouble\", \"kind\": \"gate-does-not-start\", \"at\": $(date +%s)}" >> "$dir/log.jsonl"; } 2>/dev/null || true
+  fi
+}
+
+# turn_lost: whether the gate this run came from is gone, as after kill -9.
+# Its turn is free then, so this run must start no more tests.
+turn_lost() {
+  [[ "${DARK_FACTORY_GATE:-}" =~ ^([0-9]+)\. ]] || return 1
+  ! kill -0 "${BASH_REMATCH[1]}" 2>/dev/null
+}
+
+# Before the tests are picked, because the branch may change during the wait.
 if [[ "$mode" == changed ]]; then
+  take_turn
   picked="$(./dev/select-tests.sh --branch --why)"
   echo "run-all: this branch needs:"
   while IFS=$'\t' read -r t reason; do
@@ -171,6 +209,7 @@ work() {
   local status="$1" cost t part i=0
   while read -r cost t part; do
     i=$((i + 1))
+    ! turn_lost || return 0
     # Not mkdir: with the mkdir of uutils (Ubuntu's), two workers can both succeed.
     (set -C; : > "$status/$i.claim") 2>/dev/null || continue
     {
@@ -185,6 +224,8 @@ work() {
 label() {
   if [[ "$2" == - ]]; then echo "$1"; else echo "$1 $2"; fi
 }
+
+if [[ "$mode" != plan ]]; then take_turn; fi
 
 if [[ "$mode" == parallel || "$mode" == changed ]]; then
   cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
@@ -230,6 +271,10 @@ fi
 
 failed=""
 for t in "${ENTRIES[@]}"; do
+  if turn_lost; then
+    echo "run-all: stops before $t, because the process that held its turn is gone." >&2
+    exit 1
+  fi
   echo "== $t"
   "./$t" || failed="$failed $t"
 done

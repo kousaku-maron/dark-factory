@@ -20,6 +20,24 @@
 
 `dev/` にある検査と、`dev/test-*.sh` にあるリポジトリ全体のテストと、`<部品>/tests/test-*.sh` にある各部品のテスト（たとえば `apps/pstack-out-of-tree/tests/` にあるフレームワークのテスト）が動きます。中継のテスト `apps/bot-network/tests/test-bot-network.sh` には Node.js 22.19 以上が要り、最初の実行で npm パッケージを入れます。`apps/vscode-extension-review-desk/` のビルドとテストは含みません。[そちらの npm のコマンド](./apps/vscode-extension-review-desk/README.ja.md#開発)を使ってください。CI では `.github/workflows/review-desk.yml` がすべての PR で動き、`apps/vscode-extension-review-desk/` が変わったときにこれらを実行して、`.vsix` を成果物として残します。
 
+### 順番を待つ
+
+いくつも同時に流すと、互いに遅くなってマシンが詰まります。そのため手元の `run-all.sh` は、流す前に自分の順番を待ちます（`orca/lib/machine_gate.py`）。ほかに流れているものがなければ、すぐに始めます。あれば、最後に始まったものから 60 秒以上たち、CPU とメモリに空きができたときに始めます。待っている間は、何を待っているかを 1 分ごとに表示します。45 分待っても順番が来なければ、ほかの開始から 60 秒たっていることだけを確かめて始めます。90 分を超えた実行は止めて、終了コード 124 で失敗にします。CI と、`--list`、`--plan`、`--cost` は待ちません。順番待ちそのものが壊れたときは、警告を出して、待たずにテストを流します。
+
+待たずに始めるには、次のようにします。90 分の制限もなくなります。
+
+```bash
+DARK_FACTORY_GATE=off ./dev/run-all.sh --changed
+```
+
+待った時間、同時に動いた数、起きた例外を見るには、次のコマンドを使います。
+
+```bash
+python3 orca/lib/machine_gate.py report
+```
+
+鍵と記録は `/tmp/dark-factory-gate-<uid>/` にあり、再起動すると消えることがあります。上の数値は、`machine_gate.py` の先頭にある `Limits` にまとまっています。同じ利用者のすべての作業フォルダが、1 つの順番待ちを共有します。ただし、この仕組みが入る前の作業フォルダは、待たずに流します。
+
 ## `orca/` の中で読んでよいもの
 
 Automation が読むのは、自分のフォルダと `orca/lib/` だけです。`orca/lib/` は `settings.py` のほかに Automation を読まず、Automation はほかの Automation のコードを読みません（[`AGENTS.md`](./AGENTS.md) のルール 15）。こうしておくと、ほかの bot を読まずに1つの bot を変えたり消したりでき、1つの bot のエラーがほかを壊すこともありません。
