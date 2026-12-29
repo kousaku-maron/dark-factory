@@ -86,7 +86,7 @@ export const DEFAULT_ORCA_CLI_PATHS = [
 export type OrcaJsonRunner = (args: string[], options?: { timeoutMs?: number }) => Promise<unknown>
 
 const FALLBACK_RESOLVER_PY =
-  'import base64,gzip,json,os,runpy,sys; ' +
+  'import base64,gzip,json,os,runpy,sys; ' + // test-reads: nothing
   'link=os.path.join(os.environ.get("HOME") or os.path.expanduser("~"),".config","pstack-out-of-tree"); ' +
   'real=os.path.realpath(link) if os.path.exists(link) else ""; ' +
   'drv,rest=os.path.splitdrive(real); ' +
@@ -94,7 +94,7 @@ const FALLBACK_RESOLVER_PY =
   'root=drv+(os.sep if rest.startswith(os.sep) else ""); ' +
   'found=next((os.path.join(root,*parts[:i],"orca","lib","bot_config_api.py") for i in range(len(parts),-1,-1) if real and os.path.isfile(os.path.join(root,*parts[:i],"orca","lib","bot_config_api.py"))),None); ' +
   'sys.argv=[found]+sys.argv[1:] if found else sys.argv; ' +
-  'runpy.run_path(found,run_name="__main__") if found else (' +
+  'runpy.run_path(found,run_name="__main__") if found else (' + // test-reads: orca/lib/bot_config_api.py
   'print("<<<ORCA_BOT_CONFIG_"+"BEGIN>>>"),' +
   'print(base64.encodebytes(gzip.compress(json.dumps({"ok":False,"code":"api_script_not_found","error":"Could not resolve orca/lib/bot_config_api.py from "+link+". Set apiScriptPath in plugin settings."},ensure_ascii=False,separators=(",",":")).encode("utf-8"),compresslevel=6,mtime=0)).decode("ascii"),end=""),' +
   'print("<<<ORCA_BOT_CONFIG_"+"END>>>"),' +

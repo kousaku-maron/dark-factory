@@ -139,13 +139,28 @@ FREE="$(f modified README.md; f modified README.ja.md; f modified AGENTS.md; f m
   f modified apps/pstack-out-of-tree/README.md; f modified apps/pstack-out-of-tree/playbooks/wrapper-pr.md
   f modified apps/pstack-out-of-tree/recipes/ja-pr/ja-pr.md; f modified apps/pstack-out-of-tree/wrapper-template/AGENTS.md
   f modified apps/pstack-out-of-tree/tests/test-install-wrapper.sh; f added apps/pstack-out-of-tree/tests/fixtures/hook.json
-  f modified orca/lib/install.py; f modified orca/automations/aerosmith/scripts/state.py
-  f modified orca/automations/harvest/scripts/compare.py; f modified orca/automations/hierophant-green/scripts/precheck.py
+  f modified orca/lib/install.py; f modified orca/lib/codex_connector/__init__.py; f modified orca/lib/notion_codex.py
+  f modified orca/lib/locked_files.py; f modified orca/lib/pr_stack.py; f modified orca/lib/worker_runs.py
+  f modified orca/lib/report_pages.py; f modified orca/lib/report_sender.py; f modified orca/automations/moody-blues/scripts/send_reports.py
+  f modified orca/automations/aerosmith/skills/aerosmith/SKILL.md; f added orca/automations/new-bot/skills/new-bot/SKILL.md
+  f modified orca/automations/aerosmith/scripts/notion_codex_adapter.py; f modified orca/automations/aerosmith/scripts/pr_links.py
+  f modified orca/automations/harvest/scripts/notion_adapter.py; f modified orca/automations/harvest/scripts/precheck.py
+  f modified orca/automations/harvest/scripts/state_writer.py; f modified orca/automations/harvest/scripts/ledger.py
+  f modified orca/automations/hierophant-green/scripts/slack_codex.py; f modified orca/automations/hierophant-green/scripts/hierophant.py
+  f modified orca/automations/crazy-diamond/scripts/precheck.py; f modified orca/automations/crazy-diamond/scripts/status_text.py
+  f modified orca/automations/crazy-diamond/scripts/automation-precheck.sh; f modified orca/automations/moody-blues/scripts/turns.py
+  f modified orca/automations/crazy-diamond/tests/test_commit_statuses.py; f modified orca/lib/tests/test_pr_authors.py
+  f renamed orca/lib/notion_free.py orca/lib/notion_codex.py
+  f modified apps/bot-network/README.md; f modified apps/bot-network/README.ja.md; f modified apps/bot-network/tests/deploy.test.ts
+  f modified apps/bot-network/assets/hero.svg; f added apps/bot-network/tests/fixtures/new.json; f modified apps/bot-network/tsconfig.node.json
+  f modified apps/bot-network/scripts/bots.ts; f modified apps/bot-network/scripts/printable.ts
+  f modified apps/bot-network/scripts/webhook-input.ts
   f modified orca/automations/harvest/README.md; f modified orca/automations/harvest/config.example.yaml
   f added orca/automations/crazy-diamond/tests/test-new.py; f added orca/lib/tests/test_notion_codex.py
   f removed dev/test-old.sh; f renamed plugins/mstack/b.mjs plugins/mstack/a.mjs; f changed dev/select-tests.sh)"
 held on "a pull request of 1000 files with no held file" "$(i=0; while [ "$i" -lt 970 ]; do f added "plugins/mstack/gen/$i.md"; i=$((i + 1)); done; printf '%s\n' "$FREE")"
-held on "agent rules, checks, dependencies, other plugins, and the framework's Markdown and tests" "$FREE"
+held on "agent rules, checks, dependencies, plugins, bots and their skills, and the Markdown and tests of the framework and the relay" "$FREE"
+held on "only an image of the relay's README" "$(f modified apps/bot-network/assets/hero.svg)"
 held off "no files" ""
 COUNT=3001 held off "a file list cut short by GitHub" "$FREE"
 # hold <group> <description> <files> [<held path>]: the free files plus <files>
@@ -159,7 +174,7 @@ $3"
   want=$(printf '%s\n' "$3" | awk -F'\t' -v g="$1" -v only="${4:-}" 'NF {
     for (i = 2; i <= NF; i++) if (only == "" || $i == only) print g ": " $1 " " $i }')
   missing=$(printf '%s\n' "$want" | while IFS= read -r line; do grep -qxF "$line" <<< "$OUT" || echo "$line"; done)
-  extra=$(printf '%s\n' "$OUT" | grep -E '^(hook|write|deploy|github): ' | grep -vxF "$want" || true)
+  extra=$(printf '%s\n' "$OUT" | grep -E '^(hook|mark|leak|deploy|github): ' | grep -vxF "$want" || true)
   if [ -n "$missing" ] || [ -n "$extra" ]; then GOT="notice missing [$missing] extra [$extra]"; fi
   report off "held list ($1): $2"
 }
@@ -172,26 +187,18 @@ hold hook "a recipe gate and its hook registration" "$(f modified apps/pstack-ou
 hold hook "the wrapper's hook registrations" "$(f modified apps/pstack-out-of-tree/wrapper-template/.claude/settings.json; f modified apps/pstack-out-of-tree/wrapper-template/.opencode/plugins/pstack-out-of-tree.js)"
 hold hook "the wrapper's guardrail shim" "$(f modified apps/pstack-out-of-tree/wrapper-template/scripts/guardrail-runner.sh)"
 hold hook "a removed hook" "$(f removed apps/pstack-out-of-tree/scripts/opencode/pre-tool-use.mjs)"
-hold write "the connector transport" "$(f modified orca/lib/codex_connector/__init__.py)"
-hold write "the shared Notion session" "$(f modified orca/lib/notion_codex.py)"
-hold write "the commit statuses" "$(f modified orca/lib/commit_status.py)"
-hold write "the commit statuses of moody-blues" "$(f modified orca/automations/moody-blues/scripts/pr_statuses.py)"
-hold write "whose pull requests a worker takes" "$(f modified orca/lib/pr_authors.py)"
-hold write "the pages of the reports" "$(f modified orca/lib/report_pages.py; f modified orca/lib/report_sender.py; f modified orca/automations/moody-blues/scripts/send_reports.py)"
-hold write "what of a report reaches GitHub" "$(f modified orca/lib/pr_artifact.py; f modified orca/lib/repo_visibility.py; f modified orca/lib/report_to.py)"
-hold write "a bot skill" "$(f modified orca/automations/aerosmith/skills/aerosmith/SKILL.md)"
-hold write "a new bot's skill" "$(f added orca/automations/new-bot/skills/new-bot/SKILL.md)"
-hold write "a tests/ folder inside a skill" "$(f added orca/automations/harvest/skills/harvest/tests/run.sh)"
-hold write "aerosmith's Notion adapter" "$(f modified orca/automations/aerosmith/scripts/notion_codex_adapter.py)"
-hold write "aerosmith's PR comments" "$(f modified orca/automations/aerosmith/scripts/pr_links.py)"
-hold write "harvest's Notion adapter and the code that decides its writes" "$(f modified orca/automations/harvest/scripts/notion_adapter.py; f modified orca/automations/harvest/scripts/precheck.py; f modified orca/automations/harvest/scripts/ledger.py; f modified orca/automations/harvest/scripts/state_writer.py)"
-hold write "each file only harvest's precheck uses" "$(f modified orca/automations/harvest/scripts/reading.py; f modified orca/automations/harvest/scripts/tracker_reads.py; f modified orca/automations/harvest/scripts/github_reads.py; f modified orca/automations/harvest/scripts/findings.py; f modified orca/automations/harvest/scripts/status_fixes.py; f modified orca/automations/harvest/scripts/url_appends.py; f modified orca/automations/harvest/scripts/drift_events.py; f modified orca/automations/harvest/scripts/hook_runs.py)"
-hold write "crazy-diamond's dispatch" "$(f modified orca/automations/crazy-diamond/scripts/state.py; f modified orca/automations/crazy-diamond/scripts/automation-precheck.sh)"
-hold write "hierophant-green's Slack post" "$(f modified orca/automations/hierophant-green/scripts/slack_codex.py; f modified orca/automations/hierophant-green/scripts/hierophant.py)"
-hold write "a held file renamed out of the list" "$(f renamed orca/lib/notion_free.py orca/lib/notion_codex.py)" orca/lib/notion_codex.py
-hold write "a free file renamed into the list" "$(f renamed orca/lib/notion_codex.py orca/lib/other.py)" orca/lib/notion_codex.py
+hold mark "the code that writes a commit status" "$(f modified orca/lib/commit_status.py)"
+hold mark "the state of each bot's commit status" "$(f modified orca/automations/crazy-diamond/scripts/pr_statuses.py; f modified orca/automations/moody-blues/scripts/pr_statuses.py)"
+hold mark "whose pull requests a worker takes" "$(f modified orca/lib/pr_authors.py)"
+hold mark "a held file renamed out of the list" "$(f renamed orca/lib/status_free.py orca/lib/commit_status.py)" orca/lib/commit_status.py
+hold mark "a free file renamed into the list" "$(f renamed orca/lib/commit_status.py orca/lib/other.py)" orca/lib/commit_status.py
+hold leak "whether a report may reach GitHub" "$(f modified orca/lib/pr_artifact.py; f modified orca/lib/repo_visibility.py; f modified orca/lib/report_to.py)"
 hold deploy "the relay's code" "$(f modified apps/bot-network/src/relay.ts)"
-hold deploy "the relay's packages and README" "$(f modified apps/bot-network/package-lock.json; f modified apps/bot-network/README.md)"
+hold deploy "the relay's packages and settings" "$(f modified apps/bot-network/package.json; f modified apps/bot-network/package-lock.json; f modified apps/bot-network/wrangler.jsonc; f modified apps/bot-network/tsconfig.json)"
+hold deploy "the scripts of the deploy" "$(f modified apps/bot-network/scripts/deploy.ts; f modified apps/bot-network/scripts/check-deployed.ts)"
+hold deploy "a new file that npm or wrangler reads" "$(f added apps/bot-network/.npmrc; f added apps/bot-network/.env)"
+hold deploy "the relay's code moved into its tests" "$(f renamed apps/bot-network/tests/relay.ts apps/bot-network/src/relay.ts)" apps/bot-network/src/relay.ts
+hold deploy "the relay's code moved into its images" "$(f renamed apps/bot-network/assets/relay.ts apps/bot-network/src/relay.ts)" apps/bot-network/src/relay.ts
 hold deploy "a file moved out of the relay" "$(f renamed dev/relay.ts apps/bot-network/src/relay.ts)" apps/bot-network/src/relay.ts
 hold deploy "the workflow that deploys the relay" "$(f modified .github/workflows/deploy-bot-network.yml)"
 hold github "a workflow" "$(f modified .github/workflows/check.yml)"
@@ -202,10 +209,10 @@ hold github "a removed workflow" "$(f removed .github/workflows/security.yml)"
 
 # Every HELD pattern still matches a file of the repository, so a move updates
 # the list in the same change.
-patterns=$(awk '/^HELD="$/ { on = 1; next } on && /^"$/ { exit } on' "$GATE" | cut -f2)
+patterns=$(awk '/^HELD="$/ { on = 1; next } on && /^"$/ { exit } on' "$GATE")
 files=$(git -C "$ROOT" ls-files)
 stale=""
-while IFS= read -r pattern; do
+while IFS="$(printf '\t')" read -r _ pattern; do
   [ -n "$pattern" ] || continue
   hit=""
   while IFS= read -r file; do
@@ -225,6 +232,18 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
+# deploy.ts must leave out exactly the relay's files that may merge on their own.
+# A file only the gate passes could make a run skip a deploy that no later run
+# makes good.
+passed=$(printf '%s\n' "$patterns" | sed -n 's|^pass	apps/bot-network/||p')
+not_deployed=$(sed -n 's/^const NOT_DEPLOYED = \[\(.*\)\];$/\1/p' "$ROOT/apps/bot-network/scripts/deploy.ts" | tr -d '" ' | tr ',' '\n')
+if [ -n "$passed" ] && [ "$passed" = "$not_deployed" ]; then
+  echo "ok   - NOT_DEPLOYED in deploy.ts lists the files of the relay that the gate passes"
+else
+  echo "FAIL - NOT_DEPLOYED in deploy.ts lists the files of the relay that the gate passes (gate: $passed; deploy.ts: $not_deployed)"
+  FAILURES=$((FAILURES + 1))
+fi
+
 # The pull request itself. Each starts with Auto-merge on and an allowed file.
 README="$(f modified README.md)"
 AUTO=1 HEAD_SHA_NOW=def456 expect off "a head that moved after the event" "$README"
@@ -235,6 +254,15 @@ AUTO=1 OPTED_OUT=true expect off "the no-auto-merge label" "$README"
 OPTED_OUT=true expect none "the no-auto-merge label: Auto-merge never comes on" "$README"
 AUTO=1 AUTHOR=someone expect off "an author who is neither the owner nor Dependabot" "$README"
 AUTO=1 AUTHOR=o-impostor expect off "an author whose name only starts like the owner's" "$README"
+# The owner's pull request waits for the owner while main's rules do not require
+# the status that says a change was verified, whatever it touches.
+for rules in check crazy-diamond-2 ''; do
+  AUTO=1 RULES="$rules" expect off "the owner: only Markdown while main's rules require '$rules'" "$README"
+  RULES="$rules" expect none "the owner: Auto-merge never comes on while main's rules require '$rules'" "$README"
+done
+AUTO=1 RULES=check expect off "the owner: a bot's code and skill while main's rules do not require crazy-diamond" \
+  "$(f modified orca/automations/crazy-diamond/scripts/precheck.py; f modified orca/automations/aerosmith/skills/aerosmith/SKILL.md)"
+RULES=crazy-diamond expect on "the owner: main's rules require crazy-diamond" "$README"
 WORKFLOW="$(f modified .github/workflows/check.yml)"
 REVIEW_DESK="$(f modified apps/vscode-extension-review-desk/package.json; f modified apps/vscode-extension-review-desk/package-lock.json)"
 # dependabot <on|off|none> <ecosystem> <size> <description> <files>
@@ -295,7 +323,7 @@ AUTO=1 UPDATE_TYPE=version-update:semver-patch expect off "the owner: an update 
 
 # What the gate writes.
 expect none "a rejected pull request with Auto-merge off is left alone" "$WORKFLOW"
-RULES='' expect none "no required check on main: nothing is turned on" "$README"
+RULES='' dependabot none npm_and_yarn patch "no required check on main: nothing is turned on" "$REVIEW_DESK"
 AUTO=1 LISTS_DOWN=1 expect off "no file list from GitHub: Auto-merge goes off" "$README"
 AUTO=1 LISTS_DOWN=1 dependabot off npm_and_yarn patch "no list of pushes from GitHub: Auto-merge goes off" "$REVIEW_DESK"
 API_DOWN=1 AUTO=1 expect refused "no pull request from GitHub: the run fails before any change" "$README"
@@ -324,10 +352,18 @@ report off "the label added later: the labeled event turns Auto-merge off"
 rm "$FAKE/opted_out"
 run_cmd "$GATE"
 report on "the label removed: the unlabeled event turns Auto-merge on again"
-if grep -qE '^    types: \[.*labeled, unlabeled\]$' "$WF"; then
-  echo "ok   - auto-merge.yml runs on labeled and unlabeled"
+
+# main's rules require crazy-diamond again: the next event decides again.
+RULES=check fresh "$README"
+run_cmd "$GATE"
+report none "the status required again: Auto-merge stays off before"
+rm "$FAKE/rules"
+run_cmd "$GATE"
+report on "the status required again: the next event turns Auto-merge on"
+if grep -qE '^    types: \[.*synchronize, .*labeled, unlabeled\]$' "$WF"; then
+  echo "ok   - auto-merge.yml runs on a push, labeled, and unlabeled"
 else
-  echo "FAIL - auto-merge.yml runs on labeled and unlabeled"
+  echo "FAIL - auto-merge.yml runs on a push, labeled, and unlabeled"
   FAILURES=$((FAILURES + 1))
 fi
 
@@ -367,9 +403,10 @@ run_cmd step "$WITH_SCRIPT"
 report off "workflow: a pull request that rewrites the base's held list is turned off"
 
 # The ruleset requires only checks some workflow job reports, by name, and the
-# status crazy-diamond writes. The gate lets a major update through only where
-# main's rules require that one. Its line names no app, because a person's token
-# writes it, while GitHub Actions has to report every other.
+# status crazy-diamond writes. The gate lets a major update and the owner's
+# changes through only where main's rules require that one. Its line names no
+# app, because a person's token writes it, while GitHub Actions has to report
+# every other.
 MARK="$(sed -n 's/^MARK="\(.*\)"$/\1/p' "$GATE")"
 RULESET="$ROOT/.github/rulesets/main.json"
 contexts=$(grep -o '"context": "[^"]*"' "$RULESET" | sed 's/^"context": "//; s/"$//')

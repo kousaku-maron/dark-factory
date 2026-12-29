@@ -1,22 +1,13 @@
 """What Bot Config shows and edits of hierophant-green's config (orca/lib/automation_settings.py)."""
-import os
-import tempfile
-
 from automation_settings import AutomationSettingsSpec, SettingFieldSpec, SettingsError
 import hierophant
 
 
 def read_config(text, _bot_home, path):
-    """load_config reads the file of a bot home, so the text goes into a temporary one."""
-    with tempfile.TemporaryDirectory() as home:
-        copy = os.path.join(home, hierophant.CONFIG_REL)
-        os.makedirs(os.path.dirname(copy))
-        with open(copy, "w", encoding="utf-8") as f:
-            f.write(text)
-        try:
-            return hierophant.load_config(home)
-        except hierophant.Problem as e:
-            raise SettingsError(str(e).replace(copy, path)) from None
+    try:
+        return hierophant.parse_config(text, path)
+    except hierophant.Problem as e:
+        raise SettingsError(str(e)) from None
 
 
 SETTINGS = AutomationSettingsSpec(

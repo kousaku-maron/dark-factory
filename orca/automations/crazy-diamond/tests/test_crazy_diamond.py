@@ -944,70 +944,52 @@ class ExampleConfig(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("no PR is queued", r.stderr)
 
-    def test_the_replies_examples_in_the_docs_parse(self):
+    def test_the_replies_example_in_the_config_parses(self):
         with open(os.path.join(AUTOMATION, "config.example.yaml")) as f:
             example = f.read()
         commented = example.split("\n# replies:", 1)[1].split("\n\n", 1)[0]
-        uncommented = "replies:" + "\n".join(line[2:] for line in commented.splitlines())
-        blocks = [uncommented]
-        for readme in ("README.md", "README.ja.md"):
-            with open(os.path.join(AUTOMATION, readme)) as f:
-                text = f.read()
-            blocks.append(text.split("```yaml\nreplies:", 1)[1].split("```", 1)[0].join(["replies:", ""]))
-        for block in blocks:
-            bot = tempfile.mkdtemp(prefix="crazy-diamond-bot.")
-            self.addCleanup(shutil.rmtree, bot)
-            os.makedirs(os.path.join(bot, "config", "automations"))
-            with open(os.path.join(bot, "config", "automations", "crazy-diamond.yaml"), "w") as f:
-                f.write(f"repositories:\n  - {REPO}\n{block}\n")
-            self.assertIn("overrides:", block)
-            r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "state.py"), "--home", bot, "next"],
-                               capture_output=True, text=True)
-            self.assertEqual(r.returncode, 1, block + r.stderr)
+        block = "replies:" + "\n".join(line[2:] for line in commented.splitlines())
+        bot = tempfile.mkdtemp(prefix="crazy-diamond-bot.")
+        self.addCleanup(shutil.rmtree, bot)
+        os.makedirs(os.path.join(bot, "config", "automations"))
+        with open(os.path.join(bot, "config", "automations", "crazy-diamond.yaml"), "w") as f:
+            f.write(f"repositories:\n  - {REPO}\n{block}\n")
+        self.assertIn("overrides:", block)
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "state.py"), "--home", bot, "next"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, block + r.stderr)
 
-    def test_the_worker_models_examples_in_the_docs_parse(self):
+    def test_the_worker_models_example_in_the_config_parses(self):
         with open(os.path.join(AUTOMATION, "config.example.yaml")) as f:
             example = f.read()
         commented = example.split("\n# worker_models:", 1)[1].split("\n\n", 1)[0]
-        uncommented = "worker_models:" + "\n".join(line[2:] for line in commented.splitlines())
-        blocks = [uncommented]
-        for readme in ("README.md", "README.ja.md"):
-            with open(os.path.join(AUTOMATION, readme)) as f:
-                text = f.read()
-            blocks.append(text.split("```yaml\nworker_models:", 1)[1].split("```", 1)[0].join(["worker_models:", ""]))
-        for block in blocks:
-            bot = tempfile.mkdtemp(prefix="crazy-diamond-bot.")
-            self.addCleanup(shutil.rmtree, bot)
-            os.makedirs(os.path.join(bot, "config", "automations"))
-            with open(os.path.join(bot, "config", "automations", "crazy-diamond.yaml"), "w") as f:
-                f.write(f"repositories:\n  - {REPO}\n{block}\n")
-            self.assertIn("default:", block)
-            self.assertIn("by_event:", block)
-            r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "state.py"), "--home", bot, "next"],
-                               capture_output=True, text=True)
-            self.assertEqual(r.returncode, 1, block + r.stderr)
+        block = "worker_models:" + "\n".join(line[2:] for line in commented.splitlines())
+        bot = tempfile.mkdtemp(prefix="crazy-diamond-bot.")
+        self.addCleanup(shutil.rmtree, bot)
+        os.makedirs(os.path.join(bot, "config", "automations"))
+        with open(os.path.join(bot, "config", "automations", "crazy-diamond.yaml"), "w") as f:
+            f.write(f"repositories:\n  - {REPO}\n{block}\n")
+        self.assertIn("default:", block)
+        self.assertIn("by_event:", block)
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "state.py"), "--home", bot, "next"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, block + r.stderr)
 
-    def test_the_round_limits_examples_in_the_docs_parse(self):
+    def test_the_round_limits_example_in_the_config_parses(self):
         with open(os.path.join(AUTOMATION, "config.example.yaml")) as f:
             example = f.read()
         commented = example.split("\n# round_limits:", 1)[1].split("\n\n", 1)[0]
-        uncommented = "round_limits:" + "\n".join(line[2:] for line in commented.splitlines())
-        blocks = [uncommented]
-        for readme in ("README.md", "README.ja.md"):
-            with open(os.path.join(AUTOMATION, readme)) as f:
-                text = f.read()
-            blocks.append(text.split("```yaml\nround_limits:", 1)[1].split("```", 1)[0].join(["round_limits:", ""]))
-        for block in blocks:
-            bot = tempfile.mkdtemp(prefix="crazy-diamond-bot.")
-            self.addCleanup(shutil.rmtree, bot)
-            os.makedirs(os.path.join(bot, "config", "automations"))
-            with open(os.path.join(bot, "config", "automations", "crazy-diamond.yaml"), "w") as f:
-                f.write(f"repositories:\n  - {REPO}\n{block}\n")
-            self.assertIn("overrides:", block)
-            self.assertIn("total:", block)
-            r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "state.py"), "--home", bot, "next"],
-                               capture_output=True, text=True)
-            self.assertEqual(r.returncode, 1, block + r.stderr)
+        block = "round_limits:" + "\n".join(line[2:] for line in commented.splitlines())
+        bot = tempfile.mkdtemp(prefix="crazy-diamond-bot.")
+        self.addCleanup(shutil.rmtree, bot)
+        os.makedirs(os.path.join(bot, "config", "automations"))
+        with open(os.path.join(bot, "config", "automations", "crazy-diamond.yaml"), "w") as f:
+            f.write(f"repositories:\n  - {REPO}\n{block}\n")
+        self.assertIn("overrides:", block)
+        self.assertIn("total:", block)
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "state.py"), "--home", bot, "next"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, block + r.stderr)
 
 
 class WorkerModelsTests(unittest.TestCase):

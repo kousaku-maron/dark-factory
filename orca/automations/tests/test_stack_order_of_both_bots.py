@@ -18,6 +18,7 @@ def stack_order_tests(bot):
     """The bot's tests/test_stack_order.py. Both bots have one, so each gets a module name of its own."""
     tests = os.path.join(AUTOMATIONS, bot, "tests")
     sys.path.insert(0, tests)
+    # test-reads: orca/automations/crazy-diamond/tests/ orca/automations/moody-blues/tests/
     spec = importlib.util.spec_from_file_location(bot.replace("-", "_") + "_stack_order",
                                                   os.path.join(tests, "test_stack_order.py"))
     module = importlib.util.module_from_spec(spec)

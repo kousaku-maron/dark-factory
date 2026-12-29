@@ -16,6 +16,7 @@ function automationCards(t) {
   const configDir = join(botsRoot, 'alpha', 'config', 'automations')
   mkdirSync(configDir, { recursive: true })
   writeFileSync(join(botsRoot, 'alpha', 'bot.json'), JSON.stringify({ agent: 'claude' }))
+  // test-reads: orca/automations/<bot>/config.example.yaml
   const names = readdirSync(AUTOMATIONS_DIR)
     .filter((name) => existsSync(join(AUTOMATIONS_DIR, name, 'config.example.yaml')))
     .sort()
