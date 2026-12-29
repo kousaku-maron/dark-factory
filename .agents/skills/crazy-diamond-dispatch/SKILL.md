@@ -22,6 +22,8 @@ Run it when a change touches a function in the coverage record below, the order 
 TLC_WORKERS=1 .agents/skills/crazy-diamond-dispatch/check.sh NoRefuse   # shortest paths, slower
 ```
 
+`./dev/remote-run.sh tla crazy-diamond-dispatch` runs every config on GitHub in about 12 minutes, which is what `LiveCrash` alone takes. `Crash` has the most states, 25,133,120.
+
 `check.sh` downloads `tla2tools.jar` 1.7.4 once into `.cache/tla/` (gitignored), checks its SHA-256, and runs TLC. When a rule breaks, `check.sh` prints the path as TLC action names, drops the rule, and reruns until every rule left holds. It then compares every verdict with `expected.tsv`, and exits 0 only when every verdict is the expected one. It needs `java` (JDK 11 or later) and, on the first run, network access. With more than one TLC worker a path is short but not always the shortest; `TLC_WORKERS=1` gives the shortest.
 
 Read every result with the `/statechart` skill, and pass it `view.mjs` as the view. It tells each path in plain words and draws the chart in Mermaid.
@@ -147,12 +149,10 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `skills/crazy-diamond/SKILL.md`: step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.ask_orca`, `check`, and `without_report`
 
-Sync commit: `7e02118`. The models describe the covered code at this commit, and every config ran there. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
-
-The changes up to `cda314e` are read and in the models, but these configs of `CrazyDiamond.tla` have not finished since: `Base`, `Overlap`, `Renew`, `Crash`, `LiveCrash`, and `SlotComesBack` and `MovedIsDoneAgain` of `Live`. When they match `expected.tsv`, set the sync commit to `cda314e` and delete this paragraph.
+Sync commit: `fbf48ba`. The models describe the covered code at this commit, and every config ran there. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
 
 ```bash
-git log --oneline 7e02118..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
+git log --oneline fbf48ba..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
   orca/lib/locked_files.py orca/lib/pr_stack.py orca/lib/worker_runs.py
 ```
 
