@@ -138,7 +138,7 @@ mark_required() { grep -qxF "$MARK" <<< "$required"; }
 # to this repository do it, never a fork. So every push must be Dependabot's or
 # the owner's, and the one of this head must be among them.
 dependabot_reason() {
-  local pushes others strangers
+  local pushes list listed others strangers
   case "$ECOSYSTEM/$UPDATE_TYPE" in
     npm_and_yarn/version-update:semver-major)
       if ! mark_required; then
@@ -167,12 +167,21 @@ dependabot_reason() {
     return
   fi
 
-  # dependabot/fetch-metadata verifies only the first commit.
-  others=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/commits?per_page=100" \
-    --jq '.[] | select(.author.login != "'"$DEPENDABOT"'" or .commit.verification.verified != true) | [.sha, .author.login // "-"] | @tsv') \
+  # dependabot/fetch-metadata verifies only the first commit. The list may stop
+  # early, so its length is checked against the pull request's own count.
+  list=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/commits?per_page=100" \
+    --jq '.[] | [.sha, .author.login // "-", (.author.login == "'"$DEPENDABOT"'" and .commit.verification.verified == true)] | @tsv') \
     || { echo "GitHub did not list the commits."; return; }
-  strangers=$(awk -F'\t' -v owner="$OWNER" 'NF && $2 != owner' <<< "$others") \
-    || { echo "The authors of the commits could not be read."; return; }
+  listed=$(grep -c . <<< "$list" || true)
+  if [ "$listed" != "$commits" ]; then
+    echo "GitHub listed $listed of $commits commits."
+    return
+  fi
+  if ! others=$(awk -F'\t' '$3 != "true"' <<< "$list") \
+    || ! strangers=$(awk -F'\t' -v owner="$OWNER" '$3 != "true" && ($2 "") != owner { print $1 "\t" $2 }' <<< "$list"); then
+    echo "The authors of the commits could not be read."
+    return
+  fi
   if [ -n "$strangers" ]; then
     printf "These commits are neither verified Dependabot commits nor the owner's:\n%s\n" "$strangers"
   elif [ -z "$others" ]; then
@@ -186,9 +195,9 @@ dependabot_reason() {
 pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '[
   .head.sha, .head.ref, .user.login, .head.repo.full_name, .base.ref, .draft,
   any(.labels[]; .name == "no-auto-merge"), any(.labels[]; .name == "'"$LABEL"'"),
-  .auto_merge != null, .changed_files
+  .auto_merge != null, .changed_files, .commits
 ] | @tsv')
-IFS="$(printf '\t')" read -r head_sha head_ref author head_repo base draft opted_out labeled auto changed_files <<EOT
+IFS="$(printf '\t')" read -r head_sha head_ref author head_repo base draft opted_out labeled auto changed_files commits <<EOT
 $pr
 EOT
 required=$(gh api "repos/$REPO/rules/branches/main" \
