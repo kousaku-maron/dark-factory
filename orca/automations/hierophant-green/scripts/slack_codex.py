@@ -32,6 +32,7 @@ import urllib.error
 import urllib.request
 
 import hierophant
+import state_writer
 from codex_connector import AppServer, ConnectorError, resolve_link  # hierophant puts orca/lib on sys.path
 
 READ, SEND, PROFILE = "slack.slack_read_thread", "slack.slack_send_message", "slack.slack_read_user_profile"
@@ -105,9 +106,7 @@ def read_file(server, link, payload):
         raise ConnectorError(f"{READ_FILE}: {payload['file_id']}: no content and no download_url")
     if len(data) > payload["max_bytes"]:
         raise FileTooLarge(f"{payload['file_id']} is larger than {payload['max_bytes']} bytes")
-    os.makedirs(os.path.dirname(payload["path"]), exist_ok=True)
-    with open(payload["path"], "wb") as f:
-        f.write(data)
+    state_writer.write_attachment(payload["path"], data)
     return {"name": got.get("file_name") or got.get("title") or payload["file_id"],
             "mime_type": got.get("mime_type") or "", "size": len(data)}
 

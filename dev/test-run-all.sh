@@ -51,7 +51,7 @@ done
 REPO="$SANDBOX/repo"
 mkdir -p "$REPO/dev/lib"
 cp "$ROOT/dev/run-all.sh" "$ROOT/dev/select-tests.sh" "$REPO/dev/"
-cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/orca-users.awk" "$REPO/dev/lib/"
+cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
 STANDINS="dev/check-repo.sh
 dev/test-check-repo.sh
 dev/test-a.sh
@@ -194,7 +194,7 @@ rc=0; HOLD=0.3 "$REPO/dev/run-all.sh" --changed > "$SANDBOX/out" 2>&1 || rc=$?
 check "--changed without origin/main runs every entry point" "0 $(printf '%s\n' "$STANDINS" | LC_ALL=C sort)" "$rc $(LC_ALL=C sort "$RAN")"
 check "--changed on 4 CPUs runs 2 entry points at once" 2 "$(sort -n "$PEAK" | tail -n 1)"
 : > "$RAN"
-rm "$REPO/dev/lib/orca-users.awk"
+rm "$REPO/dev/lib/test-users.awk"
 git -C "$REPO" update-ref refs/remotes/origin/main HEAD
 rc=0; "$REPO/dev/run-all.sh" --changed > "$SANDBOX/out" 2>&1 || rc=$?
 check "--changed runs nothing and fails when the selection fails" "yes " "$([[ "$rc" -ne 0 ]] && echo yes || echo no) $(cat "$RAN")"

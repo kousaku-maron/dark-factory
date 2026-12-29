@@ -178,6 +178,7 @@ class WhatAHeadGets(StatusCase):
 
     def test_a_pr_that_is_left_out_gets_none(self):
         self.write_config(ON + "exclude:\n  labels:\n    - skip\npath_globs:\n  - \"db/**\"\n")
+        # test-reads: nothing
         many = [f"src/{i}.py" for i in range(100)]
         self.seed_seen({f"{REPO}#{n}": sha for n, sha in ((3, SHA3), (8, "8888888"), (9, "9999999"))})
         self.github(

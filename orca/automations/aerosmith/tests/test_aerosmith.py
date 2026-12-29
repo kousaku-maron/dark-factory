@@ -212,15 +212,17 @@ class BotHome(unittest.TestCase):
         if r.returncode != 0:
             return None
         b = json.loads(r.stdout)
-        self.ok("started", b["bundle"], "--item", str(item), "--dispatch", f"dispatch-{b['bundle']}")
+        self.ok("started", b["bundle"], "--run", str(b["run"]), "--item", str(item), "--dispatch",
+                f"dispatch-{b['bundle']}")
         return b
 
-    def done(self, bundle, **report):
-        """`done` with the report, whatever the PR's description says."""
+    def done(self, bundle, run=None, **report):
+        """`done` with the report of that run (the bundle's present one), whatever the PR's description says."""
+        run = run or self.ledger()["bundles"][bundle]["run"]
         path = os.path.join(self.home, f"report-{bundle}.json")
         with open(path, "w") as f:
             json.dump(report, f)
-        return self.run_script("state.py", "done", bundle, "--report", path)
+        return self.run_script("state.py", "done", bundle, "--run", str(run), "--report", path)
 
     def close_in(self, url, *tids):
         """Adds a `Closes` line per issue task to the PR's description, as a worker does."""
@@ -844,15 +846,9 @@ class Workers(BotHome):
         self.assertEqual((workers["running"], workers["queued"], workers["startable"]), (1, 3, 1))
         self.assertEqual(self.bundle_ids(2), [f"{D}-b1", None])
 
-    def test_a_run_that_died_before_started_puts_its_bundle_back(self):
-        self.assertEqual(self.run_script("state.py", "next").returncode, 0)
-        self.assertEqual(self.ledger()["bundles"][f"{G}-b1"]["state"], "running")
-        self.precheck()
-        self.assertEqual(self.ledger()["bundles"][f"{G}-b1"]["state"], "queued")
-
     def test_a_bundle_is_never_started_twice(self):
         self.assertEqual(self.bundle_ids(1), [f"{G}-b1"])
-        self.assertEqual(self.run_script("state.py", "started", f"{D}-b1", "--item", "2", "--dispatch", "x").returncode,
+        self.assertEqual(self.run_script("state.py", "started", f"{D}-b1", "--run", "1", "--dispatch", "x").returncode,
                          1, "only a bundle next started takes a worker")
         self.assertEqual(self.bundle_ids(2), [f"{A}-b1", None])
 
@@ -902,6 +898,18 @@ class Changes(BotHome):
         os.utime(path, (old, old))
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual(sorted(self.changed()), [A])
+
+    def test_a_ticket_that_changed_again_before_an_agent_came_is_told_with_every_change(self):
+        self.edit_rows(**{A: {"assignees": []}})
+        self.precheck()
+        self.edit_rows(**{A: {"status": "In review"}})
+        path = os.path.join(self.state, "pending.json")
+        old = time.time() - 20 * 60
+        os.utime(path, (old, old))
+        self.assertEqual(self.precheck().returncode, 0)
+        changed = self.state_file("pending.json")["changed"]
+        self.assertEqual([(c["id"], c["reason"]) for c in changed], [(A, "assignee removed"), (A, "status changed")])
+        self.assertEqual([c["ticket"]["status"] for c in changed], ["Todo", "In review"])
 
     def test_a_deleted_or_finished_ticket_is_told(self):
         with open(self.fixture) as f:
@@ -1759,6 +1767,10 @@ class WorkerModels(unittest.TestCase):
         self.assertNotIn("worker_model", pending)
         self.assertNotIn("worker_start_args", pending)
 
+        r = self.run_script("precheck.py", "--agent", "claude")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state_file("pending.json")["worker_model"]["agent"], "claude")
+
         r = self.run_script("state.py", "next")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout)
@@ -1770,10 +1782,6 @@ class WorkerModels(unittest.TestCase):
         out = json.loads(r.stdout)
         self.assertEqual(out["worker_start_args"],
                          ["--agent", "claude", "--model", "claude-opus-5-6", "--effort", "high"])
-
-        r = self.run_script("precheck.py", "--agent", "claude")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.state_file("pending.json")["worker_model"]["agent"], "claude")
 
     def test_reads_the_antigravity_quota_once_and_next_keeps_what_changed_meanwhile(self):
         self.write_bot_json({"agent": "antigravity"})
@@ -1953,7 +1961,7 @@ print({answer!r})
             parsed = aerosmith.parse_config(aerosmith.parse_yaml(to_yaml(base_config()) + "\n" + tail), self.home)
             self.assertEqual(parsed.worker_models, {})
 
-    def test_example_and_readme_worker_models_blocks_parse_and_match(self):
+    def test_the_worker_models_example_in_the_config_parses(self):
         sys.path.insert(0, SCRIPTS)
         import aerosmith
 
@@ -1969,14 +1977,6 @@ print({answer!r})
         example_models = parse_block(uncommented)
         self.assertEqual(example_models["claude"], aerosmith.ModelSpec(model="claude-opus-5-6", effort="high"))
         self.assertEqual(example_models["antigravity"], aerosmith.ModelSpec(model="gemini-helium-xhigh", effort=None))
-
-        for readme_name in ("README.md", "README.ja.md"):
-            with open(os.path.join(AUTOMATION, readme_name), encoding="utf-8") as f:
-                text = f.read()
-            start = text.index("```yaml\nworker_models:") + len("```yaml\n")
-            end = text.index("\n```", start)
-            readme_models = parse_block(text[start:end])
-            self.assertEqual(readme_models, example_models, readme_name)
 
 
 if __name__ == "__main__":

@@ -3,13 +3,16 @@ set -euo pipefail
 
 # Tests that dev/select-tests.sh, which .github/workflows/check.yml and
 # run-all.sh --changed run, picks the entry points each kind of change needs: a
-# pull request runs the tests of the components it changes, and of the units
-# under orca/ that use them, on ubuntu, and in the Bash 3.2 jobs only for a file
+# pull request runs the tests of the components it changes, and of what uses
+# the files it changes, on ubuntu, and in the Bash 3.2 jobs only for a file
 # that needs them, and never runs macOS, while a push to main and the daily
 # schedule run every entry point on ubuntu and on macOS. Neither macOS nor the
 # Bash 3.2 jobs run orca/'s tests, and the Bash 3.2 jobs skip the relay's too.
 #
 #   ./dev/test-select-tests.sh
+#
+# The other paths and comments below are of the made-up repository:
+# test-reads-only: dev/select-tests.sh dev/lib/test-users.awk dev/lib/repo-files.sh dev/run-all.sh dev/lib/system-bash.sh .github/workflows/check.yml
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/lib/system-bash.sh"
@@ -35,7 +38,7 @@ check() {
 REPO="$SANDBOX/repo"
 mkdir -p "$REPO/dev/lib"
 cp "$ROOT/dev/run-all.sh" "$ROOT/dev/select-tests.sh" "$REPO/dev/"
-cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/orca-users.awk" "$REPO/dev/lib/"
+cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
 for t in dev/check-repo.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh \
   orca/lib/tests/test-lib.sh \
   orca/automations/tests/test-owner-contact.sh \
@@ -58,15 +61,19 @@ BASH32_ALL="dev/check-repo.sh apps/pstack-out-of-tree/tests/test-framework.sh de
 mkdir -p "$REPO/.agents/skills/s"
 printf '#!/bin/sh\necho run\n' > "$REPO/.agents/skills/s/run"
 # Who uses whom under orca/: bot-a uses mid, which uses base, and shelled; bot-b
-# uses pkg; orca/automations/tests/ uses panel.
+# uses pkg. In orca/automations/tests/, test-owner-contact.sh reads one script and
+# the README of every bot, and runs cards.test.js, which uses panel.
 # Nothing uses lone: bot-b has its name only in comments, in Markdown, and in
 # longer words.
 file() {
   mkdir -p "$REPO/$(dirname "$1")"
   printf '%s\n' "${@:2}" > "$REPO/$1"
 }
-file orca/README.md "lone"
-file orca/README.ja.md "lone"
+for readme in README orca/README plugins/README apps/bot-network/README apps/pstack-out-of-tree/README; do
+  file "$readme.md" "lone"
+  file "$readme.ja.md" "lone"
+done
+file apps/bot-network/assets/flow.svg "lone"
 file orca/lib/base.py "X = 1"
 file orca/lib/mid.py "from base import X"
 file orca/lib/shelled.py "print(1)"
@@ -77,14 +84,47 @@ file orca/lib/data.json "{}"
 file orca/lib/tests/test_lib.py "import base"
 file orca/automations/bot-a/scripts/run.py "import mid"
 file orca/automations/bot-a/install.sh '#!/usr/bin/env bash' 'exec python3 "$HERE/../../lib/shelled.py" "$@"'
+file orca/automations/bot-a/scripts/more.py "X = 5"
 file orca/automations/bot-a/README.md "bot-a"
+file orca/automations/bot-a/README.ja.md "bot-a"
+file orca/automations/bot-a/skills/bot-a/SKILL.md "bot-a"
+file orca/automations/bot-a/assets/flow.svg "bot-a"
+file orca/plugins/panel/README.md "panel"
 file orca/automations/bot-b/scripts/run.py "# lone" "  # import lone" "from pkg.inner import X" "alone = loner = lone_2 = X"
 file orca/automations/bot-b/scripts/page.js "  // lone"
 file orca/automations/bot-b/README.md "lone"
+file orca/automations/bot-b/skills/bot-b/SKILL.md "lone"
 file orca/automations/tests/cards.test.js 'open("../../plugins/panel/panel.js")'
+OWNER_CONTACT=orca/automations/tests/test-owner-contact.sh
+owner_contact() { file "$OWNER_CONTACT" '#!/usr/bin/env bash' 'node "$HERE/cards.test.js"' "$@"; }
+owner_contact "# test-reads: orca/automations/<bot>/scripts/run.py orca/automations/<bot>/README.md" 'for bot in "$DIR"/*/; do cat "$bot/README.md"; done'
 file orca/plugins/panel/panel.js "show()"
-file apps/bot-network/src/index.ts "export {}"
 file apps/bot-network/scripts/deploy.ts "export {}"
+# The tools: dev/test-check-repo.sh copies the repository to run check-repo.sh,
+# which reads two files and names new-automation.sh, and that copies the
+# template. dev/test-auto-merge.sh reads the gate and every workflow.
+file dev/check-repo.sh '#!/usr/bin/env bash' 'perl "$SCRIPT_DIR/lib/check-words.pl" dev/japanese-allowlist.txt' 'echo "Run dev/new-automation.sh."'
+file dev/lib/check-words.pl '# no-one.sh' 'print 1'
+file dev/japanese-allowlist.txt "a.md"
+file dev/new-automation.sh '#!/usr/bin/env bash' 'cp -R dev/automation-template "$1"' 'echo "Add it to orca/README.md."'
+file dev/automation-template/README.md "x"
+file dev/automation-template/run.py "x"
+file dev/test-check-repo.sh '#!/usr/bin/env bash' "# test-reads-only: dev/check-repo.sh" 'cp "$ROOT/$f" "$SANDBOX/$f"' 'cat "$ROOT/README.md"' 'rm playbooks/gone-too.md'
+file dev/test-auto-merge.sh '#!/usr/bin/env bash' 'GATE="$ROOT/.github/scripts/gate.sh"' 'grep name "$ROOT"/.github/workflows/*.yml' 'echo dev/check-repo.sh dev/new-automation.sh README.md'
+file .github/scripts/gate.sh '#!/usr/bin/env bash' '. "$HERE/words.sh"'
+file .github/scripts/words.sh 'WORDS=1'
+file .github/scripts/no-one.sh '#!/usr/bin/env bash' 'dev/test-marketplace.sh'
+file .github/workflows/gate.yml 'run: .github/scripts/no-one.sh'
+file apps/pstack-out-of-tree/tests/test-framework.sh '#!/usr/bin/env bash' 'cat "$ROOT/recipes/ja/README.md"'
+file apps/pstack-out-of-tree/recipes/ja/README.md "x"
+# Files that only have to be here, because a deleted one runs more tests.
+for path in AGENTS.md CLAUDE.md docs/guide.md .agents/capture/page.mjs .agents/skills/bot-a/SKILL.md .agents/skills/bot-a-model/Model.tla \
+  .agents/skills/bot-a-model/check.sh .agents/skills/bot-ab-model/SKILL.md .claude/skills/bot-a-model .claude-plugin/marketplace.json \
+  .github/dependabot.yml apps/bot-network/src/index.ts apps/pstack-out-of-tree/playbooks/wrapper-pr.md apps/pstack-out-of-tree/scripts/install.sh \
+  apps/pstack-out-of-tree/scripts/lib/cleanliness.sh apps/vscode-extension-review-desk/src/extension.ts dev/flow-picture.mjs dev/flow-picture/a.mjs \
+  plugins/mstack/skills/capture/SKILL.md plugins/mstack/skills/capture/scripts/capture.mjs plugins/mstack/y; do
+  file "$path" "x"
+done
 printf 'ignored.txt\n' > "$REPO/.gitignore"
 git -C "$REPO" init -q -b main
 git -C "$REPO" add -A
@@ -124,15 +164,25 @@ changed() {
   check "$what" "$(outputs "$ubuntu" "$bash32")" "$(printf '%s\n' "$@" | "$REPO/dev/select-tests.sh" --changed)"
 }
 
-BOT_A="dev/check-repo.sh orca/automations/bot-a/tests/test-bot-a.sh orca/automations/tests/test-owner-contact.sh orca/lib/tests/test-lib.sh"
+BOT_A="dev/check-repo.sh orca/automations/bot-a/tests/test-bot-a.sh"
+BOT_A_RUN="$BOT_A $OWNER_CONTACT"
 ORCA="dev/check-repo.sh orca/automations/bot-a/tests/test-bot-a.sh orca/automations/bot-b/tests/test-bot-b.sh orca/automations/tests/test-owner-contact.sh orca/lib/tests/test-lib.sh orca/plugins/panel/tests/test-panel.sh"
 # Every test under orca/, and the two that check that orca/ files exist.
 ORCA_GONE="dev/check-repo.sh dev/test-auto-merge.sh ${ORCA#* } plugins/mstack/tests/test-add-formal-verification-oracle.sh"
 MSTACK="dev/check-repo.sh dev/test-marketplace.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
 FRAMEWORK="dev/check-repo.sh apps/pstack-out-of-tree/tests/test-framework.sh"
 
-changed "one bot: its tests and those that check every bot, ubuntu only" "$BOT_A" "" \
-  orca/automations/bot-a/scripts/run.py orca/automations/bot-a/README.md
+changed "one bot: its tests, ubuntu only" "$BOT_A" "" orca/automations/bot-a/scripts/more.py
+changed "a bot's instructions to its agent: its tests, ubuntu only" "$BOT_A" "" orca/automations/bot-a/skills/bot-a/SKILL.md
+changed "a file of a bot that a test reads for every bot: that test too" "$BOT_A_RUN" "" orca/automations/bot-a/scripts/run.py
+changed "the README of a bot: only the test that reads it" "dev/check-repo.sh $OWNER_CONTACT" "" orca/automations/bot-a/README.md
+changed "the README of a bot that no test reads, and pictures: dev/check-repo.sh" dev/check-repo.sh "" \
+  orca/automations/bot-a/README.ja.md orca/automations/bot-a/assets/flow.svg orca/plugins/panel/README.md
+changed "the README of an app, and its pictures: dev/check-repo.sh" dev/check-repo.sh "" \
+  apps/bot-network/README.md apps/bot-network/assets/flow.svg apps/pstack-out-of-tree/README.md plugins/README.md plugins/README.ja.md
+changed "a deleted picture of a README: the test that checks that files exist" "dev/check-repo.sh dev/test-auto-merge.sh" "" \
+  apps/bot-network/assets/gone.svg
+changed "a README that a test of the app names: that app's tests, ubuntu only" "$FRAMEWORK" "" apps/pstack-out-of-tree/recipes/ja/README.md
 changed "the shared bot test: itself, ubuntu only" "dev/check-repo.sh orca/automations/tests/test-owner-contact.sh" "" \
   orca/automations/tests/test-owner-contact.sh
 LIB_A="dev/check-repo.sh orca/automations/bot-a/tests/test-bot-a.sh orca/lib/tests/test-lib.sh"
@@ -158,24 +208,40 @@ changed "a deleted file of a package: every orca/ test and the two that check th
 changed "a renamed module: every orca/ test and the two that check that files exist" "$ORCA_GONE" "" orca/lib/gone.py orca/lib/lone.py
 changed "a deleted file of a bot: as another file of that bot, and the two that check that files exist" \
   "dev/check-repo.sh dev/test-auto-merge.sh ${BOT_A#* } plugins/mstack/tests/test-add-formal-verification-oracle.sh" "" orca/automations/bot-a/scripts/gone.py
+changed "a deleted instruction to its agent: the same" \
+  "dev/check-repo.sh dev/test-auto-merge.sh ${BOT_A#* } plugins/mstack/tests/test-add-formal-verification-oracle.sh" "" orca/automations/bot-a/skills/bot-a/gone.md
 changed "a deleted bot: every orca/ test and the two that check that files exist" "$ORCA_GONE" "" orca/automations/bot-gone/scripts/run.py
 changed "a file of no bot, module, or plugin: every orca/ test and, deleted, those two" "$ORCA_GONE" "" orca/automations/notes.txt
 
 PANEL=orca/plugins/panel/
 panel_reason() { echo "${1:-orca/lib/lone.py}" | "$REPO/dev/select-tests.sh" --changed --why | sed -n "s|^${PANEL}tests/test-panel.sh$(printf '\t')||p"; }
-for code in 'import importlib' '__import__(name)' 'runpy.run_path(p)' 'pkgutil.iter_modules()' \
+for code in 'importlib.import_module(name)' 'from importlib import import_module' 'import runpy as r' '__import__(name)' 'runpy.run_path(p)' 'pkgutil.iter_modules()' \
   'open(f"{name}.py")' 'open(name + ".py")' "open(name + '.py')" 'python3 "$1/$name.py"' 'python3 "$dir"/*.py' \
   'open("%s.py" % name)' 'cat lib/$name' 'cat "$ROOT/lib/"$name' 'cat lib/{a,b}' 'cat lib/*'; do
   file orca/plugins/panel/panel.js "$code"
   check "a file with $code uses every module" "${PANEL}panel.js computes a module name; changed orca/lib/lone.py" "$(panel_reason)"
 done
-for code in 'open("state.py")' 'open(name + ".pyc")' '# import importlib' 'cat lib/name'; do
+for code in 'open("state.py")' 'open(name + ".pyc")' '# importlib.import_module(name)' $'import runpy\nimport importlib.util' 'cat lib/name' \
+  "open(name + '.py')  # test-reads: nothing" "# test-reads: orca/lib/base.py"$'\n'"open(name + '.py')"; do
   file orca/plugins/panel/panel.js "$code"
   check "a file with $code does not" "" "$(panel_reason)"
 done
+file orca/plugins/panel/panel.js "# test-reads: orca/lib/lone.py" "open(name + '.py')"
+check "a computed name with a comment on what it reads uses that" "${PANEL}panel.js reads orca/lib/lone.py; changed orca/lib/lone.py" "$(panel_reason)"
+file orca/plugins/panel/panel.js "# test-reads: orca/lib/lone.py" "open(name + '.py')" "open(name + '.py')"
+check "and does not stand for another line" "${PANEL}panel.js computes a module name; changed orca/lib/mid.py" "$(panel_reason orca/lib/mid.py)"
+file orca/plugins/panel/panel.js "# test-reads: orca/lib/base.py" "# test-reads: orca/lib/lone.py" "open(name + '.py')"
+check "of two such comments in a row, the first counts" "${PANEL}panel.js reads orca/lib/base.py; changed orca/lib/base.py" "$(panel_reason orca/lib/base.py)"
+check "and the second" "${PANEL}panel.js reads orca/lib/lone.py; changed orca/lib/lone.py" "$(panel_reason)"
+check "and they stand for the line below them" "" "$(panel_reason orca/lib/mid.py)"
+file orca/plugins/panel/panel.js "# test-reads: orca/lib/base.py" "open(name + '.py')  # test-reads: orca/lib/lone.py" "open(name + '.py')"
+check "a comment above a line that ends in one stands for that line alone" "${PANEL}panel.js computes a module name; changed orca/lib/mid.py" "$(panel_reason orca/lib/mid.py)"
+file orca/plugins/panel/panel.js "# test-reads: orca/lib/renamed.py" "open(name + '.py')"
+check "a comment on a file that is gone uses every module" "${PANEL}panel.js names orca/lib/renamed.py, which no file has; changed orca/lib/lone.py" "$(panel_reason)"
 file orca/plugins/panel/panel.js 'read("automations/bot-b/scripts/run.py")'
 check "a file that names a bot uses that bot" "${PANEL}panel.js names bot-b; changed orca/automations/bot-b/scripts/run.py" \
   "$(panel_reason orca/automations/bot-b/scripts/run.py)"
+check "but not for the bot's instructions to its agent" "" "$(panel_reason orca/automations/bot-b/skills/bot-b/SKILL.md)"
 check "and what that bot uses" "${PANEL}panel.js names bot-b; orca/automations/bot-b/scripts/run.py names pkg; changed orca/lib/pkg/inner.py" \
   "$(panel_reason orca/lib/pkg/inner.py)"
 check "and no other bot" "" "$(panel_reason orca/automations/bot-a/scripts/run.py)"
@@ -186,13 +252,54 @@ printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/no-awk/awk"
 chmod +x "$SANDBOX/no-awk/awk"
 rc=0; echo orca/lib/lone.py | PATH="$SANDBOX/no-awk:$PATH" "$REPO/dev/select-tests.sh" --changed --why > "$SANDBOX/out" || rc=$?
 check "a failing awk fails the run and picks nothing" "1 " "$rc $(cat "$SANDBOX/out")"
+owner_contact 'for bot in "$DIR"/*/; do cat "$bot/README.md"; done'
+changed "a shared test that lists the bots without saying what it reads: it uses every bot" "$BOT_A_RUN" "" orca/automations/bot-a/scripts/more.py
+owner_contact "# test-skips: orca/automations/<bot>/" 'for bot in "$DIR"/*/; do cat "$bot/README.md"; done'
+changed "a shared test that skips the bots: not for a bot" "$BOT_A" "" orca/automations/bot-a/scripts/more.py
+changed "and still for another file" "${LIB_A% *} $OWNER_CONTACT ${LIB_A##* }" "" orca/lib/mid.py
+git -C "$REPO" checkout -q "$OWNER_CONTACT"
+
+# settings.py: orca/lib/settings.py loads the one of every bot by its path, and
+# each imports that module. That does not make every bot use every other.
+file orca/lib/settings.py "importlib.util.spec_from_file_location('settings', path)  # test-reads: orca/automations/<bot>/settings.py"
+file orca/automations/bot-a/settings.py "import settings"
+file orca/automations/bot-b/settings.py "import settings"
+file orca/plugins/panel/panel.js 'run("orca/lib/settings.py")'
+SETTINGS_USERS="$OWNER_CONTACT orca/lib/tests/test-lib.sh orca/plugins/panel/tests/test-panel.sh"
+changed "a bot whose settings a module loads: what uses that module, and no other bot" "$BOT_A $SETTINGS_USERS" "" orca/automations/bot-a/scripts/more.py
+changed "the settings of a bot: what loads them, and not the bot's own tests" "dev/check-repo.sh $SETTINGS_USERS" "" orca/automations/bot-a/settings.py
+changed "the module that loads them: what uses it, and no bot" "dev/check-repo.sh $SETTINGS_USERS" "" orca/lib/settings.py
+rm "$REPO/orca/lib/settings.py" "$REPO"/orca/automations/bot-*/settings.py
+git -C "$REPO" checkout -q orca/plugins/panel/panel.js
+
 changed "a shell script in a bot: ubuntu only" "$BOT_A" "" orca/automations/bot-a/install.sh
 changed "plugins/mstack code: its tests and the marketplace test, ubuntu and Bash 3.2" "$MSTACK" "$MSTACK" \
   plugins/mstack/skills/capture/scripts/capture.mjs
 changed "plugins/mstack Markdown: its tests and the marketplace test, ubuntu only" "$MSTACK" "" \
   plugins/mstack/skills/capture/SKILL.md
+file plugins/notes/skills/take-notes/SKILL.md "x"
+file plugins/notes/README.md "x"
+for path in plugins/notes/skills/take-notes/SKILL.md plugins/notes/README.md; do
+  changed "Markdown of a new plugin, $path: the marketplace test, ubuntu only" "dev/check-repo.sh dev/test-marketplace.sh" "" "$path"
+done
+file plugins/notes/tests/test-notes.sh '#!/usr/bin/env bash'
+chmod +x "$REPO/plugins/notes/tests/test-notes.sh"
+changed "and the tests of that plugin, when it has some" "dev/check-repo.sh dev/test-marketplace.sh plugins/notes/tests/test-notes.sh" "" \
+  plugins/notes/skills/take-notes/SKILL.md
+rm -r "$REPO/plugins/notes"
 changed "the framework: its tests, ubuntu and Bash 3.2" "$FRAMEWORK" "$FRAMEWORK" \
   apps/pstack-out-of-tree/scripts/install.sh
+UBUNTU_SHARDS=4 BASH32_SHARDS=3
+changed "a script of the framework that dev/test-check-repo.sh rewrites: that test too" "$FRAMEWORK dev/test-check-repo.sh" \
+  "$FRAMEWORK dev/test-check-repo.sh" apps/pstack-out-of-tree/scripts/lib/cleanliness.sh
+changed "a deleted file that dev/test-check-repo.sh names: that test too, and the one that checks that files exist" \
+  "$FRAMEWORK dev/test-auto-merge.sh dev/test-check-repo.sh" "" apps/pstack-out-of-tree/playbooks/gone-too.md
+rm "$REPO/apps/pstack-out-of-tree/recipes/ja/README.md"
+changed "a deleted README that tests name: those too" "$FRAMEWORK dev/test-auto-merge.sh dev/test-check-repo.sh" "" apps/pstack-out-of-tree/recipes/ja/README.md
+git -C "$REPO" checkout -q apps/pstack-out-of-tree/recipes/ja/README.md
+unset UBUNTU_SHARDS BASH32_SHARDS
+changed "a deleted file of the framework: its tests, and the one that checks that files exist" "$FRAMEWORK dev/test-auto-merge.sh" \
+  "$FRAMEWORK dev/test-auto-merge.sh" apps/pstack-out-of-tree/scripts/gone.py
 changed "framework Markdown: its tests, ubuntu only" "$FRAMEWORK" "" apps/pstack-out-of-tree/playbooks/wrapper-pr.md
 changed "review-desk: dev/check-repo.sh, ubuntu only" dev/check-repo.sh "" \
   apps/vscode-extension-review-desk/src/extension.ts
@@ -205,34 +312,34 @@ changed "the relay's shell script: its tests, and only dev/check-repo.sh under B
 UBUNTU_SHARDS=3
 RELAY_AND_GATE="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh dev/test-auto-merge.sh"
 changed "a deleted file of the relay: its tests, and the one that checks that the files the gate names exist" "$RELAY_AND_GATE" "" \
-  apps/bot-network/assets/gone.svg
+  apps/bot-network/src/gone.ts
 changed "a renamed file of the relay: as a deleted one" "$RELAY_AND_GATE" "" \
   apps/bot-network/scripts/gone.ts apps/bot-network/src/index.ts
 changed "the relay's deploy.ts: its tests, and the one that compares its list with the gate's" "$RELAY_AND_GATE" "" \
   apps/bot-network/scripts/deploy.ts
 unset UBUNTU_SHARDS
 changed "orca/ and plugins/mstack together: both sets, and Bash 3.2 without orca/'s" \
-  "dev/check-repo.sh dev/test-marketplace.sh orca/automations/bot-a/tests/test-bot-a.sh orca/automations/tests/test-owner-contact.sh orca/lib/tests/test-lib.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh" \
-  "$MSTACK" orca/automations/bot-a/README.md plugins/mstack/y
+  "dev/check-repo.sh dev/test-marketplace.sh orca/automations/bot-a/tests/test-bot-a.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh" \
+  "$MSTACK" orca/automations/bot-a/scripts/more.py plugins/mstack/y
 for path in README.md README.ja.md AGENTS.md CLAUDE.md docs/guide.md \
   .agents/capture/page.mjs; do
   changed "$path: dev/check-repo.sh, ubuntu only" dev/check-repo.sh "" "$path"
 done
-# dev/test-check-repo.sh costs 250 in four parts, so a change that runs it
-# takes four shards on each system that runs it; ubuntu's budget is 80 a shard.
-UBUNTU_SHARDS=4
-changed "the Japanese allowlist: dev/test-check-repo.sh, which appends to it, ubuntu only, in four shards" \
-  "dev/check-repo.sh dev/test-check-repo.sh" "" dev/japanese-allowlist.txt
-unset UBUNTU_SHARDS
+# dev/test-check-repo.sh costs 180 in four parts, so a change that runs it
+# takes four shards on ubuntu and three under Bash 3.2.
+CHECK_REPO="dev/check-repo.sh dev/test-check-repo.sh"
 UBUNTU_SHARDS=4 BASH32_SHARDS=3
-for path in dev/new-automation.sh dev/automation-template/README.md; do
-  changed "$path: dev/test-check-repo.sh, which creates automations with it, under Bash 3.2 too" \
-    "dev/check-repo.sh dev/test-check-repo.sh" "dev/check-repo.sh dev/test-check-repo.sh" "$path"
+for path in dev/check-repo.sh dev/lib/check-words.pl dev/japanese-allowlist.txt dev/new-automation.sh dev/automation-template/README.md dev/automation-template/run.py; do
+  changed "$path: dev/test-check-repo.sh, which uses it, under Bash 3.2 too" "$CHECK_REPO" "$CHECK_REPO" "$path"
 done
 unset UBUNTU_SHARDS BASH32_SHARDS
-for path in plugins/README.md plugins/README.ja.md .claude-plugin/marketplace.json; do
-  changed "$path: the marketplace test, ubuntu only" "dev/check-repo.sh dev/test-marketplace.sh" "" "$path"
+GATE="dev/check-repo.sh dev/test-auto-merge.sh"
+for path in dev/test-auto-merge.sh .github/scripts/gate.sh .github/scripts/words.sh .github/workflows/gate.yml; do
+  changed "$path: dev/test-auto-merge.sh, which uses it, under Bash 3.2 too" "$GATE" "$GATE" "$path"
 done
+changed "the script that draws the pictures, and Dependabot's settings: dev/check-repo.sh, ubuntu only" dev/check-repo.sh "" \
+  dev/flow-picture.mjs dev/flow-picture/a.mjs .github/dependabot.yml
+changed ".claude-plugin/marketplace.json: the marketplace test, ubuntu only" "dev/check-repo.sh dev/test-marketplace.sh" "" .claude-plugin/marketplace.json
 SKILL_A="dev/check-repo.sh orca/automations/bot-a/tests/test-bot-a.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh"
 changed "a project skill named after a bot: that bot's tests and the oracle skill's, ubuntu only" \
   "$SKILL_A" "" .agents/skills/bot-a-model/Model.tla
@@ -248,9 +355,26 @@ changed "a shell script known by its shebang: Bash 3.2 too" \
   "dev/check-repo.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh" \
   "dev/check-repo.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh" .agents/skills/s/run
 UBUNTU_SHARDS=7 BASH32_SHARDS=3 MACOS_SHARDS=2
-for path in dev/run-all.sh .github/workflows/check.yml apps/other/a newfolder/a; do
+# The jobs run every test through the first four. A workflow and a script that is not a
+# test do not use what they name, so no test uses no-one.sh.
+for path in dev/run-all.sh .github/workflows/check.yml .github/scripts/run-bash32.sh .github/scripts/install-shellcheck.sh .github/scripts/no-one.sh dev/new.sh dev/lib/gone.pl .github/workflows/new.txt apps/other/a newfolder/a; do
   changed "$path: everything, and Bash 3.2 without orca/'s and the relay's tests" "$ALL" "$BASH32_ALL" orca/lib/lone.py "$path"
 done
+
+# A test that counts as using every file says nothing about whether another one
+# needs the file.
+file dev/test-marketplace.sh '#!/usr/bin/env bash' 'cat "$ROOT/$path"'
+changed "a file that only a test with a computed path reaches: everything" "$ALL" "$BASH32_ALL" .github/scripts/no-one.sh
+UBUNTU_SHARDS=1 BASH32_SHARDS=1
+changed "a file that a test names: that test, and the one with a computed path" \
+  "$GATE dev/test-marketplace.sh" "$GATE dev/test-marketplace.sh" .github/scripts/words.sh
+git -C "$REPO" checkout -q dev/test-marketplace.sh
+owner_contact 'for bot in "$DIR"/*/; do cat "$bot/README.md"; done'
+file orca/automations/tests/unused.js "x"
+changed "a file that only a test that lists the bots reaches: every orca/ test" "$ORCA" "" orca/automations/tests/unused.js
+rm "$REPO/orca/automations/tests/unused.js"
+git -C "$REPO" checkout -q "$OWNER_CONTACT"
+UBUNTU_SHARDS=7 BASH32_SHARDS=3
 
 for event in push schedule workflow_dispatch; do
   check "a $event run: everything, and macOS without orca/'s tests" "$(outputs "$ALL" "" "$MAC_ALL")" "$("$REPO/dev/select-tests.sh" --event "$event")"
@@ -274,8 +398,8 @@ for k in 2 3 4 5 6; do
 done
 check "everything, ubuntu job 8: nothing to run" "$(printf 'shard=\ntests=%s\nneeds_shellcheck=no' "$ALL")" "$(shard_of 8 newfolder/a)"
 check "one bot, ubuntu job 1: the one shard, with shellcheck for dev/check-repo.sh" \
-  "$(printf 'shard=1/1\ntests=%s\nneeds_shellcheck=yes' "$BOT_A")" "$(shard_of 1 orca/automations/bot-a/README.md)"
-check "one bot, ubuntu job 2: nothing to run" "$(printf 'shard=\ntests=%s\nneeds_shellcheck=no' "$BOT_A")" "$(shard_of 2 orca/automations/bot-a/README.md)"
+  "$(printf 'shard=1/1\ntests=%s\nneeds_shellcheck=yes' "$BOT_A")" "$(shard_of 1 orca/automations/bot-a/scripts/more.py)"
+check "one bot, ubuntu job 2: nothing to run" "$(printf 'shard=\ntests=%s\nneeds_shellcheck=no' "$BOT_A")" "$(shard_of 2 orca/automations/bot-a/scripts/more.py)"
 rc=0; shard_of 0 README.md > /dev/null 2>&1 || rc=$?
 check "--ubuntu-shard 0 is a usage error" 2 "$rc"
 
@@ -304,7 +428,7 @@ echo change >> "$REPO/plugins/mstack/tests/test-mstack.sh"
 git -C "$REPO" commit -qam "change main"
 git -C "$REPO" merge -q --no-ff -m merge topic
 check "a pull request run reads what the merge commit adds to the base" \
-  "$(outputs "dev/check-repo.sh orca/automations/bot-b/tests/test-bot-b.sh orca/automations/tests/test-owner-contact.sh orca/lib/tests/test-lib.sh" "")" \
+  "$(outputs "dev/check-repo.sh orca/automations/bot-b/tests/test-bot-b.sh" "")" \
   "$("$REPO/dev/select-tests.sh" --event pull_request)"
 git -C "$REPO" switch -q -c rename
 git -C "$REPO" mv orca/lib/lone.py orca/lib/moved.py
