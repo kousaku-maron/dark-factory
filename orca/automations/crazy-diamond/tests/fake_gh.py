@@ -6,6 +6,7 @@ Supports:
   - the same for the visibility of repositories (repo_visibility.py)
   - the same for the older comments, reviews, and threads of a PR (pr_search.complete_talk)
   - `gh api --method POST /repos/<owner>/<repo>/statuses/<sha> --input -`, which saves the status in the fixture
+  - the reads of one PR and of the statuses of one commit (orca/lib/tests/fake_pr_reads.py)
   - `gh pr checks <number> --repo <owner>/<repo> --json name,bucket,link`
   - `gh api --method PUT /repos/<owner>/<repo>/pulls/<number>/artifacts/<identifier> --input -`
   - `gh api "/repos/<owner>/<repo>/pulls/<number>/artifacts?commit_oid=<sha>&per_page=100"`, which lists the artifacts
@@ -15,7 +16,7 @@ Supports:
 
 The fixture holds "viewer" (login), "repos" (the repositories that exist), "prs" (search nodes in GraphQL
 shape, each with all its checks; an answer has at most 100 of them. The author terms of the search count for a node that
-has an "author"), "talk_page" (how many comments, reviews, and threads of a PR one answer has; without it all of them),
+has an "author"), "closed" (the same for closed PRs, which the search does not find), "talk_page" (how many comments, reviews, and threads of a PR one answer has; without it all of them),
 "no_older" (true: GitHub does not give the older ones), "older_after" (a file without which it does not give them), "refuse_statuses" ({"o/r": what gh prints when it does not write
 a status there}), "gone" (heads GitHub no longer has), "omit" (PR keys the search leaves out), "issue_count", "states" ({"o/r#N": "OPEN"|"MERGED"|"CLOSED"}),
 "teams" ({"org/team": [member logins]}; a team not listed does not exist), "visibility" ({"o/r": "PUBLIC"|...}; a repository not listed is PRIVATE), and "fail"
@@ -28,6 +29,9 @@ import re
 import sys
 
 import fake_reviews
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "lib", "tests"))
+import fake_pr_reads  # noqa: E402
 
 PAGE_SIZE = 100
 
@@ -78,7 +82,7 @@ def save_status(fx, repo, sha, status):
     """Puts the status on every PR node of that head, instead of the one with its name."""
     context = {"__typename": "StatusContext", "context": status["context"], "state": status["state"].upper(),
                "description": status["description"], "targetUrl": status["target_url"]}
-    for node in fx["prs"]:
+    for node in fake_pr_reads.nodes(fx):
         if (node["repository"]["nameWithOwner"], node["headRefOid"]) == (repo, sha):
             contexts = node["commits"]["nodes"][-1]["commit"]["statusCheckRollup"]["contexts"]
             contexts["nodes"] = [*(c for c in contexts["nodes"] if c.get("context") != status["context"]), context]
@@ -182,6 +186,10 @@ def main(argv):
         print(json.dumps([{"name": name, "commit_oid": oid, "body": body} for (name, oid), body in there.items()
                           if oid == listed[2]]))
         return 0
+
+    read = fake_pr_reads.answer(fx, argv)
+    if read is not None:
+        return read
 
     if argv[:2] == ["pr", "checks"]:
         return pr_checks(fx, argv)

@@ -478,6 +478,39 @@ class Pages(ReportHome):
         self.assertEqual((self.notion.starts, self.links()), ([], [PR_URL + MARK]))
 
 
+class TheLinkOnceThePullRequestIsClosed(ReportHome):
+    """The page of a report comes after the status, and the PR may be closed in between."""
+
+    def setUp(self):
+        super().setUp()
+        self.two_findings()
+        self.ask_and_decline()
+        self.tick()
+        self.assertEqual((self.links(), len(self.pages())), ([PR_URL + MARK], 1))
+        self.written = len(self.statuses())
+
+    def statuses(self):
+        return [json.loads(c["stdin"]) for c in self.calls() if "POST" in c["full_argv"]]
+
+    def test_it_opens_the_page_and_nothing_else_of_it_changes(self):
+        self.write_fixture({**self.on_github(), "prs": [], "closed": self.on_github()["prs"]})
+        for _ in range(2):
+            self.tick()
+        self.assertEqual(self.statuses()[self.written:], [{**self.statuses()[self.written - 1], "target_url": self.page_link()}])
+
+    def test_a_pr_that_the_search_only_misses_keeps_its_status(self):
+        self.write_fixture({**self.on_github(), "omit": [f"{REPO}#1"], "states": {f"{REPO}#1": "OPEN"}})
+        self.tick()
+        self.assertEqual(self.statuses()[self.written:], [])
+        self.write_fixture({**self.on_github(), "omit": []})
+        self.tick()
+        self.assertEqual([s["target_url"] for s in self.statuses()[self.written:]], [self.page_link()])
+
+    def on_github(self):
+        with open(self.fixture, encoding="utf-8") as f:
+            return json.load(f)
+
+
 class NoReportIsLost(ReportHome):
     def test_when_the_command_dies_before_any_of_its_writes(self):
         self.two_findings()
