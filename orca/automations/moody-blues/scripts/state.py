@@ -227,7 +227,8 @@ def write_artifact(state, artifacts_dir, args, report_to):
                 base_sha = record["base_sha"]
             artifact = artifact_store.save_artifact(writer, state, artifacts_dir, raw, base_sha=base_sha,
                                                     report_to=report_to)
-        return emit(artifact_store.publish_artifact(artifacts_dir, artifact) if report_to.to == GITHUB else artifact)
+        on_github = report_to is not None and report_to.to == GITHUB
+        return emit(artifact_store.publish_artifact(artifacts_dir, artifact) if on_github else artifact)
     except artifact_fields.ArtifactExistsError as e:
         print(str(e), file=sys.stderr)
         return 3

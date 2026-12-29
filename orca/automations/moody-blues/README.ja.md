@@ -409,7 +409,7 @@ python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUM
 
 **`none`** では、この PC の外にレポートを出さない。`write-artifact` は `gh` を呼ばない。
 
-**`notion`** では、検証したコミットごとに Notion のページを1つ作り、レポートの中身は GitHub に何も出さない。設定の仕方は [Notion のレポート](../../README.ja.md#notion-のレポート)にある。`write-artifact` と[結果の引き継ぎ](#結果の引き継ぎ)は、書くページがあることを `state/moody-blues/reports.json` に残すだけである。次の precheck が `send_reports.py` を起動し、それがページを書く。precheck は待たない。ページを書けなくても、コミットステータスもマージも止まらない。precheck が stderr にそのレポートの名前を出し、後の実行でもう一度書く。
+**`notion`** では、検証したコミットごとに Notion のページを1つ作り、レポートの中身は GitHub に何も出さない。設定の仕方は [Notion のレポート](../../README.ja.md#notion-のレポート)にある。`write-artifact` と[結果の引き継ぎ](#結果の引き継ぎ)は、書くページがあることを `state/moody-blues/reports.json` に残すだけである。設定を読めない間も `write-artifact` は残すので、設定を直した後にページができる。次の precheck が `send_reports.py` を起動し、それがページを書く。precheck は待たない。ページを書けなくても、コミットステータスもマージも止まらない。precheck が stderr にそのレポートの名前を出し、後の実行でもう一度書く。
 
 **`github`** では、`write-artifact` は先にローカル JSON を保存してから `orca/lib/pr_artifact.py` 経由で `PUT /repos/{owner}/{repo}/pulls/{pr_number}/artifacts/verification-report` を `gh api` で呼び出し、下に書くレポートを公開する。公開の前に、リポジトリの公開範囲を GitHub に聞く。private か internal だと分かったときだけ公開する。public のリポジトリでは、レポートを誰でも読めるためである。公開しなかったときも、失敗として扱う。`repositories` に public のリポジトリがあれば、precheck は終了コード `10` で止まる。公開に失敗してもローカル証跡は削除せず、stderr に警告を出して JSON 出力へ `"pr_artifact_published": false` と `"pr_artifact_error"` を含め、終了コード `0` で終わる。成功時は `"pr_artifact_published": true` を含める。
 
