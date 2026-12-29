@@ -149,6 +149,15 @@ class Races(RaceCase):
         with open(os.path.join(self.home, "state", "verifications", name), encoding="utf-8") as f:
             self.assertEqual((codes, json.load(f)["pr_title"]), ((0, 3), "first"))
 
+    def test_an_original_is_never_replaced(self):
+        def write(text):
+            return "state.py", "write-original", REPO, "12", SHA1, "codex-review", "--input-file", self.write_state(
+                f"{text}.json", json.dumps(text))
+        name = f"example-org__example-app__12__{SHA1}__codex-review.json"
+        codes = self.race(write("first"), name, write("second"))
+        with open(os.path.join(self.home, "state", "verification-originals", name), encoding="utf-8") as f:
+            self.assertEqual((codes, json.load(f)), ((0, 3), "first"))
+
     def test_two_findings_never_get_the_same_number(self):
         def write(sha, summary, **more):
             return "state.py", "write-artifact", json.dumps(make_artifact(
@@ -175,14 +184,16 @@ class Waiting(RaceCase):
                     (state_command, ("ack-missing-skills",)), (state_command, ("ack-outlook-unreadable",)),
                     (state_command, ("started", KEY, "--run", "r", "--dispatch", "d")),
                     (state_command, ("done", KEY, "--run", "r")),
-                    (state_command, ("write-artifact", "--input-file", saved)), (precheck, ())):
+                    (state_command, ("write-artifact", "--input-file", saved)),
+                    (state_command, ("write-original", REPO, "1", SHA1, "codex-review", "--input-file", saved)),
+                    (precheck, ())):
                 out, err = io.StringIO(), io.StringIO()
                 with self.subTest(command=(run.__name__, *args)), contextlib.redirect_stdout(out), \
                         contextlib.redirect_stderr(err):
                     self.assertEqual(run.main(["--home", self.home, *args]), 1)
                     self.assertIn("another process holds", (out if run is precheck else err).getvalue())
             self.assertEqual((self.state_files(), self.saved("stop.json")), (before, stop("x")))
-            self.assertFalse(os.path.exists(os.path.join(self.home, "state", "verifications")))
+            self.assertEqual(os.listdir(os.path.join(self.home, "state")), ["moody-blues"])
 
     def test_nobody_waits_while_an_artifact_is_published(self):
         self.write_config(CONFIG + "publish_pr_artifact: true\n")

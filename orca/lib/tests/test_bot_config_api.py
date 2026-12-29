@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -124,6 +125,7 @@ class BotConfigApiFixtureTest(unittest.TestCase):
         *args: str,
         stdin_text: str | None = None,
         env_extra: dict[str, str] | None = None,
+        script: str = SCRIPT,
     ) -> subprocess.CompletedProcess[str]:
         env = {k: v for k, v in os.environ.items() if k not in ("ORCA_BOTS_ROOT", "ORCA_CLI_COMMAND", "AGY_CLI_COMMAND")}
         env["HOME"] = self.fake_home
@@ -131,7 +133,7 @@ class BotConfigApiFixtureTest(unittest.TestCase):
         if env_extra:
             env.update(env_extra)
         return subprocess.run(
-            [sys.executable, SCRIPT, *args],
+            [sys.executable, script, *args],
             input=stdin_text,
             capture_output=True,
             text=True,
@@ -1823,6 +1825,29 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
             moody_blues.load_config(self.bot).checks,
             {"codex_review": True, "pstack_interrogate": False, "pstack_blast_radius": False, "pstack_thermos": True},
         )
+
+    def test_a_review_of_moody_blues_added_only_as_a_folder_is_a_setting(self) -> None:
+        # The code is a copy with one more folder, prompts/sample-review/.
+        orca = os.path.join(self.root, "copy", "orca")
+        ignore = shutil.ignore_patterns("__pycache__", "tests")
+        shutil.copytree(LIB_DIR, os.path.join(orca, "lib"), ignore=ignore)
+        automation = os.path.join(orca, "automations", "moody-blues")
+        shutil.copytree(os.path.dirname(moody_blues.SCRIPTS_DIR), automation, ignore=ignore)
+        folder = os.path.join(automation, "prompts", "sample-review")
+        shutil.copytree(os.path.join(automation, "prompts", "codex-review"), folder)
+        review = json.loads(_read(os.path.join(folder, "review.json")))
+        _write(os.path.join(folder, "review.json"), json.dumps({**review, "settings_hint": "見本のレビューです。"}))
+
+        r = self.run_cli("snapshot", "--bots-root", self.bots_root, "--skip-catalog",
+                         script=os.path.join(orca, "lib", "bot_config_api.py"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        [entry] = [a for a in json.loads(r.stdout)["bots"][0]["automations"] if a["name"] == "moody-blues"]
+        checks = {f["key"]: f for f in entry["settingsSchema"] if f["group"] == "checks"}
+        self.assertEqual(list(checks), ["checks.codex_review", "checks.sample_review", "checks.pstack_interrogate",
+                                        "checks.pstack_blast_radius", "checks.pstack_thermos"])
+        self.assertEqual([checks["checks.sample_review"][key] for key in ("label", "hint", "default")],
+                         ["検証: sample-review（読むだけ）", "見本のレビューです。", False])
+        self.assertIs(entry["settings"]["checks.sample_review"], False)
 
     def test_moody_blues_clears_path_globs_back_to_every_pr(self) -> None:
         code, res = self.save("moody-blues", {"path_globs": ["src/**"]})

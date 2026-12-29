@@ -435,7 +435,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         with open(self.log, encoding="utf-8") as f:
             return [json.loads(line)["argv"] for line in f]
 
-    def run_script(self, name, *args, stdin_text=None, extra_env=None):
+    def run_script(self, name, *args, stdin_text=None, extra_env=None, scripts=SCRIPTS):
         env = dict(
             os.environ,
             PATH=self.bin + os.pathsep + os.environ["PATH"],
@@ -446,9 +446,9 @@ class PrecheckAndStateTests(unittest.TestCase):
         if extra_env:
             env.update(extra_env)
         if name.endswith(".sh"):
-            cmd = [os.path.join(SCRIPTS, name), self.home, *args]
+            cmd = [os.path.join(scripts, name), self.home, *args]
         else:
-            cmd = [sys.executable, os.path.join(SCRIPTS, name), "--home", self.home, *args]
+            cmd = [sys.executable, os.path.join(scripts, name), "--home", self.home, *args]
         return subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, env=env, timeout=60)
 
     def test_a_cancelled_run_that_a_later_one_replaced_is_no_failure(self):
