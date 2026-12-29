@@ -2,7 +2,7 @@
 
 > **English (`ci.md`)** | [日本語 (`ci.ja.md`)](./ci.ja.md)
 
-Read this to find out which tests CI runs, or which pull requests merge on their own. To open a pull request, [CONTRIBUTING.md](../CONTRIBUTING.md) is enough.
+Read this to find out which tests CI runs, which pull requests merge on their own, or how to run heavy tests on GitHub. To open a pull request, [CONTRIBUTING.md](../CONTRIBUTING.md) is enough.
 
 ## Tests on main
 
@@ -77,6 +77,28 @@ A job installs shellcheck only when its shard runs `dev/check-repo.sh`, `dev/tes
 `cost_of` in `dev/run-all.sh` holds what each entry point costs and how many parts it splits into: `dev/test-check-repo.sh`, `apps/pstack-out-of-tree/tests/test-pre-tool-use.sh`, `apps/pstack-out-of-tree/tests/test-guardrail-runner.sh`, and the tests under `orca/` read `TEST_PART=<k>/<n>` and run only that part of their cases. `--shard` gives each part, costliest first, to the shard with the least cost so far.
 
 `check-repo (ubuntu-latest)`, the check the `main` ruleset requires, passes when every Ubuntu and Bash 3.2 shard passed. Nothing waits for macOS. Inside a job, the tests use every CPU: `dev/test-check-repo.sh` runs its cases at once, `dev/check-repo.sh` runs shellcheck four files at a time, and the tests under `orca/` run through `dev/lib/unittest_parallel.py`, one process per CPU.
+
+## Run heavy tests and TLA+ on GitHub
+
+When your computer is busy, or a TLA+ config takes long, let GitHub's machines run it. The command waits for the run and gives you the result as its exit code, with the log of what failed. Every log is saved in `.cache/remote-run/<run id>/`.
+
+```bash
+./dev/remote-run.sh tests --changed                      # what your branch needs
+./dev/remote-run.sh tests dev/test-check-repo.sh         # tests you name
+./dev/remote-run.sh tla crazy-diamond-dispatch/Base      # one TLA+ config
+./dev/remote-run.sh tla bot-network-delivery             # every config of a skill
+./dev/remote-run.sh watch <run id>                       # come back to a run
+```
+
+- It needs the GitHub CLI (`gh`) 2.97.0 or later, logged in. An older one cannot fetch the logs.
+- Commit and push first: it runs the head of a pushed branch, and it never pushes for you. This repository is public, so what you push, the run, and its logs are too.
+- `--list` prints the names it takes. It takes nothing else.
+- The run goes on when you press Ctrl-C or the wait ends (60 minutes for tests, 420 for TLA+, or `--wait <minutes>`). The command prints how to come back and how to cancel. `--help` lists the exit codes.
+- Each TLA+ config has a job of its own, four at a time. GitHub ends a job at 6 hours, so the job stops TLC after 345 minutes. The log then names the rules that were done.
+- Two runs of the same commit do not disturb each other. A run counts neither as a required check nor for Auto-merge, and CI still runs on the pull request.
+- GitHub's terms allow its machines only for work that belongs to developing this repository. Run nothing else there.
+
+The workflow is `.github/workflows/remote-run.yml`. GitHub runs the copy on your branch, so a branch from before it needs `main` merged first.
 
 ## Auto-merge
 

@@ -1,4 +1,6 @@
-"""The saved verification artifacts of moody-blues: one immutable file per PR head, and where its report goes.
+"""The saved verification artifacts of moody-blues: one immutable file per PR head, and where its report goes. Beside them,
+the original of each review: the JSON the review ended with, as the worker got it. Nothing here opens one, so no report
+has anything of it.
 Python standard library only.
 """
 from __future__ import annotations
@@ -9,6 +11,7 @@ import sys
 import state_files
 from artifact_fields import ArtifactError, validate_pr_number, validate_repo, validate_sha
 from artifact_input import normalize_artifact
+from moody_blues import REVIEWS
 from pr_artifact import PrArtifactError, publish_pr_artifact
 from report_queue import add, key_of
 from report_to import NOTION
@@ -26,16 +29,26 @@ def artifact_filename(repo, pr_number, target_sha):
     return f"{owner}__{name}__{pr_number}__{sha}.json"
 
 
-def artifact_path(artifacts_dir, repo, pr_number, target_sha):
-    filename = artifact_filename(repo, pr_number, target_sha)
-    base_real = os.path.realpath(artifacts_dir)
-    dest = os.path.join(artifacts_dir, filename)
+def _path_in(folder, filename, what):
+    base_real = os.path.realpath(folder)
+    dest = os.path.join(folder, filename)
     target_real = os.path.realpath(os.path.join(base_real, filename))
     if os.path.commonpath([base_real, target_real]) != base_real or os.path.dirname(target_real) != base_real:
-        raise ArtifactError(f"artifact path escapes artifacts_dir: {filename!r}")
+        raise ArtifactError(f"{what} path escapes its folder: {filename!r}")
     if os.path.islink(dest):
-        raise ArtifactError(f"artifact path must not be a symlink: {filename!r}")
+        raise ArtifactError(f"{what} path must not be a symlink: {filename!r}")
     return dest
+
+
+def artifact_path(artifacts_dir, repo, pr_number, target_sha):
+    return _path_in(artifacts_dir, artifact_filename(repo, pr_number, target_sha), "artifact")
+
+
+def original_path(originals_dir, repo, pr_number, target_sha, review):
+    if review not in REVIEWS:
+        raise ArtifactError(f"review: must be one of {', '.join(REVIEWS)}, got {review!r}")
+    stem = artifact_filename(repo, pr_number, target_sha).removesuffix(".json")
+    return _path_in(originals_dir, f"{stem}__{review}.json", "original")
 
 
 def resolve_previous_artifact(artifacts_dir, repo, pr_number, current_head_sha):
@@ -67,11 +80,22 @@ def standing_severities(artifacts):
     return [e.finding.get("severity") for e in earlier_findings(artifacts) if e.fingerprint in standing]
 
 
-def save_artifact(writer, state, artifacts_dir, raw, *, base_sha, report_to):
+def _require_originals(originals_dir, artifact):
+    head = (artifact["repo"], artifact["pr_number"], artifact["target_sha"])
+    missing = [skill for skill in artifact["skills_run"]
+               if skill in REVIEWS and not os.path.lexists(original_path(originals_dir, *head, skill))]
+    if missing:
+        raise ArtifactError("\n".join(
+            f"skills_run: the original of {review} is not saved for this head; save the JSON the review ended with first: "
+            f"state.py write-original {' '.join(map(str, head))} {review}" for review in missing))
+
+
+def save_artifact(writer, state, artifacts_dir, originals_dir, raw, *, base_sha, report_to):
     """Normalizes and saves an artifact, and returns it. Its finding numbers depend on the artifacts saved so far, so both
     happen under the lock of the writer. When reports go to Notion, its page is due from now on, and also when report_to is
     None: the config cannot be read, and send_reports.py looks at the one that is there when it runs."""
     artifact = normalize_artifact(raw, artifacts_dir, base_sha)
+    _require_originals(originals_dir, artifact)
     repo, pr_number, sha = artifact["repo"], artifact["pr_number"], artifact["target_sha"]
     path = artifact_path(artifacts_dir, repo, pr_number, sha)
     if report_to is None or report_to.to == NOTION:

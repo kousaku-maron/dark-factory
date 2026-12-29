@@ -240,7 +240,7 @@ def check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=False):
     if not agent:
         return None
     effective_home = installed_skills.resolve_skills_home(skills_home)
-    missing, searched = installed_skills.find_missing_skills(agent, cfg.enabled_skills(), effective_home)
+    missing, searched = installed_skills.find_missing_skills(agent, cfg.pstack_skills(), effective_home)
     if not missing:
         with state_writer.locked(state, dry_run=dry_run) as writer:
             writer.write_missing_skills(None)

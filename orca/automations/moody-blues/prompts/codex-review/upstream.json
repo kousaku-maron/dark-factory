@@ -1,0 +1,7 @@
+{
+  "repository": "openai/codex",
+  "path": "codex-rs/prompts/templates/review/rubric.md",
+  "commit": "cfbdbdcc4a6308425c91e70d30fca332f1bdd530",
+  "sha256": "ec60e7f36a1d1c2679ce095c0205ecc56f7dd8fb57707a13ef362072390f219f",
+  "license": "Apache-2.0"
+}

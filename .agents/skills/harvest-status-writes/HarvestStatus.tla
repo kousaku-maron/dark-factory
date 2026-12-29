@@ -22,8 +22,10 @@
 (*                  notion-update-page, as the owner: the version history  *)
 (*                  names the owner. A deferred write, or one that fails   *)
 (*                  with a kind in harvest.NOTHING_WRITTEN, leaves pending *)
-(*                  (journal_to); any other failure may have landed        *)
+(*                  (DropUnsent); any other failure may have landed        *)
 (*   ReReadAndWrite ReRead and Write as one step, when Gap is FALSE        *)
+(*   DropUnsent     status_fixes.apply_fixes: journal({}, drop=sent), a    *)
+(*                  second write of observed.json under state.lock         *)
 (*   DropGone       precheck.run: before pending.json, seen.json without   *)
 (*                  the drifts the run found gone or new                   *)
 (*   CommitPending  precheck.run: write pending.json when there are events,*)
@@ -343,17 +345,20 @@ Journal(i) ==
     /\ UNCHANGED <<notion, seen, seenOcc, nextOcc, seenIgn, obsStatus, obsStatusAt, obsWrites, fixes, fixesOcc, asked,
                    config, r, crashes, statusEdits, propEdits, setBy, ghosts>>
 
-\* a write set_status did not make: journal_to drops it from the pending writes
-\* in the same step, as the code does before anything else
-Unsent(i) ==
+\* a write set_status did not make: journal_to drops it from the pending writes.
+\* It is a step after the answer of set_status, for which the run waits for
+\* state.lock, so a run can die in between
+DropUnsent(i) ==
+    /\ pc[i] = "unsent"
+    /\ pc' = [pc EXCEPT ![i] = "dropGone"]
     /\ obsPending' = obsPending \ {r[i].key}
     /\ UNCHANGED <<notion, seen, seenOcc, nextOcc, seenIgn, obsStatus, obsStatusAt, obsWrites, obsAt, fixes, fixesOcc,
-                   asked, config, crashes, statusEdits, propEdits, setBy, ghosts>>
+                   asked, config, r, crashes, statusEdits, propEdits, setBy, ghosts>>
 
 Deferred(i) ==
-    /\ pc' = [pc EXCEPT ![i] = "dropGone"]
+    /\ pc' = [pc EXCEPT ![i] = "unsent"]
     /\ r' = [r EXCEPT ![i].result = "deferred", ![i].event = "none"]
-    /\ Unsent(i)
+    /\ UNCHANGEDExceptRun
 
 ReRead(i) ==
     /\ pc[i] = "reread"
@@ -404,9 +409,9 @@ CanWrite(i) ==
 
 WriteFails(i) ==
     /\ CanWrite(i)
-    /\ pc' = [pc EXCEPT ![i] = "dropGone"]
+    /\ pc' = [pc EXCEPT ![i] = "unsent"]
     /\ r' = [r EXCEPT ![i].result = "failed", ![i].event = "notify"]
-    /\ Unsent(i)
+    /\ UNCHANGEDExceptRun
 
 WriteUnsure(i) ==
     /\ UnsureWrites /\ CanWrite(i)
@@ -498,7 +503,7 @@ Crash(i) ==
 
 RunStep(i) ==
     \/ Start(i) \/ LoadFiles(i) \/ ReadNotion(i) \/ ReadGitHub(i) \/ Journal(i)
-    \/ ReRead(i) \/ Write(i) \/ ReReadAndWrite(i) \/ WriteFails(i) \/ WriteUnsure(i)
+    \/ ReRead(i) \/ Write(i) \/ ReReadAndWrite(i) \/ WriteFails(i) \/ WriteUnsure(i) \/ DropUnsent(i)
     \/ DropGone(i) \/ CommitPending(i) \/ CommitObserved(i) \/ CommitSeen(i)
 
 Next ==
@@ -513,7 +518,7 @@ Next ==
 \* owner, and crashes need none: they may never act.
 Progress(i) ==
     Start(i) \/ LoadFiles(i) \/ ReadNotion(i) \/ ReadGitHub(i) \/ Journal(i)
-    \/ ReRead(i) \/ Write(i) \/ ReReadAndWrite(i)
+    \/ ReRead(i) \/ Write(i) \/ ReReadAndWrite(i) \/ DropUnsent(i)
     \/ DropGone(i) \/ CommitPending(i) \/ CommitObserved(i) \/ CommitSeen(i)
 
 Spec == Init /\ [][Next]_vars /\ \A i \in Runs : WF_vars(Progress(i))
@@ -549,6 +554,6 @@ DriftNotLeft == \A k \in Keys : [](CurKey = k => <>(CurKey # k \/ toldKey = k \/
 TypeOK ==
     /\ status \in Statuses /\ gh \in Gh /\ \A j \in 1..Len(hist) : hist[j].who \in People
     /\ \A i \in Runs : pc[i] \in {"idle", "loadFiles", "readNotion", "readGitHub", "journal",
-                                  "reread", "rereadAndWrite", "write", "dropGone", "commitPending",
+                                  "reread", "rereadAndWrite", "write", "unsent", "dropGone", "commitPending",
                                   "commitObserved", "commitSeen"}
 =============================================================================

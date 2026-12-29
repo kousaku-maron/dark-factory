@@ -4,7 +4,9 @@ const PHASE = {
   idle: "", loadFiles: "harvest reading", readNotion: "harvest reading", readGitHub: "harvest reading",
   journal: "harvest about to write", reread: "harvest read again, about to write",
   rereadAndWrite: "harvest about to write", write: "harvest read again, about to write",
-  commitPending: "harvest saving", commitObserved: "harvest saving", commitSeen: "harvest saving",
+  unsent: "harvest dropping the write it did not make",
+  dropGone: "harvest saving", commitPending: "harvest saving", commitObserved: "harvest saving",
+  commitSeen: "harvest saving",
 };
 const phase = (v) => Object.values(v.pc).map((p) => PHASE[p]).filter(Boolean).join(" + ");
 
@@ -49,7 +51,10 @@ export const step = (action, from, to) => {
         ? "the ticket moved; harvest writes nothing"
         : `harvest writes ${STATUS[to.status]}`;
     case "WriteFails": return "the write fails";
-    case "CommitPending": case "CommitObserved": case "CommitSeen": return "harvest saves what it saw";
+    case "WriteUnsure":
+      return from.status === to.status ? "the write fails, and harvest cannot tell" : "the write lands, and harvest is told it failed";
+    case "DropUnsent": return "harvest drops the write it did not make";
+    case "DropGone": case "CommitPending": case "CommitObserved": case "CommitSeen": return "harvest saves what it saw";
     case "Crash": return "the run dies";
     default: return name;
   }
