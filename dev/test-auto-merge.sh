@@ -319,6 +319,22 @@ done
 AUTO=1 COUNT=3 dependabot off npm_and_yarn patch "a file list cut short by GitHub" "$REVIEW_DESK"
 AUTO=1 UPDATE_TYPE=version-update:semver-patch expect off "the owner: an update type does not release a held file" "$WORKFLOW"
 
+# The first and the last commit count as much as any other, however many there are.
+# many_commits <on|off> <description> <first author> <last author>: the owner
+# wrote every commit between the two.
+many_commits() {
+  AUTO="$([ "$1" = on ] || echo 1)" AUTHOR='dependabot[bot]' PUSHES="$WORKED" fresh "$REVIEW_DESK"
+  awk -v first="$3" -v last="$4" 'BEGIN {
+    n = 100000
+    for (i = 1; i <= n; i++) print i "\t" (i == 1 ? first : i == n ? last : "o")
+  }' > "$FAKE/other_commits"
+  ECOSYSTEM=npm_and_yarn UPDATE_TYPE=version-update:semver-minor run_cmd "$GATE"
+  report "$1" "Dependabot: many commits, $2"
+}
+many_commits on "all of the owner" o o
+many_commits off "the first of someone else" someone o
+many_commits off "the last of someone else" o someone
+
 # What the gate writes.
 expect none "a rejected pull request with Auto-merge off is left alone" "$WORKFLOW"
 RULES='' dependabot none npm_and_yarn patch "no required check on main: nothing is turned on" "$REVIEW_DESK"
