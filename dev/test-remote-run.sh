@@ -87,7 +87,8 @@ g push -q origin topic:refs/heads/also
 # one, "hang" keeps it from answering, "moved" holds the commit somebody pushes
 # just before the start, "hold" keeps every run going, "down" holds how many of the
 # next reads fail, "down-again" takes its place once the jobs could be read,
-# and "no-log" holds the error that the read of every log fails with. Each call goes to FAKE/calls.
+# and "no-log" holds the error that the read of every log fails with. Each call
+# goes to FAKE/calls.
 export FAKE="$SANDBOX/fake"
 cat > "$SANDBOX/bin/gh" <<'GH'
 #!/usr/bin/env bash

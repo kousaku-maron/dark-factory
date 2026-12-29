@@ -31,7 +31,8 @@ set -euo pipefail
 #   124  the wait is over, and the run goes on
 #   130  Ctrl-C, or a TERM or HUP signal; a started run goes on
 
-# Needs gh, logged in. .github/workflows/remote-run.yml is the run itself.
+# Needs gh 2.97.0 or later, logged in. .github/workflows/remote-run.yml is the
+# run itself.
 
 POLL_SECONDS="${POLL_SECONDS:-30}"
 LOG_RETRY_SECONDS="${LOG_RETRY_SECONDS:-5}"
@@ -157,7 +158,8 @@ read_jobs() {
 # starts with and without colors. A log can come a moment after its job ends.
 save_log() {
   local try=1 bom=$'\xef\xbb\xbf' esc=$'\033'
-  # gh refuses to print a log with colors in it without this flag.
+  # gh refuses to print a log with colors in it without this flag, which it has
+  # since 2.97.0.
   until in_background "$WORK/log" gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$1/logs"; do
     [[ "$try" -lt 3 ]] || return 1
     try=$((try + 1))
@@ -189,12 +191,15 @@ print_failure() {
 }
 
 report_job() {
-  local id="$1" conclusion="$2" minutes="$3" url="$4" name="$5" log result=ok
+  local id="$1" conclusion="$2" minutes="$3" url="$4" name="$5" log reason result=ok
   log="$ROOT/.cache/remote-run/$RUN_ID/$(printf '%s' "$name" | LC_ALL=C tr -c 'A-Za-z0-9._-' '-').log"
   [[ "$conclusion" == success ]] || result="FAILED ($conclusion)"
   echo "$result - $name, $minutes min"
   if ! save_log "$id" "$log"; then
-    echo "  Its log cannot be read. See $url"
+    # Only the first line: after an unknown flag, gh prints its whole usage.
+    reason="$(head -n 1 "$WORK/error")"
+    echo "  Its log cannot be read${reason:+: $reason}. See $url"
+    if [[ "$reason" == "unknown flag"* ]]; then echo "  Reading a log needs gh 2.97.0 or later."; fi
     return
   fi
   echo "  log: $log"
@@ -291,7 +296,7 @@ case "$kind" in
     ;;
 esac
 
-command -v gh > /dev/null || refuse "gh is not on PATH. Install the GitHub CLI and run gh auth login."
+command -v gh > /dev/null || refuse "gh is not on PATH. Install the GitHub CLI, 2.97.0 or later, and run gh auth login."
 REPO="$(repo_of "$(git config --get remote.origin.url || true)")"
 [[ -n "$REPO" ]] || refuse "origin is not a repository on GitHub."
 

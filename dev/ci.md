@@ -90,6 +90,7 @@ When your computer is busy, or a TLA+ config takes long, let GitHub's machines r
 ./dev/remote-run.sh watch <run id>                       # come back to a run
 ```
 
+- It needs the GitHub CLI (`gh`) 2.97.0 or later, logged in. An older one cannot fetch the logs.
 - Commit and push first: it runs the head of a pushed branch, and it never pushes for you. This repository is public, so what you push, the run, and its logs are too.
 - `--list` prints the names it takes. It takes nothing else.
 - The run goes on when you press Ctrl-C or the wait ends (60 minutes for tests, 420 for TLA+, or `--wait <minutes>`). The command prints how to come back and how to cancel. `--help` lists the exit codes.
