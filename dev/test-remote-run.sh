@@ -87,7 +87,7 @@ g push -q origin topic:refs/heads/also
 # one, "hang" keeps it from answering, "moved" holds the commit somebody pushes
 # just before the start, "hold" keeps every run going, "down" holds how many of the
 # next reads fail, "down-again" takes its place once the jobs could be read,
-# and "no-log" fails the read of every log. Each call goes to FAKE/calls.
+# and "no-log" holds the error that the read of every log fails with. Each call goes to FAKE/calls.
 export FAKE="$SANDBOX/fake"
 cat > "$SANDBOX/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -180,7 +180,7 @@ case "$*" in
     ;;
   "api --allow-escape-sequences repos/o/r/actions/jobs/"*"/logs")
     echo "log" >> "$FAKE/calls"
-    if [[ -f "$FAKE/no-log" ]]; then echo '{"message":"Not Found"}'; echo "gh: HTTP 404" >&2; exit 1; fi
+    if [[ -f "$FAKE/no-log" ]]; then echo '{"message":"Not Found"}'; cat "$FAKE/no-log" >&2; exit 1; fi
     cat "$FAKE"/*/"log-$(cut -d/ -f6 <<<"$3")"
     ;;
   *) echo "fake gh: unexpected: $*" >&2; exit 2 ;;
@@ -263,10 +263,16 @@ fresh
 check "a config that hits the limit of run-tla-config.sh" "exit 1" "$(remote tla model/Slow)"
 check "says so and shows how far it came" "yes yes yes" "$(says 'stopped after 0 minutes') $(says 'Slow: RuleA breaks') $(says 'Slow-1: Progress(2) new')"
 fresh
-touch "$FAKE/no-log"
+echo "gh: Not Found (HTTP 404)" > "$FAKE/no-log"
 check "a log that cannot be read does not change a pass" "exit 0" "$(remote tla model-two/Base)"
-check "and says where it is" yes "$(says 'Its log cannot be read. See https://github.com/o/r/job/')"
+check "and says why, and where it is" "yes no" \
+  "$(says 'Its log cannot be read: gh: Not Found (HTTP 404). See https://github.com/o/r/job/') $(says 'gh 2.97.0')"
 check "after three tries for each of the two jobs" 6 "$(count '^log' "$FAKE/calls")"
+fresh
+printf 'unknown flag: --allow-escape-sequences\n\nUsage:  gh api <endpoint> [flags]\n' > "$FAKE/no-log"
+check "a gh that is too old to read a log" "exit 1" "$(remote tla model/Breaks)"
+check "is named as the reason, without gh's usage" "yes yes no" \
+  "$(says 'cannot be read: unknown flag: --allow-escape-sequences. See') $(says 'needs gh 2.97.0 or later') $(says Usage)"
 
 # Names.
 PLAN="$SCRATCH/.github/scripts/plan-remote-run.sh"
