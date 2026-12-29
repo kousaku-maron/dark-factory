@@ -388,6 +388,7 @@ class Selection(ScriptCase):
 
     def test_glob_corners(self):
         for path, pattern, matches in (
+                # test-reads: nothing
                 ("a/x/y/b.py", "a/**b.py", True), ("a/x/b.py", "a/*.py", False), ("a/b.py", "a/*.py", True),
                 ("a[b.py", "a[b.py", True), ("ab.py", "a[b.py", False), ("a].py", "a[]].py", True),
                 ("a^.py", "a[^b].py", True), ("ab.py", "a[^b].py", True), ("ac.py", "a[^b].py", False),

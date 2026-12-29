@@ -44,15 +44,15 @@ def send_waiting(report_to, client_name, read, render, change, *, seconds=SECOND
 
     read() gives the reports of report_queue. render(key) gives the Report, or None when nothing is saved for it any more.
     change(fn) saves fn(reports) under the lock of the bot. Codex starts only when a page needs another text. A report that
-    fails is saved with its error, and the next one follows. A later run tries it again, 10 minutes later when it has no
-    page yet (report_queue.ready). Without Codex or its connector, or after seconds, the run ends."""
+    fails is saved with its error, and the next one follows. A run at least 10 minutes later tries it again
+    (report_queue.ready). Without Codex or its connector, or after seconds, the run ends."""
     pages = None
     # Codex is closed when the alarm is off again.
     with contextlib.ExitStack() as codex, contextlib.suppress(OutOfTime), _alarm(seconds):
         reports = read()
         for key in report_queue.ready(reports, _now()):
             entry = reports[key]
-            due, page = entry["due"], entry["page"]
+            due, page, tried_at = entry["due"], entry["page"], entry["tried_at"]
             try:
                 report = render(key)
                 if report is None:
@@ -64,8 +64,9 @@ def send_waiting(report_to, client_name, read, render, change, *, seconds=SECOND
                         server = codex.enter_context(AppServer(client_name=client_name))
                         pages = ReportPages(server, report_to.link_name, report_to.data_source_id)
                     change(lambda saved: report_queue.tried(saved, key, _now()))
-                    page = pages.put(report)
-                change(lambda saved: report_queue.sent(saved, key, due, page, digest, _now()))
+                    page = pages.put(report, report_queue.new_page(reports, key, _now()))
+                    tried_at = _now()
+                change(lambda saved: report_queue.sent(saved, key, due, page, digest, tried_at))
             except Exception as e:
                 error = f"{type(e).__name__}: {e}"
                 change(lambda saved: report_queue.failed(saved, key, error, _now()))

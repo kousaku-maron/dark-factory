@@ -111,8 +111,8 @@ def queue(state, artifacts_dir, repo, pr_number, sha, by_hand=False):
     until = report_queue.waits_until(reports, key, state_files.now_iso())
     if until:
         error = reports[key]["error"]
-        return WAITING, (f"the last try to write the page of {sha} made none{f' ({error})' if error else ''}, and Notion may "
-                         f"still make it: run this again after {until}, unless a precheck has written it by then")
+        return WAITING, (f"the last try to write the page of {sha} has not succeeded{f' ({error})' if error else ''}, and "
+                         f"Notion may still carry it out: run this again after {until}, unless a precheck has written it by then")
     return QUEUED, f"scripts/send_reports.py writes the page of {sha} to Notion"
 
 

@@ -31,6 +31,7 @@ DIRECT_RE='(tell|report|pass|send|message|notify)[a-z]* (to |it to )?the owner|t
 DIRECT_JA_RE='オーナーに(伝え|知らせ|報告す)る。'
 
 bots=0
+# test-reads: orca/automations/<bot>/skills/ orca/automations/<bot>/automation.json orca/automations/<bot>/config.example.yaml orca/automations/<bot>/README.md orca/automations/<bot>/README.ja.md
 for bot_dir in "$DIR"/*/; do
   bot="$(basename "$bot_dir")"
   skill="$bot_dir/skills/$bot/SKILL.md"

@@ -31,6 +31,7 @@ WRITERS = (
     "orca/automations/aerosmith/scripts/state_writer.py",
     "orca/automations/crazy-diamond/scripts/state_writer.py",
     "orca/automations/harvest/scripts/state_writer.py",
+    "orca/automations/hierophant-green/scripts/state_writer.py",
     "orca/automations/moody-blues/scripts/state_writer.py",
 )
 SHARED = "orca/lib/locked_files.py"

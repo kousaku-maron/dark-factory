@@ -96,7 +96,7 @@ class ReportHome(QuestionHome):
         return self.reports_file()[report_queue.key_of(REPO, 1, sha)]
 
     def ten_minutes_pass(self):
-        """Until then a report without a page is not tried again (report_queue.ready)."""
+        """Until then a report whose last write failed is not tried again (report_queue.ready)."""
         def earlier(reports):
             for entry in reports.values():
                 if entry["tried_at"]:
@@ -375,7 +375,14 @@ class Pages(ReportHome):
         self.ten_minutes_pass()
         self.assertEqual(publish(0)["result"], "queued")
         self.assertEqual(len(self.pages()), 1)
-        self.assertEqual(publish(0)["result"], "queued")  # a page that is there is written again at once
+        self.assertEqual(publish(0)["result"], "queued")  # after a write that was done, at once
+        self.notion.trouble(fake_codex.UPDATE, "refuse")
+        self.answer("Q1", "--answer", ANSWER, "--disposition", "wontfix")
+        self.assertEqual(publish(0)["result"], "queued")
+        self.notion.no_trouble()
+        self.assertEqual((publish(1)["result"], self.pages()[0][1]), ("waiting", "判断待ち"))  # also with a page
+        self.ten_minutes_pass()
+        self.assertEqual((publish(0)["result"], self.pages()[0][1]), ("queued", "対応ずみ"))
 
     def test_what_a_command_records_while_the_config_is_broken_reaches_every_page_once_it_is_mended(self):
         self.two_findings()

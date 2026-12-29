@@ -98,6 +98,7 @@ class BotConfigFormsTest(unittest.TestCase):
             os.makedirs(config_dir)
             with open(os.path.join(bots_root, "alpha", "bot.json"), "w", encoding="utf-8") as f:
                 json.dump({"agent": "claude"}, f)
+            # test-reads: orca/automations/<bot>/config.example.yaml
             for name in sorted(os.listdir(AUTOMATIONS_DIR)):
                 path = os.path.join(AUTOMATIONS_DIR, name, "config.example.yaml")
                 if not os.path.isfile(path):
@@ -231,6 +232,41 @@ class SettingsAgreeWithTheAutomationTest(unittest.TestCase):
                     value = [sample] if field.item_pattern else sample
                     self.assertEqual(self.accepts(spec, _put(example, field.path(), value)),
                                      re.fullmatch(pattern, sample) is not None, sample)
+
+
+# The parts of a bot's config that its README shows, with what each example has to have.
+README_EXAMPLES = {
+    "aerosmith": {"worker_models": ("default",)},
+    "crazy-diamond": {
+        "replies": ("overrides",),
+        "worker_models": ("default", "by_event"),
+        "round_limits": ("overrides", "total"),
+    },
+}
+
+
+class ReadmeExamplesTest(unittest.TestCase):
+    """The bot takes the config its README shows. It is here so that a change to a README does not run all of the bot's
+    tests."""
+
+    def test_the_bot_takes_every_example(self) -> None:
+        for name, sections in README_EXAMPLES.items():
+            with open(os.path.join(AUTOMATIONS_DIR, name, "config.example.yaml"), encoding="utf-8") as f:
+                example = f.read()
+            for readme in ("README.md", "README.ja.md"):
+                # test-reads: orca/automations/aerosmith/README* orca/automations/crazy-diamond/README*
+                with open(os.path.join(AUTOMATIONS_DIR, name, readme), encoding="utf-8") as f:
+                    text = f.read()
+                for section, keys in sections.items():
+                    with self.subTest(f"{name}/{readme}: {section}"):
+                        found = re.search(rf"^```yaml\n({section}:\n.*?)^```", text, re.MULTILINE | re.DOTALL)
+                        self.assertIsNotNone(found, "the README has no example of it")
+                        for key in keys:
+                            self.assertIn(f" {key}:", found[1])
+                        config = SETTINGS[name].read_config(f"{example}\n{found[1]}", "/bot", readme)
+                        if name == "aerosmith":
+                            shown = SETTINGS[name].read_config(_example_with_options_on(example), "/bot", readme)
+                            self.assertEqual(config.worker_models, shown.worker_models)
 
 
 if __name__ == "__main__":

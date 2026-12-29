@@ -32,6 +32,7 @@ def main(n, script, *args):
     for owner, name in ((locked_files.Writer, "_put"), (state_writer._Writer, "_append")):
         setattr(owner, name, counted(getattr(owner, name)))
     sys.argv = [script, *args]
+    # test-reads: orca/automations/crazy-diamond/scripts/
     runpy.run_path(os.path.join(test_crazy_diamond.SCRIPTS, script), run_name="__main__")
 
 

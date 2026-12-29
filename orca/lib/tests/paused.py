@@ -52,4 +52,6 @@ os.replace, os.remove, fcntl.flock = pausing(os.replace), pausing(os.remove), te
 builtins.open = pausing_open
 sys.argv = sys.argv[1:]
 sys.path.insert(0, os.path.dirname(sys.argv[0]))
+# The test that starts it names the script.
+# test-reads: nothing
 runpy.run_path(sys.argv[0], run_name="__main__")

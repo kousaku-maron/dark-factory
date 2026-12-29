@@ -7,7 +7,8 @@
     notion.pages, notion.calls, notion.starts
 
 It answers the three tools that write a report, and any other call, unknown argument, column, or value of a wrong type is
-a tool error, as Notion would answer. A query gives only the rows that its filter lets through.
+a tool error, as Notion would answer. A query gives only the rows that its filter lets through, and none of the pages
+whose ids are in notion.change(unlisted=[...]), as for a page that is very new or in the trash.
 
 trouble(on, how, text="") makes what is on, a tool or a JSON-RPC method, go wrong. With text, only a call that has that
 text in its arguments. how is one of
@@ -43,7 +44,7 @@ class FakeNotion:
         self.path = os.path.join(directory, "notion.json")
         self.env = {"CODEX_BIN": os.path.abspath(__file__), "FAKE_NOTION": self.path}
         if not os.path.exists(self.path):
-            self._save({"links": [LINK], "columns": COLUMNS, "pages": [], "troubles": []})
+            self._save({"links": [LINK], "columns": COLUMNS, "pages": [], "unlisted": [], "troubles": []})
 
     def _load(self):
         with open(self.path, encoding="utf-8") as f:
@@ -131,7 +132,7 @@ def query(state, args):
     shown = data.get("filter_properties", list(state["columns"]))
     check(set(shown) <= set(state["columns"]), "filter_properties")
     rows = [{"url": page_url(p), **{name: p["properties"].get(name) for name in shown}} for p in state["pages"]
-            if "filter" not in data or lets_through(state, data["filter"], p)]
+            if p["id"] not in state["unlisted"] and ("filter" not in data or lets_through(state, data["filter"], p))]
     start = int(data.get("start_cursor", 0))
     end = start + PAGE_SIZE
     more = end < len(rows)

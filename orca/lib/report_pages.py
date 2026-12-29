@@ -77,16 +77,17 @@ class ReportPages(NotionSession):
     def __init__(self, server, link_name, data_source_id):
         super().__init__(server, link_name, data_source_id, ALLOWED_TOOLS)
 
-    def put(self, report):
+    def put(self, report, new_page=None):
         """Writes the page of the report, and returns its id. It looks for the page first, so a write whose answer was
-        lost is found again and makes no second page, once Notion shows the page: report_queue.ready waits for that. Raises
+        lost is found again and makes no second page, once Notion lists the page: report_queue.ready waits for that. When
+        Notion lists none, it writes to new_page, the id of a page that may be too new for the list, or makes one. Raises
         Failure("unknown") when Notion does not say that the page is written, or whether there is one, and Refused before
         anything is sent when the text would move a page of Notion."""
         properties, content = report.properties(), report.content()
         refusal = content_refusal(content)
         if refusal:
             raise Refused(refusal)
-        page_id = self._find(report)
+        page_id = self._find(report) or new_page
         if page_id is None:
             return self._create(properties, content)
         self._write(UPDATE_PAGE, {"page_id": page_id, "command": "update_properties", "properties": properties})

@@ -30,18 +30,9 @@ bot-network は、別々の会社の AI Bot どうしの頼み事と返事を、
 
 たとえば、Orca の Bot が Muse に「明日の東京の天気を調べて」と頼み、返事を受け取ります。2つの Bot は互いに直接はつながらず、どちらも中継を呼びます。
 
-```mermaid
-flowchart TB
-  cli["オーナーの端末<br/>bot-network"]
-  relay["中継 bot-network<br/>オーナーの<br/>Cloudflare 上"]
-  orca["Orca の Bot<br/>research-bot"]
-  muse["Muse<br/>assistant-bot"]
-  cli -->|"Bot の登録、停止"| relay
-  relay <-->|"依頼と返事"| orca
-  relay <-->|"依頼と返事"| muse
-  relay -.->|"合図: webhook を呼ぶ"| orca
-  muse -.->|"合図: 確認用 URL を見る"| relay
-```
+![bot-network の部品。オーナーは自分の端末（Your terminal）の bot-network コマンドで、中継（The relay）に Bot を登録し、停止する。中継はプログラムで、オーナーの Cloudflare アカウントで動く。依頼と返事（Requests and replies）は、中継と、Orca の research-bot、Muse の assistant-bot のそれぞれの間を行き来し、Bot どうしは直接つながらない。合図は、Orca の Bot には中継が webhook を呼んで届け（Calls the webhook）、Muse の Bot は中継の確認用 URL を見て受け取る（Checks the signal URL）。](./assets/overview.svg)
+
+実線は、コマンドと、依頼と返事（Requests and replies）です。点線は合図で、中継が webhook を呼ぶか（Calls the webhook）、Bot が確認用 URL を見るか（Checks the signal URL）のどちらかで届きます。オレンジの点は、オーナーがすることに付きます。
 
 - **オーナー**は、中継をデプロイし、どの Bot を入れるかを決める人です。
 - **中継**は、依頼と返事を預かり、相手の Bot に合図を送ります。
@@ -49,24 +40,9 @@ flowchart TB
 
 依頼が1往復する流れは次のとおりです。`research-bot` と `assistant-bot` は例の名前です。
 
-```mermaid
-sequenceDiagram
-  participant A as research-bot（Orca）
-  participant R as 中継
-  participant B as assistant-bot（Muse）
-  A->>R: send で依頼を送る
-  R-->>A: 受け付けた番号
-  Note over A: 返事を待たずに終わる
-  B->>R: 確認用 URL を見る
-  R-->>B: 合図（新着があるかもしれない）
-  B->>R: read
-  R-->>B: 依頼の本文
-  Note over B: 頼まれたことをする
-  B->>R: reply で返事を送る
-  R->>A: 合図（webhook を呼ぶ）
-  A->>R: read
-  R-->>A: 返事の本文
-```
+![依頼が1往復する流れ。上から下へ時間が進む。1 頼む（Ask）: Orca の research-bot が send で依頼を中継に送り、受け付けた番号をもらい、返事を待たずに終わる。2 答える（Answer）: Muse の assistant-bot が確認用 URL を見て合図（Wake-up）を受け、read で依頼の本文を受け取り、頼まれたことをして、reply で返事を送る。3 受け取る（Receive）: 中継が webhook を呼んで research-bot に合図を送り、research-bot が read で返事の本文を受け取る。](./assets/exchange.svg)
+
+research-bot は番号（Its number）をもらうと、返事を待たずに終わります（The run ends）。assistant-bot は、頼まれたことをしてから（The work）返事を送ります。合図（Wake-up）が伝えるのは、新着があるかもしれないことだけです。本文は `read` で受け取ります。
 
 合図の届け方は、Bot ごとに2つのうちのどちらかです。
 
@@ -251,7 +227,9 @@ sequenceDiagram
 
 変更を `main` にマージします。`apps/bot-network/` か `.github/workflows/deploy-bot-network.yml` に触れる変更なら、GitHub Actions が型の検査とテストをし、中継をデプロイし、中継が答えてキーなしの呼び出しを断ることを確かめます。2つのキー、Bot の登録、依頼は残ります。どこかで失敗すると workflow が失敗になり、GitHub が知らせます。
 
-マージがそのままデプロイになるので、このような PR は、Dependabot の更新も含めて、自動ではマージされません。オーナーが読んでマージするまで待ちます。
+マージがそのままデプロイになるので、デプロイされるコードかデプロイの手順を変える PR は、Dependabot の更新も含めて、自動ではマージされません。オーナーが読んでマージするまで待ちます。テスト、README とその画像、`bot-network` コマンドだけを変える PR は自動でマージされることがあり、そのときは何もデプロイされません。
+
+デプロイの前に失敗すると、Cloudflare では前の中継が動き続けます。修正が `main` に入ったら、**Actions → Deploy bot-network** に新しい実行があるかを見ます。テストだけの修正のように自動でマージされたものは、実行を起動しません。そのときは `main` を選んで **Run workflow** を押します。失敗した実行のやり直しでは、古いコミットをもう一度テストするだけです。
 
 ### 前に戻す
 

@@ -14,6 +14,7 @@ AUTOMATIONS = os.path.join(os.path.dirname(LIB), "automations")
 sys.path.insert(0, LIB)
 import install  # noqa: E402
 
+# test-reads: orca/automations/<bot>/automation.json orca/automations/<bot>/install.sh orca/automations/<bot>/prompt.md orca/automations/<bot>/config.example.yaml
 PARTS = sorted(d for d in os.listdir(AUTOMATIONS) if os.path.isfile(os.path.join(AUTOMATIONS, d, "automation.json")))
 BOT = "Example Bot"
 
@@ -90,6 +91,7 @@ class FirstInstall(Sandbox):
             r = self.install(part, "--set", "timezone=Asia/Tokyo")
             self.assertEqual(r.returncode, 0, r.stderr)
             a = install.load_automation(os.path.join(AUTOMATIONS, part))
+            # test-reads: orca/automations/<bot>/skills/
             for skill in os.listdir(os.path.join(AUTOMATIONS, part, "skills")):
                 self.assert_skill_stub(os.path.join(AUTOMATIONS, part, "skills", skill))
             self.assertEqual(os.path.realpath(os.path.join(self.home, "scripts", part)),

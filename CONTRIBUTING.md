@@ -44,7 +44,7 @@ The template holds only what every Automation has. It leaves out the picture in 
 
 ## Change a drawn picture
 
-The pictures of the flow in `README.md`, `orca/README.md`, and the READMEs of the Automations, and the hero picture of `apps/bot-network/README.md`, are drawn by a script. Change the words and the places in the picture's file in `dev/flow-picture/`, and never the SVG. Then run `dev/flow-picture.mjs`, which draws all of them again. The top of that file has the two commands. It writes nothing when a text of a flow does not fit, when its cards or labels overlap, or when its lines cross, and says where. It does not check a hero picture, so look at that one yourself. The English and the Japanese README share one SVG, so change the text that describes the picture in both.
+The pictures of the flow in `README.md`, `orca/README.md`, `apps/bot-network/README.md`, and the READMEs of the Automations, and the hero picture of `apps/bot-network/README.md`, are drawn by a script. Change the words and the places in the picture's file in `dev/flow-picture/`, and never the SVG. Then run `dev/flow-picture.mjs`, which draws all of them again. The top of that file has the two commands. It writes nothing when a text of a flow does not fit, when its cards or labels overlap, or when its lines cross, and says where. It does not check a hero picture, so look at that one yourself. The English and the Japanese README share one SVG, so change the text that describes the picture in both.
 
 ## How long a source file may be
 
@@ -54,7 +54,7 @@ The files that were longer are in `dev/file-size-exceptions.txt`, each with the 
 
 ## Who writes the state of an Automation
 
-One file of an Automation writes what it saves (rule 19). In aerosmith, crazy-diamond, harvest, and moody-blues, it is `scripts/state_writer.py`. The precheck, the agent, and several workers run commands of the same bot at the same time. When each command wrote a file on its own, one could overwrite what another had just saved: `ack-stop` marked a new stop as reported before the owner had heard of it.
+One file of an Automation writes what it saves (rule 19). In aerosmith, crazy-diamond, harvest, hierophant-green, and moody-blues, it is `scripts/state_writer.py`. The precheck, the agent, and several workers run commands of the same bot at the same time. When each command wrote a file on its own, one could overwrite what another had just saved: `ack-stop` marked a new stop as reported before the owner had heard of it.
 
 `with locked(state) as writer` is the only way to get something that writes, so nobody can forget the lock. Read what a write depends on inside the block, and do nothing there that waits for a network or another process. A command that cannot get the lock for 10 seconds gives up with exit code 1 and changes nothing more. The replies of crazy-diamond have a lock of their own with a longer wait, because its holder talks to GitHub.
 
@@ -64,6 +64,6 @@ To save something new, add a method for its file to the writer. To put another A
 
 CI runs only the tests your change needs on a pull request, and every test on `main`. When a test fails on `main`, it opens the issue "Tests fail on main".
 
-GitHub merges the owner's pull request on its own once the required checks pass, unless it is a draft or touches a held file. To merge one yourself, add the `no-auto-merge` label before you open it. A person merges a pull request that changes a held file.
+GitHub merges the owner's pull request on its own once the required checks pass, unless it is a draft or touches a held file. While the ruleset on GitHub does not require the status `crazy-diamond`, it merges none of them, and the owner does. To merge one yourself, add the `no-auto-merge` label before you open it. A person merges a pull request that changes a held file.
 
 [`dev/ci.md`](./dev/ci.md) holds the table of tests, the shards, and the conditions of Auto-merge.

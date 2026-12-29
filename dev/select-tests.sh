@@ -39,11 +39,11 @@ set -euo pipefail
 # jobs.
 #
 # A pull request runs dev/check-repo.sh and the tests of the components its
-# files belong to (scope_of, and dev/lib/orca-users.awk for a file under
-# orca/), and never runs macOS. When a file needs a check under the Bash 3.2
-# that macOS ships, the Bash 3.2 jobs run the same tests in a bash:3.2
-# container on ubuntu: for a shell script outside orca/, a file of a component
-# users run on macOS, or a file scope_of does not place.
+# files belong to or that use its files (scope_of, and dev/lib/test-users.awk),
+# and never runs macOS. When a file needs a check under the Bash 3.2 that macOS
+# ships, the Bash 3.2 jobs run the same tests in a bash:3.2 container on ubuntu:
+# for a shell script outside orca/, a file of a component users run on macOS, a
+# file of dev/ or .github/ that a test uses, or a file scope_of does not place.
 # Neither macOS nor the Bash 3.2 jobs run the tests under orca/, whose bots
 # run only on Linux. The Bash 3.2 jobs skip those of apps/bot-network/ too:
 # they start workerd, which has no build for the container's musl libc.
@@ -57,34 +57,42 @@ UBUNTU_BUDGET=60 UBUNTU_MAX=10
 MACOS_BUDGET=60 MACOS_MAX=2
 BASH32_BUDGET=60 BASH32_MAX=3
 
-# scope_of <path>, for a path outside orca/: prints "linux", or "bash32" for a
-# change the Bash 3.2 jobs check too, then the prefixes of the entry points it
-# runs, or "all" for a file this table does not place. dev/check-repo.sh always
-# runs.
+# scope_of <path>: prints "linux", or "bash32" for a change the Bash 3.2 jobs
+# check too, then the prefixes of the entry points it runs: "all" for every one,
+# "users" for those dev/lib/test-users.awk finds, or none when no entry point
+# but dev/check-repo.sh, which always runs, reads the file.
 scope_of() {
   case "$1" in
+    # The jobs run every test through these.
+    dev/run-all.sh | .github/workflows/check.yml | .github/scripts/run-bash32.sh | .github/scripts/install-shellcheck.sh)
+      echo bash32 all
+      ;;
+    # People run the pictures' script by hand, and GitHub reads dependabot.yml.
+    dev/flow-picture.mjs | dev/flow-picture/* | .github/dependabot.yml) echo linux ;;
+    dev/automation-template/*) echo bash32 users ;;
+    # dev/test-marketplace.sh checks how every plugin and skill is listed.
+    plugins/*/*.md) echo linux "$(echo "$1" | cut -d/ -f1-2)/tests/" dev/test-marketplace.sh ;;
+    plugins/mstack/*) echo bash32 plugins/mstack/tests/ dev/test-marketplace.sh ;;
+    README.md | README.ja.md | */README.md | */README.ja.md | orca/* | apps/*/assets/*) echo linux users ;;
     # A project skill named <bot>-<what> models that bot, and its tests read it.
     # The add-formal-verification-oracle test checks the skill files it cites.
     .agents/skills/* | .claude/skills/*)
       echo linux plugins/mstack/tests/test-add-formal-verification-oracle.sh \
         "$(bot_tests_of_skill "$(echo "$1" | cut -d/ -f3)")"
       ;;
+    # dev/test-check-repo.sh rewrites a line of it.
+    apps/pstack-out-of-tree/scripts/lib/cleanliness.sh) echo bash32 apps/pstack-out-of-tree/tests/ dev/test-check-repo.sh ;;
     apps/pstack-out-of-tree/*.md) echo linux apps/pstack-out-of-tree/tests/ ;;
     apps/pstack-out-of-tree/*) echo bash32 apps/pstack-out-of-tree/tests/ ;;
-    # dev/test-marketplace.sh checks how every plugin and skill is listed.
-    plugins/mstack/*.md) echo linux plugins/mstack/tests/ dev/test-marketplace.sh ;;
-    plugins/mstack/*) echo bash32 plugins/mstack/tests/ dev/test-marketplace.sh ;;
-    plugins/README.md | plugins/README.ja.md | .claude-plugin/marketplace.json) echo linux dev/test-marketplace.sh ;;
+    .claude-plugin/marketplace.json) echo linux dev/test-marketplace.sh ;;
     # .github/workflows/review-desk.yml builds and tests it.
     apps/vscode-extension-review-desk/*) echo linux ;;
+    # dev/test-auto-merge.sh checks that it lists the relay's files that
+    # auto-merge-gate.sh passes.
+    apps/bot-network/scripts/deploy.ts) echo linux apps/bot-network/tests/ dev/test-auto-merge.sh ;;
     apps/bot-network/*) echo linux apps/bot-network/tests/ ;;
-    dev/new-automation.sh | dev/lib/automation-template.sh | dev/automation-template/*)
-      echo bash32 orca/automations/tests/test-new-automation.sh dev/test-check-repo.sh
-      ;;
-    # dev/test-check-repo.sh appends to both lists.
-    dev/japanese-allowlist.txt | dev/file-size-exceptions.txt) echo linux dev/test-check-repo.sh ;;
-    # Only dev/check-repo.sh reads these.
     *.md | .agents/capture/*) echo linux ;;
+    dev/* | .github/*) echo bash32 users ;;
     *) echo bash32 all ;;
   esac
 }
@@ -132,8 +140,8 @@ pick() {
 }
 
 # macos: every entry point but orca/'s runs on macOS. bash32: the selection
-# runs in the Bash 3.2 jobs too, without the entry points they skip. The diffs take --no-renames to list both
-# names of a rename.
+# runs in the Bash 3.2 jobs too, without the entry points they skip. The diffs
+# take --no-renames to list both names of a rename.
 changed="" macos="" bash32=""
 case "${1:-}" in
   --event)
@@ -167,34 +175,42 @@ case "${1:-}" in
   *) usage ;;
 esac
 
-orca_changed=""
+find_users=""
 while IFS= read -r path; do
   [[ -n "$path" ]] || continue
-  if [[ "$path" == orca/* ]]; then
-    orca_changed="$orca_changed$path"$'\n'
-    continue
-  fi
   scope="$(scope_of "$path") "
-  # shellcheck disable=SC2086 # prefixes hold no spaces
-  pick "changed $path" ${scope#* }
-  if [[ "$scope" == bash32* ]] || is_shell_file "$path"; then bash32=1; fi
+  if [[ "$scope" == *" users "* ]]; then
+    find_users="$find_users$path"$'\n'
+  else
+    # shellcheck disable=SC2086 # prefixes hold no spaces
+    pick "changed $path" ${scope#* }
+  fi
+  # The gate's test and the oracle skill's check that the files they look up are
+  # here, and dev/test-check-repo.sh changes files it names in a copy.
+  if [[ ! -e "$path" && ! -L "$path" ]]; then
+    pick "deleted $path" dev/test-auto-merge.sh
+    if [[ "$path" == orca/* ]]; then pick "deleted $path" plugins/mstack/tests/test-add-formal-verification-oracle.sh; fi
+    if grep -qF -- "${path##*/}" dev/test-check-repo.sh; then pick "deleted $path" dev/test-check-repo.sh; fi
+  fi
+  if [[ "$scope" == bash32* ]] || { [[ "$path" != orca/* ]] && is_shell_file "$path"; }; then bash32=1; fi
 done <<EOF
 $changed
 EOF
 
-if [[ -n "$orca_changed" ]]; then
-  orca_picks="$({ printf '%s\n' "$orca_changed"; repo_files; } | LC_ALL=C awk -f dev/lib/orca-users.awk)"
+if [[ -n "$find_users" ]]; then
+  users_picks="$({ printf '%s\n' "$find_users"; repo_files; } | LC_ALL=C awk -f dev/lib/test-users.awk)"
   while IFS=$'\t' read -r prefix reason; do
     [[ -z "$prefix" ]] || pick "$reason" "$prefix"
   done <<EOF
-$orca_picks
+$users_picks
 EOF
 fi
 
 tests="" macos_all="" bash32_all="" reasons=""
 while IFS= read -r t; do
   picked=""
-  if [[ "$t" == dev/check-repo.sh ]]; then picked="it always runs"; fi
+  # Both read every file, the second one to find what makes this pick too much.
+  if [[ "$t" == dev/check-repo.sh || "$t" == dev/test-selection-size.sh ]]; then picked="it always runs"; fi
   while [[ -z "$picked" ]] && IFS=$'\t' read -r prefix reason; do
     if [[ -n "$prefix" ]] && [[ "$prefix" == all || "$t" == "$prefix"* ]]; then picked="$reason"; fi
   done <<<"$PICKS"

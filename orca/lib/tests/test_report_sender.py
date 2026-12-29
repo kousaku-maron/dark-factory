@@ -184,8 +184,54 @@ class SendWaitingTest(unittest.TestCase):
         self.assertEqual(self.contents(), ["# 新しい本文\n"])
         self.notion.no_trouble()
         self.texts[KEYS[0]] = old
+        self.ten_minutes_pass()
         self.send()
         self.assertEqual((self.contents(), self.state(KEYS[0])), ([old], [(False, True, None)]))
+
+    def test_an_update_that_notion_carries_out_after_the_run_does_not_bring_an_old_text_back(self):
+        self.add(KEYS[0])
+        self.send()
+        self.texts[KEYS[0]] = "# 2番目の本文\n"
+        self.add(KEYS[0])
+        self.notion.trouble(UPDATE_PAGE, "hang", text="replace_content")
+        self.send(seconds=3)
+        late = self.notion.calls[-1][1]["new_str"]
+        self.assertEqual((self.contents(), late), (["# レポート 1\n"], "# 2番目の本文\n"))
+        self.notion.no_trouble()
+        self.texts[KEYS[0]] = "# 3番目の本文\n"
+        self.add(KEYS[0])
+        self.send()
+
+        self.notion.change(pages=[{**self.notion.pages[0], "content": late}])
+        self.ten_minutes_pass()
+        self.send()
+        self.assertEqual((self.contents(), self.state(KEYS[0])), (["# 3番目の本文\n"], [(False, True, None)]))
+
+    def test_a_new_page_that_notion_does_not_list_yet_gets_no_second_one(self):
+        self.add(KEYS[0])
+        self.send()
+        self.notion.change(unlisted=[self.reports[KEYS[0]]["page"]])
+        for text in ("# 2番目の本文\n", "# 3番目の本文\n"):
+            self.texts[KEYS[0]] = text
+            self.add(KEYS[0])
+            self.send()
+            self.assertEqual((self.contents(), self.state(KEYS[0])), ([text], [(False, True, None)]))
+
+    def test_a_page_that_is_not_listed_ten_minutes_after_it_was_written_is_made_again(self):
+        """A person put it in the trash. The run in between, which had nothing to write, says nothing about the page."""
+        self.add(KEYS[0])
+        self.send()
+        trashed = self.reports[KEYS[0]]["page"]
+        self.notion.change(unlisted=[trashed])
+        self.ten_minutes_pass()
+        self.add(KEYS[0])
+        self.send()
+        self.assertEqual(self.contents(), ["# レポート 1\n"])
+        self.texts[KEYS[0]] = "# 新しい本文\n"
+        self.add(KEYS[0])
+        self.send()
+        self.assertEqual(self.contents(), ["# レポート 1\n", "# 新しい本文\n"])
+        self.assertNotEqual(self.reports[KEYS[0]]["page"], trashed)
 
     def test_without_codex_or_its_connector_the_run_ends(self):
         for how, error in (({"codex": "/nonexistent/codex"}, "cannot start /nonexistent/codex"),

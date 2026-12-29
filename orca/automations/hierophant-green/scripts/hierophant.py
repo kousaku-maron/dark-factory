@@ -1,7 +1,9 @@
-"""Shared parts of hierophant-green: config, the thread registry, the post check, state files, and the adapter runner.
+"""Shared parts of hierophant-green: config, the thread registry, the post check, reading state files, and the adapter
+runner.
 
 Python standard library only. Every script takes --home DIR (the bot home, default: the current directory),
-reads <home>/config/automations/hierophant-green.yaml, and keeps its files in <home>/state/hierophant-green/:
+reads <home>/config/automations/hierophant-green.yaml, and keeps its files in <home>/state/hierophant-green/, which only
+state_writer.py writes:
 
     threads.json    the registrations. Only register.py writes it
     progress.json   per registration: when it was read, when it last changed, what was answered, the ts of
@@ -12,10 +14,10 @@ reads <home>/config/automations/hierophant-green.yaml, and keeps its files in <h
     owners.json     the owner's Slack user id per Slack link, as its adapter's own_user told it
     pending.json    what the precheck woke the agent for; state.py done deletes it
     lock            held by whoever reads Slack into a mirror, so that two never overlap
+    state.lock      held while a command reads and writes the files above, and never while it waits for Slack
 """
 import dataclasses
 import datetime
-import fcntl
 import json
 import os
 import re
@@ -198,9 +200,16 @@ def load_config(home):
     path = os.path.join(home, CONFIG_REL)
     try:
         with open(path, encoding="utf-8") as f:
-            data = parse_yaml(f.read()) or {}
+            text = f.read()
     except FileNotFoundError:
         raise Problem(f"{path}: missing; copy config.example.yaml there") from None
+    return parse_config(text, path)
+
+
+def parse_config(text, path):
+    """The Config in the text of the file at path, which its Problem names."""
+    try:
+        data = parse_yaml(text) or {}
     except YamlError as e:
         raise Problem(f"{path}: {e}") from None
     if not isinstance(data, dict):
@@ -250,36 +259,6 @@ def read_json(path, default=None):
         return default
     except ValueError as e:
         raise Problem(f"{path}: not JSON ({e})") from None
-
-
-def write_json(path, data):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-        f.write("\n")
-    os.replace(tmp, path)
-
-
-def remove(path):
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
-
-
-def lock(home, wait):
-    """Holds state/hierophant-green/lock until the returned file is closed, or returns None when another process
-    holds it and `wait` is false. The lock ends with its process, so a crash leaves none behind."""
-    path = state_path(home, "lock")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    f = open(path, "w")
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        f.close()
-        return None
-    return f
 
 
 # ---------------------------------------------------------------- registry
@@ -346,6 +325,13 @@ class AdapterError(Exception):
         self.message = message
 
 
+class NoAnswer(AdapterError):
+    """The adapter ended, or was stopped, without an answer of its own, so nobody knows what it did."""
+
+    def __init__(self, message):
+        super().__init__("adapter", message)
+
+
 def adapter_command(home, adapter):
     bundled = BUNDLED_ADAPTERS.get(adapter)
     if bundled:
@@ -355,7 +341,7 @@ def adapter_command(home, adapter):
 
 def run_adapter(home, cfg, reg, op, payload):
     """Runs the registration's adapter as `<adapter> --home DIR <op>`, with JSON on stdin and the Link's link_name
-    in it; returns its JSON or raises AdapterError."""
+    in it; returns its JSON, or raises the AdapterError it answered, or NoAnswer."""
     try:
         chosen = slack_link(cfg, reg)
     except Problem as e:
@@ -366,7 +352,7 @@ def run_adapter(home, cfg, reg, op, payload):
         p = subprocess.run(cmd, input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True,
                            timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise AdapterError("adapter", f"cannot run {cmd[0]}: {e}") from None
+        raise NoAnswer(f"cannot run {cmd[0]}: {e}") from None
     try:
         out = json.loads(p.stdout or "null")
     except ValueError:
@@ -377,7 +363,7 @@ def run_adapter(home, cfg, reg, op, payload):
     if isinstance(err, dict):
         raise AdapterError(err.get("kind", "adapter"), err.get("message", ""))
     detail = (p.stderr or p.stdout or "").strip().splitlines()
-    raise AdapterError("adapter", f"{op} exited {p.returncode}: {detail[-1] if detail else 'no output'}")
+    raise NoAnswer(f"{op} exited {p.returncode}: {detail[-1] if detail else 'no output'}")
 
 
 def owner_key(cfg, reg):
@@ -403,23 +389,6 @@ def load_owners(home):
     return owners
 
 
-def learn_owner(home, cfg, reg):
-    """The owner's Slack user id through this registration's Slack link: from owners.json, or else from the
-    adapter's own_user, kept in owners.json. Hold lock() first. AdapterError when the adapter cannot tell it."""
-    owner = known_owner(home, cfg, reg)
-    if owner:
-        return owner
-    try:
-        out = run_adapter(home, cfg, reg, "own_user", {})
-    except AdapterError as e:
-        raise AdapterError(e.kind, f"cannot learn the owner's Slack user id: {e.message}") from None
-    owner = out.get("user")
-    if not isinstance(owner, str) or not USER_ID.fullmatch(owner):
-        raise AdapterError(PERMANENT, f"cannot learn the owner's Slack user id: own_user answered {owner!r}")
-    write_json(state_path(home, "owners.json"), dict(load_owners(home), **{owner_key(cfg, reg): owner}))
-    return owner
-
-
 def error_kind(message):
     """The kind of a failed Slack call, from its message: rate_limited, permanent, or slack."""
     if RATE_LIMIT_TEXT.search(message):
@@ -431,6 +400,13 @@ def classify(error):
     """rate_limited, permanent, or slack for an AdapterError: its kind, or else what its message names, for an
     adapter of your own that does not tell the kinds apart."""
     return error.kind if error.kind in (RATE_LIMITED, PERMANENT) else error_kind(str(error))
+
+
+def surely_not_posted(error):
+    """Whether an AdapterError of post_reply says that no reply is in the thread: the adapter refused to send, or Slack
+    refused the post. After any other error, such as a timeout, the reply may be there."""
+    return not isinstance(error, NoAnswer) and (error.kind == "refused" or
+                                                classify(error) in (RATE_LIMITED, PERMANENT))
 
 
 def emit_error(kind, message):
@@ -475,21 +451,63 @@ def load_progress(home):
     return progress
 
 
-def update_progress(home, reg_id, **fields):
-    """Sets fields of one registration's progress; a None value deletes the field. Hold lock() first."""
-    path = state_path(home, "progress.json")
+def with_fields(p, fields):
+    """One registration's progress with these fields set; a None value deletes the field."""
+    return {k: v for k, v in dict(p, **fields).items() if v is not None}
+
+
+def settled_until(reg, p):
+    """The time up to which no message of a registration wakes the agent: it was handled, or posted before the thread
+    was registered."""
+    return max(parse_iso(reg["created_at"]).timestamp(), float(p.get("handled_ts") or 0))
+
+
+def new_messages(cfg, reg, owner, messages, p):
+    """The messages the agent has not answered: after the registration and the last handled message, and
+    neither a reply it posted, nor from an ignored user, nor from the owner unless the agent replies to the owner
+    in this thread."""
+    since = settled_until(reg, p)
+    posted = set(p.get("posted") or ())
+    skip = cfg.ignore_users if reply_to_owner(cfg, reg) else cfg.ignore_users | {owner}
+    return [m for m in messages if float(m["ts"]) > since and m["ts"] not in posted and m.get("user") not in skip]
+
+
+def settled_fields(p, up_to):
+    """The progress fields once the messages up to up_to are answered, or need no answer. up_to is the last of the
+    messages that woke a run. The consult wait ends too, unless a newer message (woke_ts) woke another run meanwhile:
+    that message and that run's wait stay. slack.py post answers nothing up to answered_ts a second time; handled_ts can
+    be later (state.mark_handled)."""
+    woke = float(p.get("woke_ts") or 0)
+    fields = {k: f"{max(min(float(up_to), woke), float(p.get(k) or 0)):.6f}" for k in ("handled_ts", "answered_ts")}
+    return dict(fields, consult_until=None) if float(up_to) >= woke else fields
+
+
+def with_posted(p, ts):
+    """`posted` with the ts of one more reply."""
+    return ([t for t in p.get("posted") or [] if t != ts] + [ts])[-POSTED_KEPT:]
+
+
+def with_lost(p, claim):
+    """`lost_follow_ups` once a claim (state.claim_post) ends with no reply in the thread. Only a follow-up is added, whose
+    message wakes no run again, and only when no run told the owner (`told`)."""
+    lost = p.get("lost_follow_ups") or []
+    if claim.get("follow_up") and not claim.get("told"):
+        lost = lost + [{k: claim[k] for k in ("up_to", "at", "text")}]
+    return lost or None
+
+
+def unmatched_reply(text, posted_at):
+    """The `unmatched_reply` of a reply posted at the time posted_at whose ts is not known, which
+    precheck.settle_unmatched ends."""
+    return {"text": text, "at": iso(datetime.datetime.fromtimestamp(float(posted_at), datetime.timezone.utc))}
+
+
+def update_progress(writer, home, reg_id, **fields):
+    """Sets fields of one registration's progress, with the writer of state_writer.locked()."""
     progress = load_progress(home)
-    progress[reg_id] = {k: v for k, v in dict(progress.get(reg_id, {}), **fields).items() if v is not None}
-    write_json(path, progress)
+    progress[reg_id] = with_fields(progress.get(reg_id, {}), fields)
+    writer.write_progress(progress)
     return progress[reg_id]
-
-
-def read_fields(at, pages, added, done):
-    """The progress fields a refresh() sets: when the thread was read, whether its mirror is complete, and
-    when a new message was last seen. A successful read also ends a rate-limit backoff and the count of failures."""
-    fields = dict(read_at=iso(at), complete=done, rate_limited=None, backoff_until=None, failures=None) if pages \
-        else {}
-    return dict(fields, changed_at=iso(at)) if added else fields
 
 
 # ---------------------------------------------------------------- mirror
@@ -500,47 +518,6 @@ def mirror_path(home, reg_id):
 
 def mirrored(home, reg_id):
     return read_json(mirror_path(home, reg_id), {"messages": []})["messages"]
-
-
-def refresh(home, cfg, reg, max_pages):
-    """Reads the messages newer than the mirror's newest, a PAGE at a time, into the mirror. Hold lock() first.
-    Returns (pages read, added, done, error): done is false while more pages remain, and error is the
-    AdapterError that stopped it, or None."""
-    messages = {m["ts"]: m for m in mirrored(home, reg["id"])}
-    cursor = max(messages, key=float, default="")
-    pages, added, error = 0, 0, None
-    while pages < max_pages:
-        try:
-            out = run_adapter(home, cfg, reg, "read_thread", dict(cursor=cursor, limit=PAGE))
-            page, next_cursor = checked_page(out, cursor)
-        except AdapterError as e:
-            error = e
-            break
-        pages += 1
-        for m in page:
-            if m["ts"] not in messages:
-                messages[m["ts"]] = m
-                added += 1
-        write_json(mirror_path(home, reg["id"]), {"messages": sorted(messages.values(), key=lambda m: float(m["ts"]))})
-        cursor = next_cursor
-        if not cursor:
-            return pages, added, True, None
-    return pages, added, False, error
-
-
-def checked_page(out, cursor):
-    """The messages and next cursor of one read_thread answer, or AdapterError when it is malformed."""
-    rows, next_cursor = out.get("messages"), out.get("next_cursor") or ""
-    if not isinstance(rows, list):
-        raise AdapterError("adapter", "read_thread: no list of messages")
-    page = []
-    for m in rows:
-        if not isinstance(m, dict) or not isinstance(m.get("ts"), str) or not TS_TEXT.fullmatch(m["ts"]):
-            raise AdapterError("adapter", f"read_thread: a message with no ts: {json.dumps(m)[:200]}")
-        page.append({"ts": m["ts"], "user": str(m.get("user") or ""), "text": str(m.get("text") or "")})
-    if next_cursor and (not TS_TEXT.fullmatch(str(next_cursor)) or float(next_cursor) <= float(cursor or 0)):
-        raise AdapterError("adapter", f"read_thread: next_cursor {next_cursor!r} does not move past {cursor!r}")
-    return page, next_cursor
 
 
 # ---------------------------------------------------------------- attachments
