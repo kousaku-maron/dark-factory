@@ -18,6 +18,8 @@ JOIN_TARGET, NEW_PR = "join_target", "new_pr"
 BASELINE, UNLABELED, OPEN, BUNDLED, IN_PR, MERGED, SKIPPED, CLOSED, STOPPED = (
     "baseline", "unlabeled", "open", "bundled", "in_pr", "merged", "skipped", "closed", "stopped")
 LIVE_TASK_STATES = (UNLABELED, OPEN, BUNDLED, IN_PR)
+# A task's `bundle` is the last one it joined, also when the task is open again, so that a corrected report of an earlier
+# bundle does not change it. None before the first, after reopen-task, and after a goal PR closed before the work began.
 # Bundle states. QUEUED, RUNNING, and PR_OPEN are open; the others are final.
 QUEUED, RUNNING, PR_OPEN, PR_MERGED, PR_CLOSED, BUNDLE_STOPPED = (
     "queued", "running", "pr_open", "merged", "closed", "stopped")

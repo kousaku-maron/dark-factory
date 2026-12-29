@@ -398,33 +398,30 @@ def counts_after(outcome, attempts, untouched):
 
 
 def apply_outcome(task, tid, outcome, bid, counts, report, pr):
-    task.update(counts_after(outcome, *counts))
+    task.update(counts_after(outcome, *counts), bundle=bid)
     if outcome == work_ledger.IN_PR:
-        task.update(state=work_ledger.IN_PR, bundle=bid, reason=None)
+        task.update(state=work_ledger.IN_PR, reason=None)
     elif outcome in (work_ledger.OPEN, LEFT):
-        task.update(state=work_ledger.OPEN, bundle=None, reason=None)
+        task.update(state=work_ledger.OPEN, reason=None)
     elif outcome == RETARGET:
-        task.update(state=work_ledger.OPEN, bundle=None, reason=None, goal=None,
+        task.update(state=work_ledger.OPEN, reason=None, goal=None,
                     retarget=str(report["retarget"][tid]) or "goal is wrong")
     else:
-        task.update(state=work_ledger.STOPPED, bundle=bid,
+        task.update(state=work_ledger.STOPPED,
                     reason=f"{task['untouched']} workers did no work on it" if outcome == IDLE else
                     report["reason"] if not pr else f"the worker left it out of the PR {task['attempts']} times")
 
 
-def as_left(b, bid, task, outcome, counts):
-    """Whether the bundle and the task are still as `done` left them with that outcome. The counts tell a task that is
-    open again after a worker of another bundle, and the goal one that such a worker sent back for another goal. A task
-    this report sent back never counts: its goal is gone, and only `target` names one."""
+def as_left(b, bid, task, outcome):
+    """Whether the bundle and the task are still as `done` left them with that outcome. The task's bundle tells one that
+    was in another bundle or was opened again since, and its goal one that `target` gave another goal. A task this
+    report sent back never counts: its goal is gone, and only `target` names one."""
     done_state = work_ledger.PR_OPEN if b["reported"]["pr"] else work_ledger.BUNDLE_STOPPED
-    if {"attempts": task["attempts"], "untouched": task.get("untouched", 0)} != counts_after(outcome, *counts):
+    if task["bundle"] != bid or (task.get("goal") or {}).get("key") != b["goal"]:
         return False
-    if (task.get("goal") or {}).get("key") != b["goal"]:
-        return False
-    return b["state"] == done_state and (task["state"], task["bundle"]) == {
-        work_ledger.IN_PR: (work_ledger.IN_PR, bid), work_ledger.OPEN: (work_ledger.OPEN, None),
-        LEFT: (work_ledger.OPEN, None), work_ledger.STOPPED: (work_ledger.STOPPED, bid),
-        IDLE: (work_ledger.STOPPED, bid)}.get(outcome)
+    return b["state"] == done_state and task["state"] == {
+        work_ledger.IN_PR: work_ledger.IN_PR, work_ledger.OPEN: work_ledger.OPEN, LEFT: work_ledger.OPEN,
+        work_ledger.STOPPED: work_ledger.STOPPED, IDLE: work_ledger.STOPPED}.get(outcome)
 
 
 def first_report(b, tasks, report):
@@ -466,7 +463,7 @@ def record_report(ledger, bid, run, report):
     outcomes = {t: outcome_of(t, tasks[t]["kind"], *n, report, pr) for t, n in counts.items()}
     before = reported["outcomes"]
     changed = [t for t, outcome in outcomes.items() if before.get(t) != outcome]
-    moved = [t for t in changed if t in before and not as_left(b, bid, tasks[t], before[t], counts[t])]
+    moved = [t for t in changed if t in before and not as_left(b, bid, tasks[t], before[t])]
     if moved:
         raise SystemExit(fail(f"{', '.join(moved)} moved on since the report of {bid} was recorded, so this one "
                               "changes nothing (state.py show)"))
