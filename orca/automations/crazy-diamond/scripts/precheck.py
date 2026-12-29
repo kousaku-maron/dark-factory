@@ -68,6 +68,7 @@ import standing_triage
 import state_files
 import state_writer
 import suggestion_issues
+import verification_text
 import verifier_findings
 import verifier_log
 import verifier_triage
@@ -100,15 +101,16 @@ class Outcome:
 
 def record_leftovers(cfg, state, writer, artifacts, prs, leftovers, rounds_prs):
     """Appends a not_triaged entry for each suggestion of the PRs in leftovers (pr_events.plan) that has no entry yet, so a
-    run every minute writes it once."""
+    run every minute writes it once. A suggestion left at a round limit gets another when the setting now leaves it for an
+    issue, and the reverse, because the report tells the owner the reason of the latest."""
     entries = verifier_triage.read_log(state.verifier_triage) if leftovers else []
-    known = {(e["repo"], e["pr_number"], e["fingerprint"]) for e in entries}
+    latest = {(e["repo"], e["pr_number"], e["fingerprint"]): e for e in entries}
     for pr in prs:
         bucket = leftovers.get(pr.key)
         if bucket is None:
             continue
         if bucket == crazy_diamond.ISSUE:
-            reason = "no worker looks at a suggestion alone, and it goes into an issue once the PR is merged"
+            reason = verification_text.LEFT_FOR_ISSUE
         else:
             count = round_counts.bucket_count(rounds_prs[pr.key]["rounds"], bucket)
             limit = cfg.round_limits.limit_for(bucket)
@@ -118,10 +120,11 @@ def record_leftovers(cfg, state, writer, artifacts, prs, leftovers, rounds_prs):
         artifact = artifacts[pr.key]
         for finding in artifact["suggestions"]:
             key = (pr.repo, pr.number, finding["fingerprint"])
-            if key in known:
+            known = latest.get(key)
+            if known and (known["disposition"] != verifier_triage.NOT_TRIAGED or
+                          (known["reason"] == verification_text.LEFT_FOR_ISSUE) == (bucket == crazy_diamond.ISSUE)):
                 continue
-            known.add(key)
-            writer.append_triage([verifier_triage.validate_entry({
+            latest[key] = verifier_triage.validate_entry({
                 "schema_version": verifier_log.TRIAGE_SCHEMA_VERSION,
                 "recorded_at": state_files.now_iso(),
                 "repo": pr.repo,
@@ -134,7 +137,8 @@ def record_leftovers(cfg, state, writer, artifacts, prs, leftovers, rounds_prs):
                 "actor": verifier_triage.PRECHECK,
                 "reason": reason,
                 "commit_sha": None,
-            })])
+            })
+            writer.append_triage([latest[key]])
 
 
 def publish_standing(cfg, state, prs, new_seen):

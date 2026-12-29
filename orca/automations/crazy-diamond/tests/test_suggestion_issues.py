@@ -27,6 +27,8 @@ MERGED_AT = "2026-12-27T00:00:00Z"
 PASSED = check("ci", "SUCCESS")
 IDEAS = ((RENAME, "suggestion"), (SPLIT, "suggestion"))
 SUCCESS = ("success", "残っているものはありません（対応していない提案 2 件）")
+AT_LIMIT = "**未確認**。AI が指摘に対応できる回数の上限に先に達したので、AI はこの指摘をまだ見ていない。"
+FOR_ISSUE = "**未確認**。提案だけが残ったときは直さず、マージの後に issue に残す設定なので、AI はこの指摘をまだ見ていない。"
 PAGE = "0123456789abcdef0123456789abcdef"
 
 
@@ -134,6 +136,24 @@ class BeforeTheMerge(IssueHome):
         self.open_with(*IDEAS)
         [report] = [r for r in self.reports() if "body" in r]
         self.assertIn("未確認 2 件", report["body"])
+        self.assertEqual(report["body"].count(FOR_ISSUE), 2)
+        self.assertNotIn(AT_LIMIT, report["body"])
+
+    def test_the_report_says_why_no_worker_looked_also_after_the_setting_changed(self):
+        settings = {"report_to": "github", "round_limits": {"verifier": 1}}
+        self.on(**settings)
+        self.open_with(*IDEAS)
+        self.edit_state("rounds.json", lambda r: r["prs"][KEY]["rounds"].update(verifier=1, total=1))
+        for setting, why in (("fix", AT_LIMIT), ("issue", FOR_ISSUE)):
+            with self.subTest(setting=setting):
+                self.on(only_suggestions=setting, **settings)
+                self.tick()
+                logged = self.triage()
+                self.tick()
+                self.assertEqual(self.triage(), logged)
+                shown = [r for r in self.reports() if "body" in r][-1]["body"].split("<details>")[0]
+                self.assertEqual([shown.count(text) for text in (AT_LIMIT, FOR_ISSUE)],
+                                 [2 * (why == text) for text in (AT_LIMIT, FOR_ISSUE)])
 
     def test_a_blocking_finding_takes_the_suggestions_to_one_worker(self):
         self.open_with(*IDEAS)
