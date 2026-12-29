@@ -49,8 +49,11 @@ export const step = (action, from, to) => {
     case "Done": return to.rec.st === "moved" ? "a worker reports that the head moved, and its record waits for the precheck"
       : "a worker reports and its record is deleted";
     case "SessionCrash": return "an agent session dies";
-    case "GiveUp": return to.rec.st === "queued" ? "the precheck queues the PR of a lost worker again"
+    case "GiveUp": return running(from) > 0 && from.rec.ended ? "the precheck gives up a worker that works"
+      : to.rec.st === "queued" ? "the precheck queues the PR of a lost worker again"
       : "the precheck gives up after too many lost workers";
+    case "WrongEnd": return "Orca says that the worker ended, although it works";
+    case "TakeBack": return "Orca is asked again and says that the worker lives";
     case "WorkerStarted": return "the worker runs state.py started";
     case "WorkerCrash": return "the worker dies";
     case "WorkerCheck": return "the worker compares the branch with head_sha";
