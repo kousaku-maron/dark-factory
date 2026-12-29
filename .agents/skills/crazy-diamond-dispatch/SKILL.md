@@ -70,7 +70,8 @@ Every config has one PR, one kind of change (a conflict), at most 2 pushes or ba
 | `Renew` | Two hold commands: a renewal, or a second try after `hold` exited 3 | every invariant |
 | `Live` | `Base` with `SlowRuns = FALSE` | every liveness rule |
 | `LiveCrash` | `Crash` with `SlowRuns = FALSE` | every liveness rule |
-| `LongRun` | Two agent sessions, and one precheck that runs beside an agent that lives (`MaxLong`): one that did not touch `processing.json` for 60 minutes, or one that claims a `pending.json` over 15 minutes old while the precheck reads GitHub. `SlowRuns = FALSE`, 1 move, 5 minutes | every rule |
+| `LongRun` | Two agent sessions, and one precheck that runs beside an agent that lives (`MaxLong`): one that did not touch `processing.json` for 60 minutes, or one that claims a `pending.json` over 15 minutes old while the precheck reads GitHub. `SlowRuns = FALSE`, 1 move, 5 minutes | every invariant |
+| `LiveLongRun` | `LongRun` without holds | every liveness rule but `HoldLeavesAndIsTold` |
 
 The other configs each take one guard out of the code, and the rule the guard keeps breaks. They prove that each rule can fail.
 
