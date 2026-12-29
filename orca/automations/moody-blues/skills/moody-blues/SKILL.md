@@ -44,7 +44,7 @@ Each time it exits 0, it marks one PR as running and prints what its worker need
 1. Find or create the PR's Orca item using its `url` as the link (see "Telling the owner").
 2. Write the worker's spec to a temporary file containing:
    - Everything `next` printed for the PR, with its `key` and `run`.
-   - The strict read-only rules and artifact output instructions in step 3.
+   - All the rules and the artifact output instructions in step 3.
    - `<bot home>` replaced with `$PWD`.
 3. Launch a separate worker with `orca orchestration worker-start --item <item number> <worker_start_args> --spec-file <file> --json`, passing `worker_start_args` verbatim (never hardcode `--model` or `--effort`). When `worker_start_args` is absent (only when `<bot home>/bot.json` is missing), pass `--agent <agent>` explicitly.
 4. Run `python3 S/state.py started <key> --run <run> --item <item number> --dispatch <dispatch id from the JSON output>`. If it exits 1, the precheck gave this start up and another worker may have the PR: stop yours with `orca orchestration worker-stop --dispatch <dispatch id>`, and go on.
@@ -97,6 +97,12 @@ Every verification worker must obey all of these rules:
   - A `blocking` finding needs both: the changed behavior, and the place in this repository that depends on it.
   - Read the code of the new version instead of installing it. Installing runs its scripts on this computer, and CI has already built with it.
   - Name the breaking changes you checked in `checked`. What you could not find, such as missing release notes or a private source, goes in `unchecked`.
+- Leave the test suite to CI, and run only what settles a doubt:
+  - Read which tests passed at `head_sha` from the checks (`gh pr checks`) and their logs. Do not run those tests again. Use their result. A check that ran no tests, such as a linter or a status that a bot wrote, says nothing about tests.
+  - A test that did not pass in CI is one that CI did not select, that failed, or that has not finished. When the PR has no CI, that is every test. Run such a test only for a concrete doubt about this PR, and only the tests related to that doubt. A failure in CI is such a doubt, so read its log first.
+  - Never run the whole suite, whatever CI says. What this leaves unverified goes in `unchecked`.
+  - You may always run a small reproduction to settle a doubt or prove a finding: one failing test, a short script, or one call of the function in question.
+  - Copy these rules into the prompt of every subagent that a skill starts, such as the reviewers of `interrogate`, together with the CI results you read.
 - Prove every `blocking` finding with a concrete `failure_path` (the exact code path, input, or execution trace that triggers the defect). Findings without a concrete `failure_path` are automatically demoted to `suggestion` when saved.
 - Say what the PR does before what is wrong with it, as "Writing the report" says.
 - Write the verification result as a JSON object to a temporary file with this schema:
@@ -230,7 +236,7 @@ The fields:
   - `unknown`: you looked and found no record. Write this, and in `ref` where you looked. Never guess a source or a reason.
 
   The report shows the `summary` and the kind of a decision with each finding that names it, and crazy-diamond's questions show the rest. So `ref` is only where the record is. Do not add that no agreement was found. Leave out `url` and `date` when you have none.
-- **`checked`** and **`unchecked`** are in the words of the spec, not test names. No report shows them; the next run starts from them. `by` is `verifier` when you ran it and saw it, `pr_test` when only the PR's own tests cover it, and `code_read` when you only read the code.
+- **`checked`** and **`unchecked`** are in the words of the spec, not test names. No report shows them; the next run starts from them. `by` is `verifier` when you ran it and saw it, `pr_test` when you did not run it and a test that passed in CI covers it, and `code_read` when you only read the code.
 - **Findings:** `summary` is the harm, in the words of the spec; it is the heading. `situation` says when it happens, `impact` what people see, `cause` why the product does that, and `proposed_fix` what you would change, as behavior. `cause` is what the PR does or leaves out, not the situation again and not the fix turned around ("A payment by hand does not stop the retry that has already started."). `failure_path` holds everything exact: the conditions, the names, the reproduction, whether the problem was there before this PR, and what the fix touches. `decision_ids` names the decision the finding comes from. One is usually enough; with more, put the closest first, because the report folds the others. `[]` when none fits. Later reports show an earlier finding in the words it was first saved with, so write what you see at this commit.
 - Write the text in the language the bot's own rules set. Do not paste secrets, tokens, or customer data into it.
 

@@ -2,8 +2,10 @@ name: Deploy bot-network
 
 # Deploys the relay (apps/bot-network/) to Cloudflare when a change to it, or
 # to this file, reaches main. "Set it up" in its README says what the owner does
-# once before that. auto-merge-gate.sh holds every such change for the owner, and
-# an Auto-merge would start no push workflow anyway.
+# once before that. auto-merge-gate.sh holds every change to what is deployed for
+# the owner. The rest of apps/bot-network/, such as its tests, may merge with
+# Auto-merge, which starts no push workflow, and deploy.ts does not count it as a
+# newer version.
 #
 # It never runs for a pull request. The Cloudflare token is in the GitHub
 # environment bot-network, which only main may use, and only the Deploy step

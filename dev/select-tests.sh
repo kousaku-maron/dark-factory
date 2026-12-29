@@ -87,6 +87,9 @@ scope_of() {
     .claude-plugin/marketplace.json) echo linux dev/test-marketplace.sh ;;
     # .github/workflows/review-desk.yml builds and tests it.
     apps/vscode-extension-review-desk/*) echo linux ;;
+    # dev/test-auto-merge.sh checks that it lists the relay's files that
+    # auto-merge-gate.sh passes.
+    apps/bot-network/scripts/deploy.ts) echo linux apps/bot-network/tests/ dev/test-auto-merge.sh ;;
     apps/bot-network/*) echo linux apps/bot-network/tests/ ;;
     *.md | .agents/capture/*) echo linux ;;
     dev/* | .github/*) echo bash32 users ;;
