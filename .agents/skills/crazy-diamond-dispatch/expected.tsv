@@ -1,5 +1,4 @@
 config	rule	verdict
-Base	EventsKept	holds
 Base	NoOverlapWithHold	holds
 Base	NoPushAfterMove	holds
 Base	OneNoticePerExpiry	holds
@@ -7,7 +6,6 @@ Base	OneStopPerPush	holds
 Base	OneWorker	holds
 Base	RetriesEnd	holds
 Base	TypeOK	holds
-Crash	EventsKept	holds
 Crash	NoOverlapWithHold	holds
 Crash	NoPushAfterMove	holds
 Crash	OneNoticePerExpiry	holds
@@ -53,7 +51,6 @@ NoRefuse	NoOverlapWithHold	breaks
 NoRequeue	MovedIsDoneAgain	breaks
 NoStartCheck	NoPushAfterMove	breaks
 NoUntilCheck	NoOverlapWithHold	breaks
-Overlap	EventsKept	holds
 Overlap	NoOverlapWithHold	holds
 Overlap	NoPushAfterMove	holds
 Overlap	OneNoticePerExpiry	holds
@@ -61,7 +58,6 @@ Overlap	OneStopPerPush	holds
 Overlap	OneWorker	holds
 Overlap	RetriesEnd	holds
 Overlap	TypeOK	holds
-Renew	EventsKept	holds
 Renew	NoOverlapWithHold	holds
 Renew	NoPushAfterMove	holds
 Renew	OneNoticePerExpiry	holds

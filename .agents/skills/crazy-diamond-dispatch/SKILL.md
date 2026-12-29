@@ -60,14 +60,14 @@ Read every result with the `/statechart` skill, and pass it `view.mjs` as the vi
 
 ## Configs and bounds of one PR
 
-Every config has one PR, one kind of change (a conflict), at most 2 pushes or base moves by people (`MaxMoves`), 2 workers in a row that stop at a moved head before the owner is asked (`MaxMoved`), holds of 2 minutes (`D`), and 6 minutes (0 to 5). `Base` has 5 minutes, and `Crash`, `Renew`, `Overlap`, and `LongRun` have 5 minutes and 1 move, because a worker may start at any minute, which makes their state spaces the largest. People stop moving the branch 3 minutes before the end, so a run can settle.
+Every config has one PR, one kind of change (a conflict), at most 2 pushes or base moves by people (`MaxMoves`), 2 workers in a row that stop at a moved head before the owner is asked (`MaxMoved`), holds of 2 minutes (`D`), and 6 minutes (0 to 5). `Base` has 5 minutes, and `Crash`, `Renew`, `Overlap`, and `LongRun` have 5 minutes and 1 move, because a worker may start at any minute, which makes their state spaces the largest. People stop moving the branch 3 minutes before the end, so a run can settle. Only `LongRun` checks `EventsKept`: in the others, no precheck runs beside an agent that lives.
 
 | Config | What it adds | Checks |
 |---|---|---|
-| `Base` | One agent session, one hold, no crash | every invariant |
-| `Overlap` | Two agent sessions at once: a new run, and an old run that a worker's report woke | every invariant |
-| `Crash` | One crash of a session or a worker at any step, and one precheck crash between `pending.json` and `seen.json` | every invariant |
-| `Renew` | Two hold commands: a renewal, or a second try after `hold` exited 3 | every invariant |
+| `Base` | One agent session, one hold, no crash | every invariant but `EventsKept` |
+| `Overlap` | Two agent sessions at once: a new run, and an old run that a worker's report woke | every invariant but `EventsKept` |
+| `Crash` | One crash of a session or a worker at any step, and one precheck crash between `pending.json` and `seen.json` | every invariant but `EventsKept` |
+| `Renew` | Two hold commands: a renewal, or a second try after `hold` exited 3 | every invariant but `EventsKept` |
 | `Live` | `Base` with `SlowRuns = FALSE` | every liveness rule |
 | `LiveCrash` | `Crash` with `SlowRuns = FALSE` | every liveness rule |
 | `LongRun` | Two agent sessions, and one precheck that runs beside an agent that lives (`MaxLong`): one that did not touch `processing.json` for 60 minutes, or one that claims a `pending.json` over 15 minutes old while the precheck reads GitHub. `SlowRuns = FALSE`, 1 move, 5 minutes | every invariant |
@@ -146,10 +146,12 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `skills/crazy-diamond/SKILL.md`: step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.check` and `without_report`
 
-Sync commit: `cda314e`. The models describe the covered code at this commit. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
+Sync commit: `7e02118`. The models describe the covered code at this commit, and every config ran there. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
+
+The changes up to `cda314e` are read and in the models, but these configs of `CrazyDiamond.tla` have not finished since: `Base`, `Overlap`, `Renew`, `Crash`, `LiveCrash`, and `SlotComesBack` and `MovedIsDoneAgain` of `Live`. When they match `expected.tsv`, set the sync commit to `cda314e` and delete this paragraph.
 
 ```bash
-git log --oneline cda314e..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
+git log --oneline 7e02118..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
   orca/lib/locked_files.py orca/lib/pr_stack.py orca/lib/worker_runs.py
 ```
 
