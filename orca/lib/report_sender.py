@@ -36,7 +36,7 @@ def start(script, home):
         subprocess.run(["/bin/sh", "-c", '"$@" &', "sh", *command], start_new_session=True, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as e:
-        print(f"warning: {os.path.basename(script)} did not start, so no report goes to Notion in this run: {e}", file=sys.stderr)
+        print(f"warning: {os.path.basename(script)} did not start in this run: {e}", file=sys.stderr)
 
 
 def send_waiting(report_to, client_name, read, render, change, *, seconds=SECONDS):

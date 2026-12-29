@@ -43,6 +43,14 @@ def sending(state):
         yield
 
 
+@contextlib.contextmanager
+def opening_issues(state):
+    """Holds <state>/issues.lock for the one process that opens issues, or raises LockBusy at once when another one does.
+    As in sending, what became of an issue is saved under state.lock."""
+    with holding(state.issues_lock, Writer(), 0):
+        yield
+
+
 def write_text(path, text):
     """Writes a file the caller of a command named, such as --comment-file. It is no state, so it needs no lock."""
     with open(path, "w", encoding="utf-8") as f:
@@ -96,6 +104,9 @@ class _Writer(Writer):
 
     def write_reply_notices(self, data):
         self._put(self._state.reply_notices, data)
+
+    def write_suggestion_issues(self, data):
+        self._put(self._state.suggestion_issues, data)
 
     def append_triage(self, entries):
         self._append(self._state.verifier_triage, entries)

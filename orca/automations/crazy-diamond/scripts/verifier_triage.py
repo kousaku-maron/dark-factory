@@ -13,7 +13,7 @@ from verifier_log import (
 
 FIXED = "fixed"
 NEEDS_HUMAN = "needs_human"  # state.py record-round's: the finding is in a question to the owner
-NOT_TRIAGED = "not_triaged"  # the precheck's: a round limit was reached before a worker looked at the suggestion
+NOT_TRIAGED = "not_triaged"  # the precheck's: no worker looked at the suggestion, and the reason says why
 FOLLOW_UP = "follow_up"  # the owner's: another PR fixes the finding, and an Orca item holds the work
 SUPPRESSING_DISPOSITIONS = ("wontfix", "false_positive", FOLLOW_UP)
 PRECHECK = "precheck"

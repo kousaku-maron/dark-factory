@@ -214,6 +214,11 @@ def post_conversation(repo, number, body):
     return _post(f"repos/{repo}/issues/{number}/comments", body)
 
 
+def open_issue(repo, title, body):
+    """Opens an issue and returns its URL."""
+    return _rest("--method", "POST", f"repos/{repo}/issues", "-f", f"title={title}", "-f", f"body={body}")[0]["html_url"]
+
+
 def conversation(repo, number, viewer):
     """The viewer's conversation comments on the PR, all pages."""
     pages = _rest("--paginate", f"repos/{repo}/issues/{number}/comments?per_page=100")

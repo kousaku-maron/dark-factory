@@ -17,6 +17,10 @@ verifier-triage.jsonl as not_triaged. When a verified head has past findings, or
 worker, it publishes the verification-triage on that commit (standing_triage.py). With `report_to: notion`, that is a page in
 Notion: each run first starts send_reports.py when one is due, and never waits for it.
 
+With `only_suggestions: issue`, a head whose verification has suggestions and nothing that blocks wakes nobody either. Its
+suggestions are recorded in the same way. Once the PR is merged, a later run starts suggestion_issues.py, which opens one
+issue for them, and never waits for it.
+
 A PR that is held (state.py hold) wakes nobody: its changes stay unrecorded and fire on the first run after the hold.
 A hold that has run out becomes a hold_expired event. While checks run on a head, its CI failures wait in the same way,
 for 6 hours at most, so that one event has them all. Those of a head that a running worker made wait for its end.
@@ -63,6 +67,8 @@ import send_reports
 import standing_triage
 import state_files
 import state_writer
+import suggestion_issues
+import verification_text
 import verifier_findings
 import verifier_log
 import verifier_triage
@@ -94,25 +100,31 @@ class Outcome:
 
 
 def record_leftovers(cfg, state, writer, artifacts, prs, leftovers, rounds_prs):
-    """Appends a not_triaged entry for each suggestion in leftovers that has no entry yet, so a run every minute
-    writes it once."""
+    """Appends a not_triaged entry for each suggestion of the PRs in leftovers (pr_events.plan) that has no entry yet, so a
+    run every minute writes it once. A suggestion left at a round limit gets another when the setting now leaves it for an
+    issue, and the reverse, because the report tells the owner the reason of the latest."""
     entries = verifier_triage.read_log(state.verifier_triage) if leftovers else []
-    known = {(e["repo"], e["pr_number"], e["fingerprint"]) for e in entries}
+    latest = {(e["repo"], e["pr_number"], e["fingerprint"]): e for e in entries}
     for pr in prs:
         bucket = leftovers.get(pr.key)
         if bucket is None:
             continue
-        count = round_counts.bucket_count(rounds_prs[pr.key]["rounds"], bucket)
-        limit = cfg.round_limits.limit_for(bucket)
-        if count < limit:
-            continue  # reset since plan read the counts: the suggestions fire on the next run
+        if bucket == crazy_diamond.ISSUE:
+            reason = verification_text.LEFT_FOR_ISSUE
+        else:
+            count = round_counts.bucket_count(rounds_prs[pr.key]["rounds"], bucket)
+            limit = cfg.round_limits.limit_for(bucket)
+            if count < limit:
+                continue  # reset since plan read the counts: the suggestions fire on the next run
+            reason = f"round limit reached before a worker looked at it: {bucket} {count}/{limit}"
         artifact = artifacts[pr.key]
         for finding in artifact["suggestions"]:
             key = (pr.repo, pr.number, finding["fingerprint"])
-            if key in known:
+            known = latest.get(key)
+            if known and (known["disposition"] != verifier_triage.NOT_TRIAGED or
+                          (known["reason"] == verification_text.LEFT_FOR_ISSUE) == (bucket == crazy_diamond.ISSUE)):
                 continue
-            known.add(key)
-            writer.append_triage([verifier_triage.validate_entry({
+            latest[key] = verifier_triage.validate_entry({
                 "schema_version": verifier_log.TRIAGE_SCHEMA_VERSION,
                 "recorded_at": state_files.now_iso(),
                 "repo": pr.repo,
@@ -123,9 +135,10 @@ def record_leftovers(cfg, state, writer, artifacts, prs, leftovers, rounds_prs):
                 "severity": verifier_log.SUGGESTION,
                 "disposition": verifier_triage.NOT_TRIAGED,
                 "actor": verifier_triage.PRECHECK,
-                "reason": f"round limit reached before a worker looked at it: {bucket} {count}/{limit}",
+                "reason": reason,
                 "commit_sha": None,
-            })])
+            })
+            writer.append_triage([latest[key]])
 
 
 def publish_standing(cfg, state, prs, new_seen):
@@ -236,7 +249,7 @@ def run(cfg, state, home, agent=None):
         replies = reply_ledger.load(state)
         open_keys = {pr.key for pr in prs}
         quiet = blocked | {pr.key for pr in prs if model.is_excluded(cfg, pr)}
-        found = pr_search.confirm_missing(cfg, seen.get("prs") or {}, new_seen, reply_leftovers.to_check(
+        found, merged = pr_search.confirm_missing(cfg, seen.get("prs") or {}, new_seen, reply_leftovers.to_check(
             replies, state_files.read_json(state.reply_notices, {}), open_keys, quiet, now))
     except github.GhError as e:
         raise Stop(e.kind, e.message) from None
@@ -253,6 +266,8 @@ def run(cfg, state, home, agent=None):
         if found:
             reply_leftovers.check(replies, notices, found, now)
             writer.write_reply_notices(notices)
+        if merged and suggestion_issues.wanted(cfg):
+            suggestion_issues.note_merged(writer, state, merged)  # before seen.json, which forgets the PR
         events += reply_leftovers.events(replies, notices, open_keys, quiet, now)
         raw_workers = state_files.read_json(state.workers, {}) or {}
         rounds_prs = (state_files.read_json(state.rounds) or {}).get("prs") or {}
@@ -434,6 +449,7 @@ def run_and_record(home, agent, started):
             raise Stop("config", str(e)) from None
         state = state_files.State(cfg.state_dir)
         send_reports.start_if_due(cfg, state, home)
+        suggestion_issues.start_if_due(cfg, state, home)
         outcome = run(cfg, state, home, agent=agent)
     except Stop as e:
         code = report_stop(state, e)
