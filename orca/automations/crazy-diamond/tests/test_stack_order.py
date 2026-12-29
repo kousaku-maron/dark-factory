@@ -387,6 +387,12 @@ class LostWorkers(StackCase):
         self.assertEqual(self.state_of(1), "running")
         self.age(1, "ended_at", 11)
 
+    def done_without_a_report(self):
+        """A minute ago: the next precheck gives the worker up only when it begins in a later second."""
+        r = self.run_script("state.py", "done", key(1), "--run", self.run_of_1)
+        self.assertEqual((r.returncode, json.loads(r.stdout)["lost"]), (0, True))
+        self.age(1, "ended_at", 1)
+
     def test_a_worker_that_ended_without_its_report_handled_frees_the_slot_and_the_pr_starts_again(self):
         for name, answer in (("settled", SETTLED), ("exited", dict(LIVE, liveness="exited")), ("unknown", None)):
             with self.subTest(name):
@@ -429,7 +435,7 @@ class LostWorkers(StackCase):
     def test_an_end_without_a_report_stands_although_orca_says_the_worker_lives(self):
         self.orca(workers={self.dispatch: LIVE})
         self.age(1, "asked_at", 6)
-        self.assertEqual(self.run_script("state.py", "done", key(1), "--run", self.run_of_1).returncode, 0)
+        self.done_without_a_report()
         self.assertEqual(self.tick()[0], [key(1)])
         self.assertNotEqual(self.workers()[key(1)]["run"], self.run_of_1)
 
@@ -471,8 +477,7 @@ class LostWorkers(StackCase):
         self.assertEqual(self.tick()[0], [key(1)])
 
     def test_done_for_a_worker_that_ended_without_a_report_queues_its_pr_again(self):
-        r = self.run_script("state.py", "done", key(1), "--run", self.run_of_1)
-        self.assertEqual((r.returncode, json.loads(r.stdout)["lost"]), (0, True))
+        self.done_without_a_report()
         self.assertEqual(self.start_all(), [])  # not before a precheck has read the head the worker pushed
         self.set_prs(pr_node(1, sha="sha2"), pr_node(2))
         self.assertEqual(self.precheck().returncode, 0)
@@ -485,11 +490,10 @@ class LostWorkers(StackCase):
 
     def test_a_precheck_that_began_before_done_without_a_report_leaves_the_record_alone(self):
         self.edit_state("rounds.json", lambda r: r["prs"].update({key(1): {"rounds": {"total": 4, "conflict": 4}}}))
-        self.assertEqual(self.run_script("state.py", "done", key(1), "--run", self.run_of_1).returncode, 0)
-        ended_at = self.workers()[key(1)]["ended_at"]
+        self.done_without_a_report()
         self.age(1, "ended_at", -1)
         self.assertEqual((self.tick()[0], self.state_of(1)), ([], "running"))  # it may have read the head before the push
-        self.edit_state("workers.json", lambda w: w[key(1)].update(ended_at=ended_at))
+        self.age(1, "ended_at", 1)
         self.set_prs(pr_node(1, sha="sha2", **CONFLICT), pr_node(2))
         self.assertEqual(self.precheck().returncode, 0)
         [record] = self.start_all()
@@ -498,7 +502,7 @@ class LostWorkers(StackCase):
 
     def test_done_without_a_report_for_a_worker_that_never_got_its_dispatch(self):
         self.edit_state("workers.json", lambda w: w[key(1)].update(dispatch=None))
-        self.assertEqual(self.run_script("state.py", "done", key(1), "--run", self.run_of_1).returncode, 0)
+        self.done_without_a_report()
         self.assertEqual(self.tick()[0], [key(1)])
 
     def test_a_change_queued_as_the_round_limit_is_reached_goes_to_the_owner_once(self):

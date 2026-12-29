@@ -104,9 +104,10 @@ def without_report(record, now):
 
 def check(record, answers, now):
     """(the record as it is now, why its worker is lost or None). answers is what ask_orca returned. now is from before
-    the PRs were read: a worker whose end an agent saw later may have pushed a newer head than the one that was read."""
+    the PRs were read: a worker whose end an agent saw later may have pushed a newer head than the one that was read.
+    Times are whole seconds, so an end in the same second as now may be later too."""
     if _agent_saw_end(record):
-        return record, ENDED_UNHANDLED if now >= _parse(record["ended_at"]) else None
+        return record, ENDED_UNHANDLED if now > _parse(record["ended_at"]) else None
     if not record.get("dispatch"):
         lost = now >= _parse(record["started_at"]) + START_LIMIT
         return record, "the agent run ended before it recorded a dispatch" if lost else None

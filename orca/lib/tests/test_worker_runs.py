@@ -83,12 +83,15 @@ class WorkerRuns(unittest.TestCase):
 
     def test_a_worker_an_agent_saw_end_without_a_report_is_lost_at_the_next_check(self):
         for dispatch in ("ctx_1", None):
-            self.assertIn("the worker ended", self.follow(worker_runs.without_report(record(dispatch=dispatch), NOW))[1])
+            rec = worker_runs.without_report(record(dispatch=dispatch), NOW)
+            self.assertIn("the worker ended", self.follow(rec, NOW + datetime.timedelta(seconds=1))[1])
 
     def test_an_end_an_agent_saw_after_the_check_began_waits_for_the_next_check(self):
-        rec = worker_runs.without_report(record(), NOW + datetime.timedelta(seconds=1))
-        self.assertEqual(self.follow(rec), (rec, None))
-        self.assertIn("the worker ended", self.follow(rec, NOW + datetime.timedelta(minutes=1))[1])
+        for seconds in (0, 1):  # 0: the times are whole seconds, so the same one does not tell which came first
+            with self.subTest(seconds=seconds):
+                rec = worker_runs.without_report(record(), NOW + datetime.timedelta(seconds=seconds))
+                self.assertEqual(self.follow(rec), (rec, None))
+                self.assertIn("the worker ended", self.follow(rec, NOW + datetime.timedelta(minutes=1))[1])
 
     def test_a_worker_that_reported_has_ended_although_its_terminal_lives(self):
         self.orca(ctx_1=shown(state="succeeded", stage="settled", liveness="live"))
@@ -153,7 +156,7 @@ class WorkerRuns(unittest.TestCase):
         answers = worker_runs.ask_orca([asked], NOW)  # the agent runs `done` between this question and the check
         self.assertEqual(answers, {"r1": "alive"})
         rec = worker_runs.without_report(asked, NOW)
-        self.assertIn("the worker ended", worker_runs.check(rec, answers, NOW)[1])
+        self.assertIn("the worker ended", worker_runs.check(rec, answers, NOW + datetime.timedelta(seconds=1))[1])
         self.assertIn("the worker ended", self.follow(rec, NOW + datetime.timedelta(minutes=5))[1])
         self.assertEqual(len(self.calls()), 1)
 
