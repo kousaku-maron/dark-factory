@@ -315,6 +315,30 @@ class ThePages(ReportCase):
         self.assertEqual(self.run_script("send_reports.py").returncode, 0)
         self.assertEqual((self.reports(), self.notion.starts), ({}, []))
 
+    def test_a_report_saved_while_the_config_is_broken_gets_its_page_once_it_is_mended(self):
+        for number, broken in enumerate((TO_NOTION + "unknown: true\n", "publish_pr_artifact: true\n", "report_to: [\n"), 1):
+            with self.subTest(broken):
+                self.github(pr_node(number))
+                self.report_to(broken)
+                self.write(pr_number=number, findings=[secret_finding()])
+                self.precheck(code=10)
+                self.assertFalse(self.sender_runs())
+                self.report_to(TO_NOTION)
+                self.precheck()
+                self.settle()
+                self.precheck()
+                self.assertEqual([p["properties"]["PR の URL"][-1] for p in self.notion.pages[number - 1:]], [str(number)])
+                self.assertEqual(self.status(number), (FAILED, self.page_link(number - 1)))
+
+    def test_a_report_saved_while_the_config_is_broken_goes_nowhere_when_reports_go_nowhere(self):
+        self.github(pr_node(1))
+        self.report_to("report_to: none\nunknown: true\n")
+        self.write(findings=[secret_finding()])
+        self.report_to("report_to: none\n")
+        self.precheck()
+        self.assertFalse(self.sender_runs())
+        self.assertEqual((self.notion.starts, self.puts(), self.status()), ([], [], (FAILED, PR_URL)))
+
     def test_a_sender_that_runs_while_the_artifact_is_saved_does_not_lose_the_report(self):
         env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], **self.notion.env)
         write, send = races.race(

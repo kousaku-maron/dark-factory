@@ -69,11 +69,12 @@ def standing_severities(artifacts):
 
 def save_artifact(writer, state, artifacts_dir, raw, *, base_sha, report_to):
     """Normalizes and saves an artifact, and returns it. Its finding numbers depend on the artifacts saved so far, so both
-    happen under the lock of the writer. When reports go to Notion, its page is due from now on."""
+    happen under the lock of the writer. When reports go to Notion, its page is due from now on, and also when report_to is
+    None: the config cannot be read, and send_reports.py looks at the one that is there when it runs."""
     artifact = normalize_artifact(raw, artifacts_dir, base_sha)
     repo, pr_number, sha = artifact["repo"], artifact["pr_number"], artifact["target_sha"]
     path = artifact_path(artifacts_dir, repo, pr_number, sha)
-    if report_to.to == NOTION:
+    if report_to is None or report_to.to == NOTION:
         # Before the artifact: a run that dies in between leaves a report of nothing, which is dropped, and none is lost.
         reports = state_files.read_json(state.reports) or {}
         writer.write_reports(add(reports, key_of(repo, pr_number, sha)))

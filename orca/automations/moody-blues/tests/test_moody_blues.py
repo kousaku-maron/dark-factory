@@ -1271,7 +1271,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.write_config(f"repositories:\n  - {REPO}\nreport_to: yes\n")
         r = self.run_script("state.py", "write-artifact", stdin_text=json.dumps(make_artifact(pr_number=54)))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("warning: the report goes nowhere because of a config error:", r.stderr)
+        self.assertIn("warning: the report goes nowhere until this config error is fixed, and then only to Notion:", r.stderr)
         self.assertNotIn("pr_artifact_published", json.loads(r.stdout))
         self.assertEqual(self.read_call_entries(), [])
 

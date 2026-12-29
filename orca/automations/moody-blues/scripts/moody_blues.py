@@ -393,10 +393,11 @@ def resolve_artifacts_dir(home):
 
 
 def resolve_report_to(home):
-    """Where the reports go, or nowhere when the config cannot be read."""
+    """Where the reports go, or None when the config cannot be read, so that nobody can say now."""
     try:
         return load_config(home).report_to
     except ConfigError as e:
         if os.path.exists(os.path.join(home, CONFIG_REL)):
-            print(f"warning: the report goes nowhere because of a config error: {e}", file=sys.stderr)
-        return ReportTo()
+            print(f"warning: the report goes nowhere until this config error is fixed, and then only to Notion: {e}",
+                  file=sys.stderr)
+        return None
