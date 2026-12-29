@@ -483,6 +483,19 @@ class LostWorkers(StackCase):
         self.assertEqual((record["key"], record["head_sha"]), (key(1), "sha2"))  # what it pushed still goes up
         self.assertEqual(self.state_file("rounds.json")["prs"][key(1)]["rounds"]["conflict"], 1)
 
+    def test_a_precheck_that_began_before_done_without_a_report_leaves_the_record_alone(self):
+        self.edit_state("rounds.json", lambda r: r["prs"].update({key(1): {"rounds": {"total": 4, "conflict": 4}}}))
+        self.assertEqual(self.run_script("state.py", "done", key(1), "--run", self.run_of_1).returncode, 0)
+        ended_at = self.workers()[key(1)]["ended_at"]
+        self.age(1, "ended_at", -1)
+        self.assertEqual((self.tick()[0], self.state_of(1)), ([], "running"))  # it may have read the head before the push
+        self.edit_state("workers.json", lambda w: w[key(1)].update(ended_at=ended_at))
+        self.set_prs(pr_node(1, sha="sha2", **CONFLICT), pr_node(2))
+        self.assertEqual(self.precheck().returncode, 0)
+        [record] = self.start_all()
+        self.assertEqual((record["key"], record["head_sha"]), (key(1), "sha2"))
+        self.assertEqual(self.state_file("rounds.json")["prs"][key(1)]["rounds"]["total"], 5)
+
     def test_done_without_a_report_for_a_worker_that_never_got_its_dispatch(self):
         self.edit_state("workers.json", lambda w: w[key(1)].update(dispatch=None))
         self.assertEqual(self.run_script("state.py", "done", key(1), "--run", self.run_of_1).returncode, 0)

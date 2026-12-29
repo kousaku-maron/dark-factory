@@ -85,6 +85,11 @@ class WorkerRuns(unittest.TestCase):
         for dispatch in ("ctx_1", None):
             self.assertIn("the worker ended", self.follow(worker_runs.without_report(record(dispatch=dispatch), NOW))[1])
 
+    def test_an_end_an_agent_saw_after_the_check_began_waits_for_the_next_check(self):
+        rec = worker_runs.without_report(record(), NOW + datetime.timedelta(seconds=1))
+        self.assertEqual(self.follow(rec), (rec, None))
+        self.assertIn("the worker ended", self.follow(rec, NOW + datetime.timedelta(minutes=1))[1])
+
     def test_a_worker_that_reported_has_ended_although_its_terminal_lives(self):
         self.orca(ctx_1=shown(state="succeeded", stage="settled", liveness="live"))
         self.assertEqual(self.follow(record())[0]["ended_at"], NOW.isoformat())
