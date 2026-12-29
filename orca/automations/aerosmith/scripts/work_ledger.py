@@ -18,12 +18,18 @@ JOIN_TARGET, NEW_PR = "join_target", "new_pr"
 BASELINE, UNLABELED, OPEN, BUNDLED, IN_PR, MERGED, SKIPPED, CLOSED, STOPPED = (
     "baseline", "unlabeled", "open", "bundled", "in_pr", "merged", "skipped", "closed", "stopped")
 LIVE_TASK_STATES = (UNLABELED, OPEN, BUNDLED, IN_PR)
+# A task's `bundle` is the last one it joined, also when the task is open again, so that a corrected report of an earlier
+# bundle does not change it. None before the first, after reopen-task, and after a goal PR closed before the work began.
 # Bundle states. QUEUED, RUNNING, and PR_OPEN are open; the others are final.
 QUEUED, RUNNING, PR_OPEN, PR_MERGED, PR_CLOSED, BUNDLE_STOPPED = (
     "queued", "running", "pr_open", "merged", "closed", "stopped")
 OPEN_BUNDLE_STATES = (QUEUED, RUNNING, PR_OPEN)
-# A task a worker leaves out of its report this many times stops instead of opening again.
+# A task that this many workers worked on and did not finish stops instead of opening again. join_bundle counts each
+# worker ahead in the task's `attempts`; uncount_unstarted and state.counts_after take back one that did no work on it.
 MAX_ATTEMPTS = 2
+# So does a task that this many workers did not touch (`untouched`), so that a run that does nothing is not repeated
+# without end. Once the task came too late for a worker, once a start went wrong; a third time needs the owner.
+MAX_UNTOUCHED = 3
 
 
 def empty_ledger():
@@ -85,6 +91,22 @@ def new_bundle(ledger, goal, task_ids, now, mode=NEW_PR, base=None, pr=None):
                               "appended_runs": [], "queued_at": now}
     join_bundle(ledger, bid, task_ids)
     return bid
+
+
+def uncount_unstarted(ledger, bundle):
+    """Before a bundle ends: takes back the count of its tasks that no worker got, because none is recorded."""
+    for tid in bundle["tasks"]:
+        if ledger["tasks"][tid]["state"] == BUNDLED and not bundle["dispatch"]:
+            ledger["tasks"][tid]["attempts"] -= 1
+
+
+def leave_bundle(ledger, tid):
+    """Takes a stopped task off the bundle it stopped in. What happens to that bundle no longer changes the task."""
+    task = ledger["tasks"][tid]
+    b = ledger["bundles"].get(task["bundle"])
+    if b:
+        b["tasks"] = [t for t in b["tasks"] if t != tid]
+    task["bundle"] = None
 
 
 def join_bundle(ledger, bid, task_ids):

@@ -216,12 +216,13 @@ class BotHome(unittest.TestCase):
                 f"dispatch-{b['bundle']}")
         return b
 
-    def done(self, bundle, **report):
-        """`done` with the report, whatever the PR's description says."""
+    def done(self, bundle, run=None, **report):
+        """`done` with the report of that run (the bundle's present one), whatever the PR's description says."""
+        run = run or self.ledger()["bundles"][bundle]["run"]
         path = os.path.join(self.home, f"report-{bundle}.json")
         with open(path, "w") as f:
             json.dump(report, f)
-        return self.run_script("state.py", "done", bundle, "--report", path)
+        return self.run_script("state.py", "done", bundle, "--run", str(run), "--report", path)
 
     def close_in(self, url, *tids):
         """Adds a `Closes` line per issue task to the PR's description, as a worker does."""
