@@ -321,11 +321,14 @@ others_linked() {
 # summary_names <output> <path>...: the lines after the checker's name exactly
 # these paths as skipped, once each, and the output names no other.
 summary_names() {
-  local out="$1" p
+  local out="$1" p list
   shift
   [[ "$(grep -c '^SKIP: ' "$out")" -eq $# ]] || return 1
+  # Not `sed | grep -q`: grep stops at the match, sed can die of SIGPIPE while it
+  # still writes, and pipefail then fails a list that is right.
+  list="$(sed -n '/^ran checker$/,$p' "$out")"
   for p in "$@"; do
-    sed -n '/^ran checker$/,$p' "$out" | grep -Fq "SKIP: $p " || return 1
+    grep -Fq "SKIP: $p " <<< "$list" || return 1
   done
   tail -n 1 "$out" | grep -q '^FAIL: '
 }
