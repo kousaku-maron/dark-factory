@@ -83,7 +83,7 @@ When crazy-diamond pushes, the new commit goes back to CI and verification. By d
 
 ## Reports in Notion
 
-moody-blues and crazy-diamond write a report about each pull request they work on: what a verification found, and what was decided about each finding. `report_to` in the config of each says where it goes.
+moody-blues and crazy-diamond write a report about each pull request they work on: what a verification found, and what was decided about each finding. `report_to` in the config of moody-blues says where its report goes. crazy-diamond does not read `report_to` yet, and stops with a config error when it is in its config.
 
 | `report_to` | Where the report goes |
 |---|---|
