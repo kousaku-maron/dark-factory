@@ -67,7 +67,7 @@ Each action of `BotNetworkDelivery.tla` names its function in a comment above it
 
 Sync commit: `5f985b2`. The model describes the covered code at this commit, and every config ran there. Move it forward in each change to the model, and otherwise only after you confirm that the model still describes the code at the new commit.
 
-The changes up to `cda314e` are read and in the model (`c62f815` changed `bot-network/src/`, the folder's path before `07ceec8`), but `Told`, `Longer`, `LateCron`, and `TwoCrossed` have not finished since. When they match `expected.tsv`, set the sync commit to `cda314e` and delete this paragraph.
+The changes up to `cda314e` are read and in the model (`c62f815` changed `services/bot-network/src/`, the folder's path before `07ceec8`), but `Told`, `Longer`, `LateCron`, and `TwoCrossed` have not finished since. When they match `expected.tsv`, set the sync commit to `cda314e` and delete this paragraph.
 
 ```bash
 git log --oneline 5f985b2..HEAD -- apps/bot-network/src/{ledger,registry,relay,wake,limits,schema}.ts

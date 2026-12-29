@@ -276,9 +276,10 @@ Claim(s) ==
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, rec, cdw, hold, holder,
                    nholds, crashes, notes, badPush, stops, ran, long>>
 
-\* Whether route finds the event in processing.json. The file went when the precheck took the session for dead, and the
-\* file of the next session may have the event too, routed already.
-InFile(s, e) == IF e \in proc.ev THEN {TRUE} ELSE IF proc.on /\ proc.owner # s THEN BOOLEAN ELSE {FALSE}
+\* Whether route finds the event in processing.json, which keeps the events marked routed. A session finds each event of
+\* its own file, also one that another session routed there meanwhile, and routes it again. Its file went when the
+\* precheck took the session for dead, and the file of the next session may have the event too, routed already.
+InFile(s, e) == IF e \in proc.ev \/ (proc.on /\ proc.owner = s) THEN {TRUE} ELSE IF proc.on THEN BOOLEAN ELSE {FALSE}
 
 Route(s) ==
     /\ sess[s].pc = "route"
