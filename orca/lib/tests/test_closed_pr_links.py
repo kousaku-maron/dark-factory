@@ -94,13 +94,29 @@ class RelinkTest(unittest.TestCase):
             for refused, done in ((True, [KEY, second]), (False, [second])):
                 with self.subTest(endpoint=endpoint, refused=refused):
                     self.trouble, self.written = {endpoint: CommitStatusError("boom", refused=refused)}, []
-                    self.assertEqual(self.relink(), done)
+                    self.assertCountEqual(self.relink(), done)
                     self.assertEqual([sha for sha, _ in self.written], [OTHER_SHA])
                     self.assertIn(f"the closed {REPO}#7 ", self.said.getvalue())
 
     def test_an_answer_that_is_no_json_is_for_a_later_run(self):
         with mock.patch.object(commit_status, "gh_api", lambda *args, **how: ""):
             self.assertEqual(self.relink(), [])
+
+    def test_open_prs_that_take_all_the_time_of_a_run_do_not_hold_up_a_closed_one_for_ever(self):
+        numbers = range(100, 120)
+        self.reports = self.pages(*(report_queue.key_of(REPO, n, f"{n:040d}") for n in numbers), KEY)
+        for n in numbers:  # open, and nobody told relink so
+            self.prs[n], self.statuses[f"{n:040d}"] = "open", [self.status()]
+        clock, gh_api = [0], commit_status.gh_api
+
+        def one_second(*args, **how):
+            clock[0] += 1
+            return gh_api(*args, **how)
+
+        with mock.patch.object(commit_status, "gh_api", one_second), \
+                mock.patch.object(closed_pr_links.time, "monotonic", lambda: clock[0]):
+            self.assertTrue(any(self.relink(stop_at=clock[0] + 10) == [KEY] for _ in range(200)))
+        self.assertEqual([sha for sha, _ in self.written], [SHA])
 
     def test_nothing_is_asked_after_stop_at(self):
         self.trouble = {"/": AssertionError("asked")}

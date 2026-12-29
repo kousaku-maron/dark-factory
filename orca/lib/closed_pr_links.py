@@ -11,6 +11,7 @@ Python standard library only.
 from __future__ import annotations
 
 import json
+import random
 import sys
 import time
 
@@ -25,7 +26,9 @@ def relink(automation, name, reports, open_prs, stop_at):
     later, and of what stop_at, a time.monotonic(), leaves no time for. Each open PR has a repo, a number, and a head_sha."""
     known_open = {(pr.repo, which) for pr in open_prs for which in (pr.number, pr.head_sha.lower())}
     done = {}
-    for key, page in report_queue.unlinked(reports).items():
+    pages = list(report_queue.unlinked(reports).items())
+    random.shuffle(pages)  # so that no run spends its time on the same open PRs as the last one
+    for key, page in pages:
         repo, number, sha = report_queue.split_key(key)
         if known_open & {(repo, number), (repo, sha)}:
             continue
