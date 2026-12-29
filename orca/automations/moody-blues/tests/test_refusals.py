@@ -10,8 +10,8 @@ import unittest
 from unittest import mock
 
 import test_moody_blues
-from test_moody_blues import (REPO, SCRIPTS, SHA1, SHA2, artifact_store, make_artifact, make_finding, model, pr_node,
-                              status_ctx, without)
+from test_moody_blues import (REPO, SCRIPTS, SHA1, SHA2, artifact_store, make_artifact, make_finding, model,
+                              moody_blues, pr_node, status_ctx, without)
 import artifact_fields
 import state_files
 import state_writer
@@ -157,6 +157,8 @@ class Arguments(ScriptCase):
         done = "usage: state.py done <pr key> --run <run>\n"
         write = ("usage: state.py write-artifact [--run R] [--input-file PATH] [--review-mode MODE] "
                  "[--previous-sha SHA]\n")
+        original = ("usage: state.py write-original <OWNER/REPO> <PR_NUMBER> <SHA> <review> [--run R] "
+                    "[--input-file PATH]\n")
         listed = "usage: state.py list-artifacts [--repo OWNER/REPO] [--pr NUMBER]\n"
         shown = "usage: state.py show-artifact <OWNER/REPO> <PR_NUMBER> <SHA>\n"
         earlier = "usage: state.py earlier-findings <OWNER/REPO> <PR_NUMBER>\n"
@@ -169,6 +171,9 @@ class Arguments(ScriptCase):
                 (["write-artifact", "--nope"], write), (["write-artifact", "--run", ""], write),
                 (["write-artifact", "--run", "a", "--run", "b"], write), (["write-artifact", "--input-file"], write),
                 (["write-artifact", "--review-mode"], write), (["write-artifact", "--previous-sha"], write),
+                (["write-original", REPO, "1", SHA1], original), (["write-original", REPO, "1", SHA1, "--run", "r"], original),
+                (["write-original", REPO, "1", SHA1, "codex-review", "--run", ""], original),
+                (["write-original", REPO, "1", SHA1, "codex-review", "--review-mode", "full"], original),
                 (["list-artifacts", "--repo"], listed), (["list-artifacts", "--pr", "0"], listed),
                 (["list-artifacts", "x"], listed), (["list-artifacts", "--repo", "../x"], "invalid --repo: '../x'\n"),
                 (["show-artifact", REPO, "1"], shown), (["earlier-findings", REPO, "0"], earlier),
@@ -181,7 +186,7 @@ class Arguments(ScriptCase):
             r = self.run_script("state.py", *args)
             self.assert_run(r, 2, "")
             for command in ("next", "started", "done", "ack-stop", "unreported-stop", "ack-missing-skills",
-                            "ack-outlook-unreadable", "show", "write-artifact", "list-artifacts", "earlier-findings",
+                            "ack-outlook-unreadable", "show", "write-original", "write-artifact", "list-artifacts", "earlier-findings",
                             "show-artifact"):
                 self.assertIn(f"state.py [--home DIR] {command}", r.stderr)
 
@@ -234,8 +239,9 @@ class ArtifactRefusals(ScriptCase):
                 ("pr_title", "a\nb", "pr_title: must be one line")):
             with self.subTest(field=field):
                 self.assertEqual(self.refused(make_artifact(**{field: value})), message)
+        skills = ", ".join((*moody_blues.REVIEWS, "interrogate", "blast-radius", "thermos"))
         for field, value, message in (
-                ("skill", "nope", "must be one of codex-review, interrogate, blast-radius, thermos, got 'nope'"),
+                ("skill", "nope", f"must be one of {skills}, got 'nope'"),
                 ("file", "a\nb", "must be one line"), ("failure_path", 3, "must be a string or null"),
                 ("line", 0, "must be a positive integer or null, got 0")):
             with self.subTest(finding=field):

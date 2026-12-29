@@ -93,15 +93,17 @@ class FindingNumbersOfBothBotsTests(unittest.TestCase):
         self.assertEqual(triage, report)
         self.assertIn(f"もとの要約: {LONG}\n", self.body)
 
-    def test_crazy_diamond_reads_the_severity_that_follows_from_the_priority_of_codex_review(self):
+    def test_crazy_diamond_reads_the_severity_that_moody_blues_saved_for_codex_review(self):
+        self.run_state("moody-blues", "write-original", REPO, "7", SHA1, "codex-review", "--input-file",
+                       self.save_json("original.json", {}))
         self.run_state("moody-blues", "write-artifact", "--input-file", self.save_json("in.json", {
             "repo": REPO, "pr_number": 7, "pr_title": "T", "target_sha": SHA1, "skills_run": ["codex-review"],
             "spec": {"purpose": "p", "example": None, "note": None, "exceptions": [], "decisions": []},
             "production_impact": "n", "before_release": None, "checked": [{"by": "code_read", "text": "c"}],
             "unchecked": [], "findings": [
-                {"skill": "codex-review", "priority": priority, "file": "src/app.py", "line": 1, "summary": summary,
+                {"skill": "codex-review", "original_severity": given, "file": "src/app.py", "line": 1, "summary": summary,
                  "situation": "s", "impact": "i", "cause": "c", "proposed_fix": "f", "failure_path": "p",
-                 "decision_ids": []} for priority, summary in ((1, "alpha"), (2, "beta"))]}))
+                 "decision_ids": []} for given, summary in (("P1", "alpha"), ("P2", "beta"))]}))
         self.assertEqual([self.run_state(
             "crazy-diamond", "record-triage", "--repo", REPO, "--pr", "7", "--target-sha", SHA1, "--artifact", "a.json",
             "--skill", "codex-review", "--file", "src/app.py", "--summary", summary, "--disposition", "wontfix",

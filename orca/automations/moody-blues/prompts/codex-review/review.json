@@ -1,0 +1,6 @@
+{
+  "settings_hint": "OpenAI Codex の公開レビュープロンプトを、設定した worker のモデルで使います。Codex というツールは要りません。コードもテストも動かしません。",
+  "worker_rules": ["Do this review yourself. Start no subagent and no other agent for it."],
+  "severities": {"P0": "blocking", "P1": "blocking", "P2": "suggestion", "P3": "suggestion"},
+  "without_severity": "suggestion"
+}
