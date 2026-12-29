@@ -8,7 +8,7 @@
 
 スタンドのクレイジー・ダイヤモンドが壊れたものを直すように、壊れた PR を直す。
 
-- precheck（LLM を使わない）が定期的に GitHub の GraphQL を1回だけ呼ぶ（チェックが 100 件を超える PR があるときと、[コミットステータス](#pr-のコミットステータス)を書くときは、続きも読む）。設定したリポジトリにあるそれらの PR について、4種類の変化を探す。新しいコンフリクト、head コミットでまだ伝えていない CI 失敗、新しいコメントか編集されたコメント、および（`verifier_artifacts_dir` 設定時）head コミットの verifier artifact にある `blocking` 指摘か、まだ判断していない `suggestion` 指摘。
+- precheck（LLM を使わない）が定期的に GitHub の GraphQL を1回だけ呼ぶ（チェックが 100 件を超える PR があるときと、[コミットステータス](#pr-のコミットステータス)を書くときは、続きも読む）。設定したリポジトリにあるそれらの PR について、4種類の変化を探す。新しいコンフリクト、head コミットでまだ伝えていない CI 失敗、新しいコメントか編集されたコメント、および（`verifier_artifacts_dir` 設定時）head コミットの verifier artifact にある `blocking` 指摘か、まだ判断していない `suggestion` 指摘。[`only_suggestions: issue`](#提案を-issue-に残す) にすると、マージを止める指摘がないときの `suggestion` 指摘は除く。
 - 変化があるときだけ Automation のエージェントが起き、`skills/crazy-diamond/SKILL.md` に従って、変化をその PR の worker に渡す。worker は PR ごとに1つ。
 - 積み重なった PR は下から順に直す。同じスタックにない PR は並行して直す。[どの PR から始めるか](#どの-pr-から始めるか)を見る。worker は同時に `max_parallel_workers` 個（既定 4）まで動かす。worker が動いている PR の変化は、その worker に渡す。
 - worker は PR 自身の head ブランチ（または変更を連鎖取り込みする自分の open なスタック PR の head ブランチ）にだけ push し、force-push はしない。返信は既定では下書きにし、自分で送るか、[PR の item で認める](#オーナーが決めた後)。ただし、人の同意やお礼だけのコメントには、すぐ thumbs-up のリアクションを付ける。config の `replies` で、一部の返信を普通のコメントとして投稿させられる。レビューの Submit、承認、変更依頼、スレッドの解決はせず、PR を開く、ready にする、マージする、閉じることもしない。
@@ -33,7 +33,7 @@ hold 中の PR では、どの変化も待つ。CI がまだ動いている間�
 | `conflict` | `fix` | worker がベースブランチを PR にマージし（rebase ではなく merge）、チェックを走らせて push する。そのあと、上に積み上がった自分の open なスタック PR へ下から 1 本ずつ連鎖取り込みし、push ごとに CI を確認する。分岐、循環、hold、ほかの作業との重なり、新しい実装コードや設計の判断が要る衝突に当たったら止めて報告する |
 | `ci_failed` | `fix` | worker が、落ちたジョブを PR とベースブランチの前の実行と比べる。PR の差分とつながる原因だけを直して push する（コミットを積んだ場合は上のスタック PR にも連鎖取り込みする）。ベースでも出ている失敗と、原因が分からない失敗は、比べた実行のリンクを付けて報告だけする |
 | `comment` | `triage_fix` | worker が小さくはっきりした指摘を直し、各コメントに [返信](#返信) の設定どおりに答える（既定では pending レビューへの下書きで、同意だけのコメントには thumbs-up のリアクションを付ける）。コミットを積んだ場合は上のスタック PR にも連鎖取り込みする |
-| `verifier` | `triage_fix` | `verifier_artifacts_dir` が設定され、`<owner>__<repo>__<number>__<head_sha>.json` が `schema_version: 1`、`repo`/`pr_number`/`target_sha` 一致、対応の残る指摘 1 件以上を満たすとき、1 つの worker がその指摘をまとめて受け取る。対応の残る指摘とは、`verdict: "fail"` で `failure_path` が空でなく抑制もされていない `severity: "blocking"` 指摘と、`verdict` を問わず、まだ誰も判断していない `severity: "suggestion"` 指摘のこと。worker は `blocking` 指摘を直す。`suggestion` 指摘は、直す・[証拠](#suggestion-指摘の見送り)を付けて見送る・オーナーに聞くのどれにするかを worker が 1 件ずつ決める。チェックを走らせ、force-push や PR コメント投稿をせずに 1 回で push し、判断結果を `verifier-triage.jsonl` に記録する（コミットを積んだ場合は上のスタック PR にも連鎖取り込みする）。オーナーの判断が要る指摘は、Needs you の[質問](#オーナーへの質問)にする |
+| `verifier` | `triage_fix` | `verifier_artifacts_dir` が設定され、`<owner>__<repo>__<number>__<head_sha>.json` が `schema_version: 1`、`repo`/`pr_number`/`target_sha` 一致、対応の残る指摘 1 件以上を満たすとき、1 つの worker がその指摘をまとめて受け取る。対応の残る指摘とは、`verdict: "fail"` で `failure_path` が空でなく抑制もされていない `severity: "blocking"` 指摘と、`verdict` を問わず、まだ誰も判断していない `severity: "suggestion"` 指摘のこと。worker は `blocking` 指摘を直す。`suggestion` 指摘は、直す・[証拠](#suggestion-指摘の見送り)を付けて見送る・オーナーに聞くのどれにするかを worker が 1 件ずつ決める。チェックを走らせ、force-push や PR コメント投稿をせずに 1 回で push し、判断結果を `verifier-triage.jsonl` に記録する（コミットを積んだ場合は上のスタック PR にも連鎖取り込みする）。オーナーの判断が要る指摘は、Needs you の[質問](#オーナーへの質問)にする。[`only_suggestions: issue`](#提案を-issue-に残す) にすると、残りが `suggestion` 指摘だけで `blocking` 指摘のない証跡では worker を始めない |
 
 どの種類にも、その種類の既定のアクションか、次の3つのどれかを書ける。それ以外の値を書くと、precheck が終了コード 10 で止まる。
 
@@ -183,7 +183,7 @@ verifier の証跡 Artifact は書き換えない。指摘ごとの判断結果�
 - **`blocking` 指摘:** `precheck.py` で抑制するのは、`actor: "owner"` かつ `disposition` が `wontfix`、`false_positive`、`follow_up` のどれかの行だけ。`blocking` か重さの分からない指摘に、worker はこれらを記録できず、[オーナーに聞く](#オーナーへの質問)。`suggestion` としての行は、同じ指摘があとで `blocking` として出てきたときには抑制しない。
 - **`suggestion` 指摘:** worker は、直すか、オーナーに聞く。オーナーの承認なしに見送ることもできるが、[証拠](#suggestion-指摘の見送り)が要る。めったに起きないことや、直すのが大がかりなことは、見送る理由にならない。別の PR に回せるのはオーナーだけ。worker でもオーナーでも、`not_triaged` 以外を記録したら、その指摘が同じ PR で worker を起こすことはもうない。オーナーが質問に、動きを変えるほうの選択肢で答えると、エージェントがその指摘のための worker を始める。この worker の push は外部からの push とみなすので、ラウンドの回数はリセットされる。
 - **AI が決めた決めごと:** 指摘を直すために、worker はオーナーに聞かずに仕様の決めごとを変えてよい。変えてよいのは、AI が決めたことが記録で分かり、人が決めた記録も同意した記録もないものだけ。どの決めごとをどう変えたかは、その指摘の記録に書く。人が決めたか同意した決めごとのとき、誰が決めたか分からないとき、設計（保存する項目を増やすなど）や PR の範囲が変わるときは、今までどおりオーナーに聞く。
-- **`not_triaged`:** worker が `suggestion` を見る前に [ラウンド上限](#ラウンド上限) に達したとき、precheck が `actor: "precheck"` で書く。判断済みには数えない。
+- **`not_triaged`:** worker が `suggestion` を見る前に [ラウンド上限](#ラウンド上限) に達したとき、または `suggestion` を[issue に残す](#提案を-issue-に残す)とき、precheck が `actor: "precheck"` で書く。判断済みには数えない。
 
 不正・偽造された行は警告を出して飛ばすため、指摘を誤って抑制しない。
 
@@ -218,6 +218,21 @@ worker の `wontfix` には `grounds` が要る。`skills/crazy-diamond/SKILL.md
 - `run.output_file` が読めないか空。`wrong` と `right` が、その中の別々の行の全体と一致しない。最後の `right` より後に、また `wrong` が出ている
 
 `output_file` は、今いるディレクトリからの相対パスで書ける。コマンドは 1 回読むだけで、パスは保存しない。`grounds` のない前からの `wontfix` の行は、そのまま有効。
+
+### 提案を issue に残す
+
+`only_suggestions` で、検証に残ったのが `suggestion` 指摘（提案）だけで、マージを止める指摘がない PR の扱いを決める。`verifier_artifacts_dir` の設定が要る。
+
+- **`fix`（既定）:** 提案は、`verifier` のアクションのとおりに扱う。PR は、worker の対応と、その push の CI と検証を待つ。
+- **`issue`:** 提案だけでは worker を始めない。ほかに残っているものがなければ、コミットステータスは `success` になる。マージの後、PR 1本につき1件の GitHub の issue に提案を残す。
+
+`issue` でも、同じコミットに `blocking` 指摘があれば、worker は提案も一緒に受け取る。コンフリクト、CI 失敗、コメントと並んだ提案は渡さない。
+
+- **issue を作るとき:** precheck が PR のマージに気づき、その後の precheck が `scripts/suggestion_issues.py` を始める。AI は使わず、終わりを待たない。マージせずに閉じた PR、除外した PR、crazy-diamond が見張っていない間にマージされた PR では作らない。ラベルは付けない。
+- **載せるもの:** マージしたコミットにまだ残っている提案。オーナーか worker が見送ったもの、別の PR に回したもの、worker が直したものは載せない。ただし、直した後のコミットの検証がもう一度見つけたものは載せる。答えていない質問に入っている提案も載せる。マージしたコミットを検証していないときは、最後に検証したコミットの提案を載せる。
+- **公開リポジトリで見えるもの:** PR へのリンク、提案の件数、`report_to: notion` のときの[レポート](#公開するレポート)へのリンクだけ。指摘の中身は `verifier_artifacts_dir` のファイルにある。公開かどうかは書く直前に確かめ、分からなければ公開として扱う。private か internal のリポジトリでは、指摘ごとのファイル、要約、失敗の道筋も書く。
+- **PR 1本に1件:** 書く直前に、PR と、マージより後の issue を読む。この PR の隠し印で始まる自分の issue があれば、それを作ろうとしていた issue とみなす。だから、作った後、記録する前に落ちても、2件目は作らない。書き込みが届いたか分からないときは、次の書き込みまで 10 分待つ。
+- **失敗したとき:** PR は `suggestion-issues.json` に残り、後の実行がやり直す。precheck は stderr で警告する。Notion に書いている途中のレポートがあれば、最長 10 分待つ。
 
 ### 別の PR で直す指摘
 
@@ -349,6 +364,7 @@ orca/automations/crazy-diamond/install.sh ~/.orca/bots/<bot> --bot "<ボット�
 | `replies` | 下書き。人の同意だけのコメントには thumbs-up | どのコメントを数え、worker がどう答えるか。[返信](#返信) を見る |
 | `actions` | [アクション](#アクション)のとおり | 変化の種類ごとのアクション |
 | `verifier_artifacts_dir` | 未設定（無効） | verifier の証跡 Artifact JSON（`<owner>__<repo>__<number>__<head_sha>.json`）を読むディレクトリ（ボットのホームからの相対パス。例: `state/verifications`） |
+| `only_suggestions` | `fix` | 検証に残ったのが提案だけの PR の扱い。`fix`（`verifier` のアクションのとおり）か `issue`（worker を始めず、マージの後に GitHub の issue を1件作る）。[提案を issue に残す](#提案を-issue-に残す) を見る |
 | `report_to` | `none` | 指摘の[レポート](#公開するレポート)を書く場所。`none`（書かない）、`github`（PR の Artifacts。`repositories` に public のリポジトリがあると precheck が止まる）、`notion` のどれか |
 | `notion.link_name`、`notion.data_source` | なし | `report_to: notion` のときに両方要る。Codex の Notion コネクタの名前と、ページを置くデータソースの URL か UUID。[Notion のレポート](../../README.ja.md#notion-のレポート)を見る |
 | `publish_commit_status` | `false` | `true` にすると、残っているものがあるかを precheck が PR に出す。[PR のコミットステータス](#pr-のコミットステータス) を見る |
@@ -414,7 +430,7 @@ authors:
 | `pending` | CI が動いているか、チェックがまだ1つもない、コンフリクトの有無を GitHub が調べている、この head の検証がまだない（`verifier_artifacts_dir` を設定したときだけ）、またはコメントを全部は読めなかった |
 | `success` | 残っているものがない |
 
-- **残っているものに数えないもの:** アクションが `ignore` の種類、`comment_authors` か `replies` で外したコメント、オーナーが見送った指摘、ラウンド上限か `notify` のために worker が見なかった suggestion。その suggestion の件数は、`success` の文に入る。
+- **残っているものに数えないもの:** アクションが `ignore` の種類、`comment_authors` か `replies` で外したコメント、オーナーが見送った指摘、ラウンド上限、`only_suggestions: issue`、`notify` のどれかのために worker が見なかった suggestion。その suggestion の件数は、`success` の文に入る。
 - **コメントが終わるとき:** crazy-diamond が返信したか（自分で送る下書きを残したときも含む）、返信しないことがオーナーと決まったとき。スレッドが解決済みか、コメントが非表示のとき。または、最後の編集より後に自分が答えたとき。スレッドでは、後に書いた自分のコメントはどれも答えになる。PR の会話では、相手のコメントの行を引用するか、そのコメントへのリンクを書く。crazy-diamond がオーナーに聞いた質問は、答えるまで残る。
 - **CI:** 同じチェックが何度も動いたときは、いちばん新しいものだけを数える。Automation が書いたコミットステータスは CI に数えない。チェックが1つもない head は `success` にしない。CI の開始が遅れているだけかもしれないため。CI のないリポジトリでは、`actions.ci_failed` を `ignore` にする。
 - **検証:** `verifier_artifacts_dir` を設定すると、moody-blues が検証しない head は `pending` のまま残る。2つの Automation の `authors` と除外の設定をそろえる。moody-blues を入れる前からある head は、次のコミットで検証される。
@@ -572,10 +588,12 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 | `reports.json` | ページを書く対象にするのは `state.py` と precheck。ページを書くのは `send_reports.py` | `report_to: notion` のとき、PR とコミットごとに、Notion のページ、書いた文のハッシュ、書く必要があるか、最後のエラー |
 | `replies.json` | `replies.py` | PR とコメントごとの、指摘と返信の文面、それについてのオーナーの答えと元の Orca のイベント、GitHub にあるもの |
 | `reply-notices.json` | precheck と `state.py route` | 残っていないかを調べた返信と、オーナーに知らせた返信 |
+| `suggestion-issues.json` | マージされた PR を足すのは precheck。ほかは `suggestion_issues.py` | `only_suggestions: issue` のとき、マージされた PR ごとに、precheck がマージに気づいた時刻、issue を最後に書き始めた時刻、issue の URL、最後のエラー。issue の要らない PR は消す |
 | `outlook.json` | precheck。ほかのファイルを変える `state.py` のコマンドも書き直す | [moody-blues](../moody-blues/README.ja.md) が読む。このファイルのために最後に GitHub を読んだ precheck の開始時刻（`written_at`）、open な PR ごとの head コミットと、crazy-diamond がこのあと自分で行うこと（`work`。なければ `null`）と、実行中のチェックが失敗したら worker を始めるか（`ci`）、今は仕事がなくても後で始まる PR だけ、その時刻（`work_from`）、PR ごとの、見送ったかオーナーに質問した指摘（`decided`） |
 | `state.lock` | `state.py` と precheck | `replies.json` を除く、ここにあるすべてのファイルのロック |
 | `replies.lock` | `replies.py` | `replies.json` のロック。返信を GitHub に書く間も持ち続ける |
 | `reports.lock` | `send_reports.py` | Notion にページを書く間持ち続け、書くプロセスを1つにする。守るファイルはない |
+| `issues.lock` | `suggestion_issues.py` | 動いている間持ち続け、issue を作るプロセスを1つにする。守るファイルはない |
 
 どれも `scripts/state_writer.py` が、それぞれのロックを取って書く。`state.lock` を 10 秒、`replies.lock` を 5 分待っても取れないコマンドは、`another process holds <ロック>` と出して終了コード 1 で終わり、それ以上何も変えない。そのときは、もう一度実行する。
 

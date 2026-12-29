@@ -105,8 +105,10 @@ class Outlook:
                 or ((self.seen.get(key) or {}).get("verifier") or {}).get("sha") == head["head_sha"]):
             return False
         found = verifier_findings.read_verifier_artifact(cfg.verifier_artifacts_dir, repo, int(number), head["head_sha"])
-        return found is not None and any(
-            verifier_findings.left_to_handle(repo, int(number), found[2], found[3], self.triage))
+        if found is None:
+            return False
+        blocking, suggestions = verifier_findings.left_to_handle(repo, int(number), found[2], found[3], self.triage)
+        return bool(blocking or (suggestions and cfg.only_suggestions != crazy_diamond.ISSUE))
 
     def coming_work(self, key):
         """Why crazy-diamond will work on this PR without anyone doing anything, or None. A PR someone holds or one at

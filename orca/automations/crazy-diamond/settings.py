@@ -164,6 +164,24 @@ SETTINGS = AutomationSettingsSpec(
             empty_removes_key=True,
         ),
         SettingFieldSpec(
+            key="only_suggestions",
+            label="提案だけが残った PR",
+            hint="「検証結果の読み込み元」を設定したときだけ働きます。マージを止める指摘は、どちらでも直します。",
+            group="general",
+            field_type="enum",
+            default=crazy_diamond.DEFAULT_ONLY_SUGGESTIONS,
+            options=crazy_diamond.ONLY_SUGGESTIONS,
+            option_labels={
+                crazy_diamond.FIX: "マージの前に対応する (fix)",
+                crazy_diamond.ISSUE: "マージの後に issue に残す (issue)",
+            },
+            option_descriptions={
+                crazy_diamond.FIX: "提案も worker に渡す（「対応: 検証指摘」のとおり）",
+                crazy_diamond.ISSUE: "worker を起こさず、マージされたら PR ごとに GitHub の issue を1件作る",
+            },
+            quote_string=False,
+        ),
+        SettingFieldSpec(
             key="report_to",
             label="レポートを書く場所",
             hint="github は PR Artifact に公開します。公開リポジトリがあると、設定の誤りとして止まります。notion は Notion のページに"

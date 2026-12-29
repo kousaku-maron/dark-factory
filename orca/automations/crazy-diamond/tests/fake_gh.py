@@ -6,6 +6,8 @@ Supports:
   - the same for the visibility of repositories (repo_visibility.py)
   - the same for the older comments, reviews, and threads of a PR (pr_search.complete_talk)
   - `gh api --method POST /repos/<owner>/<repo>/statuses/<sha> --input -`, which saves the status in the fixture
+  - the same for a merged PR and the issues of its repository, newest first (suggestion_issues.py)
+  - `gh api --method POST repos/<owner>/<repo>/issues -f title=... -f body=...`, which saves the issue in the fixture
   - `gh pr checks <number> --repo <owner>/<repo> --json name,bucket,link`
   - `gh api --method PUT /repos/<owner>/<repo>/pulls/<number>/artifacts/<identifier> --input -`
   - `gh api "/repos/<owner>/<repo>/pulls/<number>/artifacts?commit_oid=<sha>&per_page=100"`, which lists the artifacts
@@ -18,7 +20,9 @@ shape, each with all its checks; an answer has at most 100 of them. The author t
 has an "author"), "talk_page" (how many comments, reviews, and threads of a PR one answer has; without it all of them),
 "no_older" (true: GitHub does not give the older ones), "older_after" (a file without which it does not give them), "refuse_statuses" ({"o/r": what gh prints when it does not write
 a status there}), "gone" (heads GitHub no longer has), "omit" (PR keys the search leaves out), "issue_count", "states" ({"o/r#N": "OPEN"|"MERGED"|"CLOSED"}),
-"teams" ({"org/team": [member logins]}; a team not listed does not exist), "visibility" ({"o/r": "PUBLIC"|...}; a repository not listed is PRIVATE), and "fail"
+"teams" ({"org/team": [member logins]}; a team not listed does not exist), "visibility" ({"o/r": "PUBLIC"|...}; a repository not listed is PRIVATE), "merged" ({"o/r#N": the PR node that is read
+once "states" has the PR closed}), "issues" ({"o/r": [issue nodes]}), "issue_page" (how many issues one answer has),
+"issue_post" ({"lands": whether the issue is there all the same, "exit", "stderr"}, for the POST of an issue only), and "fail"
 ({"exit", "stdout"?, "stderr"?}, returned for every call), "fail_put" (the same, for PUT calls only), or "fail_visibility"
 (the same, for the query for the visibility only). Each call is appended to the log. What replies.py reads and writes is in fake_reviews.py.
 """
@@ -82,8 +86,39 @@ def save_status(fx, repo, sha, status):
         if (node["repository"]["nameWithOwner"], node["headRefOid"]) == (repo, sha):
             contexts = node["commits"]["nodes"][-1]["commit"]["statusCheckRollup"]["contexts"]
             contexts["nodes"] = [*(c for c in contexts["nodes"] if c.get("context") != status["context"]), context]
+    save(fx)
+
+
+def save(fx):
     with open(os.environ["FAKE_GH_FIXTURE"], "w", encoding="utf-8") as f:
         json.dump(fx, f)
+
+
+def merged_pr(fx, query):
+    """The merged PR, and one page of the issues of its repository."""
+    owner, name, number = re.search(r'repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ pullRequest\(number: (\d+)\)',
+                                    query).groups()
+    repo, after = f"{owner}/{name}", re.search(r'after: "(\d+)"', query)
+    issues = sorted(fx.get("issues", {}).get(repo, []), key=lambda i: i["createdAt"], reverse=True)
+    start = int(after[1]) if after else 0
+    end = start + fx.get("issue_page", PAGE_SIZE)
+    return {"merged": {
+        "pullRequest": {**fx["merged"][f"{repo}#{number}"], "state": fx["states"][f"{repo}#{number}"]},
+        "issues": {"nodes": issues[start:end], "pageInfo": {"hasNextPage": end < len(issues), "endCursor": str(end)}}}}
+
+
+def open_issue(fx, repo, fields):
+    answer, issues = fx.get("issue_post", {}), fx.setdefault("issues", {}).setdefault(repo, [])
+    url = f"https://github.com/{repo}/issues/{1000 + len(issues)}"
+    if answer.get("lands", True):
+        issues.append({"url": url, "title": fields["title"], "body": fields["body"], "viewerDidAuthor": True,
+                       "createdAt": fx.get("now", "2026-12-28T00:00:00Z")})
+        save(fx)
+    if answer:
+        print(answer["stderr"], file=sys.stderr)
+        return answer["exit"]
+    print(json.dumps({"html_url": url}))
+    return 0
 
 
 def is_by(node, terms, viewer):
@@ -142,6 +177,14 @@ def main(argv):
     if "\n  older0: node(id:" in query:
         print(json.dumps({"data": older_talk(fx, query)}))
         return 0
+
+    if "\n    issues(first:" in query:
+        print(json.dumps({"data": merged_pr(fx, query)}))
+        return 0
+
+    issue = re.fullmatch(r"repos/([^/]+/[^/]+)/issues", argv[3] if argv[1:3] == ["--method", "POST"] else "")
+    if issue:
+        return open_issue(fx, issue[1], fields)
 
     if fake_reviews.handles(argv, query):
         return fake_reviews.main(argv, fields)

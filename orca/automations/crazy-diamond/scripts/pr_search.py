@@ -111,8 +111,9 @@ def complete_talk(pr_nodes, stop_at):
 
 
 def confirm_missing(cfg, seen_prs, new_seen, with_replies):
-    """Adds to new_seen the PRs the search missed that are still open; prints the ones that closed. Returns {key: node, or
-    None when it cannot be read} of the PRs in with_replies, each with the viewer's pending review."""
+    """Adds to new_seen the PRs the search missed that are still open; prints the ones that closed. Returns ({key: node, or
+    None when it cannot be read} of the PRs in with_replies, each with the viewer's pending review, the keys of the PRs
+    that were merged)."""
     missing = [k for k in seen_prs if k not in new_seen]
     asked = []
     for key in [*missing, *sorted(with_replies - set(missing))]:
@@ -122,7 +123,7 @@ def confirm_missing(cfg, seen_prs, new_seen, with_replies):
         elif key in missing:
             print(f"dropped: {key} (its repository is no longer configured)")
     if not asked:
-        return {}
+        return {}, []
     fields = "".join(f'\n  p{i}: repository(owner: "{split_repo(repo)[0]}", name: "{split_repo(repo)[1]}") '
                      f"{{ pullRequest(number: {n}) {{ state{' ' + reply_leftovers.FIELDS if key in with_replies else ''} }} }}"
                      for i, (key, repo, n) in enumerate(asked))
@@ -136,4 +137,5 @@ def confirm_missing(cfg, seen_prs, new_seen, with_replies):
             new_seen[key] = seen_prs[key]
         else:
             print(f"closed: {key}")
-    return {key: pull for key, pull in pulls.items() if key in with_replies}
+    merged = [key for key in missing if (pulls.get(key) or {}).get("state") == "MERGED"]
+    return {key: pull for key, pull in pulls.items() if key in with_replies}, merged

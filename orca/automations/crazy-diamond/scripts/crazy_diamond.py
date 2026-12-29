@@ -47,6 +47,10 @@ KINDS = ("conflict", "ci_failed", "comment", "verifier")
 FIX, TRIAGE_FIX = "fix", "triage_fix"
 NOTIFY, IGNORE = "notify", "ignore"
 DEFAULT_ACTIONS = {"conflict": FIX, "ci_failed": FIX, "comment": TRIAGE_FIX, "verifier": TRIAGE_FIX}
+# What becomes of a commit whose verification has suggestions and nothing that blocks the merge
+ISSUE = "issue"
+ONLY_SUGGESTIONS = (FIX, ISSUE)
+DEFAULT_ONLY_SUGGESTIONS = FIX
 SKILL_PREFIX = "skill:"
 SKILL_ACTION_RE = SKILL_PREFIX + r"[A-Za-z0-9_.:-]+"
 
@@ -87,6 +91,7 @@ class Config:
     round_limits: "RoundLimits"
     verifier_artifacts_dir: str | None = None
     verifier_artifacts_dir_rel: str | None = None
+    only_suggestions: str = DEFAULT_ONLY_SUGGESTIONS
     report_to: ReportTo = ReportTo()  # where the verification-triage goes
     publish_commit_status: bool = DEFAULT_PUBLISH_COMMIT_STATUS
     commit_status: str = DEFAULT_COMMIT_STATUS  # the name GitHub shows
@@ -178,7 +183,7 @@ class Replies:
 
 
 _KNOWN = {"repositories", "exclude", "comment_authors", "actions", "max_parallel_workers", "state_dir",
-          "replies", "worker_models", "round_limits", "verifier_artifacts_dir", "report_to", "notion",
+          "replies", "worker_models", "round_limits", "verifier_artifacts_dir", "only_suggestions", "report_to", "notion",
           "publish_commit_status", "commit_status", "authors"}
 REPO_RE = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 
@@ -259,6 +264,9 @@ def parse_config(data, home):
             problems.append(f"{name}: must be true or false, not {value!r}")
         return value == "true"
 
+    only_suggestions = data.get("only_suggestions", DEFAULT_ONLY_SUGGESTIONS)
+    if only_suggestions not in ONLY_SUGGESTIONS:
+        problems.append(f"only_suggestions: must be one of {', '.join(ONLY_SUGGESTIONS)}, not {only_suggestions!r}")
     report_to = parse_report_to(data, problems)
     publish_commit_status = boolean("publish_commit_status", DEFAULT_PUBLISH_COMMIT_STATUS)
     commit_status = parse_name(data.get("commit_status", DEFAULT_COMMIT_STATUS), problems)
@@ -280,6 +288,7 @@ def parse_config(data, home):
         round_limits=round_limits,
         verifier_artifacts_dir=verifier_dir,
         verifier_artifacts_dir_rel=verifier_dir_rel,
+        only_suggestions=only_suggestions,
         report_to=report_to,
         publish_commit_status=publish_commit_status,
         commit_status=commit_status,
