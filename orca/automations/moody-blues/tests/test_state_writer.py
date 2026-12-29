@@ -196,7 +196,7 @@ class Waiting(RaceCase):
             self.assertEqual(os.listdir(os.path.join(self.home, "state")), ["moody-blues"])
 
     def test_nobody_waits_while_an_artifact_is_published(self):
-        self.write_config(CONFIG + "publish_pr_artifact: true\n")
+        self.write_config(CONFIG + "report_to: github\n")
         lock = os.path.join(self.home, "state", "moody-blues", "state.lock")
         self.write_gh(f"exec {sys.executable} - '{lock}' <<'PY'",
                       "import fcntl, sys", "fcntl.flock(open(sys.argv[1], 'a'), fcntl.LOCK_EX | fcntl.LOCK_NB)",

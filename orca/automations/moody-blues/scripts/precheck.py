@@ -32,6 +32,8 @@ nobody (exit 1). On subsequent runs, PRs whose head_sha matches <state>/seen.jso
 while new PRs and PRs whose head_sha moved are evaluated normally. --dry-run skips writing or
 removing state files.
 
+With report_to: notion, each run first starts send_reports.py when a report is due, and does not wait for it.
+
 With publish_commit_status, the run ends with the commit statuses of the PRs' heads (pr_statuses.py), also when no worker
 can start. --dry-run prints them on stderr.
 
@@ -61,11 +63,15 @@ import moody_blues
 import pr_authors
 import pr_checks
 import pr_statuses
+import report_queue
+import report_sender
+import report_to
 import state_files
 import state_writer
 import turns
 import worker_runs
 
+SENDER = os.path.join(moody_blues.SCRIPTS_DIR, "send_reports.py")
 BUSY_PENDING_SECONDS = 15 * 60
 # For all comparisons of one run together. The Automation kills the precheck after 60 seconds, and a killed one starts
 # nothing at all.
@@ -357,6 +363,20 @@ def judge(cfg, state, seen_prs, *, dry_run):
     return Judged(board, complete, unreadable)
 
 
+def start_sender(cfg, state, home):
+    """Starts the process that writes the reports that are due to Notion, and says which ones failed the last time."""
+    if cfg.report_to.to != report_to.NOTION:
+        return
+    reports = state_files.read_json(state.reports) or {}
+    due = report_queue.waiting(reports)
+    for key in due:
+        if reports[key]["error"]:
+            print(f"warning: the report of {key} is not in Notion and is tried again: {reports[key]['error']}",
+                  file=sys.stderr)
+    if due:
+        report_sender.start(SENDER, home)
+
+
 def resolve_launch(cfg, home, agent, *, check_quota):
     try:
         return moody_blues.resolve_worker_launch(cfg, home, agent=agent, check_quota=check_quota)
@@ -377,6 +397,9 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
     if busy(state):
         print("busy: a run is about to start workers")
         return Outcome(1)
+    public = report_to.public_problem(cfg.report_to, cfg.repositories)
+    if public:
+        raise Stop("config", public, cannot_start=True)
     worker_launch = resolve_launch(cfg, home, agent, check_quota=False)
     skill_rc = check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=dry_run)
     if skill_rc is not None:
@@ -504,6 +527,8 @@ def run_and_record(home, started, *, agent, skills_home, dry_run):
         except moody_blues.ConfigError as e:
             raise Stop("config", str(e)) from None
         state = state_files.State.from_dir(cfg.state_dir)
+        if not dry_run:
+            start_sender(cfg, state, home)
         outcome = run(cfg, state, home, agent=agent, skills_home=skills_home, dry_run=dry_run)
     except Stop as e:
         code = report_stop(state, e, dry_run=dry_run)

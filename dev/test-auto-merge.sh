@@ -145,7 +145,7 @@ FREE="$(f modified README.md; f modified README.ja.md; f modified AGENTS.md; f m
   f modified apps/pstack-out-of-tree/tests/test-install-wrapper.sh; f added apps/pstack-out-of-tree/tests/fixtures/hook.json
   f modified orca/lib/install.py; f modified orca/lib/codex_connector/__init__.py; f modified orca/lib/notion_codex.py
   f modified orca/lib/locked_files.py; f modified orca/lib/pr_stack.py; f modified orca/lib/worker_runs.py
-  f modified orca/lib/report_pages.py; f modified orca/lib/report_sender.py
+  f modified orca/lib/report_pages.py; f modified orca/lib/report_sender.py; f modified orca/automations/moody-blues/scripts/send_reports.py
   f modified orca/automations/aerosmith/skills/aerosmith/SKILL.md; f added orca/automations/new-bot/skills/new-bot/SKILL.md
   f modified orca/automations/aerosmith/scripts/notion_codex_adapter.py; f modified orca/automations/aerosmith/scripts/pr_links.py
   f modified orca/automations/harvest/scripts/notion_adapter.py; f modified orca/automations/harvest/scripts/precheck.py

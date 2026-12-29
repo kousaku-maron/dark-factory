@@ -225,7 +225,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.max_parallel_workers, 4)
         self.assertEqual(cfg.state_dir, os.path.join(self.tmp.name, "state/moody-blues"))
         self.assertEqual(cfg.artifacts_dir, os.path.join(self.tmp.name, "state/verifications"))
-        self.assertFalse(cfg.publish_pr_artifact)
+        self.assertEqual(cfg.report_to.to, "none")
         self.assertEqual(cfg.worker_models, {})
         self.assertIsNone(cfg.crazy_diamond_outlook)
 
@@ -293,17 +293,17 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaises(moody_blues.ConfigError):
                     self.parse({"repositories": [REPO], "max_parallel_workers": bad})
 
-    def test_publish_pr_artifact_validation(self):
-        cfg_str = self.parse({"repositories": [REPO], "publish_pr_artifact": "true"})
-        self.assertTrue(cfg_str.publish_pr_artifact)
-        cfg_bool = self.parse({"repositories": [REPO], "publish_pr_artifact": True})
-        self.assertTrue(cfg_bool.publish_pr_artifact)
-        cfg_false = self.parse({"repositories": [REPO], "publish_pr_artifact": "false"})
-        self.assertFalse(cfg_false.publish_pr_artifact)
-        for bad in ("yes", "", None, 1, 0, []):
-            with self.subTest(publish_pr_artifact=bad):
-                with self.assertRaises(moody_blues.ConfigError):
-                    self.parse({"repositories": [REPO], "publish_pr_artifact": bad})
+    def test_report_to(self):
+        notion = {"link_name": "Work", "data_source": "collection://00000000-0000-4000-8000-000000000001"}
+        cfg = self.parse({"repositories": [REPO], "report_to": "notion", "notion": notion})
+        self.assertEqual((cfg.report_to.to, cfg.report_to.link_name, cfg.report_to.data_source_id),
+                         ("notion", "Work", "00000000-0000-4000-8000-000000000001"))
+        for bad, message in (({"report_to": True}, "report_to: must be one of none, github, notion"),
+                             ({"report_to": "notion"}, "notion.link_name: missing"),
+                             ({"report_to": "notion", "notion": {**notion, "x": "y"}}, "notion.x: unknown key"),
+                             ({"publish_pr_artifact": "true"}, "publish_pr_artifact: unknown key")):
+            with self.subTest(bad), self.assertRaisesRegex(moody_blues.ConfigError, message):
+                self.parse({"repositories": [REPO], **bad})
 
     def test_path_globs_and_dirs(self):
         cfg = self.parse({"repositories": [REPO], "path_globs": None})
@@ -1263,8 +1263,8 @@ class PrecheckAndStateTests(unittest.TestCase):
     def read_puts(self):
         return [c for c in self.read_call_entries() if "PUT" in c["argv"]]
 
-    def test_write_artifact_publish_pr_artifact_disabled_never_calls_gh(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: false\n")
+    def test_write_artifact_report_to_none_never_calls_gh(self):
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: none\n")
         r = self.run_script("state.py", "write-artifact", stdin_text=json.dumps(make_artifact(pr_number=51)))
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout)
@@ -1272,15 +1272,15 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertEqual(self.read_call_entries(), [])
 
     def test_write_artifact_warns_on_invalid_config(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: yes\n")
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: yes\n")
         r = self.run_script("state.py", "write-artifact", stdin_text=json.dumps(make_artifact(pr_number=54)))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("warning: disabling PR artifact publish due to config error:", r.stderr)
+        self.assertIn("warning: the report goes nowhere until this config error is fixed, and then only to Notion:", r.stderr)
         self.assertNotIn("pr_artifact_published", json.loads(r.stdout))
         self.assertEqual(self.read_call_entries(), [])
 
-    def test_write_artifact_publish_pr_artifact_success_and_escape(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
+    def test_write_artifact_report_to_github_success_and_escape(self):
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: github\n")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": []})
         art = make_artifact(
             pr_number=52,
@@ -1337,8 +1337,8 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertIn("### 指摘1. Bad | summary\n", body)
         self.assertIn("- **もとの決めごと**: Retry a failed call up to 3 times（オーナーが決めた）\n", body)
 
-    def test_write_artifact_publish_pr_artifact_failure_keeps_local_file(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
+    def test_write_artifact_report_to_github_failure_keeps_local_file(self):
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: github\n")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": [], "fail_put": {"exit": 1, "stderr": "HTTP 502"}})
         r = self.run_script("state.py", "write-artifact", stdin_text=json.dumps(make_artifact(pr_number=53)))
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -1353,7 +1353,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertEqual(json.loads(shown.stdout)["pr_number"], 53)
 
     def test_nothing_of_a_report_reaches_a_repository_that_is_not_known_to_be_private(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: github\n")
         for pr, more, visibility in (
                 (57, {"visibility": {REPO: "PUBLIC"}}, "PUBLIC"),
                 (58, {"fail_visibility": {"exit": 1, "stderr": "HTTP 502"}}, "unknown"),
@@ -1375,7 +1375,7 @@ class PrecheckAndStateTests(unittest.TestCase):
             self.assertNotIn(text, calls)
 
     def test_write_artifact_history_filters_unrelated_symlink_and_corrupt(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: github\n")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": []})
 
         art1 = make_artifact(
@@ -1658,7 +1658,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertEqual((saved["created_at"], saved["findings"][0]["id"]), ("2999-12-20T10:00:01Z", "F2"))
 
     def test_the_report_names_what_an_older_run_found_and_this_one_did_not(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: github\n")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": []})
         # Each of the two old runs called its first finding F1.
         for sha, day, summary in ((SHA1, 19, "First"), (SHA2, 20, "Second")):
@@ -1707,7 +1707,7 @@ class PrecheckAndStateTests(unittest.TestCase):
             target_sha=SHA2, findings=[make_finding(summary="Two")], past_findings=[good, good])))
 
     def test_what_a_finding_was_raised_with_cannot_be_written_over(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: github\n")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": []})
 
         def spec(topic):
@@ -1785,7 +1785,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.write_ok(make_artifact(target_sha=SHA2, past_findings=[without(shorter, "situation")]))
 
     def test_a_copy_of_the_same_commit_does_not_stop_the_report(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: github\n")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": []})
         self._write_raw_artifact("old-copy.json", make_old_artifact(
             target_sha=SHA1, created_at="2026-12-20T10:00:00Z", findings=[make_finding(summary="One\ntwo", severity=["odd"])]))
@@ -1900,7 +1900,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.write_ok(make_artifact(target_sha=SHA2), *review)
 
     def test_a_previous_artifact_in_an_older_shape_gives_nothing_but_keeps_its_history(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: github\n")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": []})
         self._write_raw_artifact(artifact_store.artifact_filename(REPO, 12, SHA1), make_flow_artifact(
             created_at="2026-12-20T10:00:00Z", production_impact="a" * 81, findings=[make_finding()]))
@@ -1922,7 +1922,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertIn("### 指摘1. Unhandled empty input\n", body)
 
     def test_old_artifacts_keep_their_history_row_and_findings(self):
-        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
+        self.write_config(f"repositories:\n  - {REPO}\nreport_to: github\n")
         self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": []})
         old = make_old_artifact(created_at="2026-12-20T10:00:00Z", findings=[make_finding()], verdict="fail")
         self._write_raw_artifact(artifact_store.artifact_filename(REPO, 12, SHA1), old)

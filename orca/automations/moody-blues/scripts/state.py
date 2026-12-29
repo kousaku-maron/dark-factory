@@ -37,6 +37,7 @@ import state_files
 import state_writer
 import verification_artifacts
 import worker_runs
+from report_to import GITHUB
 
 USAGE = __doc__.split("\n\n", 1)[1]
 
@@ -212,7 +213,7 @@ def write_original(state, originals_dir, args):
     return emit({"original": dest})
 
 
-def write_artifact(state, artifacts_dir, originals_dir, args, publish_enabled=False):
+def write_artifact(state, artifacts_dir, originals_dir, args, report_to):
     usage = "usage: state.py write-artifact [--run R] [--input-file PATH] [--review-mode MODE] [--previous-sha SHA]"
     run = None
     input_file = None
@@ -274,8 +275,10 @@ def write_artifact(state, artifacts_dir, originals_dir, args, publish_enabled=Fa
                 if record is None:
                     return 1
                 base_sha = record["base_sha"]
-            artifact = artifact_store.save_artifact(writer, artifacts_dir, originals_dir, raw, base_sha=base_sha)
-        return emit(artifact_store.publish_artifact(artifacts_dir, artifact) if publish_enabled else artifact)
+            artifact = artifact_store.save_artifact(writer, state, artifacts_dir, originals_dir, raw, base_sha=base_sha,
+                                                    report_to=report_to)
+        on_github = report_to is not None and report_to.to == GITHUB
+        return emit(artifact_store.publish_artifact(artifacts_dir, artifact) if on_github else artifact)
     except artifact_fields.ArtifactExistsError as e:
         print(str(e), file=sys.stderr)
         return 3
@@ -423,13 +426,7 @@ def run_command(argv):
     if cmd == "write-original":
         return write_original(state, originals_dir, args)
     if cmd == "write-artifact":
-        return write_artifact(
-            state,
-            artifacts_dir,
-            originals_dir,
-            args,
-            publish_enabled=moody_blues.resolve_publish_pr_artifact(home),
-        )
+        return write_artifact(state, artifacts_dir, originals_dir, args, moody_blues.resolve_report_to(home))
     if cmd == "list-artifacts":
         return list_artifacts(artifacts_dir, args)
     if cmd == "earlier-findings":

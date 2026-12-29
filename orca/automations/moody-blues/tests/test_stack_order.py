@@ -706,7 +706,7 @@ class CarryOver(TurnCase):
 
     def setUp(self):
         super().setUp()
-        self.config("publish_pr_artifact: true")
+        self.config("report_to: github")
 
     def move(self, number=1, *, old=diff("a.py"), new=None, ancestors=None, **node):
         """The nodes and the gh answers for the next head of the PR."""

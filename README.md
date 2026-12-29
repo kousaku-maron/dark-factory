@@ -33,7 +33,7 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 | Part | What it does | What it writes outside |
 |---|---|---|
 | [`aerosmith`](./orca/automations/aerosmith/README.md) | Opens draft pull requests from the Notion tickets assigned to you | GitHub branches and pull requests, and text at the end of a ticket's body |
-| [`moody-blues`](./orca/automations/moody-blues/README.md) | Has another AI verify your open pull requests, and keeps the results | Nothing by default. A report and a commit status on the pull request when you turn them on |
+| [`moody-blues`](./orca/automations/moody-blues/README.md) | Has another AI verify your open pull requests, and keeps the results | Nothing by default. A report, on the pull request or [in Notion](./orca/README.md#reports-in-notion), and a commit status when you turn them on |
 | [`crazy-diamond`](./orca/automations/crazy-diamond/README.md) | Fixes conflicts, CI failures, and comments, and pushes | The branches of the pull request and of yours stacked on it, draft replies, and reactions. Comments, a report, and a commit status when you turn them on |
 | [`harvest`](./orca/automations/harvest/README.md) | Links tickets, pull requests, and issues, and tracks the status of the tickets. It fixes a wrong status on its own only for the causes you set, and asks you about the others | A ticket's status and links, only when you allow it |
 

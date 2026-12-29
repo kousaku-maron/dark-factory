@@ -24,6 +24,7 @@ from verification_artifacts import (
     parse_iso_timestamp,
     past_findings,
     said_about,
+    standing_findings,
 )
 
 HAPPENS_BASES = ("fact", "guess", "not_checked")
@@ -198,24 +199,32 @@ def _numbered(artifact, numbers):
     return [(f"指摘{numbers[finding_fingerprint(f)]}", f) for f in findings]
 
 
-def _open_blocking(past):
-    """What the verdict does not say: the blocking findings of earlier runs nobody has seen solved in this run."""
+def _open_blocking(past, standing):
+    """The blocking findings of earlier runs that this run did not see solved, in words, or "" without any. One the last
+    check saw solved is not in standing, and is named apart from those that count."""
     blocking = [p for p in past if p.found.finding.get("severity") == "blocking"]
     remains = [p.name for p in blocking if p.entry["status"] == "remains"]
     unknown = [p for p in blocking if p.entry["status"] == "not_checked"]
     text = f"マージを止める過去の指摘 {_count_and_names(remains)}が残っている。" if remains else ""
-    if unknown:
-        solved = all(p.last and p.last[1]["status"] == "resolved" for p in unknown)
-        text += (f"マージを止める過去の指摘 {_count_and_names([p.name for p in unknown])}を、今回は確かめていない"
-                 + ("（前に確かめたときは直っていた）。" if solved else "。"))
+    for counts, end in ((True, "。"), (False, "（前に確かめたときは直っていた）。")):
+        names = [p.name for p in unknown if (p.found.fingerprint in standing) == counts]
+        if names:
+            text += f"マージを止める過去の指摘 {_count_and_names(names)}を、今回は確かめていない{end}"
     return text
 
 
-def _result_line(artifact, findings, past):
+def _result_line(artifact, findings, past, standing):
+    """A past blocking finding among standing, the standing_findings of artifact, fails the result too, although the
+    verdict of this run leaves it out. The commit status and the Notion column count the same way."""
     blocking = [name for name, f in findings if f["severity"] == "blocking"]
-    unsolved = _open_blocking(past)
-    also = ("また、" if blocking else "ただし、") if unsolved else ""
-    text = _bold(f"結果: {'不合格' if blocking else '合格'}。{also}{unsolved}")
+    unsolved = _open_blocking(past, standing)
+    if blocking:
+        result = "不合格。" + ("また、" if unsolved else "")
+    elif any(p.found.finding.get("severity") == "blocking" and p.found.fingerprint in standing for p in past):
+        result = "不合格。"
+    else:
+        result = "合格。" + ("ただし、" if unsolved else "")
+    text = _bold(f"結果: {result}{unsolved}")
     text += f" 今回の指摘は、マージを止めるもの {_count_and_names(blocking)}、止めないもの {len(findings) - len(blocking)} 件。"
     if not artifact["skills_run"]:
         text += "今回のコミットは base ブランチの取り込みだけなので、検証は何も流していない。"
@@ -317,15 +326,14 @@ class _Past:
     name: str
     entry: dict  # of past_findings
     found: EarlierFinding
-    last: tuple  # last_status before this run, or None
     said: list   # said_about, with this run
 
 
 def _past_of(artifact, earlier):
     """The past_findings of artifact by number. earlier are the older artifacts of the PR."""
     found = {e.fingerprint: e for e in earlier_findings(earlier)}
-    before, said = said_about(earlier), said_about([*earlier, artifact])
-    return [_Past(f"指摘{found[fp].number}", e, found[fp], last_status(before[fp]), said[fp])
+    said = said_about([*earlier, artifact])
+    return [_Past(f"指摘{found[fp].number}", e, found[fp], said[fp])
             for e in artifact["past_findings"] for fp in [e["fingerprint"]]]
 
 
@@ -368,7 +376,7 @@ def render_verification_report(artifact, history=()):
         "",
         f"対象: {_pr_link(artifact['repo'], artifact['pr_number'], artifact['pr_title'])}",
         "",
-        _result_line(artifact, findings, past),
+        _result_line(artifact, findings, past, standing_findings(artifact, earlier)),
         "",
         _impact_line(artifact["production_impact"]),
         "",

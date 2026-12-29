@@ -262,7 +262,7 @@ class VerificationReportTests(unittest.TestCase):
         self.assertIn("- **もとの決めごと**: D1 の話題: D1 の値（AI が決めた）\n",
                       render_verification_report(artifact(past_findings=[past("a")]), [old]))
 
-    def test_the_result_warns_of_a_past_blocking_finding_nobody_saw_solved(self):
+    def test_a_past_blocking_finding_nobody_saw_solved_fails_the_result(self):
         old = artifact(target_sha=SHA1, created_at="2026-12-20T10:00:00Z",
                        findings=[finding("a", "blocking"), finding("b", "blocking"), finding("c")])
 
@@ -272,18 +272,18 @@ class VerificationReportTests(unittest.TestCase):
 
         self.assertTrue(result("resolved", "resolved").startswith("**結果: 合格。** 今回の指摘は、マージ"))
         self.assertTrue(result("remains", "resolved").startswith(
-            "**結果: 合格。ただし、マージを止める過去の指摘 1 件（指摘1）が残っている。** 今回の指摘は、マージ"))
+            "**結果: 不合格。マージを止める過去の指摘 1 件（指摘1）が残っている。** 今回の指摘は、マージ"))
         self.assertTrue(result("remains", "not_checked").startswith(
-            "**結果: 合格。ただし、マージを止める過去の指摘 1 件（指摘1）が残っている。"
+            "**結果: 不合格。マージを止める過去の指摘 1 件（指摘1）が残っている。"
             "マージを止める過去の指摘 1 件（指摘2）を、今回は確かめていない。** 今回の指摘は、マージ"))
         self.assertTrue(result("not_checked", "resolved", finding("d", "blocking")).startswith(
             "**結果: 不合格。また、マージを止める過去の指摘 1 件（指摘1）を、今回は確かめていない。** 今回の指摘は、マージ"))
 
-    def test_the_warning_goes_by_the_newest_severity_of_a_past_finding(self):
+    def test_the_result_goes_by_the_newest_severity_of_a_past_finding(self):
         first = artifact(target_sha=SHA1, created_at="2026-12-19T10:00:00Z", findings=[finding("a", "blocking"), finding("b")])
         again = artifact(target_sha=SHA3, created_at="2026-12-20T10:00:00Z", findings=[finding("a"), finding("b", "blocking")])
         report = render_verification_report(artifact(past_findings=[past("a", "remains"), past("b", "remains")]), [again, first])
-        self.assertIn("ただし、マージを止める過去の指摘 1 件（指摘2）が残っている。", report)
+        self.assertIn("**結果: 不合格。マージを止める過去の指摘 1 件（指摘2）が残っている。** ", report)
 
     def test_an_unchecked_blocking_finding_the_last_check_saw_solved_is_named_so(self):
         history = [
@@ -293,19 +293,21 @@ class VerificationReportTests(unittest.TestCase):
         ]
         current = artifact(target_sha="4" * 14, created_at="2026-12-22T10:00:00Z", skills_run=[],
                            past_findings=[past("a", "not_checked", None, status_note=None)])
-        self.assertIn("を、今回は確かめていない（前に確かめたときは直っていた）。** ", render_verification_report(current, history))
+        self.assertIn("**結果: 合格。ただし、マージを止める過去の指摘 1 件（指摘1）を、今回は確かめていない（前に確かめたときは直っていた）。** ",
+                      render_verification_report(current, history))
         # A later run raised it again, so that check no longer counts.
         raised = artifact(target_sha=SHA2, created_at="2026-12-21T10:00:00Z", findings=[finding("a", "blocking")])
-        self.assertNotIn("前に確かめたとき", render_verification_report(current, [raised, *history[1:]]))
+        self.assertIn("**結果: 不合格。マージを止める過去の指摘 1 件（指摘1）を、今回は確かめていない。** ",
+                      render_verification_report(current, [raised, *history[1:]]))
 
-    def test_only_when_every_unchecked_blocking_finding_was_solved_the_result_says_so(self):
+    def test_an_unchecked_blocking_finding_that_was_solved_is_not_counted_with_the_others(self):
         old = artifact(target_sha=SHA1, created_at="2026-12-19T10:00:00Z",
                        findings=[finding("a", "blocking"), finding("b", "blocking")])
         checked = artifact(target_sha=SHA3, created_at="2026-12-20T10:00:00Z", past_findings=[past("a"), past("b", "remains")])
         current = artifact(past_findings=[past("a", "not_checked", None), past("b", "not_checked", None)])
         report = render_verification_report(current, [checked, old])
-        self.assertIn("2 件（指摘1、指摘2）を、今回は確かめていない。** ", report)
-        self.assertNotIn("前に確かめたとき", report)
+        self.assertIn("**結果: 不合格。マージを止める過去の指摘 1 件（指摘2）を、今回は確かめていない。"
+                      "マージを止める過去の指摘 1 件（指摘1）を、今回は確かめていない（前に確かめたときは直っていた）。** ", report)
 
     def test_a_saved_status_or_finding_of_another_shape_does_not_stop_the_report(self):
         entry = past("a")

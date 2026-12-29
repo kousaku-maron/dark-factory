@@ -14,6 +14,7 @@ import artifact_store
 import github
 import state_files
 import state_writer
+from report_to import GITHUB
 from verification_artifacts import SCHEMA_VERSION, earlier_findings, list_pr_artifacts, standing_findings
 
 PUBLISH_SECONDS = 10
@@ -63,10 +64,10 @@ def _check(pr, previous, stop_at):
 
 
 def carry_over(cfg, pr, decided, stop_at):
-    """Saves and publishes the artifact for the PR's head, and returns None. Returns why not when a worker must look.
-    decided is {fingerprint: severity} of the findings somebody declined or asked the owner about, or None when nobody can
-    say now: then MaybeDecided is raised when only that is left to know. stop_at is the time.monotonic() at which GitHub no
-    longer gets time to answer."""
+    """Saves the artifact for the PR's head, with its report on the way to where reports go, and returns None. Returns why
+    not when a worker must look. decided is {fingerprint: severity} of the findings somebody declined or asked the owner
+    about, or None when nobody can say now: then MaybeDecided is raised when only that is left to know. stop_at is the
+    time.monotonic() at which GitHub no longer gets time to answer."""
     previous = artifact_store.resolve_previous_artifact(cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha)
     if previous is None:
         return "no earlier artifact"
@@ -79,13 +80,14 @@ def carry_over(cfg, pr, decided, stop_at):
         _check(pr, previous, stop_at)
         if undecided:
             raise MaybeDecided(undecided)
-        with state_writer.locked(state_files.State.from_dir(cfg.state_dir)) as writer:
-            artifact = artifact_store.save_artifact(writer, cfg.artifacts_dir, cfg.originals_dir, {
+        state = state_files.State.from_dir(cfg.state_dir)
+        with state_writer.locked(state) as writer:
+            artifact = artifact_store.save_artifact(writer, state, cfg.artifacts_dir, cfg.originals_dir, {
                 "schema_version": SCHEMA_VERSION, "repo": pr.repo, "pr_number": pr.number,
                 "pr_title": " ".join(pr.title.split()), "target_sha": pr.head_sha, "review_mode": "incremental",
                 "previous_sha": previous["target_sha"].lower(), "skills_run": [], "findings": [],
-            }, base_sha=pr.base_sha)
-        if cfg.publish_pr_artifact:
+            }, base_sha=pr.base_sha, report_to=cfg.report_to)
+        if cfg.report_to.to == GITHUB:
             artifact_store.publish_artifact(cfg.artifacts_dir, artifact, seconds=PUBLISH_SECONDS)
     except (Differs, artifact_fields.ArtifactError) as e:
         return nobody or str(e)

@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import time
 
+import artifact_store
 import commit_status
 import model
+import report_queue
+import state_files
 import status_text
 import turns
-from verification_artifacts import earlier_findings, list_pr_artifacts, standing_findings
+from report_to import NOTION
 
 AUTOMATION = "moody-blues"
 FAILURES_TO_TELL = 3
@@ -28,14 +31,10 @@ PENDING = {
 
 
 def _verified(cfg, pr):
-    """The artifact's own verdict is not enough: a clean base merge has no findings while an earlier one still stands."""
-    artifacts = list_pr_artifacts(cfg.artifacts_dir, pr.repo, pr.number)
-    at = next((i for i, a in enumerate(artifacts) if a["target_sha"].lower() == pr.head_sha.lower()), None)
-    if at is None:
+    artifacts = artifact_store.artifacts_until(cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha)
+    if not artifacts:
         return "error", status_text.UNREADABLE
-    until_head = artifacts[at:]
-    standing = standing_findings(until_head[0], until_head[1:])
-    severities = [e.finding.get("severity") for e in earlier_findings(until_head) if e.fingerprint in standing]
+    severities = artifact_store.standing_severities(artifacts)
     blocking = severities.count("blocking")
     if blocking:
         return "failure", status_text.blocked(blocking)
@@ -65,10 +64,14 @@ def _wanted(cfg, pr, standing, record, can_start):
 def publish(cfg, board, started, *, can_start=True, dry_run=False):
     """What commit_status.publish returns for the statuses of the board. started is the time.monotonic() at which the
     precheck began."""
+    reports = {}
+    if cfg.report_to.to == NOTION:
+        reports = state_files.read_json(state_files.State.from_dir(cfg.state_dir).reports) or {}
     heads = []
     for key, pr in board.prs.items():
         wanted = _wanted(cfg, pr, board.standings[key], board.records.get(key), can_start)
         if wanted:
-            heads.append(commit_status.Head(pr.repo, pr.number, pr.url, pr.head_sha, pr.checks, *wanted))
+            link = report_queue.link_of(reports, report_queue.key_of(pr.repo, pr.number, pr.head_sha)) or pr.url
+            heads.append(commit_status.Head(pr.repo, pr.number, link, pr.head_sha, pr.checks, *wanted))
     stop_at = min(time.monotonic() + WRITE_SECONDS, started + LAST_WRITE_AT)
     return commit_status.publish(AUTOMATION, cfg.commit_status, heads, stop_at, dry_run=dry_run)

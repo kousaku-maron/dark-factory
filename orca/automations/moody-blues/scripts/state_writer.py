@@ -28,6 +28,14 @@ def locked(state, *, dry_run=False):
         yield writer
 
 
+@contextlib.contextmanager
+def sending(state):
+    """Holds <state>/reports.lock, for the one process that writes reports to Notion, or raises LockBusy at once when
+    another has it. It is held while Notion is waited for, so it is not state.lock and gives no writer."""
+    with holding(state.reports_lock, Writer(), 0):
+        yield
+
+
 class _Writer(Writer):
     """One method per saved file. Each replaces the whole file, and None deletes it."""
 
@@ -55,6 +63,10 @@ class _Writer(Writer):
 
     def write_outlook_unreadable(self, data):
         self._put(self._state.outlook_unreadable, data)
+
+    def write_reports(self, data):
+        """What report_queue.py says about each report."""
+        self._put(self._state.reports, data)
 
     def write_artifact(self, path, artifact):
         """An artifact never changes once it is saved: raises ArtifactExistsError when the file is there."""

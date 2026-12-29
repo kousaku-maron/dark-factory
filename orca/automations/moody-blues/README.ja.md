@@ -23,13 +23,14 @@
 
 札と線の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
 
-![moody-blues の流れ。プログラムの precheck が、1分ごとに、自分の open な PR（draft も含む）と、設定した作者の PR から、検証する commit を探す。CI が通っていないとき、下に積まれた PR がまだ変わるとき、検証済みのときは、いまは検証しない（Not now）。base を取り込んだだけで、未決の指摘もない commit には、プログラムが前の結果を引き継ぐ（Carry over）。それ以外は worker が検証する。worker は、編集しないように指示された別の AI で、同時に4つまで動く。プログラムの state.py write-artifact が、証明のない指摘を提案に下げ、判定し、commit ごとに1つの検証結果のファイル（Result file）に残す。publish_pr_artifact を設定すると、PR にレポートも書く。worker の報告のあと、AI のエージェント（The agent）が結果を読み、pass か fail を Orca の item にコメントする。質問はせず、人は読むだけでよい。verifier_artifacts_dir を設定すると、crazy-diamond が検証結果のファイルを読む。](./assets/flow.svg)
+![moody-blues の流れ。プログラムの precheck が、1分ごとに、自分の open な PR（draft も含む）と、設定した作者の PR から、検証する commit を探す。CI が通っていないとき、下に積まれた PR がまだ変わるとき、検証済みのときは、いまは検証しない（Not now）。base を取り込んだだけで、未決の指摘もない commit には、プログラムが前の結果を引き継ぐ（Carry over）。それ以外は worker が検証する。worker は、編集しないように指示された別の AI で、同時に4つまで動く。プログラムの state.py write-artifact が、P0 と P1 の指摘はマージを止めるもの、P2 と P3 は提案とし、判定し、commit ごとに1つの検証結果のファイル（Result file）に残す。report_to を設定すると、プログラムが、PR か Notion のページにレポートも書く。worker の報告のあと、AI のエージェント（The agent）が結果を読み、pass か fail を Orca の item にコメントする。質問はせず、人は読むだけでよい。verifier_artifacts_dir を設定すると、crazy-diamond が検証結果のファイルを読む。](./assets/flow.svg)
 
 ## 必要なもの
 
 - Python 3（標準ライブラリのみ）
 - GitHub の CLI（`gh`）。`gh auth login` で自分としてログインしておく。
 - Orca の CLI（`orca`）
+- `report_to: notion` のときだけ: Notion コネクタをつないだ Codex
 
 ## インストール
 
@@ -62,7 +63,9 @@ orca/automations/moody-blues/install.sh ~/.orca/bots/<bot> --bot "<ボットの�
 | `state_dir` | `state/moody-blues` | ボットホームからの相対パスでの状態ディレクトリ |
 | `artifacts_dir` | `state/verifications` | ボットホームからの相対パスでの不変証跡 JSON 保存先 |
 | `crazy_diamond_outlook` | 未設定（moody-blues だけで動く） | 同じ PR を扱う [crazy-diamond](../crazy-diamond/README.ja.md#moody-blues-が読むもの) の `outlook.json` のパス。ボットホームからの相対パス（例: `state/crazy-diamond/outlook.json`）。[次に検証する PR](#次に検証する-pr) を見る |
-| `publish_pr_artifact` | `false` | `true` にすると、`state.py write-artifact` が Markdown の `verification-report` を `gh api` で GitHub Pull Request Artifacts に公開する。public のリポジトリには公開しない |
+| `report_to` | `none` | 検証のレポートの出し先。`none`、`github`（PR。private のリポジトリだけ）、`notion`（Notion のページ）のどれか。[レポート](#レポート)を参照 |
+| `notion.link_name` | なし | Codex の Notion コネクタの名前。`report_to: notion` では必須 |
+| `notion.data_source` | なし | ページを置く Notion の data source。`collection://<UUID>` か、その UUID。`report_to: notion` では必須 |
 | `publish_commit_status` | `false` | `true` にすると、precheck が検証の状態を PR に出す。[PR のコミットステータス](#pr-のコミットステータス) を見る |
 | `commit_status` | `moody-blues` | そのコミットステータスの名前。1 行で書く |
 | `worker_models` | 引き継ぎ | 任意の `default` 専用モデル上書き（`aerosmith` と同じ形式） |
@@ -213,11 +216,11 @@ worker を始めるたびに、別の `run` の id が付く。worker は最初�
 - PR 自身の差分（GitHub の `<base>...<head>`）が、2 つの head で 1 バイトも違わない。行番号も含む。差分のファイル数は、PR のファイル数と同じである。
 - 前回の head でまだ残っているかもしれない指摘のすべてについて、crazy-diamond の記録にある最新の判断が、見送りか、オーナーへの質問である。古い回の指摘で、その後どの回も解決を確かめていないものも含む。`fixed`（直した）は、検証しないと分からないので、判断に数えない。提案への判断は、同じ指摘が `blocking` で挙がったときには使わない。crazy-diamond がなければ、こうした指摘のある PR は引き継がない。crazy-diamond の状態が読めない間は、この条件だけが分からない PR は待つ。
 
-それ以外は、GitHub が答えないときも含めて、worker がその head を検証する。理由は `heads.json` の `needs_worker` に残る。保存する証跡は、クリーンなベースブランチマージのときに worker が書くもの（`"skills_run": []`）と同じで、過去の指摘はすべて `not_checked` になる。公開の仕方も同じ。1 回の実行で比べるのは 15 秒までで、残りは次の実行に回す。
+それ以外は、GitHub が答えないときも含めて、worker がその head を検証する。理由は `heads.json` の `needs_worker` に残る。保存する証跡は、クリーンなベースブランチマージのときに worker が書くもの（`"skills_run": []`）と同じで、過去の指摘はすべて `not_checked` になる。[レポート](#レポート)の出し方も同じ。1 回の実行で比べるのは 15 秒までで、残りは次の実行に回す。
 
 ## PR のコミットステータス
 
-`publish_commit_status: true` にすると、precheck が PR ごとに、head へ `commit_status` の名前でコミットステータスを書く。検証がどこまで進んだかが、GitHub に日本語の 1 文で出る。文に入るのは件数だけで、指摘の中身は書かない。
+`publish_commit_status: true` にすると、precheck が PR ごとに、head へ `commit_status` の名前でコミットステータスを書く。検証がどこまで進んだかが、GitHub に日本語の 1 文で出る。文に入るのは件数だけで、指摘の中身は書かない。ステータスのリンクは PR を開く。`report_to: notion` では、レポートのページができたあとは、そのページを開く。
 
 | 状態 | いつ |
 |---|---|
@@ -227,7 +230,7 @@ worker を始めるたびに、別の `run` の id が付く。worker は最初�
 | `error` | 検証を始められない、worker が 3 回以上続けて結果を残さずに終わった、または保存した結果を読めない |
 
 - **書かない PR:** `exclude` か `path_globs` で外れた PR には書かない。すでに付いているステータスは残る。GitHub では消せないため。変更ファイルが 100 件を超える PR には、`path_globs` に合うかどうかが分かるまで書かない。
-- **書く人と時期:** 書くのは precheck だけ。実行の最後に、GitHub に出ている状態か文が違うときだけ書く。baseline を記録する初回は書かない。複数の PR の head が同じコミットなら、いちばん悪い状態を書く。
+- **書く人と時期:** 書くのは precheck だけ。実行の最後に、GitHub に出ている状態か文かリンクが違うときだけ書く。baseline を記録する初回は書かない。複数の PR の head が同じコミットなら、いちばん悪い状態を書く。
 - **権限:** `gh` のユーザーに、リポジトリへの push 権限が要る。GitHub に断られたとき、またはほかの何かが同じ名前で書いているときは、書かずに終わり（終了コード `13`）、エージェントが `state/moody-blues/stop.json` に紐づく item を 1 回だけ Needs you にする。検証は止まらない。
 - **見送った指摘:** 見送っても、その head は `failure` のまま。ステータスは検証で見つかったことを示すもので、人の判断は示さない。
 - **crazy-diamond と使うとき:** crazy-diamond は、このステータスを CI として数えない。`failure` になっても、直す worker は動かない。
@@ -436,7 +439,7 @@ python3 scripts/moody-blues/precheck.py --home . [--agent ID] [--skills-home DIR
 | 0 | 検証する PR と空き枠があるか、足りないスキルや読めない `outlook.json` を知らせる必要があり、`state/moody-blues/pending.json` を書いた（`--dry-run` 時は、書くはずだった） |
 | 1 | 対象なし、空き枠なし、実行中（`pending.json` ができてから 15 分以内、またはほかのコマンドが 10 秒を超えて `state.lock` を持っている）、または初回 baseline を記録した |
 | 2 | 使い方の誤り |
-| 10 | 設定エラー、`seen.json` の形式不正、またはリポジトリが見つからない／読めない |
+| 10 | 設定エラー（`report_to: github` で public のリポジトリがあるときも）、`seen.json` の形式不正、またはリポジトリが見つからない／読めない |
 | 11 | `gh` がログインしていない |
 | 12 | `gh` 不在・失敗、または GitHub API エラー |
 | 13 | [コミットステータス](#pr-のコミットステータス)を GitHub に断られた、またはほかの何かが同じ名前で書いている。検証は止まらず、検証する PR がある実行は `0` で終わる |
@@ -468,9 +471,17 @@ python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUM
 
 `write-artifact` は `--input-file` または stdin から JSON を読み、正規化して原子的に保存し、最終 JSON を出力する。成功は `0`、既存ファイルありは `3`、検証・パス・IO エラーは `1`、使い方エラーは `2`。
 
-`publish_pr_artifact: true` のとき、`write-artifact` は先にローカル JSON を保存してから `orca/lib/pr_artifact.py` 経由で `PUT /repos/{owner}/{repo}/pulls/{pr_number}/artifacts/verification-report` を `gh api` で呼び出し、下に書くレポートを公開する。公開の前に、リポジトリの公開範囲を GitHub に聞く。private か internal だと分かったときだけ公開する。public のリポジトリでは、レポートを誰でも読めるためである。公開しなかったときも、失敗として扱う。公開に失敗してもローカル証跡は削除せず、stderr に警告を出して JSON 出力へ `"pr_artifact_published": false` と `"pr_artifact_error"` を含め、終了コード `0` で終わる。成功時は `"pr_artifact_published": true` を含める。`false` のときは `gh` を呼ばない。
+## レポート
 
-レポートは日本語で書く（`orca/lib/verification_text.py`）。順に、結果、今の本番への影響、リリース前に確かめること、設計どおりでも利用者のお金に損が出る動き（すべて）、この PR でできるようになること（例 1 つ）、指摘（マージを止めるものが先）、過去の指摘（番号順にすべて、[見つけたときの内容](#過去の指摘)）、今回と過去の検証の表を載せる。最初の行には過去の指摘の件数も書き、マージを止めるものが残っているか確かめていなければ、そのことも書く。お金の行は、`spec.exceptions` のうち `money_loss` がある行で、それぞれ `when` と `money_loss` を並べる。指摘ではないので、判定にも件数にも入れない。証跡を読む crazy-diamond があれば、同じコミットに[自分のレポート](../crazy-diamond/README.ja.md#公開するレポート)を公開する。各指摘の場所と再現は折りたたむ。`spec.exceptions` と `spec.decisions` の残り、`checked`、`unchecked` は、レポートに出さない。
+レポートの出し先は `report_to` で決める。レポートは、保存した JSON からプログラムが作る。LLM は使わず、JSON は変えない。
+
+**`none`** では、この PC の外にレポートを出さない。`write-artifact` は `gh` を呼ばない。
+
+**`notion`** では、検証したコミットごとに Notion のページを1つ作り、レポートの中身は GitHub に何も出さない。設定の仕方は [Notion のレポート](../../README.ja.md#notion-のレポート)にある。`write-artifact` と[結果の引き継ぎ](#結果の引き継ぎ)は、書くページがあることを `state/moody-blues/reports.json` に残すだけである。設定を読めない間も `write-artifact` は残すので、設定を直した後にページができる。次の precheck が `send_reports.py` を起動し、それがページを書く。precheck は待たない。ページを書けなくても、コミットステータスもマージも止まらない。precheck が stderr にそのレポートの名前を出し、後の実行でもう一度書く。
+
+**`github`** では、`write-artifact` は先にローカル JSON を保存してから `orca/lib/pr_artifact.py` 経由で `PUT /repos/{owner}/{repo}/pulls/{pr_number}/artifacts/verification-report` を `gh api` で呼び出し、下に書くレポートを公開する。公開の前に、リポジトリの公開範囲を GitHub に聞く。private か internal だと分かったときだけ公開する。public のリポジトリでは、レポートを誰でも読めるためである。公開しなかったときも、失敗として扱う。`repositories` に public のリポジトリがあれば、precheck は終了コード `10` で止まる。公開に失敗してもローカル証跡は削除せず、stderr に警告を出して JSON 出力へ `"pr_artifact_published": false` と `"pr_artifact_error"` を含め、終了コード `0` で終わる。成功時は `"pr_artifact_published": true` を含める。
+
+レポートは日本語で書く（`orca/lib/verification_text.py`）。順に、結果、今の本番への影響、リリース前に確かめること、設計どおりでも利用者のお金に損が出る動き（すべて）、この PR でできるようになること（例 1 つ）、指摘（マージを止めるものが先）、過去の指摘（番号順にすべて、[見つけたときの内容](#過去の指摘)）、今回と過去の検証の表を載せる。最初の行には過去の指摘の件数も書き、マージを止めるものが残っているか確かめていなければ、そのことも書く。そのときは、今回の検証に新しい指摘がなくても、最初の行の結果は「不合格」になる。最後に確かめたときに直っていた指摘だけなら「合格」のまま。コミットステータスと Notion の `結果` の列も同じ数え方で、表には検証 1 回ごとの判定を出す。お金の行は、`spec.exceptions` のうち `money_loss` がある行で、それぞれ `when` と `money_loss` を並べる。指摘ではないので、判定にも件数にも入れない。Notion のページに載る検証の表は、そのコミットまで。証跡を読む crazy-diamond があれば、同じコミットに[自分のレポート](../crazy-diamond/README.ja.md#公開するレポート)を公開する。各指摘の場所と再現は折りたたむ。`spec.exceptions` と `spec.decisions` の残り、`checked`、`unchecked` は、レポートに出さない。
 
 ## Automation を有効にする
 
@@ -490,4 +501,4 @@ moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item
 ./orca/automations/moody-blues/tests/test-moody-blues.sh
 ```
 
-隔離された一時ディレクトリ内で `tests/fake_gh.py` に対して実行し、GitHub にはアクセスしない。
+隔離された一時ディレクトリ内で `tests/fake_gh.py` に対して実行し、GitHub、Codex、Notion にはアクセスしない。

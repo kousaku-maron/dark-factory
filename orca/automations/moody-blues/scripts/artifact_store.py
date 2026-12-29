@@ -1,5 +1,6 @@
-"""The saved verification artifacts of moody-blues: one immutable file per PR head, and its report on the PR. Beside them,
-the original of each review: the JSON the review ended with, as the worker got it. Nothing here opens one.
+"""The saved verification artifacts of moody-blues: one immutable file per PR head, and where its report goes. Beside them,
+the original of each review: the JSON the review ended with, as the worker got it. Nothing here opens one, so no report
+has anything of it.
 Python standard library only.
 """
 from __future__ import annotations
@@ -7,11 +8,14 @@ from __future__ import annotations
 import os
 import sys
 
+import state_files
 from artifact_fields import ArtifactError, validate_pr_number, validate_repo, validate_sha
 from artifact_input import normalize_artifact
 from moody_blues import REVIEWS
 from pr_artifact import PrArtifactError, publish_pr_artifact
-from verification_artifacts import list_pr_artifacts
+from report_queue import add, key_of
+from report_to import NOTION
+from verification_artifacts import earlier_findings, list_pr_artifacts, standing_findings
 from verification_text import render_verification_report
 
 PR_ARTIFACT_IDENTIFIER = "verification-report"
@@ -62,6 +66,20 @@ def resolve_review_mode(artifacts_dir, repo, pr_number, current_head_sha):
     return ("incremental", prev["target_sha"].lower())
 
 
+def artifacts_until(artifacts_dir, repo, pr_number, head_sha):
+    """The artifacts of the PR from the one of that commit back, newest first, or [] when the commit has none."""
+    artifacts = list_pr_artifacts(artifacts_dir, repo, pr_number)
+    at = next((i for i, a in enumerate(artifacts) if a["target_sha"].lower() == head_sha.lower()), len(artifacts))
+    return artifacts[at:]
+
+
+def standing_severities(artifacts):
+    """The severity of each finding that may still be wrong at the newest of these artifacts. Its own verdict is not
+    enough: a clean base merge has no findings while an earlier one still stands."""
+    standing = standing_findings(artifacts[0], artifacts[1:])
+    return [e.finding.get("severity") for e in earlier_findings(artifacts) if e.fingerprint in standing]
+
+
 def _require_originals(originals_dir, artifact):
     head = (artifact["repo"], artifact["pr_number"], artifact["target_sha"])
     missing = [skill for skill in artifact["skills_run"]
@@ -72,13 +90,19 @@ def _require_originals(originals_dir, artifact):
             f"state.py write-original {' '.join(map(str, head))} {review}" for review in missing))
 
 
-def save_artifact(writer, artifacts_dir, originals_dir, raw, *, base_sha):
+def save_artifact(writer, state, artifacts_dir, originals_dir, raw, *, base_sha, report_to):
     """Normalizes and saves an artifact, and returns it. Its finding numbers depend on the artifacts saved so far, so both
-    happen under the lock of the writer."""
+    happen under the lock of the writer. When reports go to Notion, its page is due from now on, and also when report_to is
+    None: the config cannot be read, and send_reports.py looks at the one that is there when it runs."""
     artifact = normalize_artifact(raw, artifacts_dir, base_sha)
     _require_originals(originals_dir, artifact)
-    writer.write_artifact(
-        artifact_path(artifacts_dir, artifact["repo"], artifact["pr_number"], artifact["target_sha"]), artifact)
+    repo, pr_number, sha = artifact["repo"], artifact["pr_number"], artifact["target_sha"]
+    path = artifact_path(artifacts_dir, repo, pr_number, sha)
+    if report_to is None or report_to.to == NOTION:
+        # Before the artifact: a run that dies in between leaves a report of nothing, which is dropped, and none is lost.
+        reports = state_files.read_json(state.reports) or {}
+        writer.write_reports(add(reports, key_of(repo, pr_number, sha)))
+    writer.write_artifact(path, artifact)
     return artifact
 
 

@@ -33,7 +33,7 @@
 | 部品 | すること | 外に書くもの |
 |---|---|---|
 | [`aerosmith`](./orca/automations/aerosmith/README.ja.md) | 自分に割り当てられた Notion のチケットから draft PR を作る | GitHub のブランチと PR、チケット本文への追記 |
-| [`moody-blues`](./orca/automations/moody-blues/README.ja.md) | 自分の open な PR を別の AI に検証させ、結果を残す | 既定では何も書かない。設定すると PR にレポートとコミットステータス |
+| [`moody-blues`](./orca/automations/moody-blues/README.ja.md) | 自分の open な PR を別の AI に検証させ、結果を残す | 既定では何も書かない。設定すると、レポート（PR か [Notion](./orca/README.ja.md#notion-のレポート)）とコミットステータス |
 | [`crazy-diamond`](./orca/automations/crazy-diamond/README.ja.md) | コンフリクト、CI の失敗、コメントを直して push する | PR と、その上に積んだ自分の PR のブランチ、返信の下書き、リアクション。設定するとコメント、レポート、コミットステータス |
 | [`harvest`](./orca/automations/harvest/README.ja.md) | チケット・PR・issue を紐付けて、チケットの状態を管理する。状態の食い違いは、設定した原因のものだけ自動で直し、ほかは人に聞く | 許したときだけ、チケットのステータスとリンク |
 

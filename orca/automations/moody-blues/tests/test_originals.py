@@ -113,7 +113,7 @@ class Originals(ScriptCase):
         self.assert_nothing_saved()
 
     def test_nothing_reads_what_is_in_it(self):
-        self.write_config(CONFIG + "publish_pr_artifact: true\n")
+        self.write_config(CONFIG + "report_to: github\n")
         self.github()
 
         def outputs():

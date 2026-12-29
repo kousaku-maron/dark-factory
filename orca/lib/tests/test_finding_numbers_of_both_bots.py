@@ -41,9 +41,10 @@ class FindingNumbersOfBothBotsTests(unittest.TestCase):
         os.chmod(gh, 0o755)
         config = os.path.join(self.home, "config", "automations")
         os.makedirs(config)
-        for bot, extra in (("moody-blues", ""), ("crazy-diamond", "verifier_artifacts_dir: state/verifications\n")):
+        for bot, extra in (("moody-blues", "report_to: github\n"),
+                           ("crazy-diamond", "publish_pr_artifact: true\nverifier_artifacts_dir: state/verifications\n")):
             with open(os.path.join(config, f"{bot}.yaml"), "w", encoding="utf-8") as f:
-                f.write(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n{extra}")
+                f.write(f"repositories:\n  - {REPO}\n{extra}")
 
     def save_json(self, path, data):
         path = os.path.join(self.home, path)

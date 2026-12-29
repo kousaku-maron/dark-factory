@@ -81,6 +81,45 @@ When crazy-diamond pushes, the new commit goes back to CI and verification. By d
 
 ![A new commit on the pull request goes to CI. When CI passes, a worker of moody-blues, an AI, verifies the commit and saves pass or fail in the result file. You read the result, mark the pull request ready, and merge it. When CI fails, crazy-diamond, a program, checks its push count. Under the limit, a worker, an AI, fixes the failure and pushes, and the new commit goes around again. At the limit, you reset the count or take over. With verifier_artifacts_dir set, the findings in the result file also go to crazy-diamond.](./assets/verify-and-fix.svg)
 
+## Reports in Notion
+
+moody-blues and crazy-diamond write a report about each pull request they work on: what a verification found, and what was decided about each finding. `report_to` in the config of moody-blues says where its report goes. crazy-diamond does not read `report_to` yet, and stops with a config error when it is in its config.
+
+| `report_to` | Where the report goes |
+|---|---|
+| `none` (default) | Nowhere. It stays in the bot's home |
+| `github` | On the pull request, only in a private or internal repository. The precheck stops with a config error when one of its `repositories` is public. When GitHub does not say whether a repository is, nothing of the report goes there |
+| `notion` | A page in Notion for each pull request and commit. GitHub gets nothing of the report. The commit status, when you turn it on, shows a state and counts, and opens the page |
+
+To set up `notion`:
+
+1. Connect Notion in Codex. The bot writes through that connector, without running a model.
+2. Make a Notion database with the columns below. Their names are Japanese: copy each one, and the options of the two selects, from [`report_page_text.py`](./lib/report_page_text.py). Both bots can use the same database. Share it only with the people who may read the reports.
+
+   | Column | Type | Holds |
+   |---|---|---|
+   | `TITLE` | Title | The number and title of the pull request |
+   | `REPOSITORY` | Text | `OWNER/REPO` |
+   | `PR_URL` | URL | The URL of the pull request |
+   | `COMMIT` | Text | The commit the report is about |
+   | `KIND` | Select | `VERIFICATION` (moody-blues) or `TRIAGE` (crazy-diamond) |
+   | `RESULT` | Select | `PASSED` or `FAILED` (moody-blues); `WAITS_FOR_OWNER`, `UNDECIDED`, or `DECIDED` (crazy-diamond) |
+   | `BLOCKING` | Number | How many findings block the merge |
+
+3. Set this in the config. `data_source` is the URL that Notion gives for the data source of that database, or its UUID.
+
+   ```yaml
+   report_to: notion
+   notion:
+     link_name: "Example"   # the name of Codex's Notion connector
+     data_source: "collection://00000000-0000-0000-0000-000000000000"
+   ```
+
+- **A page is overwritten when its report changes**, so do not write on it. The report is made by a program from the JSON in the bot's home, which stays the source.
+- **Writing a page holds nothing up.** The precheck starts a process of its own for it and does not wait. That process ends after 120 seconds, and the next run writes what is left. Until the page is there, the commit status opens the pull request.
+- **When Notion fails**, the commit status is written all the same, and the report does not go to GitHub instead. The precheck names the report and the error on stderr, and a run at least 10 minutes later tries again, also when the report already has a page. Notion may still carry out what the failed run asked for: a new page, or an older text on the page there is. What comes even later stays as a second page, or as the older text until the report changes again.
+- **What this does not prevent:** in a public repository, the diff of a fix still lets a reader infer what was wrong. And that the AI keeps a finding out of its commit messages, pull request descriptions, and replies is only an instruction, not a lock.
+
 ## Worker models
 
 A worker uses the first model that is set in this order:
