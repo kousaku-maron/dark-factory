@@ -1,7 +1,7 @@
 """Which reports have to be written to Notion, and which page each has. Pure functions on what a bot saves as reports.json:
 
     {"<OWNER/REPO>#<number>@<sha>": {"due": token or null, "page": page id or null, "digest": of what the page has or null,
-                                     "tried_at": ISO time or null, "error": text or null}}
+                                     "tried_at": ISO time of the last write or null, "error": text or null}}
 
 A report is due while "due" is set. add gives it a new token, so what becomes due while the page is on its way stays due
 when that write ends. ready says which of them a run may write now. A closed PR keeps its entries, because its owner can
@@ -15,7 +15,8 @@ import uuid
 
 from notion_codex import page_url
 
-# Notion may still make a page after the run that asked for it ended, and nobody has measured how long that takes.
+# Notion may still carry out a write after the run that asked for it ended, and may not list a page that it just made.
+# Nobody has measured how long that takes.
 WAIT_FOR_PAGE = datetime.timedelta(minutes=10)
 
 
@@ -42,9 +43,14 @@ def waiting(reports):
 
 
 def ready(reports, now):
-    """The keys of waiting that may be written now. One that was tried and has no page is left alone for a while: its page
-    may still come, and a run that does not find it would make a second one."""
-    return [key for key in waiting(reports) if reports[key]["page"] or not _just_tried(reports[key]["tried_at"], now)]
+    """The keys of waiting that may be written now. One whose last write has no known end, so that it has no digest, is left
+    alone for a while: Notion may still make the page, and the next run a second one, or put the old text over a newer one."""
+    return [key for key in waiting(reports) if reports[key]["digest"] or not _just_tried(reports[key]["tried_at"], now)]
+
+
+def new_page(reports, key, now):
+    """The page of a report of ready while Notion may not list it yet, or None. One that is not listed later is gone."""
+    return reports[key]["page"] if _just_tried(reports[key]["tried_at"], now) else None
 
 
 def _just_tried(tried_at, now):
@@ -70,15 +76,15 @@ def tried(reports, key, now):
     return _with(reports, key, digest=None, tried_at=now)
 
 
-def sent(reports, key, due, page, digest, now):
-    """The page has what was due with that token."""
+def sent(reports, key, due, page, digest, tried_at):
+    """The page has what was due with that token, since the write at tried_at."""
     left = reports.get(key, {}).get("due")
-    return _with(reports, key, due=None if left == due else left, page=page, digest=digest, tried_at=now, error=None)
+    return _with(reports, key, due=None if left == due else left, page=page, digest=digest, tried_at=tried_at, error=None)
 
 
 def failed(reports, key, error, now):
-    """The write ended with that error and is tried again. The page may have the new text or the old one, so its digest says
-    nothing any more."""
+    """The write ended with that error and is tried again. The page may have the new text or the old one, or get the new one
+    later, so its digest says nothing any more."""
     return _with(reports, key, digest=None, tried_at=now, error=error)
 
 

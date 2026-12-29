@@ -59,19 +59,26 @@ class ReportQueueTest(unittest.TestCase):
         reports = queue.failed(reports, b, "e", "2026-12-28T10:01:00+00:00")
         self.assertEqual(queue.waiting(reports), [c, d, b, a])
 
-    def test_a_report_without_a_page_is_ready_again_ten_minutes_after_it_was_tried(self):
-        a, b, c = (queue.key_of(REPO, n, SHA1) for n in range(1, 4))
+    def test_a_write_without_a_known_end_is_ready_again_after_ten_minutes_and_one_that_was_done_at_once(self):
+        a, b, c, d = (queue.key_of(REPO, n, SHA1) for n in range(1, 5))
         tried = "2026-12-28T10:00:00+00:00"
-        reports = added(a, b, c)
-        reports = queue.add(queue.sent(reports, b, reports[b]["due"], PAGE, "digest", "2026-12-28T09:00:00+00:00"), b)
+        reports = added(a, b, c, d)
+        for key, at in ((b, "2026-12-28T09:00:00+00:00"), (d, tried)):
+            reports = queue.add(queue.sent(reports, key, reports[key]["due"], PAGE, "digest", at), key)
         for ended in (lambda r, key: queue.tried(r, key, tried), lambda r, key: queue.failed(r, key, "boom", tried)):
-            after = ended(ended(reports, a), b)
-            self.assertEqual(queue.waiting(after), [c, a, b])
-            for now, ready in (("2026-12-28T10:00:00+00:00", [c, b]), ("2026-12-28T10:09:59+00:00", [c, b]),
-                               ("2026-12-28T10:10:00+00:00", [c, a, b]),
-                               ("2026-12-28T09:00:00+00:00", [c, a, b])):  # the clock was wrong before
+            after = ended(ended(reports, a), b)  # b has a page, a has none
+            self.assertEqual(queue.waiting(after), [c, a, b, d])
+            for now, ready in ((tried, [c, d]), ("2026-12-28T10:09:59+00:00", [c, d]),
+                               ("2026-12-28T10:10:00+00:00", [c, a, b, d]),
+                               ("2026-12-28T09:00:00+00:00", [c, a, b, d])):  # the clock was wrong before
                 with self.subTest(now=now):
                     self.assertEqual(queue.ready(after, now), ready)
+
+    def test_a_page_is_new_for_ten_minutes_after_it_was_written(self):
+        reports = added(KEY1, KEY2)
+        reports = queue.sent(reports, KEY1, reports[KEY1]["due"], PAGE, "digest", "2026-12-28T10:00:00+00:00")
+        for now, page in (("2026-12-28T10:09:59+00:00", PAGE), ("2026-12-28T10:10:00+00:00", None)):
+            self.assertEqual((queue.new_page(reports, KEY1, now), queue.new_page(reports, KEY2, now)), (page, None))
 
     def test_the_keys_of_a_pr_are_of_that_number_and_repository_only(self):
         reports = added(KEY1, queue.key_of(REPO, 70, SHA1), KEY2, queue.key_of("example-org/example-lib", 7, SHA1))
