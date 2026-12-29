@@ -138,7 +138,7 @@ mark_required() { grep -qxF "$MARK" <<< "$required"; }
 # to this repository do it, never a fork. So every push must be Dependabot's or
 # the owner's, and the one of this head must be among them.
 dependabot_reason() {
-  local pushes others
+  local pushes others strangers
   case "$ECOSYSTEM/$UPDATE_TYPE" in
     npm_and_yarn/version-update:semver-major)
       if ! mark_required; then
@@ -171,11 +171,12 @@ dependabot_reason() {
   others=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/commits?per_page=100" \
     --jq '.[] | select(.author.login != "'"$DEPENDABOT"'" or .commit.verification.verified != true) | [.sha, .author.login // "-"] | @tsv') \
     || { echo "GitHub did not list the commits."; return; }
-  if [ -z "$others" ]; then
+  strangers=$(awk -F'\t' -v owner="$OWNER" 'NF && $2 != owner' <<< "$others") \
+    || { echo "The authors of the commits could not be read."; return; }
+  if [ -n "$strangers" ]; then
+    printf "These commits are neither verified Dependabot commits nor the owner's:\n%s\n" "$strangers"
+  elif [ -z "$others" ]; then
     held_files_reason deploy
-  elif cut -f2 <<< "$others" | grep -qvxF "$OWNER"; then
-    printf "These commits are neither verified Dependabot commits nor the owner's:\n%s\n" \
-      "$(awk -F'\t' -v owner="$OWNER" '$2 != owner' <<< "$others")"
   else
     held_files_reason
   fi
