@@ -356,6 +356,59 @@ class Pages(ReportHome):
         self.wait_for_sender()
         self.assertEqual(len(self.pages()), 1)
 
+    def test_publish_triage_says_when_the_page_cannot_be_written_yet(self):
+        def publish(code):
+            out = json.loads(self.state_py("publish-triage", "--repo", REPO, "--pr", "1", code=code).stdout)
+            self.wait_for_sender()
+            return out
+
+        self.two_findings()
+        self.ask_and_decline()
+        self.notion.trouble(fake_codex.CREATE, "refuse")
+        self.assertEqual(publish(0)["result"], "queued")
+        self.notion.no_trouble()
+        starts, tried_at = len(self.notion.starts), datetime.datetime.fromisoformat(self.entry()["tried_at"])
+        out = publish(1)
+        self.assertEqual((out["result"], len(self.notion.starts), self.pages()), ("waiting", starts, []))
+        self.assertIn(f"run this again after {(tried_at + datetime.timedelta(minutes=10)).isoformat()}", out["why"])
+        self.assertIn("Notion refuses this", out["why"])
+        self.ten_minutes_pass()
+        self.assertEqual(publish(0)["result"], "queued")
+        self.assertEqual(len(self.pages()), 1)
+        self.assertEqual(publish(0)["result"], "queued")  # a page that is there is written again at once
+
+    def test_what_a_command_records_while_the_config_is_broken_reaches_every_page_once_it_is_mended(self):
+        self.two_findings()
+        self.ask_and_decline()
+        self.tick()
+        self.later_run()
+        self.tick()
+        self.tick()
+        self.assertEqual([page[:2] for page in self.pages()], [(SHA1, "判断待ち"), (SHA2, "判断待ち")])
+        self.set_prs(pr_node(2))  # the PR is closed, so no precheck looks at its commits any more
+        self.tick()
+        self.report_to("notion", link_name="")
+        r = self.answer("Q1", "--answer", ANSWER, "--disposition", "wontfix")
+        self.assertIn("warning: the report goes nowhere until this config error is fixed: ", r.stderr)
+        self.assertEqual(self.precheck().returncode, 10)
+        self.assertEqual(json.loads(self.state_py("publish-triage", "--repo", REPO, "--pr", "1", code=1).stdout)["result"],
+                         "failed")
+        self.report_to("notion")
+        self.tick()
+        self.assertEqual([page[:3] for page in self.pages()], [(SHA1, "対応ずみ", 0), (SHA2, "対応ずみ", 0)])
+
+    def test_a_question_a_worker_closed_does_not_count_as_decided_while_the_finding_is_still_there(self):
+        self.two_findings()
+        self.ask_and_decline()
+        self.tick()
+        self.answer("Q1", "--answer", ANSWER, "--actor", "worker")
+        self.later_run()
+        self.tick()
+        self.tick()
+        [(_, result, blocking, content)] = [page for page in self.pages() if page[0] == SHA2]
+        self.assertEqual((result, blocking), ("未対応あり", 1))
+        self.assertIn("質問を取り下げたがまだある 1 件（指摘1）", content)
+
     def test_an_answer_after_the_pr_is_closed_changes_the_page_that_shows_the_question(self):
         self.two_findings()
         self.round([question(CRASH)], [record(SPLIT)])  # the page is about the fix, and the question about SHA1

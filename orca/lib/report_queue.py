@@ -44,14 +44,18 @@ def waiting(reports):
 def ready(reports, now):
     """The keys of waiting that may be written now. One that was tried and has no page is left alone for a while: its page
     may still come, and a run that does not find it would make a second one."""
-    return [key for key in waiting(reports) if reports[key]["page"] or not _just_tried(reports[key]["tried_at"], now)]
+    return [key for key in waiting(reports) if waits_until(reports, key, now) is None]
 
 
-def _just_tried(tried_at, now):
-    if not tried_at:
-        return False
-    age = datetime.datetime.fromisoformat(now) - datetime.datetime.fromisoformat(tried_at)
-    return datetime.timedelta(0) <= age < WAIT_FOR_PAGE  # less than 0 when the clock was wrong
+def waits_until(reports, key, now):
+    """The time from which ready has that report, or None when it does not have to wait."""
+    page, tried_at = reports[key]["page"], reports[key]["tried_at"]
+    if page or not tried_at:
+        return None
+    tried = datetime.datetime.fromisoformat(tried_at)
+    age = datetime.datetime.fromisoformat(now) - tried
+    # Less than 0 when the clock was wrong.
+    return (tried + WAIT_FOR_PAGE).isoformat() if datetime.timedelta(0) <= age < WAIT_FOR_PAGE else None
 
 
 def link_of(reports, key):

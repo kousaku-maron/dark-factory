@@ -72,6 +72,8 @@ class ReportQueueTest(unittest.TestCase):
                                ("2026-12-28T09:00:00+00:00", [c, a, b])):  # the clock was wrong before
                 with self.subTest(now=now):
                     self.assertEqual(queue.ready(after, now), ready)
+                    self.assertEqual({key: queue.waits_until(after, key, now) for key in (a, b, c)}, {
+                        a: None if a in ready else "2026-12-28T10:10:00+00:00", b: None, c: None})
 
     def test_the_keys_of_a_pr_are_of_that_number_and_repository_only(self):
         reports = added(KEY1, queue.key_of(REPO, 70, SHA1), KEY2, queue.key_of("example-org/example-lib", 7, SHA1))

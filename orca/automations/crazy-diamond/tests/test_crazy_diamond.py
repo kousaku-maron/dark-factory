@@ -2724,7 +2724,7 @@ class VerifierTriageTests(BotHome):
             "--disposition", "wontfix", "--actor", "owner", "--reason", "ask",
         )
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("warning: making no report due to config error:", r.stderr)
+        self.assertIn("warning: the report goes nowhere until this config error is fixed:", r.stderr)
         self.assertNotIn("pr_artifact_published", json.loads(r.stdout))
         self.assertEqual(len(self.read_call_entries()), calls_before)
 

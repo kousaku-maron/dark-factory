@@ -27,7 +27,7 @@ from pr_artifact import NotPrivateError, PrArtifactError, publish_pr_artifact, r
 from report_to import GITHUB, NOTION
 from verification_artifacts import artifact_findings, list_pr_artifacts, past_findings, standing_findings
 
-PUBLISHED, QUEUED, CURRENT, NOTHING, FAILED = "published", "queued", "current", "nothing", "failed"
+PUBLISHED, QUEUED, WAITING, CURRENT, NOTHING, FAILED = "published", "queued", "waiting", "current", "nothing", "failed"
 MAX_ROUNDS = 3  # a log that changes while the report is on its way is published again
 
 
@@ -90,8 +90,9 @@ def _saved(state, to, repo, pr_number, sha):
 
 def queue(state, artifacts_dir, repo, pr_number, sha, by_hand=False):
     """Makes the page of the report on commit sha due, for the same commits as publish. Returns (QUEUED, CURRENT, NOTHING,
-    or FAILED, why). What triage-reports.json remembers may be from before the reports went to Notion, so it counts only for
-    a commit that is in reports.json, and with by_hand not at all."""
+    or FAILED, why), or (WAITING, why) when it is due and may not be written yet (report_queue.ready). What
+    triage-reports.json remembers may be from before the reports went to Notion, so it counts only for a commit that is in
+    reports.json, and with by_hand not at all."""
     key = report_queue.key_of(repo, pr_number, sha)
     try:
         _, entries, before, made_from = _saved(state, NOTION, repo, pr_number, sha)
@@ -102,10 +103,16 @@ def queue(state, artifacts_dir, repo, pr_number, sha, by_hand=False):
         if why:
             return NOTHING, why
         with state_writer.locked(state) as writer:
-            writer.write_reports(report_queue.add(state_files.read_json(state.reports, {}), key))
+            reports = report_queue.add(state_files.read_json(state.reports, {}), key)
+            writer.write_reports(reports)
             _remember(writer, state, f"{repo}#{pr_number}", made_from)
     except state_writer.LockBusy as e:
         return FAILED, str(e)
+    until = report_queue.waits_until(reports, key, state_files.now_iso())
+    if until:
+        error = reports[key]["error"]
+        return WAITING, (f"the last try to write the page of {sha} made none{f' ({error})' if error else ''}, and Notion may "
+                         f"still make it: run this again after {until}, unless a precheck has written it by then")
     return QUEUED, f"scripts/send_reports.py writes the page of {sha} to Notion"
 
 

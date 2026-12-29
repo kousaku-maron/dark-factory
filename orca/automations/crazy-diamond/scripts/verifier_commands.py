@@ -23,7 +23,7 @@ import verifier_findings
 import verifier_log
 import verifier_questions
 import verifier_triage
-from report_to import GITHUB, NONE, NOTION, ReportTo
+from report_to import GITHUB, NONE, NOTION
 from verification_artifacts import finding_fingerprint, list_pr_artifacts
 
 RECORD_TRIAGE_USAGE = (
@@ -55,14 +55,15 @@ def parse_item_flag(opts):
 
 
 def verifier_config(home):
-    """(report_to, verifier_artifacts_dir), or the defaults with a warning when the config is broken."""
+    """(where the reports go, verifier_artifacts_dir), or (None, None) when the config cannot be read, so that nobody can say
+    now."""
     try:
         cfg = crazy_diamond.load_config(home)
-        return cfg.report_to, cfg.verifier_artifacts_dir
+        return cfg.report_to.to, cfg.verifier_artifacts_dir
     except crazy_diamond.ConfigError as e:
         if os.path.exists(os.path.join(home, crazy_diamond.CONFIG_REL)):
-            print(f"warning: making no report due to config error: {e}", file=sys.stderr)
-        return ReportTo(), None
+            print(f"warning: the report goes nowhere until this config error is fixed: {e}", file=sys.stderr)
+        return None, None
 
 
 def read_logs(state):
@@ -72,17 +73,18 @@ def read_logs(state):
 
 
 def queue_page(report_to, writer, state, written, *, answers=False):
-    """triage_report.queue_page, when the reports go to Notion."""
-    if report_to.to == NOTION:
+    """triage_report.queue_page, when the reports go to Notion, and also when report_to is None: send_reports.py looks at the
+    config that is there when it runs."""
+    if report_to in (None, NOTION):
         triage_report.queue_page(writer, state, written, answers=answers)
 
 
 def emit_published(state, output, report_to, logs, written, verifier_artifacts_dir):
-    """Publishes the report of the PR of written when the reports go to GitHub, and prints output with the result. Call it
-    outside state.lock."""
-    if report_to.to == NONE:
+    """Publishes the report of the PR of written when the reports go to GitHub, and prints output with the result. When
+    report_to is None, the next precheck that can read the config looks at the report again. Call it outside state.lock."""
+    if report_to == NONE:
         return cli_args.emit(output)
-    if report_to.to == GITHUB:
+    if report_to == GITHUB:
         lines, entries = logs
         error = triage_report.publish_verification_triage(
             entries, verifier_questions.fold(lines, entries), written, verifier_artifacts_dir)
@@ -157,7 +159,7 @@ def record_triage(home, state, args, report_to, verifier_artifacts_dir):
             queue_page(report_to, writer, state, recorded,
                        answers=recorded["actor"] == "owner" and recorded["commit_sha"] is None)
             writer.append_triage([recorded])
-            logs = read_logs(state) if report_to.to == GITHUB else None
+            logs = read_logs(state) if report_to == GITHUB else None
     except record_fields.TriageError as e:
         return cli_args.usage_exit(f"invalid triage entry: {e}")
 
@@ -314,14 +316,18 @@ def publish_triage(home, state, args, report_to, verifier_artifacts_dir):
         repo, pr_number = cli_args.parse_repo_flag(opts["--repo"]), cli_args.parse_number_flag(opts, "--pr")
     except ValueError as e:
         return cli_args.usage_exit(str(e))
-    if report_to.to == NONE or not verifier_artifacts_dir:
+    if report_to is None:
+        cli_args.emit({"result": standing_triage.FAILED,
+                       "why": "the config cannot be read, so nobody can say where the report goes"})
+        return 1
+    if report_to == NONE or not verifier_artifacts_dir:
         return cli_args.emit({"result": standing_triage.NOTHING,
                               "why": f"the config has report_to: {NONE}, or lacks verifier_artifacts_dir"})
     artifacts = list_pr_artifacts(verifier_artifacts_dir, repo, pr_number)
     if not artifacts:
         return cli_args.emit({"result": standing_triage.NOTHING, "why": f"no verifier artifact of {repo}#{pr_number} is saved"})
     sha = artifacts[0]["target_sha"]
-    if report_to.to == NOTION:
+    if report_to == NOTION:
         result, why = standing_triage.queue(state, verifier_artifacts_dir, repo, pr_number, sha, by_hand=True)
         if result == standing_triage.QUEUED:
             send_reports.start(home)
@@ -329,7 +335,7 @@ def publish_triage(home, state, args, report_to, verifier_artifacts_dir):
         result, why = standing_triage.publish(state, verifier_artifacts_dir, repo, pr_number, sha, seconds=60,
                                               ask_github=True)
     cli_args.emit({"result": result, "target_sha": sha, "why": why})
-    return 1 if result == standing_triage.FAILED else 0
+    return 1 if result in (standing_triage.FAILED, standing_triage.WAITING) else 0
 
 
 def list_log(cmd, args, read):

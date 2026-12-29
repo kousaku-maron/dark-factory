@@ -69,10 +69,14 @@ _WAITING = "オーナーの判断待ち"
 _UNRECORDED = "答えた後の記録がまだない"
 _MOOT = "聞く必要がなくなった"
 _NO_RECORD = "扱いの記録がない"
+# There was a decision, and it does not hold any more: the finding was declined as a suggestion and blocks the merge now, or
+# a worker closed its question and the newest run still has it.
+_BLOCKS_NOW = "決めた後にマージを止める指摘になった"
+_STILL_THERE = "質問を取り下げたがまだある"
 _DECIDED = tuple(_DISPOSITION[key] for key in ("fixed", "wontfix", "follow_up", "false_positive"))
 _NOT_TRIAGED = _DISPOSITION["not_triaged"]
 # In the order the triage counts them.
-_STATES = (*_DECIDED, _WAITING, _UNRECORDED, _MOOT, _NOT_TRIAGED, _NO_RECORD)
+_STATES = (*_DECIDED, _WAITING, _UNRECORDED, _MOOT, _BLOCKS_NOW, _STILL_THERE, _NOT_TRIAGED, _NO_RECORD)
 _AI, _OWNER = "AI の判断", "オーナーの判断"
 
 _DETAILS_RE = re.compile(r"<details>.*?</details>", re.S)
@@ -634,6 +638,30 @@ def _past_fingerprints(artifacts):
     return [e["fingerprint"] for a in artifacts[:1] for e in past_findings(a) if isinstance(e.get("fingerprint"), str)]
 
 
+def _standing(artifacts):
+    return {fp for a in artifacts[:1] for fp in standing_findings(a, artifacts[1:])}
+
+
+def _solved(artifacts):
+    """The findings that the newest run saw solved."""
+    return set(_past_fingerprints(artifacts)) - _standing(artifacts)
+
+
+def _severities(latest, artifacts):
+    return {**{fp: entry.get("severity") for fp, entry in latest.items()},
+            **{e.fingerprint: e.finding.get("severity") for e in earlier_findings(artifacts)}}
+
+
+def _unsettled(states, latest, artifacts):
+    """{fingerprint: _BLOCKS_NOW or _STILL_THERE} of the findings whose decision does not hold any more."""
+    severities = _severities(latest, artifacts)
+    blocks_now = {fp for fp, state in states.items()
+                  if state in _DECIDED and latest[fp]["disposition"] != "fixed"
+                  and latest[fp].get("severity") == "suggestion" and severities[fp] == "blocking"}
+    return {**dict.fromkeys(blocks_now - _solved(artifacts), _BLOCKS_NOW),
+            **{fp: _STILL_THERE for fp in _standing(artifacts) if states[fp] == _MOOT}}
+
+
 def _latest_and_states(entries, questions, artifacts):
     """({fingerprint: its latest record}, {fingerprint: one of _STATES}). The findings of the newest artifact have a state
     too, new and past."""
@@ -641,27 +669,18 @@ def _latest_and_states(entries, questions, artifacts):
     for entry in entries:
         latest.setdefault(entry["fingerprint"], entry)
     raised = [finding_fingerprint(f) for a in artifacts[:1] for f in artifact_findings(a)]
-    return latest, {**dict.fromkeys([*_past_fingerprints(artifacts), *raised], _NO_RECORD),
-                    **_finding_states(latest, questions)}
+    states = {**dict.fromkeys([*_past_fingerprints(artifacts), *raised], _NO_RECORD), **_finding_states(latest, questions)}
+    return latest, {**states, **_unsettled(states, latest, artifacts)}
 
 
 def triage_result(entries, questions, artifacts=()):
     """(one of the results of report_page_text, how many blocking findings have no decision) of one PR.
 
     entries and artifacts are those of render_verification_triage, and questions the ones it gets without their context. A
-    finding that the newest run saw solved needs no decision any more, and one that was declined as a suggestion and blocks
-    the merge now needs a new one."""
+    finding that the newest run saw solved needs no decision any more."""
     latest, states = _latest_and_states(entries, questions, artifacts)
-    severities = {**{fp: entry.get("severity") for fp, entry in latest.items()},
-                  **{e.fingerprint: e.finding.get("severity") for e in earlier_findings(artifacts)}}
-    solved = set(_past_fingerprints(artifacts)) - {fp for a in artifacts[:1] for fp in standing_findings(a, artifacts[1:])}
-
-    def decided(fp):
-        declined_as_suggestion = (states[fp] in _DECIDED and latest[fp]["disposition"] != "fixed"
-                                  and latest[fp].get("severity") == "suggestion")
-        return states[fp] in (*_DECIDED, _MOOT) and not (declined_as_suggestion and severities[fp] == "blocking")
-
-    undecided = [fp for fp in states if fp not in solved and not decided(fp)]
+    severities, solved = _severities(latest, artifacts), _solved(artifacts)
+    undecided = [fp for fp in states if fp not in solved and states[fp] not in (*_DECIDED, _MOOT)]
     result = (report_page_text.WAITS_FOR_OWNER if _WAITING in states.values() else
               report_page_text.UNDECIDED if undecided else report_page_text.DECIDED)
     return result, sum(severities.get(fp) == "blocking" for fp in undecided)
@@ -729,12 +748,18 @@ def render_verification_triage(repo, pr_number, title, entries, questions, label
     for fingerprint in order:
         entry, state = latest.get(fingerprint), states[fingerprint]
         why, evidence = [], []
-        if fingerprint in decided:
+        if fingerprint in decided or state == _BLOCKS_NOW:
             if entry.get("grounds"):
                 why, evidence = _grounds_lines(entry["grounds"])
             if entry.get("item"):
                 why = [f"- **登録したアイテム**: {_item(entry['item'])}"]
-            what = f"{_bold(state)}（{_decider(entry, questions)[1]}{_commit(entry)}）。{_line(entry['reason'])}"
+            decision = f"（{_decider(entry, questions)[1]}{_commit(entry)}）"
+            what = f"{_bold(state)}{decision}。{_line(entry['reason'])}"
+            if state == _BLOCKS_NOW:
+                what = (f"{_bold(state)}。提案だったときの扱いは{_DISPOSITION[entry['disposition']]}{decision}。そのときの理由: "
+                        f"{_line(entry['reason'])}")
+        elif state == _STILL_THERE:
+            what = f"{_bold(state)}。上の「決まったこと」で取り下げた質問の指摘が、最新の検証に残っている。"
         elif state == _NOT_TRIAGED:
             what = f"{_bold(state)}。AI が指摘に対応できる回数の上限に先に達したので、AI はこの指摘をまだ見ていない。"
         elif state == _NO_RECORD:

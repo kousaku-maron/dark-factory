@@ -776,7 +776,13 @@ class QuestionTests(QuestionHome):
         self.needs_you(code=1)
         body = self.reports()[-1]["body"]
         self.assertRegex(body, r"- \*\*聞く必要がなくなった\*\*（AI の判断、.* UTC）: 注文の画面を消した\n")
-        self.assertIn("**決めてほしいこと: なし。** 指摘 2 件のうち、聞く必要がなくなった 2 件（指摘1、指摘2）。どれも AI の判断。", body)
+        self.assertIn("**決めてほしいこと: なし。** 指摘 2 件のうち、質問を取り下げたがまだある 2 件（指摘1、指摘2）。番号は", body)
+
+        # Only a run that does not see the findings any more settles them.
+        self.verify(SHA3, created_at="2026-12-28T10:00:00Z", past_findings=[
+            {"fingerprint": fp(s), "status": "resolved", "checked_by": "verifier"} for s in (CRASH, SPLIT)])
+        self.precheck()
+        self.assertIn("指摘 2 件のうち、聞く必要がなくなった 2 件（指摘1、指摘2）。どれも AI の判断。", self.reports()[-1]["body"])
 
         # What a worker records after that is the worker's decision.
         self.verify(SHA2, (CRASH, "blocking"))
