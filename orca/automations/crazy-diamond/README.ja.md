@@ -420,7 +420,7 @@ authors:
 - **検証:** `verifier_artifacts_dir` を設定すると、moody-blues が検証しない head は `pending` のまま残る。2つの Automation の `authors` と除外の設定をそろえる。moody-blues を入れる前からある head は、次のコミットで検証される。
 - **書かない PR:** `exclude` で外れた PR と、検索で返る 20 件に入っていない PR には書かない。すでに付いているステータスは残る。GitHub では消せないため。ruleset でこのステータスを必須にすると、そうした PR は bypass しないとマージできない。
 - **書く人と時期:** 書くのは precheck だけ。実行の最後に、GitHub に出ている状態か文かリンクが違うときだけ書く。そのため、`success` の後に来たコメントは、すぐではなく次の precheck で反映される。baseline を記録する初回は書かない。エージェントが変化を扱っている間は、正しくなくなった `success` を取り消すだけ。複数の PR の head が同じコミットなら、いちばん悪い状態を書く。
-- **リンク**は PR を開く。`report_to: notion` のときは、その head のレポートのページができると、そのページを開く。
+- **リンク**は PR を開く。`report_to: notion` のときは、その head のレポートのページができると、そのページを開く。ページより先にマージされたり閉じられたりした PR も同じ。
 - **precheck が止まったとき**や動いていないときは、ステータスはそのまま残る。
 - **権限:** `gh` のユーザーに、リポジトリへの push 権限が要る。GitHub に断られたとき、またはほかの何かが同じ名前で書いているときは、書かずに終わり（終了コード `13`）、エージェントが `state/crazy-diamond/stop.json` に紐づく item を 1 回だけ Needs you にする。PR の対応は止まらない。
 - **名前を変えるとき:** ruleset でこの名前を必須にしているなら、先に ruleset を、次に `commit_status` を変える。ステータスをやめるときも、先に ruleset から外す。付いている `success` は消えないため。
@@ -569,7 +569,7 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 | `verifier-questions.jsonl` | `state.py` の `record-round` と `answer-question` | オーナーへの質問と答え（追記専用） |
 | `verifier-triage.jsonl` | `state.py` の `record-round`・`answer-question`・`record-triage`。`not_triaged` の行は precheck | verifier 指摘の判断結果（追記専用）。`precheck.py` では、オーナー承認済みの `wontfix`、`false_positive`、`follow_up` が該当する `blocking` 指摘を抑制し、`not_triaged` 以外のどの行も該当する `suggestion` 指摘を止める |
 | `triage-reports.json` | precheck と `state.py publish-triage` | PR ごとに、worker なしで最後に公開したレポートのコミットと出し先と、もとにしたログのハッシュ。リポジトリが private でないと GitHub が答えた日も |
-| `reports.json` | ページを書く対象にするのは `state.py` と precheck。ページを書くのは `send_reports.py` | `report_to: notion` のとき、PR とコミットごとに、Notion のページ、書いた文のハッシュ、書く必要があるか、最後のエラー |
+| `reports.json` | ページを書く対象にするのは `state.py` と precheck。ページを書くのは `send_reports.py`。ステータスにリンクを付けるのは precheck | `report_to: notion` のとき、PR とコミットごとに、Notion のページ、書いた文のハッシュ、書く必要があるか、最後のエラー、コミットステータスにページへのリンクがまだないかもしれないこと（`unlinked`） |
 | `replies.json` | `replies.py` | PR とコメントごとの、指摘と返信の文面、それについてのオーナーの答えと元の Orca のイベント、GitHub にあるもの |
 | `reply-notices.json` | precheck と `state.py route` | 残っていないかを調べた返信と、オーナーに知らせた返信 |
 | `outlook.json` | precheck。ほかのファイルを変える `state.py` のコマンドも書き直す | [moody-blues](../moody-blues/README.ja.md) が読む。このファイルのために最後に GitHub を読んだ precheck の開始時刻（`written_at`）、open な PR ごとの head コミットと、crazy-diamond がこのあと自分で行うこと（`work`。なければ `null`）と、実行中のチェックが失敗したら worker を始めるか（`ci`）、今は仕事がなくても後で始まる PR だけ、その時刻（`work_from`）、PR ごとの、見送ったかオーナーに質問した指摘（`decided`） |

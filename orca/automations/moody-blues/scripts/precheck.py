@@ -486,7 +486,7 @@ def clear_stop(state, *, keep_status, dry_run):
 
 def say_cannot_start(cfg, state, started, *, dry_run):
     """Writes the commit statuses of a run in which no worker can start. That is what the owner hears about, so whatever
-    fails here is only a warning, and no state is saved."""
+    fails here is only a warning, and what judge finds is not saved."""
     try:
         seen = read_seen(state)
         if seen is None:

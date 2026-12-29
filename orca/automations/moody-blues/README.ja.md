@@ -220,7 +220,7 @@ worker を始めるたびに、別の `run` の id が付く。worker は最初�
 
 ## PR のコミットステータス
 
-`publish_commit_status: true` にすると、precheck が PR ごとに、head へ `commit_status` の名前でコミットステータスを書く。検証がどこまで進んだかが、GitHub に日本語の 1 文で出る。文に入るのは件数だけで、指摘の中身は書かない。ステータスのリンクは PR を開く。`report_to: notion` では、レポートのページができたあとは、そのページを開く。
+`publish_commit_status: true` にすると、precheck が PR ごとに、head へ `commit_status` の名前でコミットステータスを書く。検証がどこまで進んだかが、GitHub に日本語の 1 文で出る。文に入るのは件数だけで、指摘の中身は書かない。ステータスのリンクは PR を開く。`report_to: notion` では、レポートのページができたあとは、そのページを開く。ページより先にマージされたり閉じられたりした PR も同じ。
 
 | 状態 | いつ |
 |---|---|

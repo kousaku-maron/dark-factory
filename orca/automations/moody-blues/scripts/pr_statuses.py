@@ -5,13 +5,16 @@ is made good by the next run. Python standard library only.
 """
 from __future__ import annotations
 
+import contextlib
 import time
 
 import artifact_store
+import closed_pr_links
 import commit_status
 import model
 import report_queue
 import state_files
+import state_writer
 import status_text
 import turns
 from report_to import NOTION
@@ -63,10 +66,10 @@ def _wanted(cfg, pr, standing, record, can_start):
 
 def publish(cfg, board, started, *, can_start=True, dry_run=False):
     """What commit_status.publish returns for the statuses of the board. started is the time.monotonic() at which the
-    precheck began."""
-    reports = {}
+    precheck began. The statuses of closed PRs get the link to a page that came after the last run (closed_pr_links.py)."""
+    state, reports = state_files.State.from_dir(cfg.state_dir), {}
     if cfg.report_to.to == NOTION:
-        reports = state_files.read_json(state_files.State.from_dir(cfg.state_dir).reports) or {}
+        reports = state_files.read_json(state.reports) or {}
     heads = []
     for key, pr in board.prs.items():
         wanted = _wanted(cfg, pr, board.standings[key], board.records.get(key), can_start)
@@ -74,4 +77,10 @@ def publish(cfg, board, started, *, can_start=True, dry_run=False):
             link = report_queue.link_of(reports, report_queue.key_of(pr.repo, pr.number, pr.head_sha)) or pr.url
             heads.append(commit_status.Head(pr.repo, pr.number, link, pr.head_sha, pr.checks, *wanted))
     stop_at = min(time.monotonic() + WRITE_SECONDS, started + LAST_WRITE_AT)
-    return commit_status.publish(AUTOMATION, cfg.commit_status, heads, stop_at, dry_run=dry_run)
+    result = commit_status.publish(AUTOMATION, cfg.commit_status, heads, stop_at, dry_run=dry_run)
+    if not dry_run:
+        done = closed_pr_links.relink(AUTOMATION, cfg.commit_status, reports, board.prs.values(), stop_at)
+        if done:
+            with contextlib.suppress(state_writer.LockBusy), state_writer.locked(state) as writer:
+                writer.write_reports(report_queue.linked(state_files.read_json(state.reports) or {}, done))
+    return result

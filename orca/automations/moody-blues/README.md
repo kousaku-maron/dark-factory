@@ -220,7 +220,7 @@ In every other case, also when GitHub does not answer, a worker verifies the hea
 
 ## The commit status on a PR
 
-With `publish_commit_status: true`, the precheck writes a commit status on the head of each PR, under the name in `commit_status`. GitHub then shows there how far the verification is, in one Japanese sentence. The sentence has counts, never the text of a finding. The status opens the PR, and with `report_to: notion` the page of the report once there is one.
+With `publish_commit_status: true`, the precheck writes a commit status on the head of each PR, under the name in `commit_status`. GitHub then shows there how far the verification is, in one Japanese sentence. The sentence has counts, never the text of a finding. The status opens the PR, and with `report_to: notion` the page of the report once there is one, also when the PR was merged or closed before that.
 
 | State | When |
 |---|---|
