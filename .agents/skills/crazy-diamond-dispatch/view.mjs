@@ -15,24 +15,37 @@ export const state = (v) => {
     + `${n} worker${n === 1 ? "" : "s"}, ${holdText(v)}${holderText(v)}`;
 };
 
+// A session finds each event of its own processing.json. Without that file, an event that nothing came of was not there,
+// or was routed already.
+const routeText = (from, to) => {
+  const s = Object.keys(from.sess).find((id) => to.sess[id].ev.length < from.sess[id].ev.length);
+  if (s === undefined) return "the agent has no event left to route";
+  const own = from.proc.on && String(from.proc.owner) === s;
+  const changed = to.proc.ev.length < from.proc.ev.length || to.rec.st !== from.rec.st || to.hold !== from.hold;
+  return own || changed ? "the agent routes an event"
+    : "the agent routes an event after its processing.json went, and nothing changes";
+};
+
 export const step = (action, from, to) => {
   const name = action.split("(")[0];
   switch (name) {
     case "Tick": return "a minute passes";
     case "BaseMoves": return "the base branch moves";
     case "OtherPush": return "someone without a hold pushes to the PR";
+    case "PLook": return "the precheck finds an old pending.json and reads GitHub";
     case "PRead": return from.rec.st === "moved" && to.rec.st !== "moved"
       ? `the precheck reads the new head and ${to.rec.st === "queued" ? "queues the PR again" : "drops its record"}`
       : "the precheck reads GitHub and writes heads.json";
     case "PWriteSeen": return "the precheck writes seen.json";
     case "PCrash": return "the precheck dies before seen.json";
     case "Claim": return "an agent run claims pending.json";
-    case "Route": return "the agent routes an event";
+    case "Route": return routeText(from, to);
     case "Next": case "NextWrite": return to.rec.st === "running" && from.rec.st !== "running"
       ? "state.py next marks the PR running" : "state.py next starts nothing";
     case "NextRead": return "state.py next reads the state (no lock)";
     case "Start": return "the agent starts a worker";
-    case "Finish": return "the agent run finishes";
+    case "Finish": return to.proc.on ? "the agent run finishes, and leaves another run's processing.json"
+      : "the agent run finishes";
     case "Done": return to.rec.st === "moved" ? "a worker reports that the head moved, and its record waits for the precheck"
       : "a worker reports and its record is deleted";
     case "SessionCrash": return "an agent session dies";

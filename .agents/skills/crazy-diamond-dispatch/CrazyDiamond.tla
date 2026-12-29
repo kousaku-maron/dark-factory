@@ -5,6 +5,8 @@
 (* runs crash. One PR, one kind of change (a conflict).                    *)
 (*                                                                         *)
 (* Code map (orca/automations/crazy-diamond/):                             *)
+(*   PLook          precheck.run on a pending.json over 15 minutes old: an *)
+(*                  agent can claim it until the run writes                *)
 (*   PRead          scripts/precheck.py run and pr_events.plan: one gh     *)
 (*                  call reads the head and mergeable; heads.json written; *)
 (*                  holds.json is read; a conflict fires only when         *)
@@ -15,21 +17,26 @@
 (*                  writes seen.json at once when there is nothing to do;  *)
 (*                  a processing.json over 60 minutes old (precheck.busy)  *)
 (*                  gives its unrouted events to the new pending.json      *)
-(*                  (outlook.unrouted_events)                              *)
+(*                  (outlook.unrouted_events). An agent that works when    *)
+(*                  the run writes (precheck.agent_works) keeps its        *)
+(*                  processing.json                                        *)
 (*   GiveUp         worker_queue.check_workers and worker_runs.check: a    *)
 (*                  record with no dispatch after 15 minutes, or whose     *)
 (*                  worker Orca says ended, goes back; after too many of   *)
 (*                  them it goes and the owner is told                     *)
 (*   PWriteSeen     precheck.run: seen.json after pending.json             *)
 (*   PCrash         the precheck dies between pending.json and seen.json   *)
-(*   Claim          state.py claim: pending.json -> processing.json        *)
+(*   Claim          state.py claim: pending.json -> processing.json, and   *)
+(*                  nothing while there is a processing.json               *)
 (*   Route          state.py route: a conflict queues the PR's record; a   *)
 (*                  hold_expired removes its hold and goes to the owner;   *)
-(*                  the event is then marked routed in processing.json     *)
+(*                  the event is then marked routed in processing.json. It *)
+(*                  does nothing when the event is not in that file        *)
 (*   Next           state.py next under state.lock; a new run id           *)
 (*   NextRead, NextWrite   the same without the lock (UseLock = FALSE)     *)
 (*   Start          SKILL.md step 3: orca orchestration worker-start       *)
-(*   Finish         state.py finish: deletes processing.json               *)
+(*   Finish         state.py finish <generated_at>: deletes the            *)
+(*                  processing.json that this session claimed              *)
 (*   Done           SKILL.md step 5: state.py done --run, with --moved     *)
 (*                  when the worker stopped because the head moved, then   *)
 (*                  step 3 again                                           *)
@@ -65,6 +72,8 @@ CONSTANTS
     SlowRuns,         \* TRUE: minutes may pass in the middle of an agent run, also so many that the precheck gives up
                       \* a start that is still under way. FALSE: the bounded clock
                       \* waits for runs to end, so that the liveness rules see the time a real clock gives
+    MaxLong,          \* how often a precheck runs beside an agent: one that did not touch processing.json for 60
+                      \* minutes and is not dead, or one that claims a pending.json over 15 minutes old meanwhile
     \* The guards in the code. Each config that sets one FALSE shows the rule it keeps.
     UseLock,          \* state.py takes state.lock for next and hold
     CheckHold,        \* precheck and next skip a held PR
@@ -78,13 +87,16 @@ CONSTANTS
     FenceDone,        \* done takes away only the record of its own run
     Requeue,          \* the precheck queues the PR of a worker that stopped at a moved head again
     ReadFirst,        \* it does so only once it has read the new head. FALSE: done queues the PR at once
-    CapMoved          \* the owner is told, and nothing is tried again, after MaxMoved such stops in a row
+    CapMoved,         \* the owner is told, and nothing is tried again, after MaxMoved such stops in a row
+    KeepWorking,      \* the precheck leaves the processing.json of an agent that works when it writes
+    ClaimWaits,       \* claim takes nothing while there is a processing.json
+    FinishOwn         \* finish deletes only the processing.json that this session claimed
 
 Workers == {1, 2}
 Times   == 0..MaxTime
 NoHold  == 0   \* holds.json has no entry; a hold's until is at least D >= 1
 
-IdleSess == [pc |-> "idle", ev |-> {}, exp |-> 0, snap |-> FALSE, cur |-> FALSE]
+IdleSess == [pc |-> "idle", ev |-> {}, exp |-> 0, snap |-> FALSE, cur |-> FALSE, mine |-> FALSE, dead |-> FALSE]
 IdleWorker == [st |-> "off", by |-> 0, expect |-> 0, local |-> 0, moved |-> FALSE, cur |-> FALSE]
 NoRecord == [st |-> "none", disp |-> FALSE, lost |-> 0, moved |-> 0]
 NoProc == [on |-> FALSE, owner |-> 0, ev |-> {}]
@@ -98,13 +110,15 @@ VARIABLES
     moves,     \* pushes and base moves by anyone but crazy-diamond's worker
     heads,     \* heads.json: the head
     seen,      \* seen.json: whether the conflict was reported
-    pre,       \* the precheck: "idle" | "wrote" (pending.json written, seen.json not yet)
+    pre,       \* the precheck: "idle" | "reading" (it found an old pending.json) | "wrote" (pending.json written,
+               \* seen.json not yet)
     preSeen,   \* the seen.json the precheck is about to write
     pcrashed,  \* the precheck has died once
     pending,   \* pending.json: [on, ev]
     proc,      \* processing.json: [on, owner, ev (events not marked routed)]
     sess,      \* each session: [pc, ev (events left to route), exp (head_sha from next), snap (what a
-               \* lockless next read), cur (the run id it got from next is still the record's)]
+               \* lockless next read), cur (the run id it got from next is still the record's), mine (it claimed
+               \* events, so it ends with finish), dead (a precheck took it for dead, which it is not)]
     rec,       \* workers.json's record for the PR: [st: "none" | "queued" | "running" | "moved" (its worker stopped at a
                \* moved head, which no precheck has read yet), disp (its dispatch is known), lost (workers lost in a row),
                \* moved (workers in a row that stopped at a moved head)]
@@ -118,10 +132,11 @@ VARIABLES
     notes,     \* ghost: how many times the owner was told each until expired
     badPush,   \* ghost: a worker pushed onto a commit other than the record's head_sha
     stops,     \* ghost: how many times done --moved ended a run
-    ran        \* the precheck has read GitHub this minute
+    ran,       \* the precheck has read GitHub this minute
+    long       \* how often a precheck ran beside an agent
 
 vars == <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw, hold, holder, nholds, crashes,
-          notes, badPush, stops, ran>>
+          notes, badPush, stops, ran, long>>
 
 Events == [k : {"conflict"}, v : 0..20] \cup [k : {"expiry"}, v : Times]
 
@@ -147,6 +162,7 @@ Init ==
     /\ badPush = FALSE
     /\ stops = 0
     /\ ran = FALSE
+    /\ long = 0
 
 ----------------------------------------------------------------------------
 \* GitHub and the clock
@@ -157,7 +173,7 @@ Settled == /\ ran /\ pre = "idle" /\ ~pending.on /\ ~proc.on
            /\ \A w \in Workers : cdw[w].st # "reported"
 Tick == /\ now < MaxTime /\ (ran \/ pending.on \/ proc.on \/ pre # "idle") /\ (SlowRuns \/ Settled)
         /\ now' = now + 1 /\ ran' = FALSE /\ UNCHANGED <<gh, moves, heads, seen, pre, preSeen,
-            pcrashed, pending, proc, sess, rec, cdw, hold, holder, nholds, crashes, notes, badPush, stops>>
+            pcrashed, pending, proc, sess, rec, cdw, hold, holder, nholds, crashes, notes, badPush, stops, long>>
 
 NewHead(c) == gh' = [head |-> gh.head + 1, conflict |-> c]
 
@@ -166,16 +182,17 @@ CanMove == moves < MaxMoves /\ now + 2 < MaxTime
 
 BaseMoves == /\ CanMove /\ moves' = moves + 1 /\ \E c \in BOOLEAN : gh' = [gh EXCEPT !.conflict = c]
              /\ UNCHANGED <<now, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw, hold, holder, nholds,
-                            crashes, notes, badPush, stops, ran>>
+                            crashes, notes, badPush, stops, ran, long>>
 
 OtherPush == /\ CanMove /\ moves' = moves + 1 /\ \E c \in BOOLEAN : NewHead(c)
              /\ UNCHANGED <<now, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw, hold, holder, nholds,
-                            crashes, notes, badPush, stops, ran>>
+                            crashes, notes, badPush, stops, ran, long>>
 
 ----------------------------------------------------------------------------
-\* The precheck. It runs only when neither pending.json nor a live run's processing.json exists.
+\* The precheck. It runs only when neither pending.json nor a live run's processing.json exists, except MaxLong times.
 
-Busy == pending.on \/ (proc.on /\ sess[proc.owner].pc # "idle")
+AgentWorks == proc.on /\ sess[proc.owner].mine
+Busy == pending.on \/ AgentWorks
 
 \* The record gets a new run id or none: every session and worker that has the old one is out.
 NoSessCur == [s \in Sessions |-> [sess[s] EXCEPT !.cur = FALSE]]
@@ -190,29 +207,44 @@ Running(w) == cdw[w].st \in {"check", "work"}
 Reread(r) == IF ~Requeue \/ r.st # "moved" THEN r
              ELSE IF gh.conflict \/ r.lost > 0 THEN [r EXCEPT !.st = "queued"] ELSE NoRecord
 
+\* pending.json is 15 minutes old, and no agent has claimed it. The precheck reads GitHub, and one may claim it now. It
+\* surely gets that old when claim refuses it because the agent of processing.json died.
+PLook ==
+    /\ pre = "idle" /\ pending.on /\ ~AgentWorks /\ (proc.on \/ long < MaxLong)
+    /\ pre' = "reading" /\ long' = IF proc.on THEN long ELSE long + 1
+    /\ UNCHANGED <<now, gh, moves, heads, seen, preSeen, pcrashed, pending, proc, sess, rec, cdw, hold, holder, nholds,
+                   crashes, notes, badPush, stops, ran>>
+
+\* The agent of processing.json works, and did not touch the file for 60 minutes.
+LooksDead == pre = "idle" /\ ~pending.on /\ AgentWorks /\ long < MaxLong
+
 PRead ==
-    /\ pre = "idle" /\ ~Busy
-    /\ LET fire    == gh.conflict /\ ~seen /\ MayWake(hold, now)
+    /\ (pre = "idle" /\ ~Busy) \/ pre = "reading" \/ LooksDead
+    /\ long' = IF LooksDead THEN long + 1 ELSE long
+    /\ LET began   == KeepWorking /\ pre = "reading" /\ AgentWorks
+           fire    == gh.conflict /\ ~seen /\ MayWake(hold, now)
            ns      == IF gh.conflict THEN fire \/ seen ELSE FALSE
            evs     == (IF fire THEN {[k |-> "conflict", v |-> gh.head]} ELSE {})
                       \cup (IF hold # NoHold /\ ~Held(hold, now) THEN {[k |-> "expiry", v |-> hold]} ELSE {})
-                      \cup (IF KeepUnrouted THEN proc.ev ELSE {})
+                      \cup pending.ev \cup (IF KeepUnrouted /\ ~began THEN proc.ev ELSE {})
            wake    == Reread(rec).st = "queued" /\ MayWake(hold, now)
        IN /\ heads' = gh.head /\ rec' = Reread(rec)
-          /\ IF evs = {} /\ ~wake
-             THEN seen' = ns /\ UNCHANGED <<pre, preSeen, pending>>
+          /\ IF evs = {} /\ (~wake \/ began)
+             THEN seen' = ns /\ pre' = "idle" /\ pending' = [on |-> FALSE, ev |-> {}] /\ UNCHANGED preSeen
              ELSE /\ pending' = [on |-> TRUE, ev |-> evs]
                   /\ pre' = "wrote" /\ preSeen' = ns /\ UNCHANGED seen
-    /\ ran' = TRUE /\ proc' = NoProc
-    /\ UNCHANGED <<now, gh, moves, pcrashed, sess, cdw, hold, holder, nholds, crashes, notes, badPush, stops>>
+          /\ proc' = IF began THEN proc ELSE NoProc
+    /\ sess' = IF LooksDead THEN [sess EXCEPT ![proc.owner].dead = TRUE] ELSE sess
+    /\ ran' = TRUE
+    /\ UNCHANGED <<now, gh, moves, pcrashed, cdw, hold, holder, nholds, crashes, notes, badPush, stops>>
 
 PWriteSeen == pre = "wrote" /\ seen' = preSeen /\ pre' = "idle" /\ preSeen' = FALSE
               /\ UNCHANGED <<heads, now, gh, moves, pcrashed, pending, proc, sess, rec, cdw,
-                             hold, holder, nholds, crashes, notes, badPush, stops, ran>>
+                             hold, holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
 PCrash == PrecheckCrash /\ ~pcrashed /\ pre = "wrote" /\ pre' = "idle" /\ preSeen' = FALSE /\ pcrashed' = TRUE
           /\ UNCHANGED <<now, gh, moves, heads, seen, pending, proc, sess, rec, cdw, hold,
-                         holder, nholds, crashes, notes, badPush, stops, ran>>
+                         holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
 \* Nobody is behind the record any more, or, in a slow run, it looks so.
 Gone == IF rec.disp THEN \A w \in Workers : cdw[w].cur => (~Running(w) /\ (SlowRuns \/ cdw[w].st = "off"))
@@ -226,7 +258,7 @@ GiveUp ==
     /\ heads' = gh.head  \* the same precheck has read GitHub
     /\ sess' = NoSessCur /\ cdw' = NoWorkerCur
     /\ UNCHANGED <<now, gh, moves, seen, pre, preSeen, pcrashed, pending, proc, hold, holder, nholds, crashes, notes,
-                   badPush, stops, ran>>
+                   badPush, stops, ran, long>>
 
 ----------------------------------------------------------------------------
 \* Agent sessions
@@ -234,30 +266,36 @@ GiveUp ==
 \* What nobody reads any more (a field of a session, a worker, or the hold-taker, and preSeen) goes back to its initial
 \* value, and a new worker takes the lowest free slot, so that TLC counts fewer states.
 SetPc(s, pc) == sess' = [sess EXCEPT ![s] = IF pc = "idle" THEN IdleSess ELSE [@ EXCEPT !.pc = pc]]
-AfterNext(s) == IF proc.on /\ proc.owner = s THEN "finish" ELSE "idle"
+AfterNext(s) == IF sess[s].mine THEN "finish" ELSE "idle"
 
 Claim(s) ==
-    /\ sess[s].pc = "idle" /\ pending.on
+    /\ sess[s].pc = "idle" /\ pending.on /\ (ClaimWaits => ~proc.on)
     /\ proc' = [on |-> TRUE, owner |-> s, ev |-> pending.ev]
     /\ pending' = [on |-> FALSE, ev |-> {}]
-    /\ sess' = [sess EXCEPT ![s].pc = "route", ![s].ev = pending.ev]
+    /\ sess' = [sess EXCEPT ![s].pc = "route", ![s].ev = pending.ev, ![s].mine = TRUE]
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, rec, cdw, hold, holder,
-                   nholds, crashes, notes, badPush, stops, ran>>
+                   nholds, crashes, notes, badPush, stops, ran, long>>
+
+\* Whether route finds the event in processing.json, which keeps the events marked routed. A session finds each event of
+\* its own file, also one that another session routed there meanwhile, and routes it again. Its file went when the
+\* precheck took the session for dead, and the file of the next session may have the event too, routed already.
+InFile(s, e) == IF e \in proc.ev \/ (proc.on /\ proc.owner = s) THEN {TRUE} ELSE IF proc.on THEN BOOLEAN ELSE {FALSE}
 
 Route(s) ==
     /\ sess[s].pc = "route"
     /\ IF sess[s].ev = {}
        THEN SetPc(s, "next") /\ UNCHANGED <<rec, hold, notes, proc>>
-       ELSE \E e \in sess[s].ev :
+       ELSE \E e \in sess[s].ev : \E there \in InFile(s, e) :
               /\ sess' = [sess EXCEPT ![s].ev = @ \ {e}] /\ proc' = [proc EXCEPT !.ev = @ \ {e}]
-              /\ IF e.k = "conflict"
+              /\ IF ~there THEN UNCHANGED <<rec, hold, notes>>
+                 ELSE IF e.k = "conflict"
                  THEN /\ rec' = (IF rec.st = "none" THEN [NoRecord EXCEPT !.st = "queued"] ELSE rec)  \* running: a handoff to its worker
                       /\ UNCHANGED <<hold, notes>>
                  ELSE IF hold # NoHold /\ (RouteChecksUntil => hold = e.v)
                       THEN hold' = NoHold /\ notes' = [notes EXCEPT ![e.v] = @ + 1] /\ UNCHANGED rec
                       ELSE UNCHANGED <<rec, hold, notes>>
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, cdw, holder,
-                   nholds, crashes, badPush, stops, ran>>
+                   nholds, crashes, badPush, stops, ran, long>>
 
 Next(s) ==
     /\ UseLock /\ sess[s].pc = "next"
@@ -266,14 +304,14 @@ Next(s) ==
             /\ sess' = [sess EXCEPT ![s].pc = "start", ![s].exp = heads, ![s].cur = TRUE]
        ELSE UNCHANGED rec /\ SetPc(s, AfterNext(s))
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, cdw, hold,
-                   holder, nholds, crashes, notes, badPush, stops, ran>>
+                   holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
 NextRead(s) ==
     /\ ~UseLock /\ sess[s].pc = "next"
     /\ sess' = [sess EXCEPT ![s].pc = "nextW", ![s].snap = (rec.st = "queued" /\ MayWake(hold, now)),
                             ![s].exp = heads]
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, rec, cdw, hold,
-                   holder, nholds, crashes, notes, badPush, stops, ran>>
+                   holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
 NextWrite(s) ==
     /\ sess[s].pc = "nextW"
@@ -282,7 +320,7 @@ NextWrite(s) ==
             /\ sess' = [NoSessCur EXCEPT ![s].pc = "start", ![s].cur = TRUE]
        ELSE UNCHANGED <<rec, cdw>> /\ SetPc(s, AfterNext(s))
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, hold,
-                   holder, nholds, crashes, notes, badPush, stops, ran>>
+                   holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
 Start(s) ==
     /\ sess[s].pc = "start"
@@ -292,14 +330,14 @@ Start(s) ==
                                        moved |-> FALSE, cur |-> sess[s].cur]]
     /\ sess' = [sess EXCEPT ![s] = [@ EXCEPT !.pc = "next", !.exp = 0, !.cur = FALSE]]
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, rec, hold,
-                   holder, nholds, crashes, notes, badPush, stops, ran>>
+                   holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
 Finish(s) ==
     /\ sess[s].pc = "finish"
-    /\ proc' = NoProc
+    /\ proc' = IF FinishOwn /\ proc.owner # s THEN proc ELSE NoProc
     /\ SetPc(s, "idle")
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, rec, cdw, hold,
-                   holder, nholds, crashes, notes, badPush, stops, ran>>
+                   holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
 \* The record after done --moved: the third stop in a row (MaxMoved) goes to the owner.
 Stopped(r) == IF CapMoved /\ r.moved + 1 >= MaxMoved THEN NoRecord
@@ -316,14 +354,14 @@ Done(s) ==
             ELSE UNCHANGED <<rec, stops>> /\ cdw' = [cdw EXCEPT ![w] = IdleWorker]
     /\ SetPc(s, "next")
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, hold, holder, nholds, crashes, notes,
-                   badPush, ran>>
+                   badPush, ran, long>>
 
 SessionCrash(s) ==
     /\ crashes < MaxCrashes /\ sess[s].pc # "idle"
     /\ crashes' = crashes + 1
     /\ sess' = [sess EXCEPT ![s] = IdleSess]
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, rec, cdw, hold,
-                   holder, nholds, notes, badPush, stops, ran>>
+                   holder, nholds, notes, badPush, stops, ran, long>>
 
 ----------------------------------------------------------------------------
 \* crazy-diamond's workers
@@ -337,12 +375,12 @@ WorkerStarted(w) ==
     /\ cdw' = [cdw EXCEPT ![w] = IF Fence /\ ~cdw[w].cur THEN Reported(w, FALSE) ELSE [@ EXCEPT !.st = "check"]]
     /\ rec' = IF cdw[w].cur THEN [rec EXCEPT !.disp = TRUE] ELSE rec
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, hold,
-                   holder, nholds, crashes, notes, badPush, stops, ran>>
+                   holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
 WorkerCrash(w) ==
     /\ crashes < MaxCrashes /\ cdw[w].st # "off" /\ crashes' = crashes + 1 /\ cdw' = [cdw EXCEPT ![w] = IdleWorker]
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, hold,
-                   holder, nholds, notes, badPush, stops, ran>>
+                   holder, nholds, notes, badPush, stops, ran, long>>
 
 WorkerCheck(w) ==
     /\ cdw[w].st = "check"
@@ -350,7 +388,7 @@ WorkerCheck(w) ==
                                  ELSE IF gh.head = @.expect THEN [@ EXCEPT !.st = "work", !.local = gh.head]
                                  ELSE Reported(w, TRUE)]
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, hold,
-                   holder, nholds, crashes, notes, badPush, stops, ran>>
+                   holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
 WorkerPush(w) ==
     /\ cdw[w].st = "work"
@@ -362,13 +400,13 @@ WorkerPush(w) ==
                                          ELSE Reported(w, TRUE)]
             /\ UNCHANGED <<gh, badPush>>
     /\ UNCHANGED <<now, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, hold, holder, nholds,
-                   crashes, notes, stops, ran>>
+                   crashes, notes, stops, ran, long>>
 
 WorkerSkip(w) ==
     /\ cdw[w].st = "work" /\ ~gh.conflict
     /\ cdw' = [cdw EXCEPT ![w] = Reported(w, FALSE)]
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, hold,
-                   holder, nholds, crashes, notes, badPush, stops, ran>>
+                   holder, nholds, crashes, notes, badPush, stops, ran, long>>
 
 ----------------------------------------------------------------------------
 \* The hold-taker: a person or another worker whose spec says "hold first, release when done".
@@ -383,39 +421,39 @@ Hold ==
     /\ UseLock /\ CanHold
     /\ nholds' = nholds + 1 /\ hold' = now + D /\ holder' = HoldResult(now + D)
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw,
-                   crashes, notes, badPush, stops, ran>>
+                   crashes, notes, badPush, stops, ran, long>>
 
 HoldWrite ==
     /\ ~UseLock /\ CanHold
     /\ nholds' = nholds + 1 /\ hold' = now + D /\ holder' = [st |-> "checking", lease |-> holder.lease, pend |-> now + D]
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw,
-                   crashes, notes, badPush, stops, ran>>
+                   crashes, notes, badPush, stops, ran, long>>
 
 HoldCheck ==
     /\ holder.st = "checking" /\ holder' = HoldResult(holder.pend)
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw,
-                   hold, nholds, crashes, notes, badPush, stops, ran>>
+                   hold, nholds, crashes, notes, badPush, stops, ran, long>>
 
 HolderPush ==
     /\ holder.st = "working" /\ now < holder.lease /\ CanMove
     /\ moves' = moves + 1 /\ \E c \in BOOLEAN : NewHead(c)
     /\ UNCHANGED <<now, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw, hold, holder, nholds, crashes,
-                   notes, badPush, stops, ran>>
+                   notes, badPush, stops, ran, long>>
 
 HolderRelease ==
     /\ holder.st = "working" /\ hold' = NoHold /\ holder' = [holder EXCEPT !.st = "done", !.lease = 0]
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw,
-                   nholds, crashes, notes, badPush, stops, ran>>
+                   nholds, crashes, notes, badPush, stops, ran, long>>
 
 HolderCrash ==
     /\ holder.st \in {"working", "waiting"} /\ holder' = [holder EXCEPT !.st = "crashed", !.lease = 0]
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw,
-                   hold, nholds, crashes, notes, badPush, stops, ran>>
+                   hold, nholds, crashes, notes, badPush, stops, ran, long>>
 
 ----------------------------------------------------------------------------
 
 Progress ==
-    \/ Tick \/ PRead \/ PWriteSeen \/ GiveUp
+    \/ Tick \/ PLook \/ PRead \/ PWriteSeen \/ GiveUp
     \/ \E s \in Sessions : Claim(s) \/ Route(s) \/ Next(s) \/ NextRead(s) \/ NextWrite(s) \/ Start(s)
                            \/ Finish(s) \/ Done(s)
     \/ \E w \in Workers : WorkerStarted(w) \/ WorkerCheck(w) \/ WorkerPush(w)
@@ -428,7 +466,7 @@ NextStep ==
     \/ Hold \/ HoldWrite \/ HoldCheck \/ HolderPush \/ HolderRelease \/ HolderCrash
 
 Spec == Init /\ [][NextStep]_vars
-        /\ WF_vars(Tick) /\ WF_vars(PRead) /\ WF_vars(PWriteSeen) /\ WF_vars(GiveUp) /\ WF_vars(HoldCheck)
+        /\ WF_vars(Tick) /\ WF_vars(PLook) /\ WF_vars(PRead) /\ WF_vars(PWriteSeen) /\ WF_vars(GiveUp) /\ WF_vars(HoldCheck)
         /\ \A s \in Sessions : WF_vars(Claim(s) \/ Route(s) \/ Next(s) \/ NextRead(s) \/ NextWrite(s) \/ Start(s)
                                        \/ Finish(s) \/ Done(s))
         /\ \A w \in Workers : WF_vars(WorkerStarted(w) \/ WorkerCheck(w) \/ WorkerPush(w))
@@ -437,6 +475,7 @@ Spec == Init /\ [][NextStep]_vars
 \* Rules
 
 TypeOK ==
+    /\ pre \in {"idle", "reading", "wrote"} /\ long \in 0..MaxLong
     /\ now \in Times /\ rec.st \in {"none", "queued", "running", "moved"} /\ rec.lost < MaxLost /\ hold \in {NoHold} \cup Times
     /\ pending.ev \subseteq Events /\ proc.ev \subseteq Events
 
@@ -459,6 +498,9 @@ RetriesEnd == rec.moved < MaxMoved
 
 \* The owner is told at most once that a hold expired.
 OneNoticePerExpiry == \A u \in Times : notes[u] <= 1
+
+\* An agent that routes still has the processing.json it claimed, unless a precheck took it for dead.
+EventsKept == \A s \in Sessions : (sess[s].pc = "route" /\ ~sess[s].dead) => proc.on /\ proc.owner = s
 
 \* A crashed hold-taker's hold leaves holds.json, and the owner is told.
 HoldLeavesAndIsTold == holder.st = "crashed" ~> (hold = NoHold /\ \E u \in Times : notes[u] = 1)

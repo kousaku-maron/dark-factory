@@ -40,9 +40,9 @@ VARIABLES
     call,           \* the webhook call under way
     run, rcpt,      \* the bot has a run that will call read, and the receipt of its last read
     faults, lost, throws,
-    sends, rows, nrep, handed, seen, late \* what happened, for the rules below
+    sends, rows, nrep, seen, late \* what happened, for the rules below
 
-vars == <<now, msg, wst, att, wdue, call, run, rcpt, faults, lost, throws, sends, rows, nrep, handed, seen, late>>
+vars == <<now, msg, wst, att, wdue, call, run, rcpt, faults, lost, throws, sends, rows, nrep, seen, late>>
 
 Bots == {"a", "b"}
 From(r) == IF r = 1 THEN "a" ELSE "b"
@@ -87,7 +87,7 @@ Init ==
     /\ call = [b \in Bots |-> "none"] /\ run = [b \in Bots |-> FALSE] /\ rcpt = [b \in Bots |-> {}]
     /\ faults = 0 /\ lost = 0 /\ throws = 0
     /\ sends = [r \in Reqs |-> 0] /\ rows = [r \in Reqs |-> 0]
-    /\ nrep = [r \in Reqs |-> 0] /\ handed = [r \in Reqs |-> FALSE]
+    /\ nrep = [r \in Reqs |-> 0]
     /\ seen = [r \in Reqs |-> {}] /\ late = FALSE
 
 \* send. A second call is a retry by a sender that did not get the first answer.
@@ -100,7 +100,7 @@ Send(r) ==
        ELSE /\ msg' = [msg EXCEPT ![<<r, "req">>] = New(now + Expiry)]
             /\ rows' = [rows EXCEPT ![r] = @ + 1]
             /\ Wake(To(r))
-    /\ UNCHANGED <<now, call, run, faults, lost, throws, nrep, handed, seen, late, rcpt>>
+    /\ UNCHANGED <<now, call, run, faults, lost, throws, nrep, seen, late, rcpt>>
 
 \* readInbox: confirm, then hand out. When the answer is lost, the relay has still written its marks.
 Read(b, arrives) ==
@@ -116,28 +116,28 @@ Read(b, arrives) ==
                                           !.due = IF m[2] = "req" THEN Min(now + Lease, msg[m].end) ELSE now + Lease]
                       ELSE [msg[m] EXCEPT !.st = "read", !.del = @ + 1, !.due = Never]]
     /\ IF arrives
-       THEN /\ handed' = [r \in Reqs |-> handed[r] \/ <<r, "req">> \in got]
-            /\ seen' = [r \in Reqs |-> seen[r] \cup {k \in Kinds \ {"req"} : <<r, k>> \in got}]
+       THEN /\ seen' = [r \in Reqs |-> seen[r] \cup {k \in Kinds \ {"req"} : <<r, k>> \in got}]
             /\ rcpt' = [rcpt EXCEPT ![b] = IF Receipts THEN {m \in got : m[2] # "req"} ELSE {}]
             /\ run' = run
-       ELSE run' = [run EXCEPT ![b] = FALSE] /\ rcpt' = [rcpt EXCEPT ![b] = {}] /\ UNCHANGED <<handed, seen>>
+       ELSE run' = [run EXCEPT ![b] = FALSE] /\ rcpt' = [rcpt EXCEPT ![b] = {}] /\ UNCHANGED seen
     /\ UNCHANGED <<now, wst, att, wdue, call, faults, throws, sends, rows, nrep, late>>
 
 \* The bot reads until nothing is left. It may end without answering a request, and without giving its last receipt.
 EndRun(b) ==
     /\ run[b] /\ ~HasUnread(b)
     /\ run' = [run EXCEPT ![b] = FALSE] /\ rcpt' = [rcpt EXCEPT ![b] = {}]
-    /\ UNCHANGED <<now, msg, wst, att, wdue, call, faults, lost, throws, sends, rows, nrep, handed, seen, late>>
+    /\ UNCHANGED <<now, msg, wst, att, wdue, call, faults, lost, throws, sends, rows, nrep, seen, late>>
 
 \* A bot that its owner or a schedule started looks whether something waits.
 OwnRun(b) ==
     /\ OwnRuns /\ ~run[b] /\ HasUnread(b)
     /\ run' = [run EXCEPT ![b] = TRUE]
-    /\ UNCHANGED <<now, msg, wst, att, wdue, call, rcpt, faults, lost, throws, sends, rows, nrep, handed, seen, late>>
+    /\ UNCHANGED <<now, msg, wst, att, wdue, call, rcpt, faults, lost, throws, sends, rows, nrep, seen, late>>
 
-\* reply. Any run that ever got the request may answer, at any time, and again.
+\* reply. Any run of a bot that the relay ever handed the request may answer, at any time, and again. Its answer of
+\* read may have been lost: list_unanswered gives the message_id again, and read with that id the text.
 Reply(r) ==
-    /\ handed[r]
+    /\ Req(r).del > 0
     /\ nrep[r] < 2
     /\ ReplyCheck => nrep[r] = 0
     /\ CASE ExpiryCheck = "clock" -> Req(r).st # "expired" /\ ~RanOut(r)
@@ -148,7 +148,7 @@ Reply(r) ==
     /\ msg' = [msg EXCEPT ![<<r, "reply">>] = New(now + Purge),
                           ![<<r, "req">>] = [@ EXCEPT !.st = "answered", !.due = Never, !.end = Never]]
     /\ Wake(From(r))
-    /\ UNCHANGED <<now, call, run, faults, lost, throws, sends, rows, handed, seen, rcpt>>
+    /\ UNCHANGED <<now, call, run, faults, lost, throws, sends, rows, seen, rcpt>>
 
 \* expire. A request that a run could not close, and put off, waits for its due_at.
 CanExpire(r) == RanOut(r) /\ Req(r).due \notin (now + 1)..(now + Retry)
@@ -158,7 +158,7 @@ SweepExpire(r) ==
        IN IF ExpiryTells
           THEN msg' = [closed EXCEPT ![<<r, "expired">>] = New(now + Purge)] /\ Wake(From(r))
           ELSE msg' = closed /\ UNCHANGED <<wst, att, wdue>>
-    /\ UNCHANGED <<now, call, run, rcpt, faults, lost, throws, sends, rows, nrep, handed, seen, late>>
+    /\ UNCHANGED <<now, call, run, rcpt, faults, lost, throws, sends, rows, nrep, seen, late>>
 
 \* onDue
 Due(m) == Open(m) /\ msg[m].due <= now /\ (m[2] = "req" => msg[m].end > now)
@@ -184,7 +184,7 @@ SweepDue(m) ==
             IN IF msg[n].st = "none"
                THEN msg' = [quiet EXCEPT ![n] = New(now + Purge)] /\ Wake(From(m[1]))
                ELSE msg' = quiet /\ UNCHANGED <<wst, att, wdue>>
-    /\ UNCHANGED <<now, call, run, rcpt, faults, lost, throws, sends, rows, nrep, handed, seen, late>>
+    /\ UNCHANGED <<now, call, run, rcpt, faults, lost, throws, sends, rows, nrep, seen, late>>
 
 \* attempt: the work on a message threw and was undone. The message waits for a later run.
 SweepThrows(m) ==
@@ -195,14 +195,14 @@ SweepThrows(m) ==
                  IF ThrowKeepsOpen
                  THEN [@ EXCEPT !.due = IF m[2] = "req" /\ msg[m].end > now THEN Min(now + Retry, msg[m].end) ELSE now + Retry]
                  ELSE [@ EXCEPT !.due = Never, !.st = IF m[2] = "req" THEN "expired" ELSE @]]
-    /\ UNCHANGED <<now, wst, att, wdue, call, run, rcpt, faults, lost, sends, rows, nrep, handed, seen, late>>
+    /\ UNCHANGED <<now, wst, att, wdue, call, run, rcpt, faults, lost, sends, rows, nrep, seen, late>>
 
 \* The deletion of texts in sweep. For a request it changes nothing the rules look at.
 PurgeDue(m) == m[2] # "req" /\ Open(m) /\ msg[m].end <= now
 SweepPurge(m) ==
     /\ PurgeDue(m)
     /\ msg' = [msg EXCEPT ![m] = [@ EXCEPT !.st = "expired", !.due = Never]]
-    /\ UNCHANGED <<now, wst, att, call, run, faults, lost, throws, sends, rows, nrep, handed, seen, late, wdue, rcpt>>
+    /\ UNCHANGED <<now, wst, att, call, run, faults, lost, throws, sends, rows, nrep, seen, late, wdue, rcpt>>
 
 \* claimWake, without the hourly limit
 CanClaim(b) == wst[b] = "waiting" /\ call[b] = "none" /\ wdue[b] <= now
@@ -213,13 +213,13 @@ Claim(b) ==
        THEN wst' = [wst EXCEPT ![b] = "none"] /\ att' = [att EXCEPT ![b] = 0] /\ UNCHANGED call
        ELSE /\ wst' = [wst EXCEPT ![b] = "calling"] /\ att' = [att EXCEPT ![b] = @ + 1]
             /\ call' = [call EXCEPT ![b] = "out"]
-    /\ UNCHANGED <<now, msg, run, faults, lost, throws, sends, rows, nrep, handed, seen, late, rcpt>>
+    /\ UNCHANGED <<now, msg, run, faults, lost, throws, sends, rows, nrep, seen, late, rcpt>>
 
 \* The webhook starts a run; its 200 comes back in a later step, so the run can read in between.
 CallLands(b) ==
     /\ call[b] = "out"
     /\ call' = [call EXCEPT ![b] = "landed"] /\ run' = [run EXCEPT ![b] = TRUE]
-    /\ UNCHANGED <<now, msg, wst, att, faults, lost, throws, sends, rows, nrep, handed, seen, late, wdue, rcpt>>
+    /\ UNCHANGED <<now, msg, wst, att, faults, lost, throws, sends, rows, nrep, seen, late, wdue, rcpt>>
 
 \* recordWake. "accepted" ends the wake unless a newer one took its place.
 CallAccepted(b) ==
@@ -228,7 +228,7 @@ CallAccepted(b) ==
     /\ IF wst[b] = "calling"
        THEN wst' = [wst EXCEPT ![b] = "none"] /\ att' = [att EXCEPT ![b] = 0]
        ELSE UNCHANGED <<wst, att>>
-    /\ UNCHANGED <<now, msg, run, faults, lost, throws, sends, rows, nrep, handed, seen, late, wdue, rcpt>>
+    /\ UNCHANGED <<now, msg, run, faults, lost, throws, sends, rows, nrep, seen, late, wdue, rcpt>>
 
 \* A failed call, or one that a relay restart cuts off, before or after it landed. Both are tried again, a failed
 \* call at the time its receiver asked for. A newer wake that has taken the place of this one does not wait.
@@ -239,14 +239,14 @@ CallFails(b) ==
     /\ wst' = [wst EXCEPT ![b] = "waiting"]
     /\ \E w \in 0..(IF wst[b] = "calling" /\ att[b] < MaxAttempts THEN MaxWait ELSE 0) :
           wdue' = [wdue EXCEPT ![b] = IF w = 0 THEN 0 ELSE now + w]
-    /\ UNCHANGED <<now, msg, att, run, rcpt, lost, throws, sends, rows, nrep, handed, seen, late>>
+    /\ UNCHANGED <<now, msg, att, run, rcpt, lost, throws, sends, rows, nrep, seen, late>>
 
 \* A run that the webhook started dies before it reads anything.
 RunDies(b) ==
     /\ run[b] /\ faults < MaxFaults
     /\ faults' = faults + 1
     /\ run' = [run EXCEPT ![b] = FALSE] /\ rcpt' = [rcpt EXCEPT ![b] = {}]
-    /\ UNCHANGED <<now, msg, wst, att, call, lost, throws, sends, rows, nrep, handed, seen, late, wdue>>
+    /\ UNCHANGED <<now, msg, wst, att, call, lost, throws, sends, rows, nrep, seen, late, wdue>>
 
 Busy == \/ \E r \in Reqs : CanExpire(r)
         \/ \E m \in Ids : Due(m) \/ PurgeDue(m)
@@ -254,7 +254,7 @@ Busy == \/ \E r \in Reqs : CanExpire(r)
 Tick ==
     /\ now < MaxTime /\ (Prompt => ~Busy)
     /\ now' = now + 1
-    /\ UNCHANGED <<msg, wst, att, call, run, faults, lost, throws, sends, rows, nrep, handed, seen, late, wdue, rcpt>>
+    /\ UNCHANGED <<msg, wst, att, call, run, faults, lost, throws, sends, rows, nrep, seen, late, wdue, rcpt>>
 
 \* The clock's end is the end of the model, not a deadlock.
 Stop == now = MaxTime /\ UNCHANGED vars
