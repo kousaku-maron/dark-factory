@@ -10,7 +10,10 @@ set -euo pipefail
 #   check.sh [CONFIG ...]    (default: every config, such as Base or LostRead)
 #
 # TLC is tla2tools.jar TLA_VERSION, downloaded once into <repo>/.cache/tla/
-# (gitignored) and checked against TLA_SHA256. TLC gets one worker and 1 GB. Needs java on PATH.
+# (gitignored) and checked against TLA_SHA256. Needs java on PATH.
+#
+# TLC_WORKERS sets TLC's worker threads (default: 1) and TLC_HEAP its memory
+# (default: 1g). With more workers a path is not always the shortest.
 
 TLA_VERSION=1.7.4
 TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
@@ -75,7 +78,7 @@ tlc() {
   if [[ -n "$property" ]]; then
     printf 'PROPERTIES\n    %s\n' "$property" >> "$dir/run.cfg"
   fi
-  (cd "$dir" && nice java -Xmx1g -XX:+UseSerialGC -cp "$JAR" tlc2.TLC -config run.cfg -workers 1 \
+  (cd "$dir" && nice java -Xmx"${TLC_HEAP:-1g}" -XX:+UseSerialGC -cp "$JAR" tlc2.TLC -config run.cfg -workers "${TLC_WORKERS:-1}" \
     -metadir "$dir/states" BotNetworkDelivery.tla > "$WORK/$name.out" 2>&1) || true
   local out="$WORK/$name.out" broken
   if grep -q "No error has been found" "$out"; then
