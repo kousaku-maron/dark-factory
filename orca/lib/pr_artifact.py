@@ -4,9 +4,11 @@ Uses the GitHub CLI (`gh api --method PUT /repos/{owner}/{repo}/pulls/{pull_numb
 
     publish_pr_artifact("example-org/example-app", 42, "verification-report", "# Report\\n", commit_oid="0123456...")
 
-`publish_pr_artifact` creates or updates the report. `read_pr_artifact` returns the body published on that
-commit, or None. Both raise PrArtifactError for an argument they refuse, and when `gh` fails, times out, or is
-missing. `escape_md_cell` escapes text for a cell of a Markdown table.
+`publish_pr_artifact` creates or updates the report, in a private repository only: everybody can read what is on a public
+one. No other code sends a report to GitHub. `read_pr_artifact` returns the body published on that commit, or None. Both
+raise PrArtifactError for an argument they refuse, and when `gh` fails, times out, or is missing, and `publish_pr_artifact`
+raises NotPrivateError, which is one, when GitHub says that the repository is not private. `escape_md_cell` escapes text
+for a cell of a Markdown table.
 Python standard library only.
 """
 from __future__ import annotations
@@ -17,6 +19,9 @@ import os
 import re
 import shutil
 import subprocess
+import time
+
+from repo_visibility import is_private, read_visibility
 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -27,6 +32,10 @@ PIPE_RUN_RE = re.compile(r"(\\*)\|")
 
 class PrArtifactError(Exception):
     """Raised when validating or publishing a GitHub Pull Request Artifact fails."""
+
+
+class NotPrivateError(PrArtifactError):
+    """GitHub says that the repository is not private, so trying again changes nothing until its owner changes that."""
 
 
 def _validate_repo(repo):
@@ -103,7 +112,7 @@ def _gh_api(gh_bin, args, endpoint, timeout, stdin=None):
     try:
         proc = subprocess.run([executable, "api", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise PrArtifactError(f"gh api timed out after {timeout}s for {endpoint}") from None
+        raise PrArtifactError(f"gh api timed out after {timeout:.3g}s for {endpoint}") from None
     except FileNotFoundError:
         raise PrArtifactError(f"gh binary not found: {gh_bin!r}") from None
     except OSError as e:
@@ -127,7 +136,9 @@ def publish_pr_artifact(
     gh_bin="gh",
     timeout=30,
 ):
-    """Publishes or updates a Markdown artifact on a GitHub pull request via `gh api`."""
+    """Publishes or updates a Markdown artifact on a pull request of a private repository via `gh api`. When the repository
+    is public, or GitHub does not say that it is not, nothing of the body is sent. A repository that becomes public later,
+    also right after that answer, shows the reports it has."""
     repo = _validate_repo(repo)
     pr_number = _validate_pr_number(pr_number)
     identifier = _validate_identifier(identifier)
@@ -144,7 +155,15 @@ def publish_pr_artifact(
         payload["commit_oid"] = normalized_oid
 
     endpoint = f"/repos/{repo}/pulls/{pr_number}/artifacts/{identifier}"
-    out = _gh_api(gh_bin, ["--method", "PUT", endpoint, "--input", "-"], endpoint, timeout,
+    stop_at = time.monotonic() + timeout
+    visibility = read_visibility([repo], gh_bin=gh_bin, timeout=timeout).get(repo)
+    if not is_private(visibility):
+        error = NotPrivateError if visibility else PrArtifactError
+        raise error(f"a report goes only to a private repository, and the visibility of {repo} is {visibility or 'unknown'}")
+    left = stop_at - time.monotonic()
+    if left <= 0:
+        raise PrArtifactError(f"gh api timed out after {timeout:.3g}s for {endpoint}")
+    out = _gh_api(gh_bin, ["--method", "PUT", endpoint, "--input", "-"], endpoint, left,
                   stdin=json.dumps(payload, ensure_ascii=False))
     if not out:
         return {}

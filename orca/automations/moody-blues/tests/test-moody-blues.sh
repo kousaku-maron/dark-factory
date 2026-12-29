@@ -16,6 +16,8 @@ export HOME="$SANDBOX/home"
 mkdir -p "$HOME"
 export TMPDIR="$SANDBOX"
 export PYTHONDONTWRITEBYTECODE=1
+# A test that forgets its fake must not reach the real one.
+export CODEX_BIN=/nonexistent/codex
 unset GH_TOKEN GITHUB_TOKEN GH_HOST
 
 cd "$SCRIPT_DIR/.."

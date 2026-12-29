@@ -1,13 +1,17 @@
 """Tests for orca/lib/pr_artifact.py against a fake gh executable."""
+import contextlib
+import io
 import json
 import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from pr_artifact import (  # noqa: E402
+    NotPrivateError,
     PrArtifactError,
     escape_md_cell,
     publish_pr_artifact,
@@ -18,10 +22,13 @@ REPO = "example-org/example-app"
 SHA40 = "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
 
 
-def write_fake_gh(directory, script_body):
+def write_fake_gh(directory, script_body, visibility="PRIVATE"):
+    """A gh that answers the query for the visibility, and does script_body for any other call."""
+    answer = json.dumps({"data": {"r0": {"visibility": visibility}}})
     path = os.path.join(directory, "fake_gh")
     with open(path, "w", encoding="utf-8") as f:
-        f.write("#!/usr/bin/env python3\n" + script_body)
+        f.write(f"#!/usr/bin/env python3\nimport sys\nif 'graphql' in sys.argv:\n    print({answer!r})\n    sys.exit()\n"
+                + script_body)
     os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
     return path
 
@@ -138,12 +145,14 @@ class PrArtifactPublishTest(unittest.TestCase):
             "import time\ntime.sleep(5)\n",
         )
         with self.assertRaisesRegex(PrArtifactError, "timed out"):
-            publish_pr_artifact(REPO, 1, "verification-report", "body", gh_bin=slow_gh, timeout=0.1)
+            publish_pr_artifact(REPO, 1, "verification-report", "body", gh_bin=slow_gh, timeout=1)
 
+        missing = os.path.join(self.tmp.name, "missing-gh")
         with self.assertRaisesRegex(PrArtifactError, "not found"):
-            publish_pr_artifact(
-                REPO, 1, "verification-report", "body", gh_bin=os.path.join(self.tmp.name, "missing-gh")
-            )
+            read_pr_artifact(REPO, 1, "verification-report", SHA40, gh_bin=missing)
+        with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaisesRegex(PrArtifactError, "unknown"):
+            publish_pr_artifact(REPO, 1, "verification-report", "body", gh_bin=missing)
+        self.assertIn("missing-gh", stderr.getvalue())
 
         ws_stderr_gh = write_fake_gh(
             self.tmp.name,
@@ -151,6 +160,32 @@ class PrArtifactPublishTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(PrArtifactError, "stdout error detail"):
             publish_pr_artifact(REPO, 1, "verification-report", "body", gh_bin=ws_stderr_gh)
+
+    def test_only_a_private_repository_gets_a_report(self):
+        put = os.path.join(self.tmp.name, "put")
+        for visibility, sent in (("PRIVATE", True), ("INTERNAL", True), ("PUBLIC", False), ("NEW_WORD", False), (None, False)):
+            with self.subTest(visibility=visibility):
+                gh = write_fake_gh(self.tmp.name, f"open({put!r}, 'w').close()\n", visibility)
+                if sent:
+                    publish_pr_artifact(REPO, 1, "verification-report", "body", gh_bin=gh)
+                    os.remove(put)
+                    continue
+                with contextlib.redirect_stderr(io.StringIO()), \
+                        self.assertRaisesRegex(PrArtifactError, f"the visibility of {REPO} is {visibility or 'unknown'}") as e:
+                    publish_pr_artifact(REPO, 1, "verification-report", "body", gh_bin=gh)
+                self.assertEqual(isinstance(e.exception, NotPrivateError), visibility is not None)
+                self.assertFalse(os.path.exists(put))
+
+    def test_the_question_and_the_report_share_the_time(self):
+        gh = os.path.join(self.tmp.name, "gh")
+        with open(gh, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\n[ \"$2\" = graphql ] || exec sleep 9\nsleep 1\n"
+                    "echo '{\"data\": {\"r0\": {\"visibility\": \"PRIVATE\"}}}'\n")
+        os.chmod(gh, 0o755)
+        started = time.monotonic()
+        with self.assertRaisesRegex(PrArtifactError, "timed out"):
+            publish_pr_artifact(REPO, 1, "verification-report", "body", gh_bin=gh, timeout=2)
+        self.assertLess(time.monotonic() - started, 2.9)
 
     def test_non_json_success_stdout_is_wrapped(self):
         plain_gh = write_fake_gh(

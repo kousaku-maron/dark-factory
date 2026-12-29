@@ -62,7 +62,7 @@ orca/automations/moody-blues/install.sh ~/.orca/bots/<bot> --bot "<ボットの�
 | `state_dir` | `state/moody-blues` | ボットホームからの相対パスでの状態ディレクトリ |
 | `artifacts_dir` | `state/verifications` | ボットホームからの相対パスでの不変証跡 JSON 保存先 |
 | `crazy_diamond_outlook` | 未設定（moody-blues だけで動く） | 同じ PR を扱う [crazy-diamond](../crazy-diamond/README.ja.md#moody-blues-が読むもの) の `outlook.json` のパス。ボットホームからの相対パス（例: `state/crazy-diamond/outlook.json`）。[次に検証する PR](#次に検証する-pr) を見る |
-| `publish_pr_artifact` | `false` | `true` にすると、`state.py write-artifact` が Markdown の `verification-report` を `gh api` で GitHub Pull Request Artifacts に公開する |
+| `publish_pr_artifact` | `false` | `true` にすると、`state.py write-artifact` が Markdown の `verification-report` を `gh api` で GitHub Pull Request Artifacts に公開する。public のリポジトリには公開しない |
 | `publish_commit_status` | `false` | `true` にすると、precheck が検証の状態を PR に出す。[PR のコミットステータス](#pr-のコミットステータス) を見る |
 | `commit_status` | `moody-blues` | そのコミットステータスの名前。1 行で書く |
 | `worker_models` | 引き継ぎ | 任意の `default` 専用モデル上書き（`aerosmith` と同じ形式） |
@@ -468,7 +468,7 @@ python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUM
 
 `write-artifact` は `--input-file` または stdin から JSON を読み、正規化して原子的に保存し、最終 JSON を出力する。成功は `0`、既存ファイルありは `3`、検証・パス・IO エラーは `1`、使い方エラーは `2`。
 
-`publish_pr_artifact: true` のとき、`write-artifact` は先にローカル JSON を保存してから `orca/lib/pr_artifact.py` 経由で `PUT /repos/{owner}/{repo}/pulls/{pr_number}/artifacts/verification-report` を `gh api` で呼び出し、下に書くレポートを公開する。公開に失敗してもローカル証跡は削除せず、stderr に警告を出して JSON 出力へ `"pr_artifact_published": false` と `"pr_artifact_error"` を含め、終了コード `0` で終わる。成功時は `"pr_artifact_published": true` を含める。`false` のときは `gh` を呼ばない。
+`publish_pr_artifact: true` のとき、`write-artifact` は先にローカル JSON を保存してから `orca/lib/pr_artifact.py` 経由で `PUT /repos/{owner}/{repo}/pulls/{pr_number}/artifacts/verification-report` を `gh api` で呼び出し、下に書くレポートを公開する。公開の前に、リポジトリの公開範囲を GitHub に聞く。private か internal だと分かったときだけ公開する。public のリポジトリでは、レポートを誰でも読めるためである。公開しなかったときも、失敗として扱う。公開に失敗してもローカル証跡は削除せず、stderr に警告を出して JSON 出力へ `"pr_artifact_published": false` と `"pr_artifact_error"` を含め、終了コード `0` で終わる。成功時は `"pr_artifact_published": true` を含める。`false` のときは `gh` を呼ばない。
 
 レポートは日本語で書く（`orca/lib/verification_text.py`）。順に、結果、今の本番への影響、リリース前に確かめること、設計どおりでも利用者のお金に損が出る動き（すべて）、この PR でできるようになること（例 1 つ）、指摘（マージを止めるものが先）、過去の指摘（番号順にすべて、[見つけたときの内容](#過去の指摘)）、今回と過去の検証の表を載せる。最初の行には過去の指摘の件数も書き、マージを止めるものが残っているか確かめていなければ、そのことも書く。お金の行は、`spec.exceptions` のうち `money_loss` がある行で、それぞれ `when` と `money_loss` を並べる。指摘ではないので、判定にも件数にも入れない。証跡を読む crazy-diamond があれば、同じコミットに[自分のレポート](../crazy-diamond/README.ja.md#公開するレポート)を公開する。各指摘の場所と再現は折りたたむ。`spec.exceptions` と `spec.decisions` の残り、`checked`、`unchecked` は、レポートに出さない。
 

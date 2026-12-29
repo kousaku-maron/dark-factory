@@ -24,6 +24,7 @@ orca/automations/crazy-diamond/skills/crazy-diamond/SKILL.md | An example of wha
 orca/automations/crazy-diamond/skills/crazy-diamond/SKILL.md | An example of what a reviewer writes, which the worker sorts. | 性能に問題がなければ、このままで
 orca/automations/crazy-diamond/skills/crazy-diamond/SKILL.md | An example of what a reviewer writes, which the worker sorts. | どちらでもいいですが、個人的には直したいです
 orca/lib/verification_text.py | The verification reports and Needs you questions the owner reads are Japanese, all kept in this one file.
+orca/lib/report_page_text.py | The columns and values of a report page in Notion are Japanese, all kept in this one file.
 orca/automations/crazy-diamond/scripts/status_text.py | The commit statuses the owner reads on GitHub are Japanese, all kept in this one file.
 orca/automations/moody-blues/scripts/status_text.py | The commit statuses the owner reads on GitHub are Japanese, all kept in this one file.
 orca/automations/*/settings.py | The labels Bot Config shows for the automation's settings are Japanese.

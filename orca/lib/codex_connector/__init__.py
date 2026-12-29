@@ -13,6 +13,7 @@ before `AppServer.call_tool`).
         s.links("notion")
         s.call_tool("notion.fetch", {"id": "...", "link_id": "..."})
 """
+import contextlib
 import json
 import os
 import queue
@@ -46,7 +47,8 @@ class AppServer:
             raise ConnectorError(f"cannot start {cmd[0]}: {e}") from e
         self._timeout = timeout
         self._q = queue.Queue()
-        threading.Thread(target=self._read, daemon=True).start()
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
         self._n = 0
         self._thread = None
         try:
@@ -138,6 +140,14 @@ class AppServer:
                 self._p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self._p.kill()
+                self._p.wait()
+        # A child of codex may still have the pipe and read nothing: what does not fit is dropped, not waited for.
+        os.set_blocking(self._p.stdin.fileno(), False)
+        with contextlib.suppress(OSError):
+            self._p.stdin.close()
+        self._reader.join(timeout=1)
+        if not self._reader.is_alive():  # else a child of codex still has the pipe
+            self._p.stdout.close()
 
     def __enter__(self):
         return self

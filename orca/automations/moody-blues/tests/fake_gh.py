@@ -3,6 +3,7 @@
 
 Supports:
   - `gh api graphql -f query=... [-f q=...]`, for the search and for the next pages of the checks of a commit
+  - the same for the visibility of repositories (repo_visibility.py)
   - `gh api --paginate --slurp repos/<owner>/<repo>/pulls/<number>/files`
   - `gh api repos/<owner>/<repo>/compare/<a>...<b>?per_page=1`, and the same with the diff media type
   - `gh api --method PUT /repos/<owner>/<repo>/pulls/<number>/artifacts/<identifier> --input -`
@@ -20,7 +21,9 @@ The JSON fixture (FAKE_GH_FIXTURE) holds:
   - "compare_seconds": how long each compare call takes
   - "issue_count": optional override for search.issueCount
   - "refuse_statuses": {"OWNER/REPO": "<what gh prints when it does not write a status there>"}
-  - "fail": optional {"exit", "stdout"?, "stderr"?} returned for every call
+  - "visibility": {"OWNER/REPO": "PUBLIC"|...}; a repository it lacks is PRIVATE
+  - "fail": optional {"exit", "stdout"?, "stderr"?} returned for every call; "fail_put" and "fail_visibility" are the
+    same, for the PUT calls only and for the query for the visibility only
 """
 import json
 import os
@@ -87,7 +90,9 @@ def main(argv):
         with open(log_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
 
-    fail = fx.get("fail")
+    asks_visibility = any("{ visibility }" in a for a in argv)
+    fail = (fx.get("fail") or (fx.get("fail_put") if "PUT" in argv else None)
+            or (fx.get("fail_visibility") if asks_visibility else None))
     if fail:
         sys.stdout.write(fail.get("stdout", ""))
         sys.stderr.write(fail.get("stderr", ""))
@@ -108,6 +113,8 @@ def main(argv):
                 )
             elif rest == "nameWithOwner":
                 data[alias] = {"nameWithOwner": repo}
+            elif rest == "visibility":
+                data[alias] = {"visibility": fx.get("visibility", {}).get(repo, "PRIVATE")}
         for alias, repo_owner, repo_name, oid, start in re.findall(
             r'(\w+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ object\(oid: "(\w+)"\)'
             r' \{ \.\.\. on Commit \{ statusCheckRollup \{ contexts\(first: 100, after: "after-(\d+)"\)', query

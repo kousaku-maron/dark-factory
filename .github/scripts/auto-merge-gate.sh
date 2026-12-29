@@ -47,6 +47,10 @@ DEPENDABOT="dependabot[bot]"
 #   could let every later pull request merge unverified. Also the code that
 #   decides whose pull requests a worker takes, and so whose code runs on the
 #   owner's computer. The files that only supply the facts are not listed.
+# - leak: the code that decides whether a report about a pull request may reach
+#   GitHub. A report says how to reproduce each finding, and what a public
+#   repository has shown cannot be taken back. The code that writes the reports
+#   to Notion is not listed.
 # - deploy: a merge to main deploys the relay (deploy-bot-network.yml), so what
 #   ends up on Cloudflare is decided by the merge. This group holds Dependabot's
 #   updates too. The workflow is in it because it runs with the Cloudflare
@@ -65,6 +69,9 @@ mark	orca/lib/commit_status.py
 mark	orca/lib/pr_authors.py
 mark	orca/automations/crazy-diamond/scripts/pr_statuses.py
 mark	orca/automations/moody-blues/scripts/pr_statuses.py
+leak	orca/lib/pr_artifact.py
+leak	orca/lib/repo_visibility.py
+leak	orca/lib/report_to.py
 pass	apps/bot-network/tests/*
 pass	apps/bot-network/assets/*
 pass	apps/bot-network/*.md

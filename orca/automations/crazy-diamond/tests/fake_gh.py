@@ -3,6 +3,7 @@
 
 Supports:
   - `gh api graphql -f query=... [-f q=...]`, for the search, the next pages of the checks of a commit, and the rest
+  - the same for the visibility of repositories (repo_visibility.py)
   - the same for the older comments, reviews, and threads of a PR (pr_search.complete_talk)
   - `gh api --method POST /repos/<owner>/<repo>/statuses/<sha> --input -`, which saves the status in the fixture
   - `gh pr checks <number> --repo <owner>/<repo> --json name,bucket,link`
@@ -17,8 +18,9 @@ shape, each with all its checks; an answer has at most 100 of them. The author t
 has an "author"), "talk_page" (how many comments, reviews, and threads of a PR one answer has; without it all of them),
 "no_older" (true: GitHub does not give the older ones), "older_after" (a file without which it does not give them), "refuse_statuses" ({"o/r": what gh prints when it does not write
 a status there}), "gone" (heads GitHub no longer has), "omit" (PR keys the search leaves out), "issue_count", "states" ({"o/r#N": "OPEN"|"MERGED"|"CLOSED"}),
-"teams" ({"org/team": [member logins]}; a team not listed does not exist), and "fail" ({"exit", "stdout"?, "stderr"?}, returned for every call) or "fail_put" (the same, for PUT calls only). Each call is
-appended to the log. What replies.py reads and writes is in fake_reviews.py.
+"teams" ({"org/team": [member logins]}; a team not listed does not exist), "visibility" ({"o/r": "PUBLIC"|...}; a repository not listed is PRIVATE), and "fail"
+({"exit", "stdout"?, "stderr"?}, returned for every call), "fail_put" (the same, for PUT calls only), or "fail_visibility"
+(the same, for the query for the visibility only). Each call is appended to the log. What replies.py reads and writes is in fake_reviews.py.
 """
 import json
 import os
@@ -122,11 +124,11 @@ def main(argv):
 
     fields = dict(argv[i + 1].split("=", 1) for i in range(len(argv) - 1) if argv[i] == "-f")
     query = fields.get("query", "")
-    log_entry = {"argv": argv[:2], "search": "search(" in query, "q": fields.get("q"),
+    log_entry = {"argv": argv[:2], "full_argv": argv, "search": "search(" in query, "q": fields.get("q"),
                  "teams": "team(slug" in query}
-    fail = fx.get("fail") or (fx.get("fail_put") if "PUT" in argv else None)
+    fail = (fx.get("fail") or (fx.get("fail_put") if "PUT" in argv else None)
+            or (fx.get("fail_visibility") if "{ visibility }" in query else None))
     if raw_stdin is not None:
-        log_entry["full_argv"] = argv
         log_entry["failed"] = bool(fail)
         log_entry["stdin"] = raw_stdin
     with open(os.environ["FAKE_GH_LOG"], "a", encoding="utf-8") as f:
@@ -196,6 +198,8 @@ def main(argv):
             errors.append({"type": "NOT_FOUND", "path": [alias], "message": f"Could not resolve to a Repository {repo}"})
         elif rest == "nameWithOwner":
             data[alias] = {"nameWithOwner": repo}
+        elif rest == "visibility":
+            data[alias] = {"visibility": fx.get("visibility", {}).get(repo, "PRIVATE")}
         elif rest == "object":
             oid, start = re.search(rf'{alias}: repository\([^)]*\) {{ object\(oid: "(\w+)"\).* after: "after-(\d+)"',
                                    query).groups()

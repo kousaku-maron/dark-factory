@@ -145,6 +145,7 @@ FREE="$(f modified README.md; f modified README.ja.md; f modified AGENTS.md; f m
   f modified apps/pstack-out-of-tree/tests/test-install-wrapper.sh; f added apps/pstack-out-of-tree/tests/fixtures/hook.json
   f modified orca/lib/install.py; f modified orca/lib/codex_connector/__init__.py; f modified orca/lib/notion_codex.py
   f modified orca/lib/locked_files.py; f modified orca/lib/pr_stack.py; f modified orca/lib/worker_runs.py
+  f modified orca/lib/report_pages.py; f modified orca/lib/report_sender.py
   f modified orca/automations/aerosmith/skills/aerosmith/SKILL.md; f added orca/automations/new-bot/skills/new-bot/SKILL.md
   f modified orca/automations/aerosmith/scripts/notion_codex_adapter.py; f modified orca/automations/aerosmith/scripts/pr_links.py
   f modified orca/automations/harvest/scripts/notion_adapter.py; f modified orca/automations/harvest/scripts/precheck.py
@@ -177,7 +178,7 @@ $3"
   want=$(printf '%s\n' "$3" | awk -F'\t' -v g="$1" -v only="${4:-}" 'NF {
     for (i = 2; i <= NF; i++) if (only == "" || $i == only) print g ": " $1 " " $i }')
   missing=$(printf '%s\n' "$want" | while IFS= read -r line; do grep -qxF "$line" <<< "$OUT" || echo "$line"; done)
-  extra=$(printf '%s\n' "$OUT" | grep -E '^(hook|mark|deploy|github): ' | grep -vxF "$want" || true)
+  extra=$(printf '%s\n' "$OUT" | grep -E '^(hook|mark|leak|deploy|github): ' | grep -vxF "$want" || true)
   if [ -n "$missing" ] || [ -n "$extra" ]; then GOT="notice missing [$missing] extra [$extra]"; fi
   report off "held list ($1): $2"
 }
@@ -195,6 +196,7 @@ hold mark "the state of each bot's commit status" "$(f modified orca/automations
 hold mark "whose pull requests a worker takes" "$(f modified orca/lib/pr_authors.py)"
 hold mark "a held file renamed out of the list" "$(f renamed orca/lib/status_free.py orca/lib/commit_status.py)" orca/lib/commit_status.py
 hold mark "a free file renamed into the list" "$(f renamed orca/lib/commit_status.py orca/lib/other.py)" orca/lib/commit_status.py
+hold leak "whether a report may reach GitHub" "$(f modified orca/lib/pr_artifact.py; f modified orca/lib/repo_visibility.py; f modified orca/lib/report_to.py)"
 hold deploy "the relay's code" "$(f modified apps/bot-network/src/relay.ts)"
 hold deploy "the relay's packages and settings" "$(f modified apps/bot-network/package.json; f modified apps/bot-network/package-lock.json; f modified apps/bot-network/wrangler.jsonc; f modified apps/bot-network/tsconfig.json)"
 hold deploy "the scripts of the deploy" "$(f modified apps/bot-network/scripts/deploy.ts; f modified apps/bot-network/scripts/check-deployed.ts)"

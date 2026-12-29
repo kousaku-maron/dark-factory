@@ -200,7 +200,7 @@ class Waiting(RaceCase):
         lock = os.path.join(self.home, "state", "moody-blues", "state.lock")
         self.write_gh(f"exec {sys.executable} - '{lock}' <<'PY'",
                       "import fcntl, sys", "fcntl.flock(open(sys.argv[1], 'a'), fcntl.LOCK_EX | fcntl.LOCK_NB)",
-                      "print('{}')", "PY")
+                      '''print('{"data": {"r0": {"visibility": "PRIVATE"}}}')''', "PY")
         r = self.run_script("state.py", "write-artifact", stdin_text=json.dumps(make_artifact()))
         self.assertIs(json.loads(r.stdout)["pr_artifact_published"], True, r.stderr)
 

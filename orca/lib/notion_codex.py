@@ -16,6 +16,7 @@ from codex_connector import ToolError, resolve_link
 FETCH = "notion.fetch"
 QUERY = "notion.query-data-sources"
 HISTORY = "notion.notion-get-version-changes"
+CREATE_PAGES = "notion.notion-create-pages"
 UPDATE_PAGE = "notion.notion-update-page"
 SELF = "notion.notion-get-self"
 FILE_UPLOAD = "notion.notion-create-file-upload"
@@ -64,9 +65,9 @@ def page_content(text):
 
 
 def normalize_id(value):
-    """The 32-hex page id in a Notion URL or id, lowercased, or None."""
-    runs = re.findall(r"[0-9a-f]{32}", str(value).replace("-", "").lower())
-    return runs[-1] if runs else None
+    """The 32-hex page id in a Notion URL or id, lowercased, or None. A title in front of it may end in hex digits too."""
+    runs = re.findall(r"[0-9a-f]{32,}", str(value).replace("-", "").lower())
+    return runs[-1][-32:] if runs else None
 
 
 def normalize_user(value):
@@ -180,12 +181,16 @@ class NotionSession:
         props = state.get("schema") or {}
         return {"properties": {p.get("name", name): p.get("type") for name, p in props.items()}}
 
+    def query_answer(self, data):
+        """The answer to one notion-query-data-sources request."""
+        return json.loads(self.call(QUERY, {"data": data}))
+
     def query_pages(self, data):
         """Yields (rows, more) for each page of a notion-query-data-sources request, following next_cursor, its only
         way to page; `more` says another page follows. More rows without a cursor raise Failure rather than end."""
         read = 0
         while True:
-            result = json.loads(self.call(QUERY, {"data": data}))
+            result = self.query_answer(data)
             rows = result.get("results", [])
             read += len(rows)
             if not result.get("has_more"):

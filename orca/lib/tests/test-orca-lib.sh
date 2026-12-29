@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tests the shared modules in orca/lib that bots import (notion_codex, worker_model, yaml_subset, bot_config_api, pr_artifact, commit_status, verification_artifacts, verification_text, pr_stack, pr_authors, pr_checks, worker_runs, closing_refs, machine_gate),
+# Tests the shared modules in orca/lib that bots import (notion_codex, worker_model, yaml_subset, bot_config_api, pr_artifact, commit_status, verification_artifacts, verification_text, pr_stack, pr_authors, pr_checks, worker_runs, closing_refs, machine_gate, repo_visibility, report_to, report_pages, report_queue, report_sender),
 # against in-memory stand-ins, never the real Codex, Notion, or Orca CLI.
 #
 #   ./orca/lib/tests/test-orca-lib.sh
@@ -14,7 +14,9 @@ export HOME="$SANDBOX/home"
 mkdir -p "$HOME"
 export TMPDIR="$SANDBOX"
 export PYTHONDONTWRITEBYTECODE=1
-unset CODEX_HOME CODEX_BIN ORCA_BOTS_ROOT ORCA_CLI_COMMAND
+# A test that forgets its fake must not reach the real one.
+export CODEX_BIN=/nonexistent/codex
+unset CODEX_HOME ORCA_BOTS_ROOT ORCA_CLI_COMMAND
 
 cd "$SCRIPT_DIR/.."
 python3 "$SCRIPT_DIR/../../../dev/lib/unittest_parallel.py" tests

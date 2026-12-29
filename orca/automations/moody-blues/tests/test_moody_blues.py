@@ -1260,6 +1260,9 @@ class PrecheckAndStateTests(unittest.TestCase):
         with open(self.log, encoding="utf-8") as f:
             return [json.loads(line) for line in f]
 
+    def read_puts(self):
+        return [c for c in self.read_call_entries() if "PUT" in c["argv"]]
+
     def test_write_artifact_publish_pr_artifact_disabled_never_calls_gh(self):
         self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: false\n")
         r = self.run_script("state.py", "write-artifact", stdin_text=json.dumps(make_artifact(pr_number=51)))
@@ -1314,7 +1317,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertTrue(out["pr_artifact_published"])
         self.assertNotIn("pr_artifact_error", out)
 
-        entries = self.read_call_entries()
+        entries = self.read_puts()
         self.assertEqual(len(entries), 1)
         self.assertEqual(
             entries[0]["argv"],
@@ -1336,7 +1339,7 @@ class PrecheckAndStateTests(unittest.TestCase):
 
     def test_write_artifact_publish_pr_artifact_failure_keeps_local_file(self):
         self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
-        self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": [], "fail": {"exit": 1, "stderr": "HTTP 502"}})
+        self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": [], "fail_put": {"exit": 1, "stderr": "HTTP 502"}})
         r = self.run_script("state.py", "write-artifact", stdin_text=json.dumps(make_artifact(pr_number=53)))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("warning: failed to publish PR artifact:", r.stderr)
@@ -1348,6 +1351,28 @@ class PrecheckAndStateTests(unittest.TestCase):
         shown = self.run_script("state.py", "show-artifact", REPO, "53", SHA1)
         self.assertEqual(shown.returncode, 0, shown.stderr)
         self.assertEqual(json.loads(shown.stdout)["pr_number"], 53)
+
+    def test_nothing_of_a_report_reaches_a_repository_that_is_not_known_to_be_private(self):
+        self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
+        for pr, more, visibility in (
+                (57, {"visibility": {REPO: "PUBLIC"}}, "PUBLIC"),
+                (58, {"fail_visibility": {"exit": 1, "stderr": "HTTP 502"}}, "unknown"),
+                (59, {"repos": []}, "unknown")):
+            with self.subTest(**more):
+                self.write_fixture({"viewer": "alice", "repos": [REPO], "prs": [], **more})
+                r = self.run_script("state.py", "write-artifact", stdin_text=json.dumps(make_artifact(
+                    pr_number=pr, findings=[make_finding(summary="Rounds up the refund", failure_path="refund(0.5)")])))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("warning: failed to publish PR artifact:", r.stderr)
+                out = json.loads(r.stdout)
+                self.assertFalse(out["pr_artifact_published"])
+                self.assertIn(f"the visibility of {REPO} is {visibility}", out["pr_artifact_error"])
+                self.assertEqual(self.run_script("state.py", "show-artifact", REPO, str(pr), SHA1).returncode, 0)
+        self.assertEqual(self.read_puts(), [])
+        calls = json.dumps(self.read_call_entries(), ensure_ascii=False)
+        self.assertIn("visibility", calls)
+        for text in ("Rounds up the refund", "refund(0.5)"):
+            self.assertNotIn(text, calls)
 
     def test_write_artifact_history_filters_unrelated_symlink_and_corrupt(self):
         self.write_config(f"repositories:\n  - {REPO}\npublish_pr_artifact: true\n")
@@ -1396,7 +1421,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertTrue(json.loads(r2.stdout)["pr_artifact_published"])
         self.assertIn("warning: ignoring artifact corrupt-history.json:", r2.stderr)
 
-        body = json.loads(self.read_call_entries()[1]["stdin"])["body"]
+        body = json.loads(self.read_puts()[1]["stdin"])["body"]
         self.assertIn("今回のコミットは base ブランチの取り込みだけなので、検証は何も流していない。", body)
         self.assertIn("## 検証の記録（2回）", body)
         self.assertIn(f"`{SHA1[:12]}` | PR 全体 |", body)
@@ -1642,7 +1667,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.write_ok(make_artifact(target_sha=SHA3, findings=[make_finding(summary="Second", severity="suggestion"),
                                                                make_finding(summary="Third", severity="suggestion")],
                                     past_findings=[make_past("F1", cause="It is a record", proposed_fix="Skip it")]))
-        body = json.loads(self.read_call_entries()[0]["stdin"])["body"]
+        body = json.loads(self.read_puts()[0]["stdin"])["body"]
         self.assertIn("過去の指摘は 1 件。", body)
         self.assertIn("### 指摘2. Second\n", body)
         self.assertIn("### 指摘3. Third\n", body)
@@ -1707,7 +1732,7 @@ class PrecheckAndStateTests(unittest.TestCase):
             [kept] = saved["past_findings"]
             self.assertEqual(kept, {**without(entry, *texts), "fingerprint": kept["fingerprint"]})
             self.assertEqual((saved["verdict"], saved["findings"]), ("pass", []))
-            body = json.loads(self.read_call_entries()[-1]["stdin"])["body"]
+            body = json.loads(self.read_puts()[-1]["stdin"])["body"]
             sections.append(body[body.index("## 過去の指摘"):body.index("## 検証の記録")])
         self.assertEqual(sections[0], sections[1])
         self.assertIn("- **もとの決めごと**: Retry count（オーナーが決めた）\n", sections[0])
@@ -1770,7 +1795,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertTrue(self.write_rejected({**artifact, "past_findings": []}).endswith("missing:\n  F1 One two"))
         artifact["past_findings"][0]["title"] = "T"
         self.write_ok(artifact)
-        self.assertIn("### 指摘1. T\n", json.loads(self.read_call_entries()[0]["stdin"])["body"])
+        self.assertIn("### 指摘1. T\n", json.loads(self.read_puts()[0]["stdin"])["body"])
 
     def test_a_run_without_skills_lists_every_past_finding_and_claims_no_check(self):
         self.write_ok(make_artifact(target_sha=SHA1, findings=[make_finding(summary="One"), make_finding(summary="Two")]))
@@ -1893,7 +1918,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         clean_merge["past_findings"] = [{"id": "F1", "cause": "It is a record", "proposed_fix": "Skip it"}]
         saved = self.write_ok(without(clean_merge, "checked"), *review)
         self.assertEqual(saved["checked"], make_artifact()["checked"])
-        body = json.loads(self.read_call_entries()[0]["stdin"])["body"]
+        body = json.loads(self.read_puts()[0]["stdin"])["body"]
         self.assertIn("### 指摘1. Unhandled empty input\n", body)
 
     def test_old_artifacts_keep_their_history_row_and_findings(self):
@@ -1909,7 +1934,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         new["past_findings"] = [make_past("F1", situation="A line is empty", impact="It stops", cause="It is a record",
                                           proposed_fix="Skip it")]
         self.write_ok(new, *review)
-        body = json.loads(self.read_call_entries()[0]["stdin"])["body"]
+        body = json.loads(self.read_puts()[0]["stdin"])["body"]
         self.assertIn(
             f"| 2026-12-20 10:00 UTC | `{SHA1[:12]}` | - | 不合格 | 1 | 0 |\n", body)
         self.assertIn("- **いつ起きるか**: A line is empty\n", body)
