@@ -36,6 +36,7 @@ Read every result with the `/statechart` skill, and pass it `view.mjs` as the vi
 | `OneStopPerPush` | Each worker that stops because the head moved met a push of its own, by a person or by the crazy-diamond worker before it | A worker starts on a head already known to be old, and uses up a try |
 | `RetriesEnd` | Work is done again at most `MAX_MOVED_STOPS` times in a row before the owner is asked | Someone who keeps pushing wakes a worker each time, without end |
 | `OneNoticePerExpiry` | The owner is told at most once that a hold ran out | The same expired hold reaches the owner twice |
+| `EventsKept` | An agent that routes still has the `processing.json` it claimed, unless it did not touch the file for 60 minutes | Its `route` finds nothing, and a second agent wakes for the same events, or nobody handles them |
 | `HoldLeavesAndIsTold` | A hold whose taker died leaves `holds.json`, and the owner is told | The PR stays blocked forever, or it unblocks with no word |
 | `ConflictNotLeft` | A conflict that stays gets a worker that is let in by `state.py started` | A conflict waits forever |
 | `MovedIsDoneAgain` | A conflict whose worker stopped because the head moved gets another worker, unless the conflict is gone | `seen.json` has the conflict, so nothing would ever raise it again |
@@ -59,7 +60,7 @@ Read every result with the `/statechart` skill, and pass it `view.mjs` as the vi
 
 ## Configs and bounds of one PR
 
-Every config has one PR, one kind of change (a conflict), at most 2 pushes or base moves by people (`MaxMoves`), 2 workers in a row that stop at a moved head before the owner is asked (`MaxMoved`), holds of 2 minutes (`D`), and 6 minutes (0 to 5). `Base` has 5 minutes, and `Crash`, `Renew`, and `Overlap` have 5 minutes and 1 move, because a worker may start at any minute, which makes their state spaces the largest. People stop moving the branch 3 minutes before the end, so a run can settle.
+Every config has one PR, one kind of change (a conflict), at most 2 pushes or base moves by people (`MaxMoves`), 2 workers in a row that stop at a moved head before the owner is asked (`MaxMoved`), holds of 2 minutes (`D`), and 6 minutes (0 to 5). `Base` has 5 minutes, and `Crash`, `Renew`, `Overlap`, and `LongRun` have 5 minutes and 1 move, because a worker may start at any minute, which makes their state spaces the largest. People stop moving the branch 3 minutes before the end, so a run can settle.
 
 | Config | What it adds | Checks |
 |---|---|---|
@@ -69,6 +70,7 @@ Every config has one PR, one kind of change (a conflict), at most 2 pushes or ba
 | `Renew` | Two hold commands: a renewal, or a second try after `hold` exited 3 | every invariant |
 | `Live` | `Base` with `SlowRuns = FALSE` | every liveness rule |
 | `LiveCrash` | `Crash` with `SlowRuns = FALSE` | every liveness rule |
+| `LongRun` | Two agent sessions, and one precheck that runs beside an agent that lives (`MaxLong`): one that did not touch `processing.json` for 60 minutes, or one that claims a `pending.json` over 15 minutes old while the precheck reads GitHub. `SlowRuns = FALSE`, 1 move, 5 minutes | every rule |
 
 The other configs each take one guard out of the code, and the rule the guard keeps breaks. They prove that each rule can fail.
 
@@ -87,6 +89,9 @@ The other configs each take one guard out of the code, and the rule the guard ke
 | `NoRequeue` | The precheck's way to queue the PR of a worker that stopped at a moved head again | `MovedIsDoneAgain` |
 | `NoReadFirst` | The state `moved`, which keeps the PR from starting before a precheck has read the new head | `OneStopPerPush` |
 | `NoCap` | `MAX_MOVED_STOPS` | `RetriesEnd` |
+| `NoKeepWorking` | The precheck's second look, before it writes, whether an agent began (`agent_works`), in `LongRun` | `EventsKept` |
+| `NoClaimWaits` | `claim`'s refusal while there is a `processing.json`, in `LongRun` | `EventsKept`, `ConflictNotLeft` |
+| `NoFinishOwn` | `finish`'s check of `generated_at`, in `LongRun` | `EventsKept`, `ConflictNotLeft` |
 
 ## Configs and bounds of a stack
 
@@ -140,11 +145,10 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `skills/crazy-diamond/SKILL.md`: step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.check` and `without_report`
 
-The models describe the covered code at the commit that added `configs/StackMoved.cfg`. Put a newer commit in `sync` below only after you confirm that the models still describe the code there.
+Sync commit: `cda314e`. The models describe the covered code at this commit. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
 
 ```bash
-sync="$(git log --diff-filter=A --format=%h -- .agents/skills/crazy-diamond-dispatch/configs/StackMoved.cfg)"
-git log --oneline "$sync..HEAD" -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
+git log --oneline cda314e..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
   orca/lib/locked_files.py orca/lib/pr_stack.py orca/lib/worker_runs.py
 ```
 
@@ -156,6 +160,7 @@ When a verdict changes, replay the path against the real code before you trust i
 
 - `BaseMoves`, `OtherPush`, `HolderPush`, and `WorkerPush` are `self.set_prs(pr_node(..., sha=..., mergeable=...))`.
 - `Tick` is backdating `until` in `holds.json`, as the `HoldExpiry` tests do.
+- `PLook` and `PRead` are one precheck with an old `pending.json`; `Race.precheck_while` in `test_state_writer.py` runs a step between them, and `os.utime` makes a file old.
 - `PRead` and `PWriteSeen` are one `self.precheck()`. A crash between them is not reachable from a test; write `pending.json` and leave `seen.json` as it was.
 - `Claim`, `Route`, `Next`, `WorkerStarted`, `Done`, and `Finish` are `self.run_script("state.py", "claim" | "route" | "next" | "started" | "done" | "finish", ...)`.
 - `GiveUp` is one `self.precheck()` after `ended_at` or `started_at` in `workers.json` is backdated, as the `LostWorkers` tests do.
@@ -180,11 +185,13 @@ If the real code does not do what the path says, the model is wrong until you pr
 - The worker's `git fetch` and compare, and git's refusal of a push that is not a fast-forward, are one step each.
 - A session that dies after `route` removed an expired hold and before it told the owner loses that notice. `route` is where the notice counts, so it is never told twice.
 - The hold-taker stops working when its end time passes. A taker that works on past it, without holding again, can overlap a worker. The model does not cover a hold-taker that never holds.
-- The precheck runs only when `pending.json` does not exist. The code also runs it on a `pending.json` older than 15 minutes and merges the old events by key, so a `hold_expired` event can appear twice in one claim; `route` tells the owner once either way. An agent can claim that old `pending.json` while the precheck reads GitHub. The precheck then keeps its `processing.json` and wakes no second agent, which `Events` in `orca/automations/crazy-diamond/tests/test_state_writer.py` checks.
+- How old `pending.json` and `processing.json` are. A precheck runs beside an agent that lives `MaxLong` times, at any moment, and only `LongRun` and the configs that take a guard out of it have one. An agent that touches `processing.json` while such a precheck reads GitHub is taken as one that touched it before. The code merges the events of an old `pending.json` by key, so a `hold_expired` event can appear twice in one claim; `route` tells the owner once either way.
+- A command that cannot get `state.lock` within 10 seconds (`LockBusy`) changes nothing, and the agent runs it again, up to 3 times. An agent that stops after that is a session that dies.
+- `route` of an event that is not in `processing.json` exits 1 and changes nothing. When the file is another session's and has the event too, the model lets `route` find it or not.
 - The precheck runs every minute it is not busy, and two prechecks never run at once. The agent's manual precheck (step 0 of the crazy-diamond skill) is not modeled.
 - Orca items, the agent's messages, `orca orchestration` mail, and GitHub's own `mergeable` delays (`UNKNOWN`) are not in the model. While it is `UNKNOWN`, a record that a worker left at a moved head keeps its conflict, and the next worker looks again.
 - That a worker says in its report that the head moved, and that the agent passes `--moved` for it, are steps of the skill. The model takes both as done.
 - A worker that stops at a moved head takes back its own unpushed commits, so that the next worker in the same worktree does not push them. The model has no worktrees.
 - `outlook.json`, which crazy-diamond writes for moody-blues and never reads, so it decides no start of a worker. That it never hides work, also when a process is killed before any of its writes, is left to `KilledAtAnyPoint` in `orca/automations/crazy-diamond/tests/test_outlook.py`.
 - What a worker writes on GitHub other than a push (the "Replies" rules in step 4) is not in the model. Two workers never post to one PR at once because `OneWorker` holds, and a worker that repeats a post skips it by the reply's hidden mark, which is per comment and needs no dispatch state.
-- Bounds of one PR: 2 moves (1 in `Crash`, `Renew`, and `Overlap`), 2 sessions, 1 crash of a session or worker, 1 precheck crash, 2 holds, 6 minutes, and 2 lost workers and 2 stops at a moved head in a row instead of 3. Bounds of a stack: 4 PRs, 1 dead worker, 1 hung worker, 1 stop at a moved head, 1 hold.
+- Bounds of one PR: 2 moves (1 in `Crash`, `Renew`, `Overlap`, and `LongRun`), 2 sessions, 1 crash of a session or worker, 1 precheck crash, 2 holds, 6 minutes, and 2 lost workers and 2 stops at a moved head in a row instead of 3. Bounds of a stack: 4 PRs, 1 dead worker, 1 hung worker, 1 stop at a moved head, 1 hold.

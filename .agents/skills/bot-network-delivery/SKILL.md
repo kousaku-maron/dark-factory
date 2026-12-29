@@ -56,6 +56,23 @@ The largest, `TwoCrossed`, has 3,538,677 states and takes about 6 minutes. All c
 
 - `LostTwice` breaks `SenderLearns`: a reply or a notice is handed out twice at most, so one that is lost both times does not come again by itself. `read` with the `message_id` still shows a reply until its text is deleted. The limit keeps a bot that never gives a receipt from getting the same reply all week.
 
+## Code map and coverage
+
+Each action of `BotNetworkDelivery.tla` names its function in a comment above it. Code that the model covers, in `apps/bot-network/src/`:
+
+- `ledger.ts`: `send`, `readInbox`, `confirm`, `reply`, `listUnanswered` and `readRequest` (only that they let a bot answer a request whose `read` answer it lost), `sweep`, `attempt`, `expire`, `onDue`, `mostDeliveries`, `notifySender`, `hasUnread`
+- `registry.ts`: `requestWake`, `claimWake`, `recordWake`
+- `relay.ts`: `call` and `tick` (one transaction for each call and each sweep), `toRecord`, `wakeIfUnread`
+- `wake.ts`: `retryDelay`, `retryAfter`; `limits.ts`; and `schema.ts` (`request_once`, `reply_once`)
+
+Sync commit: `cda314e`. The model describes the covered code at this commit. Move it forward in each change to the model, and otherwise only after you confirm that the model still describes the code at the new commit.
+
+```bash
+git log --oneline cda314e..HEAD -- apps/bot-network/src/{ledger,registry,relay,wake,limits,schema}.ts
+```
+
+Every commit this prints may need the model updated. `apps/bot-network/tests/messages.test.ts` and `wake.test.ts` run the real relay with a clock the test moves; replay a path there before you trust a changed verdict.
+
 ## Left out
 
 The limits on requests and on wakes in an hour, 5 messages and 64 KiB for each `read`, 50 messages for each sweep, bots that the owner disables or changes, the owner's `ping` (`claimPing`, a wake that starts at any time, also when nothing waits), polling intervals, conversations, and a clock that goes back. More than one lent reply for the same bot is outside the model too, so the order in which `onDue` picks the one that wakes the bot each day is checked by a test only. A rule that holds under a config holds only within its bounds.

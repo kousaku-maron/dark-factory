@@ -21,6 +21,7 @@ export const step = (action, from, to) => {
     case "Tick": return "a minute passes";
     case "BaseMoves": return "the base branch moves";
     case "OtherPush": return "someone without a hold pushes to the PR";
+    case "PLook": return "the precheck finds an old pending.json and reads GitHub";
     case "PRead": return from.rec.st === "moved" && to.rec.st !== "moved"
       ? `the precheck reads the new head and ${to.rec.st === "queued" ? "queues the PR again" : "drops its record"}`
       : "the precheck reads GitHub and writes heads.json";
@@ -32,7 +33,8 @@ export const step = (action, from, to) => {
       ? "state.py next marks the PR running" : "state.py next starts nothing";
     case "NextRead": return "state.py next reads the state (no lock)";
     case "Start": return "the agent starts a worker";
-    case "Finish": return "the agent run finishes";
+    case "Finish": return to.proc.on ? "the agent run finishes, and leaves another run's processing.json"
+      : "the agent run finishes";
     case "Done": return to.rec.st === "moved" ? "a worker reports that the head moved, and its record waits for the precheck"
       : "a worker reports and its record is deleted";
     case "SessionCrash": return "an agent session dies";
