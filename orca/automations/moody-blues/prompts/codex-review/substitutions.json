@@ -1,0 +1,7 @@
+[
+  {
+    "pattern": "(`AGENTS.override.md`, `AGENTS.md`, then configured fallback filenames)",
+    "replacement": "(such as `AGENTS.md` or `CLAUDE.md`)",
+    "why": "Only Codex reads AGENTS.override.md and has configured fallback filenames. Other agents have neither."
+  }
+]

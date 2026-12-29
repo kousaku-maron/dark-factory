@@ -12,6 +12,7 @@ import sys
 
 SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(SCRIPTS_DIR, "..", "..", "..", "lib")))
+import reviews  # noqa: E402
 from commit_status import parse_name  # noqa: E402
 from pr_authors import DEFAULT_AUTHORS, parse_authors  # noqa: E402
 from worker_model import (  # noqa: E402
@@ -30,18 +31,21 @@ from yaml_subset import YamlError, parse_yaml  # noqa: E402
 
 CONFIG_REL = os.path.join("config", "automations", "moody-blues.yaml")
 
-CHECKS = ("interrogate", "blast_radius", "thermos")
-CHECK_TO_SKILL = {
-    "interrogate": "interrogate",
-    "blast_radius": "blast-radius",
-    "thermos": "thermos",
+REVIEWS = reviews.names()  # moody-blues brings their prompts
+PSTACK_CHECKS = {
+    "pstack_interrogate": "interrogate",
+    "pstack_blast_radius": "blast-radius",
+    "pstack_thermos": "thermos",
 }
-VALID_SKILLS = ("interrogate", "blast-radius", "thermos")
-DEFAULT_CHECKS = {"interrogate": True, "blast_radius": False, "thermos": False}
+CHECK_TO_SKILL = {name.replace("-", "_"): name for name in REVIEWS} | PSTACK_CHECKS
+CHECKS = tuple(CHECK_TO_SKILL)
+VALID_SKILLS = tuple(CHECK_TO_SKILL.values())
+DEFAULT_CHECKS = {check: check == "codex_review" for check in CHECKS}
 DEFAULT_REQUIRE_CI_GREEN = True
 DEFAULT_MAX_PARALLEL_WORKERS = 4
 DEFAULT_STATE_DIR = "state/moody-blues"
 DEFAULT_ARTIFACTS_DIR = "state/verifications"
+ORIGINALS_DIR = "state/verification-originals"  # what each review printed; relative to the bot home
 DEFAULT_PUBLISH_PR_ARTIFACT = False
 DEFAULT_PUBLISH_COMMIT_STATUS = False
 DEFAULT_COMMIT_STATUS = "moody-blues"
@@ -82,6 +86,7 @@ class Config:
     max_parallel_workers: int
     state_dir: str
     artifacts_dir: str
+    originals_dir: str
     worker_models: dict[str, ModelSpec]
     publish_pr_artifact: bool = DEFAULT_PUBLISH_PR_ARTIFACT
     publish_commit_status: bool = DEFAULT_PUBLISH_COMMIT_STATUS
@@ -91,6 +96,10 @@ class Config:
 
     def enabled_skills(self):
         return tuple(CHECK_TO_SKILL[k] for k in CHECKS if self.checks.get(k))
+
+    def pstack_skills(self):
+        """The enabled skills that the worker's Coding Agent needs installed."""
+        return tuple(skill for skill in self.enabled_skills() if skill in PSTACK_CHECKS.values())
 
 
 def is_valid_repo(repo):
@@ -332,6 +341,7 @@ def parse_config(data, home):
         max_parallel_workers=max_workers,
         state_dir=os.path.join(home, state_dir),
         artifacts_dir=os.path.join(home, artifacts_dir),
+        originals_dir=os.path.join(home, ORIGINALS_DIR),
         worker_models=worker_models,
         publish_pr_artifact=publish_pr_artifact,
         publish_commit_status=publish_commit_status,

@@ -10,7 +10,8 @@ set -euo pipefail
 #   check.sh [CONFIG ...]    (default: every config, such as Base or NoLock)
 #
 # TLC_WORKERS sets TLC's worker threads (default: auto). With 1, TLC searches
-# breadth first and each path is a shortest one.
+# breadth first and each path is a shortest one. With more, a path is not always
+# the shortest. TLC_HEAP sets its memory, such as 12g (default: java's own).
 #
 # TLC is tla2tools.jar TLA_VERSION, downloaded once into <repo>/.cache/tla/
 # (gitignored) and checked against TLA_SHA256. Needs java on PATH.
@@ -79,7 +80,7 @@ tlc() {
   if [[ -n "$property" ]]; then
     printf 'PROPERTIES\n    %s\n' "$property" >> "$dir/run.cfg"
   fi
-  (cd "$dir" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config run.cfg -workers "${TLC_WORKERS:-auto}" \
+  (cd "$dir" && java ${TLC_HEAP:+"-Xmx$TLC_HEAP"} -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -config run.cfg -workers "${TLC_WORKERS:-auto}" \
     -metadir "$dir/states" "$module.tla" > "$WORK/$name.out" 2>&1) || true
   local out="$WORK/$name.out" broken
   if grep -q "No error has been found" "$out"; then

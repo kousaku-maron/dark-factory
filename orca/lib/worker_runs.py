@@ -18,7 +18,8 @@ import time
 import uuid
 
 ASK_EVERY = datetime.timedelta(minutes=5)
-# How long the agent has to handle the report of a worker that ended, before its record counts as lost.
+# How long the agent has to handle the report of a worker that ended, before its record counts as lost. It is also how long
+# Orca has to find the worker again: after a restart it can say that a worker ended which still works.
 REPORT_GRACE = datetime.timedelta(minutes=10)
 # How long the agent has between `state.py next` and the dispatch in the record.
 START_LIMIT = datetime.timedelta(minutes=15)
@@ -26,6 +27,7 @@ NO_ANSWER_LIMIT = datetime.timedelta(hours=6)
 ASK_SECONDS = 10  # for all records of one precheck together
 
 ALIVE, ENDED = "alive", "ended"
+ENDED_UNHANDLED = "the worker ended, and no agent handled its report"
 
 
 def new_run():
@@ -63,13 +65,28 @@ def _dispatch_state(dispatch, timeout):
     return None if liveness == "unverifiable" else ALIVE
 
 
+def _agent_saw_end(record):
+    """True after without_report. An end that Orca told of always has the time of that answer."""
+    return bool(record.get("ended_at")) and not record.get("asked_at")
+
+
+def _grace_end(record):
+    return _parse(record["ended_at"]) + REPORT_GRACE
+
+
+def _ask_at(record):
+    """When Orca is asked about the worker next. Whether an ended one is lost takes an answer from after its grace."""
+    asked_at = _parse(record.get("asked_at") or record["started_at"])
+    if record.get("ended_at") and asked_at < _grace_end(record):
+        return min(asked_at + ASK_EVERY, _grace_end(record))
+    return asked_at + ASK_EVERY
+
+
 def ask_orca(records, now):
     """{run: ALIVE, ENDED, or None} for the running records it is time to ask about. Call it outside the state lock."""
     answers, stop_at = {}, time.monotonic() + ASK_SECONDS
     for record in sorted(records, key=lambda r: r.get("asked_at") or r["started_at"]):
-        if not record.get("dispatch") or record.get("ended_at"):
-            continue
-        if now < _parse(record.get("asked_at") or record["started_at"]) + ASK_EVERY:
+        if not record.get("dispatch") or _agent_saw_end(record) or now < _ask_at(record):
             continue
         left = stop_at - time.monotonic()
         if left <= 0:
@@ -79,15 +96,20 @@ def ask_orca(records, now):
 
 
 def without_report(record, now):
-    """The record after an agent saw that the worker ended without a report. The next check gives it up."""
-    return dict(record, ended_at=(now - REPORT_GRACE).isoformat())
+    """The record after an agent saw that the worker ended without a report. The next precheck that begins gives it up,
+    whatever Orca says: a worker that stopped without a report leaves its terminal open, and Orca calls it alive for as
+    long."""
+    return dict(record, ended_at=now.isoformat(), asked_at=None)
 
 
 def check(record, answers, now):
-    """(the record as it is now, why its worker is lost or None). answers is what ask_orca returned."""
-    started_at = _parse(record["started_at"])
-    if not record.get("dispatch") and not record.get("ended_at"):
-        lost = now >= started_at + START_LIMIT
+    """(the record as it is now, why its worker is lost or None). answers is what ask_orca returned. now is from before
+    the PRs were read: a worker whose end an agent saw later may have pushed a newer head than the one that was read.
+    Times are whole seconds, so an end in the same second as now may be later too."""
+    if _agent_saw_end(record):
+        return record, ENDED_UNHANDLED if now > _parse(record["ended_at"]) else None
+    if not record.get("dispatch"):
+        lost = now >= _parse(record["started_at"]) + START_LIMIT
         return record, "the agent run ended before it recorded a dispatch" if lost else None
     if record["run"] in answers:
         answer = answers[record["run"]]
@@ -95,8 +117,10 @@ def check(record, answers, now):
                       silent_since=None if answer else record.get("silent_since") or now.isoformat())
         if answer is None and now >= _parse(record["silent_since"]) + NO_ANSWER_LIMIT:
             return record, "Orca could say nothing about the worker for 6 hours"
-        if answer == ENDED:
-            record["ended_at"] = now.isoformat()
-    if record.get("ended_at") and now >= _parse(record["ended_at"]) + REPORT_GRACE:
-        return record, "the worker ended, and no agent handled its report"
+        if answer == ALIVE:
+            record["ended_at"] = None
+        elif answer == ENDED:
+            record["ended_at"] = record.get("ended_at") or now.isoformat()
+    if record.get("ended_at") and not record.get("silent_since") and _parse(record["asked_at"]) >= _grace_end(record):
+        return record, ENDED_UNHANDLED
     return record, None

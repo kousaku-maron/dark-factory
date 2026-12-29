@@ -1,4 +1,5 @@
-"""Tests that moody-blues' verification-report and crazy-diamond's verification-triage call a finding by one number."""
+"""Tests that moody-blues' verification-report and crazy-diamond's verification-triage call a finding by one number, and
+that crazy-diamond takes the severity moody-blues saved."""
 import json
 import os
 import re
@@ -51,14 +52,18 @@ class FindingNumbersOfBothBotsTests(unittest.TestCase):
             json.dump(data, f)
         return path
 
-    def published(self, bot, *args):
-        """Runs state.py of the bot and returns {summary: number} of the finding headings of its report."""
+    def run_state(self, bot, *args):
         env = dict(os.environ, HOME=self.home, GH_LOG=self.gh_log,
                    PATH=os.path.join(self.home, "bin") + os.pathsep + os.environ["PATH"])
         script = os.path.join(ORCA, "automations", bot, "scripts", "state.py")
         r = subprocess.run([sys.executable, script, "--home", self.home, *args], capture_output=True, text=True, env=env,
                            timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def published(self, bot, *args):
+        """Runs state.py of the bot and returns {summary: number} of the finding headings of its report."""
+        self.run_state(bot, *args)
         with open(self.gh_log, encoding="utf-8") as f:
             self.body = body = json.loads(json.loads(f.read().splitlines()[-1])["stdin"])["body"]
         return {summary: int(number) for number, summary in re.findall(r"#+ 指摘(\d+)\. (\w+)", body)}
@@ -90,6 +95,23 @@ class FindingNumbersOfBothBotsTests(unittest.TestCase):
                     "--disposition", "wontfix", "--actor", "owner", "--reason", "later")
         self.assertEqual(triage, report)
         self.assertIn(f"もとの要約: {LONG}\n", self.body)
+
+    def test_crazy_diamond_reads_the_severity_that_moody_blues_saved_for_codex_review(self):
+        self.run_state("moody-blues", "write-original", REPO, "7", SHA1, "codex-review", "--input-file",
+                       self.save_json("original.json", {}))
+        self.run_state("moody-blues", "write-artifact", "--input-file", self.save_json("in.json", {
+            "repo": REPO, "pr_number": 7, "pr_title": "T", "target_sha": SHA1, "skills_run": ["codex-review"],
+            "spec": {"purpose": "p", "example": None, "note": None, "exceptions": [], "decisions": []},
+            "production_impact": "n", "before_release": None, "checked": [{"by": "code_read", "text": "c"}],
+            "unchecked": [], "findings": [
+                {"skill": "codex-review", "original_severity": given, "file": "src/app.py", "line": 1, "summary": summary,
+                 "situation": "s", "impact": "i", "cause": "c", "proposed_fix": "f", "failure_path": "p",
+                 "decision_ids": []} for given, summary in (("P1", "alpha"), ("P2", "beta"))]}))
+        self.assertEqual([self.run_state(
+            "crazy-diamond", "record-triage", "--repo", REPO, "--pr", "7", "--target-sha", SHA1, "--artifact", "a.json",
+            "--skill", "codex-review", "--file", "src/app.py", "--summary", summary, "--disposition", "wontfix",
+            "--actor", "owner", "--reason", "later")["severity"] for summary in ("alpha", "beta")],
+            ["blocking", "suggestion"])
 
 
 if __name__ == "__main__":

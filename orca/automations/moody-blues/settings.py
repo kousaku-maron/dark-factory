@@ -3,6 +3,21 @@ from automation_settings import AutomationSettingsSpec, SettingFieldSpec, Worker
 import moody_blues
 import commit_status
 import pr_authors
+import reviews
+
+
+def _check_field(check, skill):
+    review = reviews.load(skill) if skill in moody_blues.REVIEWS else None
+    return SettingFieldSpec(
+        key=f"checks.{check}",
+        label=f"検証: {skill}（{'読むだけ' if review else 'pstack'}）",
+        hint=review.settings_hint if review else None,
+        group="checks",
+        field_type="bool",
+        default=moody_blues.DEFAULT_CHECKS[check],
+        quote_bool=False,
+    )
+
 
 SETTINGS = AutomationSettingsSpec(
     fields=(
@@ -19,7 +34,7 @@ SETTINGS = AutomationSettingsSpec(
         SettingFieldSpec(
             key="authors",
             label="対象の作者",
-            hint="@me は自分です。ここに載せた相手の PR のコードは、この PC で動きます。fork からの PR は、自分のものだけが"
+            hint="@me は自分です。ここに載せた相手の PR のコードは、この PC で動くことがあります。fork からの PR は、自分のものだけが"
                  "対象です。",
             group="general",
             field_type="string_list",
@@ -27,17 +42,7 @@ SETTINGS = AutomationSettingsSpec(
             item_pattern=pr_authors.AUTHOR_PATTERN,
             empty_removes_key=True,
         ),
-        *(
-            SettingFieldSpec(
-                key=f"checks.{check}",
-                label=f"検証: {moody_blues.CHECK_TO_SKILL[check]}",
-                group="checks",
-                field_type="bool",
-                default=moody_blues.DEFAULT_CHECKS[check],
-                quote_bool=False,
-            )
-            for check in moody_blues.CHECKS
-        ),
+        *(_check_field(check, skill) for check, skill in moody_blues.CHECK_TO_SKILL.items()),
         SettingFieldSpec(
             key="require_ci_green",
             label="CI 成功後に検証",

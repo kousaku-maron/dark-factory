@@ -14,6 +14,10 @@
     state.py [--home DIR] ack-outlook-unreadable                   the owner has been told about outlook_unreadable.json;
                                                                    the PRs of pending.json are next
     state.py [--home DIR] show
+    state.py [--home DIR] write-original <OWNER/REPO> <PR_NUMBER> <SHA> <review> [--run R] [--input-file PATH]
+                                                                   saves the JSON a review ended with, byte for byte;
+                                                                   write-artifact needs it. Exit 1 as write-artifact,
+                                                                   and 3 when it is saved already
     state.py [--home DIR] write-artifact [--run R] [--input-file PATH] [--review-mode MODE] [--previous-sha SHA]
                                                                    with a run that is no longer the PR's worker, exit 1
     state.py [--home DIR] list-artifacts [--repo OWNER/REPO] [--pr NUMBER]
@@ -155,13 +159,60 @@ def ack_outlook_unreadable(state, writer):
     return 0
 
 
-def record_of_run(state, raw, run):
-    """The workers.json record of the worker that writes this artifact, or None when run is not the worker of its head."""
-    record = (state_files.read_json(state.workers) or {}).get(f"{raw.get('repo')}#{raw.get('pr_number')}") or {}
-    return record if record.get("run") == run and record["head_sha"] == raw.get("target_sha") else None
+def record_of_run(state, run, repo, pr_number, sha):
+    """The workers.json record of the worker that saves something for this head, or None, which it says, when run is not
+    the worker of that head."""
+    record = (state_files.read_json(state.workers) or {}).get(f"{repo}#{pr_number}") or {}
+    if record.get("run") == run and record["head_sha"] == sha:
+        return record
+    print(f"run {run} is not the worker of this head; nothing was saved", file=sys.stderr)
+    return None
 
 
-def write_artifact(state, artifacts_dir, args, publish_enabled=False):
+def _refuse_constant(name):
+    raise ValueError(f"{name} is no JSON")
+
+
+def write_original(state, originals_dir, args):
+    usage = "usage: state.py write-original <OWNER/REPO> <PR_NUMBER> <SHA> <review> [--run R] [--input-file PATH]"
+    if len(args) < 4:
+        return cli_args.usage_exit(usage)
+    opts = parse_flags(args[4:], (), ("--run", "--input-file"), usage)
+    repo, pr_raw, sha, review = args[:4]
+    if not pr_raw.isdigit() or int(pr_raw) < 1:
+        print(f"invalid pr_number: {pr_raw!r}", file=sys.stderr)
+        return 1
+    try:
+        dest = artifact_store.original_path(originals_dir, repo, int(pr_raw), sha, review)
+        if "--input-file" in opts:
+            with open(opts["--input-file"], "rb") as f:
+                data = f.read()
+        else:
+            data = sys.stdin.buffer.read()
+        text = data.decode("utf-8")
+        json.loads(text, parse_constant=_refuse_constant)
+    except ValueError as e:
+        print(f"invalid original JSON: {e}; give the JSON of the review alone, as the review ended with it",
+              file=sys.stderr)
+        return 1
+    except (artifact_fields.ArtifactError, OSError) as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    try:
+        with state_writer.locked(state) as writer:
+            if "--run" in opts and record_of_run(state, opts["--run"], repo, int(pr_raw), sha) is None:
+                return 1
+            writer.write_original(dest, text)
+    except artifact_fields.ArtifactExistsError as e:
+        print(str(e), file=sys.stderr)
+        return 3
+    except OSError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    return emit({"original": dest})
+
+
+def write_artifact(state, artifacts_dir, originals_dir, args, publish_enabled=False):
     usage = "usage: state.py write-artifact [--run R] [--input-file PATH] [--review-mode MODE] [--previous-sha SHA]"
     run = None
     input_file = None
@@ -219,12 +270,11 @@ def write_artifact(state, artifacts_dir, args, publish_enabled=False):
     try:
         with state_writer.locked(state) as writer:
             if run is not None and isinstance(raw, dict):
-                record = record_of_run(state, raw, run)
+                record = record_of_run(state, run, raw.get("repo"), raw.get("pr_number"), raw.get("target_sha"))
                 if record is None:
-                    print(f"run {run} is not the worker of this head; nothing was saved", file=sys.stderr)
                     return 1
                 base_sha = record["base_sha"]
-            artifact = artifact_store.save_artifact(writer, artifacts_dir, raw, base_sha=base_sha)
+            artifact = artifact_store.save_artifact(writer, artifacts_dir, originals_dir, raw, base_sha=base_sha)
         return emit(artifact_store.publish_artifact(artifacts_dir, artifact) if publish_enabled else artifact)
     except artifact_fields.ArtifactExistsError as e:
         print(str(e), file=sys.stderr)
@@ -337,6 +387,7 @@ def run_command(argv):
     cmd, args = rest[0], rest[1:]
     state = state_files.State.from_dir(moody_blues.resolve_state_dir(home))
     artifacts_dir = moody_blues.resolve_artifacts_dir(home)
+    originals_dir = os.path.join(home, moody_blues.ORIGINALS_DIR)
 
     if cmd == "next" and not args:
         with state_writer.locked(state) as writer:
@@ -369,10 +420,13 @@ def run_command(argv):
                 "artifacts": verification_artifacts.list_artifact_files(artifacts_dir),
             }
         )
+    if cmd == "write-original":
+        return write_original(state, originals_dir, args)
     if cmd == "write-artifact":
         return write_artifact(
             state,
             artifacts_dir,
+            originals_dir,
             args,
             publish_enabled=moody_blues.resolve_publish_pr_artifact(home),
         )

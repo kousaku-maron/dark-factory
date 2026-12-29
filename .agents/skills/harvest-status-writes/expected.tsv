@@ -80,6 +80,15 @@ FailedWriteCrashAuto	NoSelfAsPerson	holds
 FailedWriteCrashAuto	NoStaleAnswer	holds
 FailedWriteCrashAuto	RightPerson	holds
 FailedWriteCrashAuto	TypeOK	holds
+FailedWriteKept	DriftNotLeft	holds
+FailedWriteKept	NoDoubleNotice	holds
+FailedWriteKept	NoDoubleWrite	holds
+FailedWriteKept	NoNoticeWithoutWrite	holds
+FailedWriteKept	NoOverwriteOfFreshEdit	breaks
+FailedWriteKept	NoSelfAsPerson	holds
+FailedWriteKept	NoStaleAnswer	holds
+FailedWriteKept	RightPerson	breaks
+FailedWriteKept	TypeOK	holds
 Gap	DriftNotLeft	holds
 Gap	NoDoubleNotice	holds
 Gap	NoDoubleWrite	holds

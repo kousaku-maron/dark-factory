@@ -80,7 +80,7 @@ def carry_over(cfg, pr, decided, stop_at):
         if undecided:
             raise MaybeDecided(undecided)
         with state_writer.locked(state_files.State.from_dir(cfg.state_dir)) as writer:
-            artifact = artifact_store.save_artifact(writer, cfg.artifacts_dir, {
+            artifact = artifact_store.save_artifact(writer, cfg.artifacts_dir, cfg.originals_dir, {
                 "schema_version": SCHEMA_VERSION, "repo": pr.repo, "pr_number": pr.number,
                 "pr_title": " ".join(pr.title.split()), "target_sha": pr.head_sha, "review_mode": "incremental",
                 "previous_sha": previous["target_sha"].lower(), "skills_run": [], "findings": [],
