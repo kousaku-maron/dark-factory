@@ -157,6 +157,8 @@ crazy-diamond の状態は、`crazy_diamond_outlook` に書いたファイルか
 
 `workers.json` で動いていることになっている worker について、precheck は 5 分ごとに Orca に聞く。worker が終わっていて、10 分たっても誰も `state.py done` を実行していなければ、枠を空け、その PR を列の最後に戻す。dispatch を記録する前にエージェントが落ちた PR は 15 分後に、Orca が何も答えない worker は 6 時間後に、同じように戻す。証跡が保存されていれば、枠はすぐ空く。Orca が動いていると答える worker は、どれだけ長く動いていても枠を持ち続ける。止めるには `orca orchestration worker-stop` を使う。同じ head で worker が 2 回失敗すると、3 回目は 30 分待ってから始める。そのあとも、失敗するたびに 30 分ずつ長く待つ。
 
+再起動の後は、まだ動いている worker を Orca が終わったと答えるおそれがある。そのため precheck は、この 10 分の間も聞き直し、10 分たったときにもう一度聞く。動いているという答えが来れば、worker の記録をそのまま残す。10 分たったときに Orca がはっきり答えなければ、答えが来るまで待つ（長くて 6 時間）。
+
 worker を始めるたびに、別の `run` の id が付く。worker は最初に、その id で `state.py started` を実行する。失敗したら、その PR には別の worker がいるので、何も書かない。`write-artifact --run` も、もうその PR の worker でない `run` を拒否する。
 
 ### 結果の引き継ぎ

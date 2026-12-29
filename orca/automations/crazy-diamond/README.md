@@ -445,6 +445,8 @@ Single PRs, separate stacks, and PRs on the same base branch never wait for each
 
 The precheck asks Orca every 5 minutes about each worker that `workers.json` says runs. When the worker ended and nobody ran `state.py done` for it within 10 minutes, the precheck frees the slot and queues the PR again, in its old place and with the same events. The same happens to a PR whose agent run died before it recorded a dispatch, after 15 minutes, and to a worker Orca could say nothing about for 6 hours. When the agent notices the end of such a worker first, it runs `state.py done --run` without `--head-sha`, and the next precheck does the same. After 3 lost workers in a row, or one at the round limit, the PR leaves the queue, and the agent puts it once on the PR's Orca item as Needs you. A new change gives the PR new tries, with the changes the lost workers had.
 
+After a restart, Orca may say that a worker ended which still works. So the precheck keeps asking during those 10 minutes, and once more at their end. When Orca says that the worker is alive, the worker keeps its record. When Orca gives no clear answer at the end, the precheck waits for one, for up to 6 hours. After `state.py done` without `--head-sha`, it asks no more.
+
 A worker that Orca says is alive keeps its slot, however long it runs or waits for an answer in its terminal. Stop it with `orca orchestration worker-stop`.
 
 Each start has its own `run` id. A worker's first step is `state.py started` with that id. When it fails, the PR has another worker, and this one changes nothing.
