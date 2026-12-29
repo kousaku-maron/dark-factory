@@ -70,6 +70,9 @@ scope_of() {
     # People run the pictures' script by hand, and GitHub reads dependabot.yml.
     dev/flow-picture.mjs | dev/flow-picture/* | .github/dependabot.yml) echo linux ;;
     dev/automation-template/*) echo bash32 users ;;
+    # dev/test-marketplace.sh checks how every plugin and skill is listed.
+    plugins/*/*.md) echo linux "$(echo "$1" | cut -d/ -f1-2)/tests/" dev/test-marketplace.sh ;;
+    plugins/mstack/*) echo bash32 plugins/mstack/tests/ dev/test-marketplace.sh ;;
     README.md | README.ja.md | */README.md | */README.ja.md | orca/* | apps/*/assets/*) echo linux users ;;
     # A project skill named <bot>-<what> models that bot, and its tests read it.
     # The add-formal-verification-oracle test checks the skill files it cites.
@@ -81,9 +84,6 @@ scope_of() {
     apps/pstack-out-of-tree/scripts/lib/cleanliness.sh) echo bash32 apps/pstack-out-of-tree/tests/ dev/test-check-repo.sh ;;
     apps/pstack-out-of-tree/*.md) echo linux apps/pstack-out-of-tree/tests/ ;;
     apps/pstack-out-of-tree/*) echo bash32 apps/pstack-out-of-tree/tests/ ;;
-    # dev/test-marketplace.sh checks how every plugin and skill is listed.
-    plugins/mstack/*.md) echo linux plugins/mstack/tests/ dev/test-marketplace.sh ;;
-    plugins/mstack/*) echo bash32 plugins/mstack/tests/ dev/test-marketplace.sh ;;
     .claude-plugin/marketplace.json) echo linux dev/test-marketplace.sh ;;
     # .github/workflows/review-desk.yml builds and tests it.
     apps/vscode-extension-review-desk/*) echo linux ;;

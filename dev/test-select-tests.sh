@@ -229,6 +229,12 @@ file orca/plugins/panel/panel.js "# test-reads: orca/lib/lone.py" "open(name + '
 check "a computed name with a comment on what it reads uses that" "${PANEL}panel.js reads orca/lib/lone.py; changed orca/lib/lone.py" "$(panel_reason)"
 file orca/plugins/panel/panel.js "# test-reads: orca/lib/lone.py" "open(name + '.py')" "open(name + '.py')"
 check "and does not stand for another line" "${PANEL}panel.js computes a module name; changed orca/lib/mid.py" "$(panel_reason orca/lib/mid.py)"
+file orca/plugins/panel/panel.js "# test-reads: orca/lib/base.py" "# test-reads: orca/lib/lone.py" "open(name + '.py')"
+check "of two such comments in a row, the first counts" "${PANEL}panel.js reads orca/lib/base.py; changed orca/lib/base.py" "$(panel_reason orca/lib/base.py)"
+check "and the second" "${PANEL}panel.js reads orca/lib/lone.py; changed orca/lib/lone.py" "$(panel_reason)"
+check "and they stand for the line below them" "" "$(panel_reason orca/lib/mid.py)"
+file orca/plugins/panel/panel.js "# test-reads: orca/lib/base.py" "open(name + '.py')  # test-reads: orca/lib/lone.py" "open(name + '.py')"
+check "a comment above a line that ends in one stands for that line alone" "${PANEL}panel.js computes a module name; changed orca/lib/mid.py" "$(panel_reason orca/lib/mid.py)"
 file orca/plugins/panel/panel.js "# test-reads: orca/lib/renamed.py" "open(name + '.py')"
 check "a comment on a file that is gone uses every module" "${PANEL}panel.js names orca/lib/renamed.py, which no file has; changed orca/lib/lone.py" "$(panel_reason)"
 file orca/plugins/panel/panel.js 'read("automations/bot-b/scripts/run.py")'
@@ -270,6 +276,16 @@ changed "plugins/mstack code: its tests and the marketplace test, ubuntu and Bas
   plugins/mstack/skills/capture/scripts/capture.mjs
 changed "plugins/mstack Markdown: its tests and the marketplace test, ubuntu only" "$MSTACK" "" \
   plugins/mstack/skills/capture/SKILL.md
+file plugins/notes/skills/take-notes/SKILL.md "x"
+file plugins/notes/README.md "x"
+for path in plugins/notes/skills/take-notes/SKILL.md plugins/notes/README.md; do
+  changed "Markdown of a new plugin, $path: the marketplace test, ubuntu only" "dev/check-repo.sh dev/test-marketplace.sh" "" "$path"
+done
+file plugins/notes/tests/test-notes.sh '#!/usr/bin/env bash'
+chmod +x "$REPO/plugins/notes/tests/test-notes.sh"
+changed "and the tests of that plugin, when it has some" "dev/check-repo.sh dev/test-marketplace.sh plugins/notes/tests/test-notes.sh" "" \
+  plugins/notes/skills/take-notes/SKILL.md
+rm -r "$REPO/plugins/notes"
 changed "the framework: its tests, ubuntu and Bash 3.2" "$FRAMEWORK" "$FRAMEWORK" \
   apps/pstack-out-of-tree/scripts/install.sh
 UBUNTU_SHARDS=4 BASH32_SHARDS=3
@@ -335,6 +351,21 @@ UBUNTU_SHARDS=7 BASH32_SHARDS=3 MACOS_SHARDS=2
 for path in dev/run-all.sh .github/workflows/check.yml .github/scripts/run-bash32.sh .github/scripts/install-shellcheck.sh .github/scripts/no-one.sh dev/new.sh dev/lib/gone.pl .github/workflows/new.txt apps/other/a newfolder/a; do
   changed "$path: everything, and Bash 3.2 without orca/'s and the relay's tests" "$ALL" "$BASH32_ALL" orca/lib/lone.py "$path"
 done
+
+# A test that counts as using every file says nothing about whether another one
+# needs the file.
+file dev/test-marketplace.sh '#!/usr/bin/env bash' 'cat "$ROOT/$path"'
+changed "a file that only a test with a computed path reaches: everything" "$ALL" "$BASH32_ALL" .github/scripts/no-one.sh
+UBUNTU_SHARDS=1 BASH32_SHARDS=1
+changed "a file that a test names: that test, and the one with a computed path" \
+  "$GATE dev/test-marketplace.sh" "$GATE dev/test-marketplace.sh" .github/scripts/words.sh
+git -C "$REPO" checkout -q dev/test-marketplace.sh
+owner_contact 'for bot in "$DIR"/*/; do cat "$bot/README.md"; done'
+file orca/automations/tests/unused.js "x"
+changed "a file that only a test that lists the bots reaches: every orca/ test" "$ORCA" "" orca/automations/tests/unused.js
+rm "$REPO/orca/automations/tests/unused.js"
+git -C "$REPO" checkout -q "$OWNER_CONTACT"
+UBUNTU_SHARDS=7 BASH32_SHARDS=3
 
 for event in push schedule workflow_dispatch; do
   check "a $event run: everything, and macOS without orca/'s tests" "$(outputs "$ALL" "" "$MAC_ALL")" "$("$REPO/dev/select-tests.sh" --event "$event")"

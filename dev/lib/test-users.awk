@@ -26,14 +26,17 @@
 # in a comment "test-reads: <path>...", or "test-reads: nothing". A path may end
 # in "/" for a folder, and has "*" for any name and "<bot>" for the folder of any
 # bot. The comment stands for the line it ends, or, on a line of its own, for the
-# line below. A path that no file has uses everything. Two more go on a line of
-# their own: "test-reads-only: <path>..." stands for the whole file, and
+# line below it. Several in a row all stand for the line below them. A path that
+# no file has uses everything. Two more go on a line of their own:
+# "test-reads-only: <path>..." stands for the whole file, and
 # "test-skips: <path>..." in a test of orca/automations/tests/ says that a
 # change to these files alone does not need it, though it uses them.
 #
 # A change that reaches no test runs every one, or every one under orca/ for a
 # file there. So does a deleted file, unless it is of a bot or a plugin. Only a
-# README may reach none.
+# README may reach none. A test that a change reaches only through a file that
+# uses everything does not count here: every change reaches that test, so it does
+# not show that something knows this file.
 #
 # Runs under gawk, mawk, busybox awk, and BSD awk.
 
@@ -153,7 +156,7 @@ function add_use(unit, used, reason) {
 
 # noted <path> <text>: records the test-reads: and test-skips: comments of a file
 # and returns the text without the lines they stand for.
-function noted(path, text,    line, n, i, rest, only, own) {
+function noted(path, text,    line, n, i, rest, only, own, above) {
   if (text !~ /test-(reads|reads-only|skips):/) return text
   only = text ~ /\n[ \t]*(#|\/\/) test-reads-only:/
   n = split(text, line, "\n")
@@ -161,8 +164,9 @@ function noted(path, text,    line, n, i, rest, only, own) {
     own = match(line[i], /^[ \t]*(#|\/\/) test-(reads|reads-only|skips):/)
     if (own && line[i] ~ /test-skips:|test-reads-only:/ || !only && match(line[i], /(#|\/\/) test-reads:/)) {
       note(path, line[i] ~ /test-skips:/, substr(line[i], RSTART + RLENGTH))
-      if (own && line[i] ~ /test-reads:/) i++
-    } else rest = rest "\n" line[i]
+      above = own && (above || line[i] ~ /test-reads:/)
+    } else if (above) above = 0
+    else rest = rest "\n" line[i]
   }
   return only ? "" : rest
 }
@@ -249,12 +253,16 @@ function reach(unit, reason) {
   }
 }
 
-# reach_users <unit>: reaches what uses the unit, by its name or as part of
-# everything. Nothing reads a README, or runs an entry point, by a computed name.
+# reach_users <unit> <reason>: reaches what uses the unit by its name.
 function reach_users(unit, reason,    i) {
+  for (i = 1; i <= unit_count; i++) if ((units[i], unit) in uses) reach(units[i], uses[units[i], unit] "; " reason)
+}
+
+# reach_computed <unit> <reason>: reaches what uses the unit as part of
+# everything. Nothing reads a README, or runs an entry point, by a computed name.
+function reach_computed(unit, reason,    i) {
   for (i = 1; i <= unit_count; i++) {
-    if ((units[i], unit) in uses) reach(units[i], uses[units[i], unit] "; " reason)
-    else if (units[i] in computes && !is_doc(unit) && (units[i] !~ /^orca\// || unit ~ /^orca\// && !is_entry(unit))) reach(units[i], computes[units[i]] "; " reason)
+    if (units[i] in computes && !is_doc(unit) && (units[i] !~ /^orca\// || unit ~ /^orca\// && !is_entry(unit))) reach(units[i], computes[units[i]] "; " reason)
   }
 }
 
@@ -328,5 +336,10 @@ END {
     } else reach(unit, reason)
     for (q = 1; q <= queued; q++) reach_users(queue[q], reason_of[queue[q]])
     if (!placed && !is_doc(path)) print (path ~ /^orca\// ? "orca/" : "all") "\tno test names it; " reason
+    by_name = queued
+    for (q = 1; q <= queued; q++) {
+      if (q > by_name) reach_users(queue[q], reason_of[queue[q]])
+      reach_computed(queue[q], reason_of[queue[q]])
+    }
   }
 }

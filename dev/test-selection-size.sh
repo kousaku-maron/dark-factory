@@ -25,7 +25,7 @@ picks() {
   shift
   want="$(printf '%s\n' "$@")"
   # A folder that is gone would pick every test under orca/, or none.
-  if [[ "$path" != *new* && ! -f "$ROOT/$path" ]]; then
+  if [[ ! -f "$ROOT/$path" ]]; then
     echo "FAIL - $path is not here any more. Name another file of its kind in dev/test-selection-size.sh."
     FAILURES=$((FAILURES + 1))
     return
@@ -63,10 +63,19 @@ picks .github/scripts/auto-merge-gate.sh dev/test-auto-merge.sh
 picks dev/lib/check-state-writers.py dev/test-check-repo.sh $A/tests/test-new-automation.sh
 picks dev/test-main-alert.sh dev/test-main-alert.sh
 
-# A file that nothing names runs every test.
+# A new file that no test names runs every test. A copy of the repository holds
+# it, because a file that is not there counts as deleted.
+. "$ROOT/dev/lib/repo-files.sh"
+mkdir "$SANDBOX/repo"
+(cd "$ROOT" && repo_files | tar -cf - -T -) | (cd "$SANDBOX/repo" && tar -xf -)
+ROOT="$SANDBOX/repo"
 all="$("$ROOT/dev/run-all.sh" --list | grep -vxE 'dev/(check-repo|test-selection-size)\.sh')"
-# shellcheck disable=SC2086 # entry points hold no spaces
-for path in dev/new-tool.sh .github/workflows/new.yml newfolder/a; do picks "$path" $all; done
+for path in dev/new-tool.sh .github/new.yml newfolder/a; do
+  mkdir -p "$(dirname "$ROOT/$path")"
+  echo x >"$ROOT/$path"
+  # shellcheck disable=SC2086 # entry points hold no spaces
+  picks "$path" $all
+done
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "test-selection-size: $FAILURES failure(s). When a new test does read the changed file, list it here. When it does not, tell dev/select-tests.sh with a comment \"test-reads:\", as the top of dev/lib/test-users.awk says." >&2

@@ -20,7 +20,7 @@ A pull request never runs macOS. On Ubuntu it runs `dev/check-repo.sh`, `dev/tes
 | `orca/plugins/<plugin>/` | that plugin's tests | skipped |
 | a test in `orca/automations/tests/` or `dev/` | itself | skipped, but runs for `dev/` |
 | a script or workflow in `dev/` or `.github/` | nothing more | runs |
-| a `README.md` or `README.ja.md`, or a picture in `assets/` | nothing more: only the tests that read it | skipped |
+| a `README.md` or `README.ja.md`, or a picture in `assets/`, but not a README in a plugin under `plugins/` | nothing more: only the tests that read it | skipped |
 
 These rows do not look for what uses the file:
 
@@ -28,20 +28,20 @@ These rows do not look for what uses the file:
 |---|---|---|
 | a project skill in `.agents/skills/` or `.claude/skills/` | the tests of the bot its name starts with, as `harvest-status-writes` does, and `plugins/mstack/tests/test-add-formal-verification-oracle.sh` | skipped |
 | `apps/pstack-out-of-tree/` | its tests, and `dev/test-check-repo.sh` for `scripts/lib/cleanliness.sh` | runs, except for Markdown |
-| `plugins/mstack/` | its tests and `dev/test-marketplace.sh` | runs, except for Markdown |
+| `plugins/mstack/`, and Markdown in any other plugin under `plugins/` | the tests of that plugin and `dev/test-marketplace.sh` | runs, except for Markdown |
 | `.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | skipped |
 | `apps/bot-network/` | its tests | skipped |
 | `apps/vscode-extension-review-desk/`, `dev/flow-picture.mjs`, `dev/flow-picture/`, `.github/dependabot.yml`, `.agents/capture/`, any other Markdown file | nothing more: no test reads them | skipped |
 | `dev/run-all.sh`, and what CI starts the tests with: `check.yml` in `.github/workflows/`, `run-bash32.sh` and `install-shellcheck.sh` in `.github/scripts/` | every entry point | runs |
 | any other file, such as one at the root | every entry point | runs |
 
-A file that no test reaches runs every entry point, or every test under `orca/` when it is there. So does a deleted or renamed file in `dev/`, `.github/`, or `orca/`, except one of a bot or a plugin that is still there, and a README. Any deleted file also runs `dev/test-auto-merge.sh`, `dev/test-check-repo.sh` when that test has the name of the file, and, under `orca/`, `plugins/mstack/tests/test-add-formal-verification-oracle.sh`. They need the files they name.
+A file that no test reaches runs every entry point, or every test under `orca/` when it is there. So does a deleted or renamed file in `dev/`, `.github/`, or `orca/`, except one of a bot or a plugin that is still there, and a README. A test that counts as using everything (see below) reaches every file, so it alone does not count here. Any deleted file also runs `dev/test-auto-merge.sh`, `dev/test-check-repo.sh` when that test has the name of the file, and, under `orca/`, `plugins/mstack/tests/test-add-formal-verification-oracle.sh`. They need the files they name.
 
 ### How the users of a file are found
 
 `dev/lib/test-users.awk` finds what uses a file. A bot, a plugin, and a module of `orca/lib/` each count as one. A file uses another when it has its name as a whole word, in code, a path, or a shell call, and users of users count too. A test in `dev/` uses what it opens as `"$ROOT/<path>"`. Markdown, workflows, pictures, and comment lines use nothing. The top of that file has all the rules.
 
-A file that builds a module name at run time, such as one with `importlib` or `f"{name}.py"`, counts as using everything, and so does a shared test that lists the bots. Write what it really reads in a comment on the line above, and only that counts:
+A file that builds a module name at run time, such as one with `importlib` or `f"{name}.py"`, counts as using everything, and so does a shared test that lists the bots. Write what it really reads in a comment on the line above, or in several such comments in a row, and only that counts:
 
 ```python
 # test-reads: orca/automations/<bot>/settings.py
