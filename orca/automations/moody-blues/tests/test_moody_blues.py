@@ -146,6 +146,13 @@ def make_artifact(**overrides):
     return base
 
 
+def every_check(*on):
+    """The checks of a config that turns on only these. The reviews are the folders under prompts/."""
+    names = [name.replace("-", "_") for name in moody_blues.REVIEWS]
+    names += ["pstack_interrogate", "pstack_blast_radius", "pstack_thermos"]
+    return {name: name in on for name in names}
+
+
 def without(data, *keys):
     return {key: value for key, value in data.items() if key not in keys}
 
@@ -212,8 +219,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.exclude_labels, ())
         self.assertEqual(cfg.exclude_branches, ())
         self.assertFalse(cfg.exclude_drafts)
-        self.assertEqual(cfg.checks, {"codex_review": True, "pstack_interrogate": False, "pstack_blast_radius": False,
-                                      "pstack_thermos": False})
+        self.assertEqual(cfg.checks, every_check("codex_review"))
         self.assertEqual((cfg.enabled_skills(), cfg.pstack_skills()), (("codex-review",), ()))
         self.assertTrue(cfg.require_ci_green)
         self.assertEqual(cfg.max_parallel_workers, 4)
@@ -249,8 +255,7 @@ class ConfigTests(unittest.TestCase):
     def test_checks_validation(self):
         # Partial checks fills omitted keys with False
         cfg = self.parse({"repositories": [REPO], "checks": {"pstack_thermos": "true"}})
-        self.assertEqual(cfg.checks, {"codex_review": False, "pstack_interrogate": False, "pstack_blast_radius": False,
-                                      "pstack_thermos": True})
+        self.assertEqual(cfg.checks, every_check("pstack_thermos"))
         self.assertEqual((cfg.enabled_skills(), cfg.pstack_skills()), (("thermos",), ("thermos",)))
 
         # Invalid forms

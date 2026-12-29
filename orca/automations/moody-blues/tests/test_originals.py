@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 
-from test_moody_blues import REPO, SHA1, SHA2, make_artifact, make_finding, without
+from test_moody_blues import REPO, SHA1, SHA2, make_artifact, make_finding, moody_blues, without
 from test_refusals import CONFIG, ScriptCase
 
 NAME = f"example-org__example-app__12__{SHA1}__codex-review.json"
@@ -58,9 +58,10 @@ class Originals(ScriptCase):
         self.assert_nothing_saved()
 
     def test_what_it_belongs_to_must_be_a_review_of_a_pr_head(self):
+        one_of = f"review: must be one of {', '.join(moody_blues.REVIEWS)}"
         for args, message in (
-                ((REPO, "12", SHA1, "thermos"), "review: must be one of codex-review, got 'thermos'"),
-                ((REPO, "12", SHA1, "nope"), "review: must be one of codex-review, got 'nope'"),
+                ((REPO, "12", SHA1, "thermos"), f"{one_of}, got 'thermos'"),
+                ((REPO, "12", SHA1, "nope"), f"{one_of}, got 'nope'"),
                 ((REPO, "12", "../" + SHA1, "codex-review"),
                  f"target_sha: must be 7-64 hex characters, got '../{SHA1}'"),
                 (("../x", "12", SHA1, "codex-review"),

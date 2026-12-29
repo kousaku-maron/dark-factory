@@ -60,6 +60,13 @@ def _read(path: str) -> str:
         return f.read()
 
 
+def _moody_blues_checks(*on: str, added: tuple[str, ...] = ()) -> dict[str, bool]:
+    """Every check of moody-blues in its order, with only these on. `added` names reviews that only a copy has."""
+    names = [name.replace("-", "_") for name in sorted((*moody_blues.REVIEWS, *added))]
+    names += ["pstack_interrogate", "pstack_blast_radius", "pstack_thermos"]
+    return {name: name in on for name in names}
+
+
 def _sha256_file(path: str) -> str:
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
@@ -1789,8 +1796,7 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
         self.assertEqual(cfg.exclude_labels, ("no-moody-blues",))
         self.assertEqual(cfg.exclude_branches, ("release/*",))
         self.assertTrue(cfg.exclude_drafts)
-        self.assertEqual(cfg.checks, {"codex_review": False, "pstack_interrogate": False, "pstack_blast_radius": True,
-                                      "pstack_thermos": True})
+        self.assertEqual(cfg.checks, _moody_blues_checks("pstack_blast_radius", "pstack_thermos"))
         self.assertFalse(cfg.require_ci_green)
         self.assertEqual(cfg.max_parallel_workers, 3)
         self.assertEqual(cfg.state_dir, os.path.join(self.bot, "state/mb"))
@@ -1812,8 +1818,7 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
         settings = self.entry("moody-blues")["settings"]
         self.assertEqual(
             {k: v for k, v in settings.items() if k.startswith("checks.")},
-            {"checks.codex_review": False, "checks.pstack_interrogate": False, "checks.pstack_blast_radius": False,
-             "checks.pstack_thermos": True},
+            {f"checks.{name}": value for name, value in _moody_blues_checks("pstack_thermos").items()},
         )
 
         # Without `checks`, codex-review runs by default, and turning another check on keeps it running.
@@ -1823,7 +1828,7 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
         self.assertEqual(code, 0, res)
         self.assertEqual(
             moody_blues.load_config(self.bot).checks,
-            {"codex_review": True, "pstack_interrogate": False, "pstack_blast_radius": False, "pstack_thermos": True},
+            _moody_blues_checks("codex_review", "pstack_thermos"),
         )
 
     def test_a_review_of_moody_blues_added_only_as_a_folder_is_a_setting(self) -> None:
@@ -1843,8 +1848,7 @@ class VerificationSettingsApiTest(BotConfigApiFixtureTest):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         [entry] = [a for a in json.loads(r.stdout)["bots"][0]["automations"] if a["name"] == "moody-blues"]
         checks = {f["key"]: f for f in entry["settingsSchema"] if f["group"] == "checks"}
-        self.assertEqual(list(checks), ["checks.codex_review", "checks.sample_review", "checks.pstack_interrogate",
-                                        "checks.pstack_blast_radius", "checks.pstack_thermos"])
+        self.assertEqual(list(checks), [f"checks.{name}" for name in _moody_blues_checks(added=("sample-review",))])
         self.assertEqual([checks["checks.sample_review"][key] for key in ("label", "hint", "default")],
                          ["検証: sample-review（読むだけ）", "見本のレビューです。", False])
         self.assertIs(entry["settings"]["checks.sample_review"], False)

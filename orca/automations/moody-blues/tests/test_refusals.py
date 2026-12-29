@@ -10,8 +10,8 @@ import unittest
 from unittest import mock
 
 import test_moody_blues
-from test_moody_blues import (REPO, SCRIPTS, SHA1, SHA2, artifact_store, make_artifact, make_finding, model, pr_node,
-                              status_ctx, without)
+from test_moody_blues import (REPO, SCRIPTS, SHA1, SHA2, artifact_store, make_artifact, make_finding, model,
+                              moody_blues, pr_node, status_ctx, without)
 import artifact_fields
 import state_files
 import state_writer
@@ -239,8 +239,9 @@ class ArtifactRefusals(ScriptCase):
                 ("pr_title", "a\nb", "pr_title: must be one line")):
             with self.subTest(field=field):
                 self.assertEqual(self.refused(make_artifact(**{field: value})), message)
+        skills = ", ".join((*moody_blues.REVIEWS, "interrogate", "blast-radius", "thermos"))
         for field, value, message in (
-                ("skill", "nope", "must be one of codex-review, interrogate, blast-radius, thermos, got 'nope'"),
+                ("skill", "nope", f"must be one of {skills}, got 'nope'"),
                 ("file", "a\nb", "must be one line"), ("failure_path", 3, "must be a string or null"),
                 ("line", 0, "must be a positive integer or null, got 0")):
             with self.subTest(finding=field):

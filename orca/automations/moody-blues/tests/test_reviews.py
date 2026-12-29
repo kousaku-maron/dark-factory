@@ -156,10 +156,10 @@ class AReviewAddedOnlyAsAFolder(ScriptCase):
                          (0, False, ["codex-review"]))
 
     def test_a_check_without_a_folder_is_refused(self):
-        self.write_config(CONFIG + "checks:\n  sample_review: true\n  other_review: true\n")
+        self.write_config(CONFIG + "checks:\n  sample_review: true\n  no_such_review: true\n")
         r = self.run_script("precheck.py")
         self.assertEqual(r.returncode, 10)
-        self.assertTrue(r.stdout.endswith("moody-blues.yaml: checks.other_review: unknown key\n"), r.stdout)
+        self.assertTrue(r.stdout.endswith("moody-blues.yaml: checks.no_such_review: unknown key\n"), r.stdout)
 
     def test_its_prompt_has_no_rule_that_only_codex_review_has(self):
         r = subprocess.run([sys.executable, os.path.join(self.scripts, "review_prompt.py"), "sample-review"],
