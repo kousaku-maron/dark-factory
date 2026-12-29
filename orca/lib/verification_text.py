@@ -199,16 +199,17 @@ def _numbered(artifact, numbers):
     return [(f"指摘{numbers[finding_fingerprint(f)]}", f) for f in findings]
 
 
-def _open_blocking(past):
-    """The blocking findings of earlier runs that this run did not see solved, in words, or "" without any."""
+def _open_blocking(past, standing):
+    """The blocking findings of earlier runs that this run did not see solved, in words, or "" without any. One the last
+    check saw solved is not in standing, and is named apart from those that count."""
     blocking = [p for p in past if p.found.finding.get("severity") == "blocking"]
     remains = [p.name for p in blocking if p.entry["status"] == "remains"]
     unknown = [p for p in blocking if p.entry["status"] == "not_checked"]
     text = f"マージを止める過去の指摘 {_count_and_names(remains)}が残っている。" if remains else ""
-    if unknown:
-        solved = all(p.last and p.last[1]["status"] == "resolved" for p in unknown)
-        text += (f"マージを止める過去の指摘 {_count_and_names([p.name for p in unknown])}を、今回は確かめていない"
-                 + ("（前に確かめたときは直っていた）。" if solved else "。"))
+    for counts, end in ((True, "。"), (False, "（前に確かめたときは直っていた）。")):
+        names = [p.name for p in unknown if (p.found.fingerprint in standing) == counts]
+        if names:
+            text += f"マージを止める過去の指摘 {_count_and_names(names)}を、今回は確かめていない{end}"
     return text
 
 
@@ -216,7 +217,7 @@ def _result_line(artifact, findings, past, standing):
     """A past blocking finding among standing, the standing_findings of artifact, fails the result too, although the
     verdict of this run leaves it out. The commit status and the Notion column count the same way."""
     blocking = [name for name, f in findings if f["severity"] == "blocking"]
-    unsolved = _open_blocking(past)
+    unsolved = _open_blocking(past, standing)
     if blocking:
         result = "不合格。" + ("また、" if unsolved else "")
     elif any(p.found.finding.get("severity") == "blocking" and p.found.fingerprint in standing for p in past):
@@ -325,15 +326,14 @@ class _Past:
     name: str
     entry: dict  # of past_findings
     found: EarlierFinding
-    last: tuple  # last_status before this run, or None
     said: list   # said_about, with this run
 
 
 def _past_of(artifact, earlier):
     """The past_findings of artifact by number. earlier are the older artifacts of the PR."""
     found = {e.fingerprint: e for e in earlier_findings(earlier)}
-    before, said = said_about(earlier), said_about([*earlier, artifact])
-    return [_Past(f"指摘{found[fp].number}", e, found[fp], last_status(before[fp]), said[fp])
+    said = said_about([*earlier, artifact])
+    return [_Past(f"指摘{found[fp].number}", e, found[fp], said[fp])
             for e in artifact["past_findings"] for fp in [e["fingerprint"]]]
 
 
