@@ -326,6 +326,20 @@ class ThePages(ReportCase):
         self.assertRegex(self.notion.pages[1]["content"], rf"{SHA2[:12]}.*なし（base の取り込みだけ）.*合格")
         self.assertNotRegex(self.notion.pages[1]["content"], rf"{SHA2[:12]}.*不合格")
 
+    def test_the_first_line_counts_a_finding_that_was_solved_apart_from_the_column(self):
+        self.write(findings=[make_finding(summary="First"), make_finding(summary="Second")])
+        self.write(target_sha=SHA2, past_findings=[
+            make_past("F1", status="resolved", checked_by="verifier", status_note="It is gone"),
+            make_past("F2", status="remains", checked_by="verifier", status_note="It still stops")])
+        self.write(target_sha=SHA3, previous_sha=SHA2, skills_run=[], review_mode="incremental", past_findings=[
+            make_past(i, status="not_checked", checked_by=None, status_note=None) for i in ("F1", "F2")])
+        self.assertEqual(self.run_script("send_reports.py").returncode, 0)
+        page = self.notion.pages[2]
+        self.assertEqual((page["properties"]["結果"], page["properties"]["マージを止める指摘"]), ("不合格", 1))
+        self.assertIn("結果: 不合格。マージを止める過去の指摘 1 件（指摘2）を、今回は確かめていない。"
+                      "マージを止める過去の指摘 1 件（指摘1）を、今回は確かめていない（前に確かめたときは直っていた）。",
+                      page["content"])
+
     def test_a_report_without_an_artifact_is_dropped(self):
         self.write_state("reports.json", json.dumps(report_queue.add({}, report_queue.key_of(REPO, 1, SHA1))))
         self.assertEqual(self.run_script("send_reports.py").returncode, 0)
