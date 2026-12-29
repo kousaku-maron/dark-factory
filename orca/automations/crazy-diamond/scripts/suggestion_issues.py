@@ -30,7 +30,9 @@ import state_writer
 import verifier_triage
 from report_to import NOTION
 from repo_visibility import is_private, read_visibility
-from verification_artifacts import earlier_findings, list_pr_artifacts, said_about, standing_findings
+from verification_artifacts import (
+    earlier_findings, list_pr_artifacts, parse_iso_timestamp, said_about, standing_findings,
+)
 from verifier_log import SUGGESTION
 
 WAIT = datetime.timedelta(minutes=10)  # for a write with no known end, and for a report on its way to Notion
@@ -73,16 +75,16 @@ def left_over(artifacts, triage):
 
 
 def _settled(record, said, artifacts):
-    """Whether the newest record of a finding settles it. One that says it is fixed does not, once the verification of a
-    later commit saw it again."""
+    """Whether the newest record of a finding settles it. One that says it is fixed does not, once a verification with the
+    fix saw it again: that of the commit of the fix or of a later one, or without the former, one made after the record."""
     if record is None:
         return False
     if record["disposition"] != verifier_triage.FIXED:
         return record["disposition"] in verifier_triage.SUPPRESSING_DISPOSITIONS
-    commits = [a["target_sha"].lower() for a in artifacts]
-    fixed_at = record["target_sha"].lower()
-    later = commits[:commits.index(fixed_at)] if fixed_at in commits else []
-    return not any(a["target_sha"].lower() in later and entry.get("status") != "not_checked" for a, entry in said)
+    fix = next((a for a in artifacts if a["target_sha"].lower().startswith(record["commit_sha"].lower())), None)
+    since = parse_iso_timestamp(fix["created_at"] if fix else record["recorded_at"])
+    return not any(parse_iso_timestamp(a["created_at"]) >= since and entry.get("status") != "not_checked"
+                   for a, entry in said)
 
 
 def _read(state):
@@ -141,7 +143,8 @@ def _advance(cfg, state, key):
     """Opens or finds the issue of one merged PR and saves it, drops a PR that gets none, or leaves it to a later run."""
     repo, number = key.rsplit("#", 1)
     number, entry = int(number), _read(state)[key]
-    private = is_private(read_visibility([repo]).get(repo))
+    if repo not in cfg.repositories:
+        return _save(state, key, None)
     pull, url = _look(repo, number)
     if url:
         return _save(state, key, {**entry, "issue": url, "error": None})
@@ -162,6 +165,7 @@ def _advance(cfg, state, key):
         return None
     entry = {**entry, "tried_at": state_files.now_iso()}
     _save(state, key, entry)
+    private = is_private(read_visibility([repo]).get(repo))  # last, because it may change while the rest is read
     body = issue_text.body(repo, number, found, pull["headRefOid"], sha, report_url, private=private)
     url = reply_github.open_issue(repo, issue_text.title(number, len(found)), body)
     return _save(state, key, {**entry, "issue": url, "error": None})

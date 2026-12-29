@@ -39,12 +39,12 @@ def body(repo, number, found, head_sha, sha, report_url, *, private):
         lines += ["", f"マージされた `{head_sha[:12]}` は検証していません。`{sha[:12]}` を検証したときの指摘です。"]
     for e in found:
         label = finding_label(e.finding)
-        place = label["file"].replace("`", "'") + (f":{label['line']}" if label["line"] else "")
-        lines += ["", f"### 指摘 {e.number}", "", f"- 場所: `{_plain(place)}`", f"- 要約: {_plain(label['summary'])}"]
+        place = " ".join(label["file"].replace("`", "'").split()) + (f":{label['line']}" if label["line"] else "")
+        lines += ["", f"### 指摘 {e.number}", "", f"- 場所: `{place}`", f"- 要約: {_plain(label['summary'])}"]
         path = e.finding.get("failure_path")
         if isinstance(path, str) and path.strip():
             lines.append(f"- 失敗の道筋: {_plain(path)}")
-    full = "\n".join(lines)
+    full = "\n".join(lines).replace("\0", "")  # no argument of gh can hold one
     return full if len(full.encode()) <= MAX_BODY else short
 
 

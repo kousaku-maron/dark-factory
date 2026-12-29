@@ -21,7 +21,8 @@ has an "author"), "talk_page" (how many comments, reviews, and threads of a PR o
 "no_older" (true: GitHub does not give the older ones), "older_after" (a file without which it does not give them), "refuse_statuses" ({"o/r": what gh prints when it does not write
 a status there}), "gone" (heads GitHub no longer has), "omit" (PR keys the search leaves out), "issue_count", "states" ({"o/r#N": "OPEN"|"MERGED"|"CLOSED"}),
 "teams" ({"org/team": [member logins]}; a team not listed does not exist), "visibility" ({"o/r": "PUBLIC"|...}; a repository not listed is PRIVATE), "merged" ({"o/r#N": the PR node that is read
-once "states" has the PR closed}), "issues" ({"o/r": [issue nodes]}), "issue_page" (how many issues one answer has),
+once "states" has the PR closed}), "issues" ({"o/r": [issue nodes]}), "issue_page" (how many issues one answer has), "public_after_issues" (true: every repository is
+public once the issues were read),
 "issue_post" ({"lands": whether the issue is there all the same, "exit", "stderr"}, for the POST of an issue only), and "fail"
 ({"exit", "stdout"?, "stderr"?}, returned for every call), "fail_put" (the same, for PUT calls only), or "fail_visibility"
 (the same, for the query for the visibility only). Each call is appended to the log. What replies.py reads and writes is in fake_reviews.py.
@@ -179,6 +180,8 @@ def main(argv):
         return 0
 
     if "\n    issues(first:" in query:
+        if fx.get("public_after_issues"):
+            save({**fx, "visibility": dict.fromkeys(fx["repos"], "PUBLIC")})
         print(json.dumps({"data": merged_pr(fx, query)}))
         return 0
 

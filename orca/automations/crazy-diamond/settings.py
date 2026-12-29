@@ -166,7 +166,8 @@ SETTINGS = AutomationSettingsSpec(
         SettingFieldSpec(
             key="only_suggestions",
             label="提案だけが残った PR",
-            hint="「検証結果の読み込み元」を設定したときだけ働きます。マージを止める指摘は、どちらでも直します。",
+            hint="fix は、提案も「対応: 検証指摘」のとおりに扱います。issue は worker を起こさず、マージされたら PR ごとに GitHub の "
+                 "issue を1件作ります。マージを止める指摘は、どちらでも直します。「検証結果の読み込み元」の設定も要ります。",
             group="general",
             field_type="enum",
             default=crazy_diamond.DEFAULT_ONLY_SUGGESTIONS,
@@ -174,10 +175,6 @@ SETTINGS = AutomationSettingsSpec(
             option_labels={
                 crazy_diamond.FIX: "マージの前に対応する (fix)",
                 crazy_diamond.ISSUE: "マージの後に issue に残す (issue)",
-            },
-            option_descriptions={
-                crazy_diamond.FIX: "提案も worker に渡す（「対応: 検証指摘」のとおり）",
-                crazy_diamond.ISSUE: "worker を起こさず、マージされたら PR ごとに GitHub の issue を1件作る",
             },
             quote_string=False,
         ),

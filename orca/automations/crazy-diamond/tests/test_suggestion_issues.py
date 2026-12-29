@@ -186,11 +186,12 @@ class AfterTheMerge(IssueHome):
         path = os.path.join(self.home, "state", "verifications", f"{REPO.replace('/', '__')}__1__{SHA1}.json")
         with open(path) as f:
             artifact = json.load(f)
-        artifact["findings"][0]["failure_path"] = "open the cart\n-> <b>ask @bob</b>"
+        artifact["findings"][0].update(failure_path="open the \0cart\n-> <b>ask @bob</b>", file="app/@modal/page.tsx")
         with open(path, "w") as f:
             json.dump(artifact, f)
         self.tick()
         self.merge()
+        self.assertIn("- 場所: `app/@modal/page.tsx:1`\n", self.issue()["body"])
         self.assertIn("- 失敗の道筋: open the cart -> <\u200bb>ask @\u200bbob<\u200b/b>\n", self.issue()["body"])
 
     def test_a_pr_that_was_closed_gets_none(self):
@@ -240,7 +241,7 @@ class AfterTheMerge(IssueHome):
     def fixed_beside_a_blocking_one(self):
         self.at(SHA1, (CRASH, "blocking"), *IDEAS)
         self.events()
-        self.round([], [record(CRASH), record(RENAME), record(SPLIT, "wontfix")])
+        self.round([], [record(s, commit_sha=SHA2) for s in (CRASH, RENAME)] + [record(SPLIT, "wontfix")])
 
     def test_a_fix_that_the_next_verification_does_not_find_leaves_it(self):
         self.fixed_beside_a_blocking_one()
@@ -254,6 +255,42 @@ class AfterTheMerge(IssueHome):
             {"fingerprint": fp(s), "status": "not_checked"} for s in (CRASH, RENAME, SPLIT)])
         self.merge(sha=SHA2)
         self.assertEqual(self.issues(), [])
+
+    def test_a_fix_after_a_later_verification_counts(self):
+        """The owner's answer brought it. Its record names the commit of the question, and SHA2 was verified in between."""
+        for verified in (True, False):
+            with self.subTest(verified=verified):
+                self.setUp()
+                self.at(SHA1, (CRASH, "blocking"), *IDEAS)
+                self.events()
+                self.round([question(RENAME)], [record(CRASH, commit_sha=SHA2), record(SPLIT, "wontfix")])
+                self.verify(SHA2, created_at="2026-12-21T10:00:00Z", past_findings=[
+                    {"fingerprint": fp(RENAME), "status": "remains", "checked_by": "verifier"}])
+                self.answer("Q1", "--answer", "直す")
+                self.state_py("record-triage", "--repo", REPO, "--pr", "1", "--target-sha", SHA1, "--artifact", "a.json",
+                              "--fingerprint", fp(RENAME), "--disposition", "fixed", "--actor", "worker", "--reason", "why",
+                              "--commit-sha", SHA3)
+                if verified:
+                    self.verify(SHA3, created_at="2026-12-22T10:00:00Z",
+                                past_findings=[{"fingerprint": fp(RENAME), "status": "not_checked"}])
+                self.merge(sha=SHA3)
+                self.assertEqual((self.issues(), self.saved()), ([], {}))
+
+    def test_a_fix_of_an_unverified_commit_that_a_later_verification_does_not_find(self):
+        self.at(SHA1, (CRASH, "blocking"), *IDEAS)
+        self.events()
+        self.round([], [record(CRASH), record(RENAME), record(SPLIT, "wontfix")])
+        self.open_with((RENAME, "suggestion"), sha=SHA2, created_at="2100-01-01T00:00:00Z")
+        self.merge(sha=SHA2)
+        self.assert_left(RENAME)
+
+    def test_a_repository_that_is_no_longer_configured_gets_none(self):
+        self.open_with(*IDEAS)
+        self.close()
+        self.tick()
+        self.on(repositories=[base.OTHER_REPO])
+        self.tick()
+        self.assertEqual((self.issues(), self.saved()), ([], {}))
 
     def test_a_question_nobody_answered_leaves_the_suggestion(self):
         self.at(SHA1, (CRASH, "blocking"), *IDEAS)
@@ -295,6 +332,10 @@ class WhoCanReadIt(IssueHome):
 
     def test_a_public_repository(self):
         self.merge_where(visibility={REPO: "PUBLIC"})
+        self.assert_no_word_of_a_finding()
+
+    def test_a_repository_that_gets_public_while_the_issues_are_read(self):
+        self.merge_where(public_after_issues=True)
         self.assert_no_word_of_a_finding()
 
     def test_a_repository_github_does_not_tell_about(self):
