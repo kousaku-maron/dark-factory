@@ -10,35 +10,52 @@ CI がどのテストを動かすか、どの PR が自動でマージされる�
 
 ## PR で動くテスト
 
-PR では macOS を実行しません。Ubuntu で `dev/check-repo.sh` と、変わった部品のテストだけを実行します。変更によっては、同じテストを `bash:3.2` のコンテナでも実行します（`.github/scripts/run-bash32.sh`）。macOS に入っている Bash が 3.2 だからです。このコンテナでは、`orca/` と `apps/bot-network/` の下のテストを飛ばします。中継のテストが起動する workerd が、そこでは動きません。何を実行するかは `dev/select-tests.sh` が決めます。
+PR では macOS を実行しません。Ubuntu で `dev/check-repo.sh` と `dev/test-selection-size.sh`、そして変えたファイルに要るテストだけを実行します。変更によっては、同じテストを `bash:3.2` のコンテナでも実行します（`.github/scripts/run-bash32.sh`）。macOS に入っている Bash が 3.2 だからです。このコンテナでは、`orca/` と `apps/bot-network/` の下のテストを飛ばします。中継のテストが起動する workerd が、そこでは動きません。何を実行するかは、CI でも `./dev/run-all.sh --changed` でも `dev/select-tests.sh` が決めます。
+
+| PR が変えるもの | 実行するもの（ほかに、そのファイルを使うもののテスト） | Bash 3.2 |
+|---|---|---|
+| `orca/automations/<Bot>/` | その Bot のテスト | 飛ばす |
+| `orca/automations/<Bot>/settings.py` | その Bot のテストは実行しない（読み込むテストがないため） | 飛ばす |
+| `orca/lib/` のモジュールかパッケージ、`orca/lib/tests/` | `orca/lib/tests/` | 飛ばす |
+| `orca/plugins/<プラグイン>/` | そのプラグインのテスト | 飛ばす |
+| `orca/automations/tests/` か `dev/` のテスト | そのテスト | 飛ばす。`dev/` なら実行する |
+| `dev/` か `.github/` のスクリプトとワークフロー | ほかにはなし | 実行する |
+| `README.md`、`README.ja.md`、`assets/` の画像。`plugins/` の下のプラグインの README は除く | ほかにはなし（それを読むテストだけ） | 飛ばす |
+
+次の行では、そのファイルを何が使っているかを調べません。
 
 | PR が変えるもの | 実行するもの | Bash 3.2 |
 |---|---|---|
-| `orca/automations/<Bot>/` | その Bot のテスト、`orca/automations/tests/`、`orca/lib/tests/`、その Bot を使うもののテスト | 飛ばす |
-| `orca/automations/tests/` | そのテスト、`orca/lib/tests/`、プラグインのテスト（プラグインはすべてを使っているとみなすため） | 飛ばす |
-| `orca/lib/` のモジュールかパッケージ | `orca/lib/tests/` と、それを使うもののテスト | 飛ばす |
-| `orca/plugins/<プラグイン>/` | そのプラグインのテストと、それを使うもののテスト | 飛ばす |
-| `orca/README.md`、`orca/README.ja.md` | `dev/check-repo.sh` だけ | 飛ばす |
-| `orca/lib/` のファイルの削除か名前の変更、Bot かプラグインの削除、`orca/` の下のそれ以外 | `orca/` の下のすべてのテスト | 飛ばす |
-| `orca/` の下のファイルの削除か名前の変更（すべて） | 上の行のテストと、書かれたファイルがあるかを確かめる `plugins/mstack/tests/test-add-formal-verification-oracle.sh` と `dev/test-auto-merge.sh` | 飛ばす |
 | `.agents/skills/` または `.claude/skills/` のプロジェクトのスキル | 名前の先頭が Bot の名前なら（`harvest-status-writes` など）その Bot のテストと、`plugins/mstack/tests/test-add-formal-verification-oracle.sh` | 飛ばす |
-| `apps/pstack-out-of-tree/` | そのテスト | Markdown 以外なら実行する |
-| `plugins/mstack/` | そのテストと `dev/test-marketplace.sh` | Markdown 以外なら実行する |
-| `plugins/README.md`、`plugins/README.ja.md`、`.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | 飛ばす |
-| `apps/vscode-extension-review-desk/` | `dev/check-repo.sh` だけ | 飛ばす |
+| `apps/pstack-out-of-tree/` | そのテスト。`scripts/lib/cleanliness.sh` なら `dev/test-check-repo.sh` も | Markdown 以外なら実行する |
+| `plugins/mstack/` と、`plugins/` のほかのプラグインの Markdown | そのプラグインのテストと `dev/test-marketplace.sh` | Markdown 以外なら実行する |
+| `.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | 飛ばす |
 | `apps/bot-network/` | そのテスト | 飛ばす |
-| `dev/new-automation.sh`、`dev/lib/automation-template.sh`、`dev/automation-template/` | Automation を作ってみる `orca/automations/tests/test-new-automation.sh` と `dev/test-check-repo.sh` | `dev/test-check-repo.sh` を実行する |
-| `dev/japanese-allowlist.txt` | `dev/test-check-repo.sh` | 飛ばす |
-| それ以外の Markdown、`.agents/capture/` | `dev/check-repo.sh` だけ | 飛ばす |
-| それ以外のファイル（`dev/`、`.github/`、リポジトリ直下のファイルなど） | すべてのテスト | 実行する |
+| `apps/vscode-extension-review-desk/`、`dev/flow-picture.mjs`、`dev/flow-picture/`、`.github/dependabot.yml`、`.agents/capture/`、それ以外の Markdown | ほかにはなし（読むテストがないため） | 飛ばす |
+| `dev/run-all.sh` と、CI がテストを動かすのに使うもの（`.github/workflows/` の `check.yml`、`.github/scripts/` の `run-bash32.sh` と `install-shellcheck.sh`） | すべてのテスト | 実行する |
+| それ以外のファイル（リポジトリ直下のファイルなど） | すべてのテスト | 実行する |
+
+どのテストにも届かないファイルを変えると、すべてのテストを実行します。`orca/` の下のファイルなら、`orca/` の下のすべてのテストです。`dev/`、`.github/`、`orca/` のファイルを削除したときと名前を変えたときも同じですが、残っている Bot とプラグインのファイル、README は除きます。すべてを使っているとみなすテスト（後述）はどのファイルにも届くので、それだけに届いたときは「届いた」と数えません。どのファイルでも、削除したときは `dev/test-auto-merge.sh` も実行します。`dev/test-check-repo.sh` にそのファイルの名前があればそのテストも、`orca/` の下なら `plugins/mstack/tests/test-add-formal-verification-oracle.sh` も実行します。どれも、名前を書いたファイルがないと落ちるテストです。
 
 ### 使っているものの見つけ方
 
-Bot、プラグイン、`orca/lib/` のモジュールを何が使っているかは、`dev/lib/orca-users.awk` が調べます。コード、パス、シェルの呼び出しのどこかに、その名前が単語として出てくるファイルを「使っている」とみなします。使っているものを、さらに使っているものも数えます。Markdown、画像、コメントの行は数えません。`importlib` や `f"{name}.py"` のように、実行時にモジュールの名前を組み立てるファイルは、すべてを使っているとみなします。次のものは見つけられません。
+ファイルを何が使っているかは、`dev/lib/test-users.awk` が調べます。Bot、プラグイン、`orca/lib/` のモジュールは、それぞれ 1 つのまとまりとして数えます。コード、パス、シェルの呼び出しのどこかに、その名前が単語として出てくるファイルを「使っている」とみなします。使っているものを、さらに使っているものも数えます。`dev/` のテストは、`"$ROOT/<パス>"` の形で開くものを使っているとみなします。Markdown、ワークフロー、画像、コメントの行は、何も使っていないとみなします。決まりのすべては、このファイルの先頭にあります。
+
+`importlib` や `f"{name}.py"` のように、実行時にモジュールの名前を組み立てるファイルは、すべてを使っているとみなします。Bot の一覧を取る共通のテストも同じです。実際に読むものを 1 つ上の行のコメントに書くと、それだけを数えます。コメントは続けて何行書いてもかまいません。
+
+```python
+# test-reads: orca/automations/<bot>/settings.py
+spec = importlib.util.spec_from_file_location("settings", path)
+```
+
+`dev/test-selection-size.sh` は、すべての PR で動きます。よくある変更がこのリポジトリで実行するテストの一覧を持ち、ほかのテストまで選ばれるようになると落ちます。落ちたときは、それぞれのテストが選ばれた理由も表示します。
+
+次のものは見つけられません。
 
 - 実行時に組み立てた名前のうち、このファイルの `COMPUTED` にある目印がないもの
-- フォルダの一覧を取り、見つけたファイルを読むもの
-- Markdown にだけ出てくる名前
+- 共通のテスト以外で、フォルダの一覧を取り、見つけたファイルを読むもの
+- Bot 自身のテストのように、フォルダの名前を書かずに README を開くもの。Bot の README の例は、代わりに `orca/automations/tests/test_bot_config_forms.py` で確かめます
+- 書き足りない `test-reads:` のコメント
 - シンボリックリンクを通した使い方と、名前にタブ、引用符、バックスラッシュを含むファイルの中の使い方
 
 こうして漏れたテストは、マージのあとの `main` と、毎日の定期実行で動きます。選ばれたテストごとの理由は、`./dev/select-tests.sh --branch --why` で確認できます。

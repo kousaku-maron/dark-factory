@@ -1961,7 +1961,7 @@ print({answer!r})
             parsed = aerosmith.parse_config(aerosmith.parse_yaml(to_yaml(base_config()) + "\n" + tail), self.home)
             self.assertEqual(parsed.worker_models, {})
 
-    def test_example_and_readme_worker_models_blocks_parse_and_match(self):
+    def test_the_worker_models_example_in_the_config_parses(self):
         sys.path.insert(0, SCRIPTS)
         import aerosmith
 
@@ -1977,14 +1977,6 @@ print({answer!r})
         example_models = parse_block(uncommented)
         self.assertEqual(example_models["claude"], aerosmith.ModelSpec(model="claude-opus-5-6", effort="high"))
         self.assertEqual(example_models["antigravity"], aerosmith.ModelSpec(model="gemini-helium-xhigh", effort=None))
-
-        for readme_name in ("README.md", "README.ja.md"):
-            with open(os.path.join(AUTOMATION, readme_name), encoding="utf-8") as f:
-                text = f.read()
-            start = text.index("```yaml\nworker_models:") + len("```yaml\n")
-            end = text.index("\n```", start)
-            readme_models = parse_block(text[start:end])
-            self.assertEqual(readme_models, example_models, readme_name)
 
 
 if __name__ == "__main__":

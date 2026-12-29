@@ -6,7 +6,11 @@ set -euo pipefail
 # the tests that check every Automation (Bot Config, install.sh, and how it
 # reaches its owner), so a template that falls behind fails here. A name that
 # cannot be used, or a failure on the way, writes nothing. It lives here
-# because a change to any Automation or to what they share runs this folder.
+# because it runs the other tests of this folder.
+#
+# Those run on the repository itself when an Automation changes, and there they
+# see what this would see in the copy:
+# test-skips: orca/automations/<bot>/
 #
 #   ./orca/automations/tests/test-new-automation.sh
 

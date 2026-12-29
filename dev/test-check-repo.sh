@@ -6,6 +6,11 @@ set -euo pipefail
 # to fail, or adds a complete exception and expects it to pass.
 #
 #   ./dev/test-check-repo.sh
+#
+# The copy holds every file, and dev/check-repo.sh passes on it when it does on
+# the repository, where every run checks that. So only these matter, and a
+# deleted file that this names, which dev/select-tests.sh looks for:
+# test-reads-only: dev/check-repo.sh dev/new-automation.sh dev/lib/system-bash.sh
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/lib/system-bash.sh"
