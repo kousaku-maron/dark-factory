@@ -510,3 +510,17 @@ moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item
 隔離された一時ディレクトリ内で `tests/fake_gh.py` に対して実行し、GitHub、Codex、Notion にはアクセスしない。
 
 起動前の確認が何をするかは、`scripts/turns.py` の `turns.decide` が決める。JSON を受けて JSON を返し、ほかには何も触らない関数である。このテストは、流した間のすべての判断も確かめる。`MOODY_BLUES_DECISIONS=<フォルダ>` を付けると、判断を `<フォルダ>/decisions.jsonl` に、1行に1組の `{"facts", "answer"}` で残す。
+
+### Blood で書いた同じ判断
+
+`blood/` には、同じ関数を [Blood](https://github.com/anomalyco/blood) で書いたものがある。この言語が本物の判断に使えるかを試すためのもので、**どこからも使っていない**。`install.sh` は入れず、起動前の確認は `scripts/turns.py` に聞く。`turns.decide` を変えたら、`blood/src/` も変える。試し終わって要らなければ、`blood/` を消す。
+
+`blood/package.blood` に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、C コンパイラが要る。`blood/build.sh` は、ソースが変わったときだけ `~/.local/share/moody-blues/` にビルドし、コマンドのパスを表示する。コマンドは標準入力で facts を受け取り、答えを表示する。
+
+```bash
+"$(./orca/automations/moody-blues/blood/build.sh)" <facts.json
+```
+
+終了コードは、0 なら答えがある。20 は facts の形が `turns.Facts` と違う、23 は読み書きの失敗、それ以外はコマンドが壊れたことを表す。
+
+Blood がある PC では、`test-moody-blues.sh` が、流した間のすべての判断を Blood 版にも渡し、答えが1つでも違えば失敗する。残りのテストは `tests/test-blood.sh` にある。Blood がなければ、どちらも `SKIPPED` と表示して通る。

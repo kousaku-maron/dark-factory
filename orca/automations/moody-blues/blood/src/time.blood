@@ -1,0 +1,56 @@
+/// A time is the text it came as, and the instant that the text names.
+namespace moody_decide
+
+pub const SECOND: i64 = 1_000_000_000
+pub const MINUTE: i64 = 60 * SECOND
+
+/// `ns` counts from 1970 in UTC, and `offset` is the zone of the text in seconds.
+pub struct Time {
+    pub text: str
+    pub ns: i64
+    pub offset: i64
+}
+
+/// Only the forms that turns.py is given: 2026-01-01T12:00:00, up to six digits of a fraction, and Z, +hh:mm or -hh:mm.
+/// std.time takes more than Python's fromisoformat does, such as a leap second, and Python more than std.time.
+pub fn Time.parse(text: str) -> Time fails { std.Malformed } {
+    let ns = std.time.parse_rfc3339(text)?.ns
+    let n = text.len()
+    if text.byte(10) != 'T' || text.byte(17) == '6' { fail std.Malformed { at: 10 } }
+    if text.byte(n - 1) == 'Z' {
+        if n > 27 { fail std.Malformed { at: 26 } }
+        return Time { text: text.clone(), ns, offset: 0 }
+    }
+    if text.byte(n - 1) == 'z' || n > 32 { fail std.Malformed { at: n - 1 } }
+    let minutes = two_digits(text, n - 5) * 60 + two_digits(text, n - 2)
+    Time { text: text.clone(), ns, offset: if text.byte(n - 6) == '-' { -minutes * 60 } else { minutes * 60 } }
+}
+
+priv fn two_digits(text: str, at: u64) -> i64 { ((text.byte(at) - '0') * 10 + (text.byte(at + 1) - '0')).to_i64() }
+
+/// What Python's isoformat prints for the time `ns` after `t`: in the zone of `t`, and a fraction only when there is one.
+pub fn Time.iso_after(t: Time, ns: i64) -> str {
+    let there = std.time.at_offset(std.time.Timestamp { ns: t.ns + ns }, t.offset)
+    let micros = std.time.format_civil(there, "%N")
+    let text = std.time.format_civil(there, "%FT%T")
+    if micros != "000000000" { text.push(".${micros[0..6]}") }
+    let minutes = std.num.max(t.offset, -t.offset) / 60
+    text.push(if t.offset < 0 { "-" } else { "+" })
+    text.push("${pad(minutes / 60)}:${pad(minutes % 60)}")
+    text
+}
+
+priv fn pad(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+impl std.Json for Time {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text.to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let text = std.json.get_str(bytes, mut at)?
+        Time.parse(text) catch {
+            std.Malformed { .. } => fail std.json.Bad { at: start, expected: "a time with a zone", found: std.json.Token.Str }
+        }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { Time.from_json(bytes, mut at)? }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a time", found: std.json.Token.Missing } }
+}

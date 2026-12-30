@@ -1,0 +1,47 @@
+/// moody_decide: decide of ../../scripts/turns.py as a command.
+///
+///     "$(../build.sh)" < facts.json
+///
+/// Exit code 0 means that the one line on stdout is the answer. 20: the input is not valid. 23: reading or writing failed.
+///
+/// Rules for all of src/, because of open bugs of the compiler that change what a program does without a word:
+/// - #5452: no `?` and no `try` in a function that returns Result or Option. Use `fails`.
+/// - #9078: no closure that fails, and no `@inline`.
+/// - #5652: no closure that returns a Result and uses `?`. The two forms tried with 0.0.26 did not compile.
+namespace moody_decide
+
+const BAD_INPUT: u8 = 20
+const IO_FAILED: u8 = 23
+const INPUT_BYTES: u64 = 64_000_000
+
+pub fn answer(text: str) -> str fails { BadInput } {
+    let facts = std.json.decode<Facts>(text) catch {
+        std.json.Bad { at, field, expected, .. } => {
+            let where = if field is .Some(name) { " in $name" } else { "" }
+            fail BadInput { why: "$expected expected at byte $at$where" }
+        }
+    }
+    std.json.encode(decide(facts)?)
+}
+
+priv fn read_input() -> str needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, BadInput } {
+    if !std.os.args().is_empty() { fail BadInput { why: "it takes no arguments, only the facts on stdin" } }
+    let bytes = std.sys.Stdio.read_all_bytes(INPUT_BYTES)?
+    bytes.to_str() catch { std.Malformed { .. } => fail BadInput { why: "stdin is not UTF-8" } }
+}
+
+priv fn no_answer(code: u8, why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("moody_decide: $why")
+    code
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    try {
+        let line = answer(read_input()?)?
+        std.sys.Stdio.write_out("$line\n")?
+        0
+    } catch {
+        BadInput { why } => no_answer(BAD_INPUT, why),
+        std.sys.IoError { kind, path } => no_answer(IO_FAILED, "$path: $kind"),
+    }
+}

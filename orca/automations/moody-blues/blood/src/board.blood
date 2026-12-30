@@ -1,0 +1,199 @@
+/// The open PRs with what is known about each: the class _Board of ../../scripts/turns.py.
+namespace moody_decide
+
+const RETRY_AFTER: i64 = 30 * MINUTE
+pub const TELL_AFTER: i64 = 30 * MINUTE
+const SAVED_MARGIN: i64 = SECOND
+
+/// The input is not valid, or lacks a fact that the answer needs.
+pub struct BadInput { pub why: str }
+
+/// `below` holds places in `rows`.
+pub struct Row {
+    pub pr: PullRequest
+    pub head: Head
+    pub standing: Standing
+    pub below: Vec<u64>
+}
+
+pub struct Board {
+    pub facts: view Facts
+    pub looked: view Looked
+    pub rows: Vec<Row>
+}
+
+/// Sorted by the text of the time, not by the instant, as in turns.py.
+@derive(Eq, Ord)
+priv struct Turn { since: str, repo: str, number: i64, row: u64 }
+
+priv fn Standing.waits_for(s: Standing) -> str {
+    match s {
+        .Ready => "it is verified first",
+        .Running => "it is being verified",
+        .CiRuns => "its checks still run",
+        .Verified => "verified at this head",
+        .CiStops => "its checks are not green",
+        .OutOfScope => "never verified at this head (exclude or path_globs)",
+        .Baseline => "never verified at this head (baseline)",
+    }
+}
+
+/// Why the standing itself says that the PR will change without a person.
+priv fn Standing.moves(s: Standing) -> Option<str> {
+    if s is .Ready | .Running | .CiRuns { .Some(s.waits_for()) } else { .None }
+}
+
+priv fn head_of(facts: Facts, pr: PullRequest) -> Head {
+    if facts.heads.get_view(pr.key) is .Some(known) && known.head_sha == pr.head_sha { return known.to_owned() }
+    Head {
+        head_sha: pr.head_sha.clone(),
+        seen_at: facts.now.clone(),
+        moves: Nullable { value: .None },
+        needs_worker: Nullable { value: .None },
+        maybe_decided: Nullable { value: .None },
+    }
+}
+
+pub fn Board.new(facts: Facts, looked: Looked) -> Board fails { BadInput } {
+    let by_key: Map<str, PullRequest> = Map.new()
+    for pr in facts.prs { by_key.insert(pr.key.clone(), pr.clone()) }
+    let prs = by_key.values()
+    let lower = below([Branches { key: pr.key.clone(), head: pr.head_ref.value.clone(), base: pr.base_ref.clone() } for pr in prs])
+    let rows: Vec<Row> = []
+    for i in 0..prs.len() {
+        let head = head_of(facts, prs[i])
+        let standing = standing(facts, looked, prs[i], head.seen_at)?
+        rows.push(Row { pr: prs[i].clone(), head, standing, below: lower[i].clone() })
+    }
+    let board = Board { facts, looked, rows }
+    board.note_moves()?
+    board
+}
+
+pub fn Board.add_compared(mut b: Board, result: Compared) fails { BadInput } {
+    let found: Option<u64> = .None
+    for i in 0..b.rows.len() { if b.rows[i].pr.key == result.key { found = .Some(i) } }
+    let .Some(i) = found else { fail BadInput { why: "compared names ${result.key}, which is not in prs" } }
+    if result.maybe_decided.value.is_some() {
+        b.rows[i].head.maybe_decided = result.maybe_decided.clone()
+    } else if result.needs_worker.value.is_some() {
+        b.rows[i].head.needs_worker = result.needs_worker.clone()
+    } else {
+        b.rows[i].standing = .Verified
+        b.note_moves()?
+    }
+}
+
+/// Why crazy-diamond is expected to change the PR without a person.
+priv fn Board.crazy_diamond_moves(b: Board, row: Row) -> Option<str> fails { BadInput } {
+    let .Some(.Read { written_at, prs }) = b.facts.outlook.value else { return .None }
+    let news_after = written_at.ns - SAVED_MARGIN
+    let other = prs.get_view(row.pr.key)
+    if other is .Some(o) {
+        if o.head_sha != row.pr.head_sha { return .Some("crazy-diamond has not looked at its new head yet") }
+        if o.work.value is .Some(work) { return .Some("crazy-diamond is on it: $work") }
+        if o.work_from.value is .Some(from) && b.facts.now.ns >= from.ns {
+            return .Some("crazy-diamond takes it up from ${from.text} on")
+        }
+    } else if row.head.seen_at.ns > news_after {
+        return .Some("crazy-diamond has not looked at it yet")
+    }
+    let .Some(saved) = b.looked.findings_saved_at.get_view(row.pr.key) else {
+        fail BadInput { why: "looked.findings_saved_at lacks ${row.pr.key}" }
+    }
+    if saved.value is .Some(at) && at.ns > news_after { return .Some("crazy-diamond has not looked at its verification yet") }
+    if other is .Some(o) && o.ci { return .Some("its checks still run, and crazy-diamond fixes a failure") }
+    .None
+}
+
+/// The docstring of _note_moves in turns.py says why a reason stays while crazy-diamond is unreadable.
+priv fn Board.note_moves(mut b: Board) fails { BadInput } {
+    for i in 0..b.rows.len() {
+        let why = b.rows[i].standing.moves()
+        if why.is_none() {
+            if b.facts.outlook.value is .Some(.Unreadable { since, .. }) {
+                if b.facts.now.ns >= since.ns + TELL_AFTER { b.rows[i].head.moves = Nullable { value: .None } }
+                continue
+            }
+            why = b.crazy_diamond_moves(b.rows[i])?
+        }
+        let since = if b.rows[i].head.moves.value is .Some(before) { before.since.clone() } else { b.facts.now.clone() }
+        b.rows[i].head.moves = Nullable { value: if move why is .Some(why) { .Some(Moves { why, since }) } else { .None } }
+    }
+}
+
+/// Why the PR cannot be verified now although its own state allows it.
+priv fn Board.blocker(b: Board, row: Row) -> Option<str> {
+    if b.facts.outlook.value is .Some(.Unreadable { why, .. }) {
+        let unknown = "crazy-diamond's outlook.json cannot be read: $why"
+        if !row.below.is_empty() {
+            let keys = std.text.join([b.rows[low].pr.key.clone() for low in row.below], ", ")
+            return .Some("stacked: waits for $keys below it: $unknown")
+        }
+        if row.head.needs_worker.value.is_none() && row.head.maybe_decided.value is .Some(findings) && !findings.is_empty() {
+            let names = std.text.join(findings, ", ")
+            return .Some("carry-over: somebody may have decided on findings of earlier runs, $names, and $unknown")
+        }
+    }
+    for low in row.below {
+        if b.rows[low].head.moves.value is .Some(moves) && b.facts.now.ns < moves.since.ns + WAIT_LIMIT {
+            return .Some("stacked: waits for ${b.rows[low].pr.key} below it: ${moves.why}")
+        }
+    }
+    if b.facts.workers.get_view(row.pr.key) is .Some(.Failed { failures, failed_at }) {
+        let wait = (failures - 1) * RETRY_AFTER
+        if b.facts.now.ns < failed_at.ns + wait {
+            let again = failed_at.iso_after(wait)
+            return .Some("failed: $failures workers ended without a result; the next one starts after $again")
+        }
+    }
+    .None
+}
+
+/// Places in `rows`, the one that has waited longest first. A failed try goes to the back.
+pub fn Board.ready(b: Board) -> Vec<u64> {
+    let turns: Vec<Turn> = []
+    for i in 0..b.rows.len() {
+        let row = b.rows[i]
+        if row.standing != .Ready || b.blocker(row).is_some() { continue }
+        let since = if b.facts.workers.get_view(row.pr.key) is .Some(.Failed { failed_at, .. }) {
+            failed_at.text.clone()
+        } else {
+            row.head.seen_at.text.clone()
+        }
+        turns.push(Turn { since, repo: row.pr.repo.clone(), number: row.pr.number, row: i })
+    }
+    turns.sort()
+    [turn.row for turn in turns]
+}
+
+pub fn Board.standings(b: Board) -> Map<str, Standing> {
+    let all: Map<str, Standing> = Map.new()
+    for row in b.rows { all.insert(row.pr.key.clone(), row.standing) }
+    all
+}
+
+pub fn Board.saved_heads(b: Board, free_slots: i64, memory_waits: Option<str>) -> Map<str, SavedHead> {
+    let next = [i for i in b.ready() if b.rows[i].head.needs_worker.value.is_some()]
+    next.truncate(free_slots.to_u64())
+    let all: Map<str, SavedHead> = Map.new()
+    for i in 0..b.rows.len() {
+        let Row { pr, head, standing, .. } = b.rows[i]
+        let waiting = if standing != .Ready {
+            standing.waits_for()
+        } else if b.blocker(b.rows[i]) is .Some(why) {
+            why
+        } else if head.needs_worker.value.is_none() {
+            "ready: not yet compared with its verified head"
+        } else if !next.contains(i) {
+            "ready: waits for a free slot"
+        } else if memory_waits is .Some(why) {
+            "ready: $why"
+        } else {
+            "ready: starts next"
+        }
+        let Head { head_sha, seen_at, moves, needs_worker, maybe_decided } = head.clone()
+        all.insert(pr.key.clone(), SavedHead { head_sha, seen_at, moves, needs_worker, maybe_decided, waiting })
+    }
+    all
+}

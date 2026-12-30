@@ -1,0 +1,41 @@
+/// The output: Answer in ../../scripts/turns.py.
+namespace moody_decide
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum Standing { Ready, Running, CiRuns, Verified, CiStops, OutOfScope, Baseline }
+
+@derive(std.Json)
+pub struct LookAt {
+    pub key: str
+    pub files: bool
+}
+
+/// A Head and `waiting`. std.Json flattens no struct that refuses unknown keys, so the fields of Head are here again.
+@derive(std.Json)
+pub struct SavedHead {
+    pub head_sha: str
+    pub seen_at: Time
+    pub moves: Nullable<Moves>
+    pub needs_worker: Nullable<str>
+    pub maybe_decided: Nullable<Vec<str>>
+    pub waiting: str
+}
+
+@derive(std.Json)
+@std.Json(tag: "do", rename_all: "snake_case")
+pub enum Answer {
+    Look { artifacts: Vec<LookAt>, findings_saved_at: Vec<str> }
+    Compare { key: str }
+    AskMemory { idle: bool, standings: Map<str, Standing> }
+    Finish {
+        standings: Map<str, Standing>
+        heads: Map<str, SavedHead>
+        forget_seen: Vec<str>
+        ready: u64
+        free_slots: i64
+        start: Vec<str>
+        tell_unreadable: bool
+        wake: bool
+    }
+}

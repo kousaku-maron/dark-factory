@@ -12,9 +12,13 @@ set -euo pipefail
 #
 #   ./orca/automations/moody-blues/tests/test-moody-blues.sh
 #   MOODY_BLUES_DECISIONS=<folder> ./orca/automations/moody-blues/tests/test-moody-blues.sh
+#
+# Where Blood is installed, blood/ has to decide the same as scripts/turns.py in
+# each of them (tests/compare_blood.py).
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/../../../../dev/lib/system-bash.sh"
+BLOOD="$("$SCRIPT_DIR/../blood/build.sh" --blood)" # before HOME is another one
 SANDBOX="$(mktemp -d)"
 trap 'rm -rf "$SANDBOX"' EXIT
 export HOME="$SANDBOX/home"
@@ -33,3 +37,10 @@ export MOODY_BLUES_DECISIONS
 cd "$SCRIPT_DIR/.."
 PYTHONPATH="$SCRIPT_DIR/recorder" python3 "$SCRIPT_DIR/../../../../dev/lib/unittest_parallel.py" tests
 python3 "$SCRIPT_DIR/decision_pairs.py" "$MOODY_BLUES_DECISIONS"
+
+if [[ ! -x "$BLOOD" ]]; then
+  echo "test-moody-blues: SKIPPED the comparison with the decision in Blood: there is no Blood at $BLOOD."
+  exit 0
+fi
+decide="$(MOODY_BLUES_BLOOD="$BLOOD" MOODY_BLUES_BUILT="$SANDBOX/built" XDG_CACHE_HOME="$SANDBOX/cache" ./blood/build.sh)"
+python3 "$SCRIPT_DIR/compare_blood.py" "$decide" "$MOODY_BLUES_DECISIONS/decisions.jsonl"
