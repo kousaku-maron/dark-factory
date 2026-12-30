@@ -331,8 +331,10 @@ def check_workers(ledger, now):
         given_up.append(f"given up: run {run} of {bid}: {why}")
         stopped = work_ledger.give_up_run(ledger, bid, why)
         if stopped:
+            tickets = sorted({ledger["tasks"][t]["ticket"] for t in stopped})
             events.append(bundle_event(ledger, "worker_lost", bid, b, id=f"worker_lost:{bid}:{run}", tasks=stopped,
-                                       dispatch=dispatch, why=why))
+                                       ticket=tickets[0], tickets=tickets,
+                                       item=ledger["tickets"][tickets[0]].get("item"), dispatch=dispatch, why=why))
     return events, given_up
 
 
@@ -466,11 +468,10 @@ def run(home, cfg, state, take_baseline=False, agent=None):
                   - seen)
     fetched = adapter(home, cfg, "get", {"ids": gone}).get("tickets", []) if gone else []
     changed = changed_tickets(cfg, ledger, queried, fetched)
+    lost, given_up = check_workers(ledger, now)  # before the reads of GitHub, which settle the tasks and PRs it leaves
     check_issues(cfg, ledger)
     refresh_targets(cfg, ledger)
-    events = check_prs(cfg, ledger) + closed_targets(ledger)
-    lost, given_up = check_workers(ledger, now)
-    events += lost
+    events = lost + check_prs(cfg, ledger) + closed_targets(ledger)
     label_body_tasks(home, cfg, key, ledger, added, bodies)
 
     triage = triage_view(ledger)

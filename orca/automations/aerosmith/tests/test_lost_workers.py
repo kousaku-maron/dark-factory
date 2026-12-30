@@ -154,20 +154,25 @@ class BackToTheQueue(LostWorker):
 
     def test_an_agent_that_sees_the_end_ends_the_run_although_the_terminal_lives(self):
         self.begin("w1")
-        self.assertEqual(self.ok("done", FIRST, "--run", "1"), {"bundle": FIRST, "lost": True})
+        self.assertEqual(self.ok("done", FIRST, "--run", "1", "--dispatch", "w1"), {"bundle": FIRST, "lost": True})
         self.assertEqual(self.run_of(), ("running", 1, "w1"), "the next precheck gives the run up")
         self.minutes_pass(1)
         self.tick()
         self.assertEqual((self.run_of(), self.tries()), (("queued", 2, None), ("bundled", 2)))
         for run in ("1", "2"):
-            self.assertEqual(self.run_script("state.py", "done", FIRST, "--run", run).returncode, 1)
+            self.assertEqual(self.ended_by_hand(run, "w1"), 1)
         self.assertEqual(self.run_of(), ("queued", 2, None))
 
-    def test_a_run_with_no_worker_recorded_is_not_ended_by_hand(self):
+    def ended_by_hand(self, run, dispatch):
+        return self.run_script("state.py", "done", FIRST, "--run", run, "--dispatch", dispatch).returncode
+
+    def test_only_the_end_of_the_recorded_worker_ends_the_run_by_hand(self):
         self.ok("next")
-        self.assertEqual(self.run_script("state.py", "done", FIRST, "--run", "1").returncode, 1)
+        self.assertEqual(self.ended_by_hand("1", "w1"), 1, "no worker is recorded")
         self.ok("started", FIRST, "--run", "1", "--dispatch", "w1")
         self.orca(w1=LIVE)
+        self.assertEqual(self.ended_by_hand("1", "w2"), 1, "a second worker that was refused and stopped")
+        self.assertEqual(self.run_script("state.py", "done", FIRST, "--run", "1").returncode, 2)
         self.half_an_hour()
         self.assertEqual(self.run_of(), ("running", 1, "w1"))
 
@@ -215,12 +220,79 @@ class Tries(LostWorker):
                                                                              ("queued", 3, None)))
         self.assertEqual([t["id"] for t in self.begin("w3")["tasks"]], [key(1)])
 
-    def test_a_bundle_with_a_pr_goes_on_following_it_when_its_new_tasks_stop(self):
+    def test_a_task_that_comes_after_the_worker_ended_waits_for_the_next_one(self):
+        self.begin("w1", EXITED)
+        self.half_an_hour()
+        self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"}})
+        self.minutes_pass(5)
+        self.orca(w1=UNCLEAR["no proof that it lives"])
+        self.tick()
+        self.assertEqual(self.tasks(A)[key(1)], "open")
+        self.orca(w1=EXITED)
+        self.half_an_hour()
+        self.assertEqual((self.tries(), self.tries(key(1))), (("bundled", 2), ("bundled", 1)))
+
+    def test_the_owner_is_told_on_the_ticket_of_the_task_that_stopped(self):
+        goal = pr(100)
+        self.set_pr(goal)
+        self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"},
+                          D: {"body": issue(2), "edited": "2026-12-02T00:00:00.000Z"}})
+        self.precheck()
+        self.agent_run(targets={key(1): 100, key(2): 100})
+        ledger = self.ledger()
+        bid = ledger["tasks"][key(1)]["bundle"]
+        self.assertEqual(ledger["tasks"][key(2)]["bundle"], bid)
+        ledger["tickets"][D]["item"] = 77
+        ledger["tasks"][key(2)]["attempts"] = 2
+        ledger["bundles"][bid]["seq"] = 0
+        self.save("state", ledger)
+        self.assertEqual(self.begin("w1")["bundle"], bid)
+        [event] = self.lose("w1")["events"]
+        self.assertEqual((event["tasks"], event["ticket"], event["tickets"], event["item"]), ([key(2)], D, [D], 77))
+
+    def test_a_ticket_that_was_withdrawn_gets_no_further_worker(self):
+        self.begin("w1")
+        self.edit_rows(**{A: {"status": "Done"}})
+        self.lose("w1")
+        self.assertEqual((self.run_of()[0], self.tries()), ("stopped", ("open", 1)))
+        self.assertEqual(self.begin("w2")["bundle"], SECOND)
+        self.edit_rows(**{A: {"status": "Todo"}})
+        self.tick()
+        self.assertEqual(self.run_of(f"{A}-b2"), ("queued", 1, None))
+
+    def with_a_pr(self):
+        """The first bundle has a PR, and w2 works on more tasks for it."""
         self.begin("w1")
         self.set_pr(PR)
         self.report(FIRST, pr=PR, handled=[body(A)])
         self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"}})
         self.tick()
+
+    def test_a_lost_worker_of_a_pr_that_landed_or_closed_is_not_followed_by_one_on_that_pr(self):
+        for state, of_first in (("MERGED", "merged"), ("CLOSED", "stopped")):
+            with self.subTest(state):
+                self.with_a_pr()
+                self.begin("w2")
+                self.set_pr(PR, state=state)
+                batch = self.lose("w2")
+                self.assertEqual([e["kind"] for e in batch["events"]], ["pr_closed"] if state == "CLOSED" else [])
+                self.assertEqual((self.run_of()[0], self.tasks(A)[body(A)]), (state.lower(), of_first))
+                self.assertEqual((self.run_of(f"{A}-b2"), self.tries(key(1))), (("queued", 1, None), ("bundled", 2)))
+            self.setUp()
+
+    def test_the_owners_answer_about_a_pr_outlives_a_lost_worker(self):
+        self.with_a_pr()
+        self.begin("w2")
+        self.set_pr(PR, draft=False, review="REVIEW_REQUIRED")
+        self.edit_rows(**{A: {"body": issue(1) + " " + issue(2), "edited": "2026-12-03T00:00:00.000Z"}})
+        self.tick()
+        self.assertEqual(self.tasks(A)[key(2)], "open", "the owner is asked")
+        self.ok("answer", A, "new")
+        self.lose("w2")
+        self.assertEqual((self.run_of()[0], self.ledger()["tasks"][key(2)]["bundle"]), ("pr_open", f"{A}-b2"))
+
+    def test_a_bundle_with_a_pr_goes_on_following_it_when_its_new_tasks_stop(self):
+        self.with_a_pr()
         for w in ("w2", "w3"):
             self.assertEqual(self.begin(w)["pr"]["url"], PR)
             batch = self.lose(w)
@@ -234,8 +306,8 @@ class Tries(LostWorker):
 class LateReports(LostWorker):
     """A worker that was given up reports after all."""
 
-    def append_for(self, run):
-        payload = {"id": A, "bundle": FIRST, "run": run, "heading": f"Bot: run {run}", "text": PR}
+    def append_for(self, run, bundle=FIRST):
+        payload = {"id": A, "bundle": bundle, "run": run, "heading": f"Bot: run {run}", "text": PR}
         return self.run_script("notion_codex_adapter.py", "append", stdin=json.dumps(payload))
 
     def test_a_report_in_time_is_the_end_of_the_run(self):
@@ -260,9 +332,10 @@ class LateReports(LostWorker):
             before = self.ledger()
             self.assertEqual(self.done(FIRST, run=1, pr=PR, handled=[body(A)]).returncode, 1)
             self.assertEqual(self.run_script("state.py", "started", FIRST, "--run", "1", "--dispatch", "w1").returncode, 1)
-            self.assertEqual(self.append_for(1).returncode, 3)
+            for run, bundle in ((1, FIRST), (1, None), (None, FIRST)):
+                self.assertEqual(self.append_for(run, bundle).returncode, 3)
             self.assertEqual((self.ledger(), self.appends()), (before, []))
-        self.assertEqual(self.append_for(2).returncode, 0, "the next worker's section has its place")
+        self.assertEqual(self.append_for("2").returncode, 0, "the next worker's section has its place")
         self.report(FIRST, pr=PR, handled=[body(A)])
         self.assertEqual(self.tries(), ("in_pr", 2))
 

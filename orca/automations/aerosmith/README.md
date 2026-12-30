@@ -37,7 +37,7 @@ When the pull request that caused the problem is your own draft, aerosmith adds 
 
 - An issue is one task even when several tickets name it; the first ticket that names it holds it. An issue of another repository and a PR URL never become tasks.
 - An issue that is closed before it joins a bundle becomes `closed` and is never worked on. One that closes after that still goes to the worker, also when its bundle was only waiting.
-- `state.py route` puts a goal's open tasks in a new bundle when the goal has no open bundle, or in its queued bundle that has not started. When a bundle of the goal runs or its PR is open, `merge` in the config says, by the PR's state, whether new tasks join it or the agent asks you first ([Adding to an open PR](#adding-to-an-open-pr)). Once that PR merges or closes, new tasks go to a new bundle and a new PR.
+- `state.py route` puts a goal's open tasks in a new bundle when the goal has no open bundle, or in its queued bundle. When a bundle of the goal runs or its PR is open, `merge` in the config says, by the PR's state, whether new tasks join it or the agent asks you first ([Adding to an open PR](#adding-to-an-open-pr)). Once that PR merges or closes, new tasks go to a new bundle and a new PR.
 - A task with no goal yet waits (`awaiting_target`) while the agent asks you for it. Only that task waits.
 - The precheck follows each bundle's PR. When it merges, its tasks are merged. When it closes without merging, its tasks stop and the agent says so on the ticket's item; `state.py reopen-task <task>` opens one again.
 - A worker reports which tasks its PR holds. With a PR, the tasks it left out open again for a later bundle, and one that two workers did not finish stops. Without a PR, the bundle and its tasks stop, but those the report lists as left. A worker that did no work on a task (`left`, or `retarget` below) is not one of the two, but a task that three workers listed as left stops, until `state.py reopen-task` opens it again. A task the worker found under the wrong goal (`retarget` in the report) opens again with no goal, and the agent asks you for it.
@@ -197,11 +197,11 @@ In `include` and `exclude`, the value `""` means empty. For example, `Priority: 
 
 ### A worker that ends without a report
 
-The precheck asks Orca about the worker of each running bundle. When the worker ended and nobody ran `state.py done` for it within 10 minutes, the precheck gives its run up and queues the bundle again, in its old place. This counts as a try of each of the bundle's tasks. A task that two workers did not finish stops, and the agent puts it on the ticket's Orca item as Needs you (`worker_lost`). `state.py reopen-task <task>` opens it again.
+The precheck asks Orca about the worker of each running bundle. When the worker ended and nobody ran `state.py done` for it within 10 minutes, the precheck gives its run up and queues the bundle again, in its old place. When the bundle has a PR, its tasks open again instead, and `state.py route` puts them where they go now: back in the queue for that PR, or in a new bundle when the PR merged or closed or you want them in another PR. The tasks of a ticket that is no longer one to work on wait. A worker that is gone counts as a try of each task it had. A task that two workers did not finish stops, and the agent puts it on the ticket's Orca item as Needs you (`worker_lost`). `state.py reopen-task <task>` opens it again.
 
 After a restart, Orca may say that a worker ended which still works. So only an answer from after those 10 minutes counts. A worker that Orca says is alive keeps its bundle, however long it runs. So does one about which Orca gives no clear answer, because a second worker would do the same work.
 
-A worker that stopped without a report may leave its terminal open, and Orca then says that it is alive. When you or the agent see this, run `state.py done <bundle> --run <run>` without `--report`, and the next precheck gives the run up. To stop the bundle and its tasks for good, run `state.py stop <bundle> '<reason>'`.
+A worker that stopped without a report may leave its terminal open, and Orca then says that it is alive. When you or the agent see this, run `state.py done <bundle> --run <run> --dispatch <dispatch>` with that worker's dispatch, and the next precheck gives the run up. To stop the bundle and its tasks for good, run `state.py stop <bundle> '<reason>'`.
 
 A report that comes after its run was given up changes nothing. The agent puts it on the item.
 
@@ -253,7 +253,7 @@ Set `adapter` to an executable's path (relative to the bot's home is fine) to us
 | `fetch` | `{"id"}` | `{"text"}` (the whole page) |
 | `bodies` | `{"ids": [...]}` | `{"bodies": {id: body}}` |
 | `history` | `{"id", "since"?}` | `{"text"}` (change history) |
-| `append` | `{"id", "heading", "text", "files"?, "bundle"?, "run"?}` (`bundle` needs the `run` of its worker) | `{"ok": true, "files": number uploaded}` (adds a heading, text, and images or videos at the end of the body, and records the ticket's edit time after it in the ticket's `own_writes`) |
+| `append` | `{"id", "heading", "text", "files"?, "bundle"?, "run"?}` (`bundle` and the `run` of its worker go together) | `{"ok": true, "files": number uploaded}` (adds a heading, text, and images or videos at the end of the body, and records the ticket's edit time after it in the ticket's `own_writes`) |
 
 A ticket is `{"id", "url", "title", "status", "assignees", "properties", "edited_at", "urls"}`. `id` is 32 hex digits, and `assignees` is an array of user UUIDs. `properties` holds the values of the properties named in `include` and `exclude`, as `{name: [values]}` (`[]` when empty). `edited_at` is the last edit time (ISO 8601, milliseconds), and `urls` the values of `notion.url_properties`. A failure is exit code 1 with `{"error": {"kind", "message"}}`, and a refusal is exit code 3 with `kind: "refused"`. `kind: "account"` becomes precheck exit code 11, and any other kind becomes 13.
 

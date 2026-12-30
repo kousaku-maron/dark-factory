@@ -169,6 +169,8 @@ def append_target(notion, raw_page, bundle_id=None, run=None):
     page_id = normalize_id(raw_page or "")
     if not page_id:
         return None, "the append names no page_id"
+    if bool(bundle_id) != bool(run):
+        return None, "an append for a bundle names both the bundle and the run of its worker"
     ledger = work_ledger.read_ledger(state_files.State(notion.cfg.state_dir)) or work_ledger.empty_ledger()
     if page_id not in ledger["tickets"]:
         return None, f"{page_id} is not a ticket aerosmith holds"
@@ -177,7 +179,7 @@ def append_target(notion, raw_page, bundle_id=None, run=None):
         return None, (f"{page_id} has no running worker" + (f" in {bundle_id}" if bundle_id else "")
                       + "; only a worker's work is written to the ticket")
     bid, bundle = found
-    if bundle_id and run != bundle["run"]:
+    if run and str(run) != str(bundle["run"]):
         return None, f"{bid} is at run {bundle['run']}, not run {run}; only the worker of its present run is written"
     if [bundle["run"], page_id] in bundle["appended_runs"]:
         return None, f"{page_id} already has the section of this run of {bid}"

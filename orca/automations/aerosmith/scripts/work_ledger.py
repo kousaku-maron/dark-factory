@@ -94,18 +94,29 @@ def new_bundle(ledger, goal, task_ids, now, mode=NEW_PR, base=None, pr=None):
 
 
 def give_up_run(ledger, bid, why):
-    """Ends the run of a running bundle whose worker is gone, for `why`, and returns the tasks that stopped for it. The
-    others wait with the bundle in the queue for its next run, so that `started` and `done` refuse a worker of this one
-    that comes late. A recorded worker counts in their attempts, and a task it was the MAX_ATTEMPTS-th of stops."""
+    """Ends the run of a running bundle whose worker is gone, for `why`, and returns the tasks that stopped for it. With no
+    worker recorded, the bundle waits for its next run as it was. A recorded worker counts in the attempts of its tasks,
+    and one it was the MAX_ATTEMPTS-th of stops. The others wait with the bundle for its next run. But when the bundle has
+    a PR they open again, as after a report that handled none, because the PR may have landed or closed, and the owner may
+    want them in another one. So does a task whose ticket is no longer one to work on."""
     b, tasks = ledger["bundles"][bid], ledger["tasks"]
-    waiting, stopped = [t for t in b["tasks"] if tasks[t]["state"] == BUNDLED], []
-    if b["dispatch"]:
-        stopped = [t for t in waiting if tasks[t]["attempts"] >= MAX_ATTEMPTS]
-        for tid in stopped:
-            tasks[tid].update(state=STOPPED, reason=f"{tasks[tid]['attempts']} workers did not finish it; the last: {why}")
-        waiting = [t for t in waiting if t not in stopped]
-        join_bundle(ledger, bid, waiting)
+    if not b["dispatch"]:
+        b.update(state=QUEUED, run=b["run"] + 1)
+        return []
+    stopped, waiting, opened = [], [], []
+    for tid in [t for t in b["tasks"] if tasks[t]["state"] == BUNDLED]:
+        task = tasks[tid]
+        if task["attempts"] >= MAX_ATTEMPTS:
+            stopped.append(tid)
+            task.update(state=STOPPED, reason=f"{task['attempts']} workers did not finish it; the last: {why}")
+        elif b["pr"] or not ledger["tickets"][task["ticket"]].get("active"):
+            opened.append(tid)
+            task.update(state=OPEN)
+        else:
+            waiting.append(tid)
+    b["tasks"] = [t for t in b["tasks"] if t not in opened]
     if waiting:
+        join_bundle(ledger, bid, waiting)
         b.update(state=QUEUED, run=b["run"] + 1, dispatch=None)
     elif b["pr"]:
         b.update(state=PR_OPEN, dispatch=None)
