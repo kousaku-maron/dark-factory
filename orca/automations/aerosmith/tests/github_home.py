@@ -1,7 +1,7 @@
 """A bot home whose ledger holds issues that aerosmith took from GitHub."""
 import os
 
-from test_aerosmith import HERE, issue, key
+from test_aerosmith import HERE, REPO, issue, key
 from test_lost_workers import LostWorker  # puts scripts/ on sys.path
 
 import work_ledger
@@ -9,6 +9,11 @@ import work_ledger
 PRECHECK = os.path.join(HERE, "precheck_from_github.py")
 ONE = key(1)
 LONG_AGO = "2026-12-01T00:00:00+00:00"
+
+
+def github_config(workers=1, **changes):
+    return dict({"source": "github", "repository": REPO, "max_parallel_workers": str(workers),
+                 "issues": {"authors": ['"@me"', '"github-actions[bot]"']}}, **changes)
 
 
 def branch(number, n):
@@ -25,16 +30,19 @@ class GitHubHome(LostWorker):
         self.write_gh({"branches": ["main"]})
         self.take_in(1)
 
+    def at_once(self, workers):
+        self.write_config(github_config(workers))
+
+    def env(self):
+        return dict(super().env(), ORCA_BOTS_ROOT=os.path.join(self.home, "bots"))
+
     def precheck(self):
         return self.run_script(PRECHECK)
 
     def take_in(self, number, title="Tests fail on main", by_bot=True):
         """Puts the issue, open, in the fake GitHub, and in the ledger as a ticket, that ticket's one task, and its goal."""
         ledger, tid = self.ledger(), key(number)
-        ledger["tickets"][tid] = {"url": issue(number), "title": title, "origin": "new", "item": None, "active": True}
-        work_ledger.add_task(ledger, tid, tid, work_ledger.ISSUE, issue(number), title, work_ledger.UNLABELED, LONG_AGO)
-        ledger["tasks"][tid].update(goal={"key": tid, "source": "ticket", "evidence": "a test", "at": LONG_AGO},
-                                    **({"opened_by_bot": True} if by_bot else {}))
+        work_ledger.add_issue(ledger, tid, issue(number), title, by_bot, LONG_AGO)
         self.save("state", ledger)
         author = ["Bot", "github-actions"] if by_bot else ["User", "owner"]
         self.edit_issue(number, state="OPEN", author=author)

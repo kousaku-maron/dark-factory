@@ -87,6 +87,24 @@ def add_task(ledger, task_id, ticket_id, kind, ref, title, state, now):
                                 "retarget": None}
 
 
+def issue_id(repository, number):
+    return f"{repository}#{number}".lower()
+
+
+def is_issue_ticket(ticket_id):
+    """Whether the ticket is an issue from GitHub, OWNER/REPO#N, and not a page of Notion."""
+    return "#" in ticket_id
+
+
+def add_issue(ledger, tid, url, title, by_bot, now):
+    """Takes in an issue from GitHub: a ticket, that ticket's one task, and the goal of that task."""
+    ledger["tickets"][tid] = {"url": url, "title": title, "origin": "new", "item": None, "active": True}
+    add_task(ledger, tid, tid, ISSUE, url, title, UNLABELED, now)
+    ledger["tasks"][tid]["goal"] = {"key": tid, "source": TICKET_SOURCE, "evidence": "the issue is its own goal", "at": now}
+    if by_bot:
+        ledger["tasks"][tid]["opened_by_bot"] = True
+
+
 def is_from_github(tid, task):
     """Whether aerosmith took the issue from GitHub itself, and not from a ticket that names it. Such an issue is its own
     ticket, that ticket's only task, and the goal of that task, all with the id OWNER/REPO#N."""

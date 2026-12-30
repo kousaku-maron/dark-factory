@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Finds work without running a model: new tasks on the owner's tickets, labels to give, bundles to route or
-start, and PRs that landed or closed. Writes <state>/state.json and <state>/pending.json.
+"""Finds work without running a model: new tasks on the owner's tickets (or, with source: github in
+the config, new issues of the repository), labels to give, bundles to route or start, and PRs that landed or closed.
+Writes <state>/state.json and <state>/pending.json.
 
     precheck.py [--home DIR] [--agent ID]   detect changes and write pending.json when there is work
     precheck.py [--home DIR] --baseline     record every ticket there now, with its issues, as never to be worked
+                                            (source: notion only; one that reads GitHub starts with every open issue)
 
 A queued bundle with a free slot wakes an agent only when the memory of this machine has room for one more worker
 (machine_gate.py, which writes in a folder of its own under /tmp). When only the turn of another worker is in the way,
@@ -23,6 +25,7 @@ import time
 import aerosmith
 import github
 import issue_rounds
+import issue_source
 import machine_gate
 import notion_source
 import own_work
@@ -300,11 +303,19 @@ def run(home, cfg, state, take_baseline=False, agent=None):
             worker_launch = aerosmith.resolve_worker_launch(cfg, home, agent=agent)
         except aerosmith.ConfigError as e:
             raise Stop("config", str(e)) from None
-    key = None if take_baseline else notion_source.read_jev_key(cfg)
-    edited = notion_source.check_connection(home, cfg)
+    from_github = cfg.source == aerosmith.GITHUB
+    if from_github:
+        if take_baseline:
+            raise Stop("config", "source: github takes no baseline; run `precheck.py` without --baseline")
+        issue_source.check_sole_bot(home, cfg)
+    else:
+        key = None if take_baseline else notion_source.read_jev_key(cfg)
+        edited = notion_source.check_connection(home, cfg)
     with state_writer.locked(state):
         saved = work_ledger.read_ledger(state)
-        if saved is None and not take_baseline:
+        if any(work_ledger.is_issue_ticket(tid) != from_github for tid in (saved or {}).get("tickets", {})):
+            raise Stop("config", f"state.json holds work from another source than {cfg.source}; use a new bot for it")
+        if saved is None and not take_baseline and not from_github:
             raise Stop("baseline", "no baseline yet; run `precheck.py --home <bot home> --baseline` first, so the "
                                    "tickets already assigned are not all picked at once")
         is_busy = busy(state)
@@ -314,8 +325,11 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     now = state_files.now_iso()
     if take_baseline:
         return baseline(home, cfg, state, saved, edited, now)
-    ledger = copy.deepcopy(saved)
-    bodies, added, changed = notion_source.take_in(home, cfg, ledger, edited, now)
+    ledger = copy.deepcopy(saved) or work_ledger.empty_ledger()
+    if from_github:
+        changed = issue_source.take_in(cfg, ledger, now)
+    else:
+        bodies, added, changed = notion_source.take_in(home, cfg, ledger, edited, now)
     lost, given_up = check_workers(cfg, ledger, now)  # before check_issues and check_prs, which settle what it leaves
     make_bot_issues_repairs(ledger, now)
     leave_queue(ledger)
@@ -328,7 +342,8 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     except github.GhError as e:
         raise Stop("github", str(e)) from None
     events += closed_targets(ledger)
-    notion_source.label_body_tasks(home, cfg, key, ledger, added, bodies)
+    if not from_github:
+        notion_source.label_body_tasks(home, cfg, key, ledger, added, bodies)
 
     triage, idle = triage_view(ledger), idle_view(ledger)
     route = [p["goal"] for p in routing.route_plans(cfg, ledger) if p["to"] not in routing.QUIET_ROUTES]

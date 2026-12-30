@@ -1,14 +1,13 @@
-"""precheck.py for a ledger whose issues were taken from GitHub: it reads no ticket, and which issues are still ones to
-work on (`active`) stays as the test wrote it. Everything after that is the real precheck."""
+"""precheck.py that takes in no issue, and leaves which ones are still to be worked on (`active`) as the test wrote it.
+Everything after that is the real precheck. test_issue_source.py runs the whole one."""
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
-import notion_source  # noqa: E402
+import issue_source  # noqa: E402
 import precheck  # noqa: E402
 
-notion_source.check_connection = lambda home, cfg: "Edited"
-notion_source.take_in = lambda *args: ({}, [], [])
+issue_source.take_in = lambda *args: []
 
 if __name__ == "__main__":
     sys.exit(precheck.main(sys.argv[1:]))

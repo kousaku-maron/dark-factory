@@ -24,7 +24,8 @@ The fixture holds:
 - `api graphql` answers the queries of scripts/issues.py from the same "prs". There, a PR's "author" is a User unless
   "author_type" says otherwise, and its "headRepository" is the repository of its url unless given (null: deleted).
   It answers only the entries of "issues" that have an "author" [type, login]. Of those it also knows the state,
-  "reopened" [time], and the comments "said" [[type, login, time]].
+  "title", "body", "assigned" (how many people), "edited_by" [[type, login]], "reopened" [time], and the comments "said"
+  [[type, login, time, text]]. A PR whose body has "Closes #N" closes issue N, and one that names #N mentions it.
 - `pr view` gives a merged PR a "mergedAt" when its entry has none.
 Each call is appended to FAKE_GH_LOG as one JSON line.
 """
@@ -64,13 +65,23 @@ def pull(fx, url):
     return dict(out, stack={"base": {"ref": pr["stack"]}}) if "stack" in pr else out
 
 
-def issue_node(url, issue):
+def issue_node(url, issue, repository, prs):
     def actor(kind, login):
         return {"__typename": kind, "login": login}
 
-    return {"number": int(url.rsplit("/", 1)[1]), "state": issue["state"], "author": actor(*issue["author"]),
-            "timelineItems": [{"__typename": "ReopenedEvent", "createdAt": at} for at in issue.get("reopened", [])],
-            "comments": [{"author": actor(*who), "createdAt": at} for *who, at in issue.get("said", [])]}
+    number, edits = int(url.rsplit("/", 1)[1]), issue.get("edited_by", [])
+    reopened = [{"__typename": "ReopenedEvent", "createdAt": at} for at in issue.get("reopened", [])]
+    mentions = [{"__typename": "CrossReferencedEvent", "source": dict(p, __typename="PullRequest")}
+                for p in prs if re.search(rf"#{number}\b", p["body"])]
+    return {"number": number, "state": issue["state"], "author": actor(*issue["author"]),
+            "title": issue.get("title", "a title"), "body": issue.get("body", ""),
+            "repository": {"nameWithOwner": repository}, "assignedActors": [None] * issue.get("assigned", 0),
+            "lastEditedAt": "2026-12-01T00:00:00Z" if edits else None,
+            "userContentEdits": [{"editor": actor(*who)} for who in edits],
+            "timelineItems": reopened + mentions,
+            "closedByPullRequestsReferences": [p for p in prs if re.search(rf"^Closes #{number}$", p["body"], re.M)],
+            "comments": [{"author": actor(*said[:2]), "createdAt": said[2], "body": (said[3:] or [""])[0],
+                          "lastEditedAt": None, "userContentEdits": []} for said in issue.get("said", [])]}
 
 
 def graphql(fx, argv):
@@ -86,7 +97,7 @@ def graphql(fx, argv):
                         "author": {"__typename": pr.get("author_type", "User"), "login": pr.get("author", "owner")},
                         "headRepository": pr["headRepository"] and {"nameWithOwner": pr["headRepository"]}
                         if "headRepository" in pr else where})
-    listed = [issue_node(url, i) for url, i in fx.get("issues", {}).items() if isinstance(i, dict) and "author" in i]
+    listed = [issue_node(url, i, repository, prs) for url, i in fx.get("issues", {}).items() if isinstance(i, dict) and "author" in i]
     said, errors = fake_gh_graphql.graphql({"repository": {"nameWithOwner": repository, "pullRequests": prs,
                                                            "issues": listed}}, argv)
     if errors:

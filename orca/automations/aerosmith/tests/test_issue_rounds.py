@@ -5,7 +5,7 @@ import json
 import os
 import unittest
 
-from github_home import ONE, GitHubHome, branch
+from github_home import ONE, GitHubHome, branch, github_config
 from test_aerosmith import AUTOMATION, key, pr
 
 BUNDLE, SECOND = f"{ONE}-b1", f"{ONE}-b2"
@@ -462,10 +462,11 @@ class LeavingTheQueue(Rounds):
 
 
 class TheAnswer(Rounds):
-    """The owner made the PR ready while a part of the issue was left."""
+    """A part of the issue was left, and the config asks about a PR in review."""
 
     def setUp(self):
         super().setUp()
+        self.write_config(github_config(merge={"review": "ask"}))
         self.edit("tickets", ONE, active=False)
         self.take_in(2, "The button does nothing", by_bot=False)
         self.tick()

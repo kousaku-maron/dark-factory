@@ -3,13 +3,17 @@
 
     issues.py list --repository OWNER/REPO [--author NAME]...
     issues.py read <number> --repository OWNER/REPO [--author NAME]...
+    issues.py list --home DIR
+    issues.py read <number> --home DIR
 
---author is a GitHub login, a bot's login with "[bot]", or "@me" (the default), the user gh is logged in as. `list`
-prints a line per open issue of these authors, and only counts those of anybody else. `read` prints one issue with the
-comments whose text can be trusted. scripts/issue_trust.py judges, and no text it does not trust is printed.
+--author is a GitHub login, a bot's login with "[bot]", or "@me" (the default), the user gh is logged in as. --home takes
+the repository and the authors from the config of that bot, and leaves out the PRs that the bot itself has for an issue,
+which are no reason to wait. `list` prints a line per open issue of these authors, and only counts those of anybody else.
+`read` prints one issue with the comments whose text can be trusted. scripts/issue_trust.py judges, and no text it does
+not trust is printed.
 
-Exit codes: 0 the list is printed, or the issue may be taken; 1 the issue is not one to take; 2 usage; 3 GitHub gave no
-complete answer: why is on stderr, and stdout is empty. Python standard library only.
+Exit codes: 0 the list is printed, or the issue may be taken; 1 the issue is not one to take; 2 usage or config; 3 GitHub
+gave no complete answer: why is on stderr, and stdout is empty. Python standard library only.
 """
 from __future__ import annotations
 
@@ -17,9 +21,11 @@ import argparse
 import re
 import sys
 
-import aerosmith  # noqa: F401  (puts orca/lib on sys.path)
+import aerosmith  # before orca/lib, which it puts on sys.path
 import github
 import issue_trust
+import state_files
+import work_ledger
 from pr_authors import parse_authors
 
 _ACTIONS = {issue_trust.TAKE: "拾う", issue_trust.WAIT: "待つ", issue_trust.IGNORE: "拾わない"}
@@ -40,6 +46,7 @@ class Repository:
     """The lists of an issue are a query each, because GitHub answers one for the lists of many issues only in part."""
 
     def __init__(self, name):
+        self.full_name = name
         self.owner, self.name = name.split("/")
 
     def open_issues(self):
@@ -114,14 +121,47 @@ def _all_pages(read_page):
         after = page["pageInfo"]["endCursor"]
 
 
+# ---------------------------------------------------------------- the verdict
+
+def judged(repository, number, names, own=frozenset()):
+    """(the issue, its issue_trust.Verdict). own are the numbers of the bot's own PRs for it, as own_pulls gives them."""
+    def of_others(pulls):
+        return [p for p in pulls if github.pr_number(p["url"]) not in own
+                or p["repository"]["nameWithOwner"].lower() != repository.full_name.lower()]
+
+    issue = repository.issue(number, issue_trust.ISSUE_FIELDS)
+    return issue, issue_trust.judge(issue, of_others(repository.closers(number)), of_others(repository.mentions(number)),
+                                    names)
+
+
+def own_pulls(repository, ledger, tid, viewer):
+    """The numbers of the PRs that the bot has for the issue. A worker may have opened one that the ledger does not have
+    yet, so the branch of a bundle without a PR is looked up."""
+    own = set()
+    for b in ledger["bundles"].values():
+        if b["goal"] != tid:
+            continue
+        if b["pr"]:
+            own.add(github.pr_number(b["pr"]["url"]))
+        elif "branch" in b:
+            own |= {github.pr_number(p["url"]) for p in repository.pulls_from(b["branch"])
+                    if issue_trust.is_own_pull(p, viewer)}
+    return frozenset(own)
+
+
+def reasons_text(verdict):
+    return "、".join(_REASONS[r] + (f": {' '.join(verdict.pulls)}" if r == issue_trust.PULL_OPEN else "")
+                    for r in verdict.reasons)
+
+
 # ---------------------------------------------------------------- commands
 
-def list_issues(repository, names):
+def list_issues(repository, names, own):
     found = repository.open_issues()
     listed = [i["number"] for i in found if issue_trust.is_listed(i["author"], names)]
     lines, counts = [], dict.fromkeys(_ACTIONS, 0)
     for number in listed:
-        issue, verdict = _judged(repository, number, names)
+        issue, verdict = judged(repository, number, names, own(number))
         counts[verdict.action] += 1
         lines.append(_line(issue, verdict, names))
     total = "、".join(f"{_ACTIONS[action]} {count} 件" for action, count in counts.items())
@@ -129,12 +169,12 @@ def list_issues(repository, names):
     return 0
 
 
-def read_issue(repository, number, names):
+def read_issue(repository, number, names, own):
     # The author alone comes first, so that the text of somebody who is not listed is not even asked for.
     if not issue_trust.is_listed(repository.issue(number, f"author {issue_trust.ACTOR}")["author"], names):
         print(_head(number, issue_trust.Verdict(issue_trust.IGNORE, (issue_trust.UNLISTED,))))
         return 1
-    issue, verdict = _judged(repository, number, names)
+    issue, verdict = judged(repository, number, names, own(number))
     if issue_trust.issue_problem(issue, names):
         print(_head(number, verdict))
         return 1
@@ -148,14 +188,8 @@ def read_issue(repository, number, names):
     return 0 if verdict.action == issue_trust.TAKE else 1
 
 
-def _judged(repository, number, names):
-    issue = repository.issue(number, issue_trust.ISSUE_FIELDS)
-    return issue, issue_trust.judge(issue, repository.closers(number), repository.mentions(number), names)
-
-
 def _head(number, verdict):
-    why = "、".join(_REASONS[r] + (f": {' '.join(verdict.pulls)}" if r == issue_trust.PULL_OPEN else "")
-                   for r in verdict.reasons)
+    why = reasons_text(verdict)
     return f"#{number} {_ACTIONS[verdict.action]}" + (f"（{why}）" if why else "")
 
 
@@ -183,7 +217,9 @@ def _number(text):
 def main(argv):
     parser = argparse.ArgumentParser(description="aerosmith が拾う issue と、ほかを拾わない理由を出す。GitHub は読むだけ。")
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--repository", required=True, type=_repository, metavar="OWNER/REPO")
+    where = common.add_mutually_exclusive_group(required=True)
+    where.add_argument("--repository", type=_repository, metavar="OWNER/REPO")
+    where.add_argument("--home", metavar="DIR", help="source: github を設定した bot のホーム。リポジトリと作者は設定から取る")
     common.add_argument("--author", action="append", metavar="NAME",
                         help='信じる作者。login、"[bot]" の付いた login、"@me"（既定）のどれか。何度でも書ける')
     commands = parser.add_subparsers(dest="command", required=True)
@@ -192,14 +228,30 @@ def main(argv):
         "number", type=_number)
     args = parser.parse_args(argv)
     problems = []
-    authors = parse_authors(args.author, problems)
+    authors, ledger = parse_authors(args.author, problems), work_ledger.empty_ledger()
+    if args.home:
+        if args.author:
+            parser.error("--author は --home と一緒に書けない。作者は設定の issues.authors に書く")
+        try:
+            cfg = aerosmith.load_config(args.home)
+        except aerosmith.ConfigError as e:
+            parser.error(str(e))
+        if cfg.source != aerosmith.GITHUB:
+            parser.error("--home の bot の設定が source: github ではない")
+        args.repository, authors = Repository(cfg.repository), cfg.issue_authors
+        ledger = work_ledger.read_ledger(state_files.State(cfg.state_dir)) or ledger
     if problems:
         parser.error('--author は、login、"[bot]" の付いた login、"@me" のどれか: ' + " ".join(map(repr, args.author)))
     try:
-        names = issue_trust.trusted(authors, github.gh_user())
+        viewer = github.gh_user()
+        names = issue_trust.trusted(authors, viewer)
+
+        def own(number):
+            return own_pulls(args.repository, ledger, work_ledger.issue_id(args.repository.full_name, number), viewer)
+
         if args.command == "list":
-            return list_issues(args.repository, names)
-        return read_issue(args.repository, args.number, names)
+            return list_issues(args.repository, names, own)
+        return read_issue(args.repository, args.number, names, own)
     except github.GhError as e:
         print(f"GitHub から全部は読めなかったので、判定していない: {e}", file=sys.stderr)
         return 3

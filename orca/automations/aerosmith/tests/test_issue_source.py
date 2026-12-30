@@ -1,0 +1,270 @@
+"""source: github, from the open issue to the issue its bot closed: which issues the precheck takes, what it does with one
+that somebody works on, and the config. The real scripts run against the fake gh and orca."""
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+from github_home import ONE, GitHubHome, branch, github_config
+from test_aerosmith import A, AUTOMATION, REPO, SCRIPTS, base_config, key, pr, row
+
+import issue_marks
+
+BUNDLE, SECOND = f"{ONE}-b1", f"{ONE}-b2"
+OWNER, CI, STRANGER = ["User", "owner"], ["Bot", "github-actions"], ["User", "stranger"]
+LATER = "2026-12-10T10:30:00Z"
+STRANGE = "words-of-a-stranger"
+
+
+class Repository(GitHubHome):
+    """The bot is new, and the repository has no open issue."""
+
+    def setUp(self):
+        super().setUp()
+        os.remove(os.path.join(self.state, "state.json"))
+        self.write_gh({"branches": ["main"]})
+
+    def precheck(self):
+        return self.run_script("precheck.py")
+
+    def open_issue(self, number=1, author=CI, **fields):
+        self.edit_issue(number, **dict({"state": "OPEN", "author": author, "title": f"Title {number}"}, **fields))
+
+    def read(self, number=1):
+        """What a worker runs before it starts, and again before it opens its PR."""
+        return subprocess.run([sys.executable, os.path.join(SCRIPTS, "issues.py"), "read", str(number), "--home", self.home],
+                              capture_output=True, text=True, env=self.env(), timeout=120)
+
+    def ready_pr(self, url, name, body):
+        self.open_pr(url, name, isDraft=False, reviewDecision="REVIEW_REQUIRED", body=body)
+
+    def merge(self, url, day=10):
+        self.edit_pr(url, state="MERGED", mergedAt=f"2026-12-{day}T10:00:00Z")
+
+    def known(self):
+        return self.tasks() if self.ledger() else {}
+
+
+class FromTheIssueToItsEnd(Repository):
+    def one_round(self, n, url):
+        """A worker of the n-th round reads the issue, opens a PR that is ready, and reports it; the PR merges on its own."""
+        b = self.begin(f"w{n}")
+        self.assertEqual((b["bundle"], b["branch"], b["pr"], b["base"]), (f"{ONE}-b{n}", branch(1, n), None, None))
+        [task] = b["tasks"]
+        self.assertEqual((task["id"], task["action"], task["opened_by_bot"]), (ONE, "repair", True))
+        self.assertEqual(self.read().returncode, 0)
+        self.ready_pr(url, b["branch"], "Part of #1\n")
+        self.assertEqual(self.read().returncode, 0, "its own PR is no reason to stop")
+        self.assertIsNone(self.tick(), "nor is it for the precheck")
+        r = self.done(b["bundle"], pr=url, handled=[ONE])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(self.tick())
+        self.merge(url, 9 + n)
+        self.assertIsNone(self.tick())
+        self.assertEqual(self.tasks(), {ONE: "merged"})
+
+    def test_ci_closes_the_issue_once_it_sees_the_fix(self):
+        self.open_issue()
+        batch = self.tick()
+        self.assertEqual((batch["triage"], batch["route"]), ([], [ONE]))
+        self.one_round(1, pr(101))
+        self.assertIsNone(self.tick(), "CI has not run yet, and no second PR is started")
+        self.edit_issue(1, state="CLOSED")
+        self.assertIsNone(self.tick())
+        self.assertEqual((self.tasks(), self.bundle()["state"]), ({ONE: "merged"}, "merged"))
+
+    def test_a_fix_that_did_not_hold_gets_a_second_pr(self):
+        self.open_issue()
+        self.tick()
+        self.one_round(1, pr(101))
+        self.edit_issue(1, said=[[*CI, LATER, "Still failing."]])
+        self.assertEqual(self.tick()["route"], [ONE])
+        self.one_round(2, pr(102))
+        self.edit_issue(1, state="CLOSED")
+        self.assertIsNone(self.tick())
+        self.assertEqual((self.tasks(), self.bundle(SECOND)["state"]), ({ONE: "merged"}, "merged"))
+
+    def test_an_issue_of_the_owner_gets_a_label_and_is_closed_by_its_pr(self):
+        self.open_issue(author=OWNER)
+        self.assertEqual(self.precheck().returncode, 0)
+        [entry] = self.state_file("pending.json")["triage"]
+        self.assertEqual((entry["ticket"]["id"], [(t["id"], t["needs"]) for t in entry["tasks"]]), (ONE, [(ONE, ["label"])]))
+        self.agent_run(default="maintenance")
+        b = self.begin("w1")
+        self.assertEqual(b["tasks"][0]["action"], "repair")
+        self.ready_pr(pr(101), b["branch"], "Closes #1\n")
+        # It merges before the worker reports, and the merge closes the issue.
+        self.merge(pr(101))
+        self.edit_issue(1, state="CLOSED")
+        self.assertIsNone(self.tick(), "the worker is not told to stop")
+        self.assertEqual(self.done(BUNDLE, pr=pr(101), handled=[ONE]).returncode, 0)
+        self.assertIsNone(self.tick())
+        self.assertEqual(self.tasks(), {ONE: "merged"})
+
+    def test_a_part_that_was_left_goes_on_in_the_same_pr_without_a_question(self):
+        self.open_issue(author=OWNER)
+        self.tick()
+        self.ready_pr(pr(101), self.begin("w1")["branch"], "Part of #1\n")
+        self.done(BUNDLE, pr=pr(101), handled=[])
+        self.precheck()
+        _, [route] = self.agent_run()
+        self.assertEqual((route["to"], route["pr_state"]), ("reopen", "review"))
+        self.assertEqual(self.begin("w2")["pr"]["url"], pr(101))
+
+
+class WhichIssues(Repository):
+    def test_one_that_is_not_to_be_taken_stays_out(self):
+        for name, fields in {"a stranger's": {"author": STRANGER}, "another bot's": {"author": ["Bot", "another"]},
+                             "closed": {"state": "CLOSED"}, "assigned": {"assigned": 1},
+                             "of an Automation": {"body": issue_marks.mark("a-bot", "a-kind", "x")}}.items():
+            with self.subTest(name):
+                self.open_issue(**fields)
+                self.assertIsNone(self.tick())
+                self.assertEqual(self.known(), {})
+                self.write_gh({"branches": ["main"]})
+        self.open_issue()
+        self.edit_pr(pr(50), body="Closes #1\n", author="teammate")
+        self.assertIsNone(self.tick())
+        self.edit_pr(pr(50), state="CLOSED")
+        self.assertEqual(self.tick()["route"], [ONE], "nobody works on it now")
+
+    def test_a_skipped_one_stays_skipped(self):
+        self.open_issue(author=OWNER)
+        self.precheck()
+        self.agent_run(default="feature")
+        self.assertIsNone(self.tick())
+        self.assertEqual(self.tasks(), {ONE: "skipped"})
+
+    def test_one_that_waits_leaves_the_queue_and_comes_back(self):
+        self.open_issue()
+        self.tick()
+        self.edit_issue(1, assigned=1)
+        self.assertIsNone(self.tick())
+        self.assertEqual((self.tasks(), self.bundle()["state"]), ({ONE: "open"}, "stopped"))
+        self.edit_issue(1, assigned=0)
+        self.tick()
+        self.assertEqual(self.begin("w1")["bundle"], SECOND)
+
+    def test_a_worker_at_work_is_told_once(self):
+        for name, changes, reason in (("assigned", {"assigned": 1}, "担当者が付いている"),
+                                      ("closed", {"state": "CLOSED"}, "the issue is closed")):
+            with self.subTest(name):
+                self.open_issue()
+                self.tick()
+                self.begin("w1")
+                self.edit_issue(1, **changes)
+                [entry] = self.tick()["changed"]
+                self.assertEqual((entry["id"], entry["bundles"]), (ONE, [BUNDLE]))
+                self.assertIn(reason, entry["reason"])
+                self.assertIsNone(self.tick())
+                self.assertEqual(self.read().returncode, 1)
+            self.setUp()
+
+    def test_the_owner_is_asked_about_a_text_that_a_stranger_changed(self):
+        self.open_issue(title=STRANGE, body=STRANGE, edited_by=[STRANGER])
+        [entry] = self.tick()["idle"]
+        self.assertEqual((entry["ticket"], entry["tasks"], entry["pr"]), (ONE, [ONE], None))
+        self.assertIn("open a new issue", entry["why"])
+        self.assertNotIn(STRANGE, json.dumps(self.ledger()))
+        self.ok("ack-idle", ONE)
+        self.assertIsNone(self.tick())
+        self.ok("reopen-task", ONE)
+        self.assertEqual(len(self.tick()["idle"]), 1, "it cannot be tried again, and the owner hears why")
+
+    def test_nothing_changes_when_github_gives_no_answer(self):
+        self.open_issue()
+        self.tick()
+        before = self.ledger()
+        for broken in ("states: [OPEN]", "closedByPullRequestsReferences", "user"):
+            with self.subTest(broken):
+                self.write_gh(dict(self.gh, fail=[broken]))
+                self.assertEqual(self.precheck().returncode, 13)
+                self.assertEqual(self.ledger(), before)
+
+    def test_the_list_shows_what_the_bot_will_do(self):
+        self.open_issue()
+        self.open_issue(2)
+        self.open_issue(3, author=STRANGER, title=STRANGE)
+        self.tick()
+        self.ready_pr(pr(101), self.begin("w1")["branch"], "Part of #1\nPart of #2\n")
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "issues.py"), "list", "--home", self.home],
+                           capture_output=True, text=True, env=self.env(), timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("#1 拾う", r.stdout)
+        self.assertIn("#2 待つ（開いた PR がある", r.stdout, "the PR for issue 1 fixes issue 2 too")
+        self.assertNotIn(STRANGE, r.stdout)
+
+
+class TheConfig(Repository):
+    def stops(self, *said):
+        r = self.precheck()
+        self.assertEqual(r.returncode, 10, r.stdout + r.stderr)
+        for text in said:
+            self.assertIn(text, r.stdout)
+
+    def test_what_belongs_to_the_other_source_is_refused(self):
+        self.write_config(github_config(codex={"home": "x"}, notion={"title_property": "Name"}, jev={"enabled": "false"},
+                                        adapter="x"))
+        self.stops(*(f"{k}: not used with source: github" for k in ("codex", "notion", "jev", "adapter")))
+        self.write_config(dict(base_config(), issues={"authors": ['"@me"']}))
+        self.stops("issues: not used with source: notion")
+
+    def test_a_wrong_value_is_named(self):
+        self.write_config(github_config(source="gitlab"))
+        self.stops("source: must be notion or github, not gitlab")
+        self.write_config(github_config(repository="example-app"))
+        self.stops("repository: must be OWNER/REPO")
+        self.write_config(github_config(issues={"authors": ['"some one"'], "labels": ["x"]}))
+        self.stops("issues.authors: ", "issues.labels: unknown key")
+
+    def test_only_the_owners_issues_are_taken_by_default(self):
+        config = github_config()
+        del config["issues"]
+        self.write_config(config)
+        self.open_issue()
+        self.open_issue(2, author=OWNER)
+        self.tick()
+        self.assertEqual(list(self.known()), [key(2)])
+
+    def test_there_is_no_baseline(self):
+        r = self.run_script("precheck.py", "--baseline")
+        self.assertEqual(r.returncode, 10)
+        self.assertIn("takes no baseline", r.stdout)
+
+    def test_two_bots_do_not_take_the_issues_of_one_repository(self):
+        other = os.path.join(self.home, "bots", "another", "config", "automations")
+        os.makedirs(other)
+        for repository, code in ((REPO.upper(), 10), ("example-org/other", 1)):
+            with open(os.path.join(other, "aerosmith.yaml"), "w") as f:
+                f.write(f'repository: "{repository}"\n')
+            self.assertEqual(self.precheck().returncode, code)
+
+    def test_a_bot_does_not_change_its_source(self):
+        self.open_issue()
+        self.tick()
+        self.write_config(base_config())
+        self.stops("work from another source than notion")
+        os.remove(os.path.join(self.state, "state.json"))
+        self.baseline()
+        self.write_fixture(dict(self.fx, rows=[row(A)]))
+        self.tick()
+        self.write_config(github_config())
+        self.stops("work from another source than github")
+
+
+class Manual(unittest.TestCase):
+    def read(self, name):
+        with open(os.path.join(AUTOMATION, "skills", "aerosmith", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_text_of_an_issue_is_read_only_through_issues_py(self):
+        self.assertIn("[issues.md](issues.md)", self.read("SKILL.md"))
+        self.assertIn("issues.py read <N> --home", self.read("issues.md"))
+
+    def test_the_pr_of_a_repair_and_of_an_issue_from_github_is_ready(self):
+        self.assertIn("Open it ready for review, not as a draft", self.read("SKILL.md"))
+
+
+if __name__ == "__main__":
+    unittest.main()
