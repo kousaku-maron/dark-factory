@@ -72,7 +72,6 @@ class Sandbox(unittest.TestCase):
         frontmatter = original[:original.index("\n---\n") + 5]
         self.assertTrue(text.startswith(frontmatter), text)
         self.assertIn(f"Read `{os.path.join(source, 'SKILL.md')}` and follow it.", text)
-        # The stub has the folder's absolute path, so what SKILL.md links to beside itself is found from there.
         for link in re.findall(r"\]\((?!https?:|#)([^)#]+)", original):
             self.assertTrue(os.path.isfile(os.path.join(source, link)), f"{source}/SKILL.md links to {link}")
 

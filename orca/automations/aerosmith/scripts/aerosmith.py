@@ -38,9 +38,10 @@ MERGE_STATES = ("draft", "review", "approved")
 DEFAULT_MERGE = {"draft": AUTO, "review": ASK, "approved": ASK}
 
 # What a label makes the bot do: fix reproduces twice and fixes, improve records before and after and
-# changes, skip only records the ticket (no item, nothing written to Notion).
-FIX, IMPROVE, SKIP = "fix", "improve", "skip"
-ACTIONS = (FIX, IMPROVE, SKIP)
+# changes, skip only records the ticket (no item, nothing written to Notion), repair fixes what a command
+# shows (no images, nothing written to Notion).
+FIX, IMPROVE, SKIP, REPAIR = "fix", "improve", "skip", "repair"
+ACTIONS = (FIX, IMPROVE, SKIP, REPAIR)
 DEFAULT_LABELS = (
     ("bug", "意図どおりに動かない: エラー、誤った表示や結果、クラッシュ、フリーズ、以前は動いていたのに壊れた（デグレ）、"
             "性能が壊れている", FIX),

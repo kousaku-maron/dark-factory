@@ -3,15 +3,19 @@ each. Writes no file. Python standard library only.
 """
 import re
 
+import aerosmith
 import state_files
 
 # A ticket holds tasks; a bundle is the tasks of one goal that one worker settles in one PR.
 # Task kinds: an issue of the configured repository (id OWNER/REPO#N), or the ticket's body (id <ticket>#body).
 ISSUE, BODY = "issue", "body"
 # A task's goal is the PR that caused it (key pr#N), or, with no such PR, its ticket (key: the ticket id). A body
-# task's goal is its ticket; an issue task's goal stays None until the agent or the owner names one.
-# Where a goal came from: the ticket (a body task), the precheck's candidates, the agent's inference, the owner.
-GOAL_SOURCES = (TICKET_SOURCE, CANDIDATES, INFERRED, OWNER_SOURCE) = ("ticket", "candidates", "inferred", "owner")
+# task's goal is its ticket; an issue task's goal stays None until the agent or the owner names one. A repair of
+# either kind is its own goal (key: its id), so it gets a bundle and a PR of its own.
+# Where a goal came from: the ticket (a body task), the precheck's candidates, the agent's inference, the owner, the
+# label.
+GOAL_SOURCES = (TICKET_SOURCE, CANDIDATES, INFERRED, OWNER_SOURCE, LABEL_SOURCE) = (
+    "ticket", "candidates", "inferred", "owner", "label")
 # How a bundle's worker settles it: add to the open goal PR itself, or open a new PR on `base`.
 JOIN_TARGET, NEW_PR = "join_target", "new_pr"
 # Task states. BASELINE, MERGED, SKIPPED, CLOSED, and STOPPED are final; reopen-task takes STOPPED back to OPEN.
@@ -57,7 +61,7 @@ def pr_goal(number):
 
 
 def goal_pr(goal):
-    """The PR number of a pr#N goal, or None for a ticket goal."""
+    """The PR number of a pr#N goal, or None for any other goal."""
     m = re.fullmatch(r"pr#(\d+)", goal or "")
     return int(m.group(1)) if m else None
 
@@ -78,6 +82,18 @@ def add_task(ledger, task_id, ticket_id, kind, ref, title, state, now):
                                 "action": None, "state": state, "bundle": None, "added_at": now, "reason": None,
                                 "goal": goal, "before": [], "candidates": [], "goal_question": None,
                                 "retarget": None}
+
+
+def give_label(task, tid, lab, now):
+    """Labels an unlabeled task. A repair becomes its own goal, in place of one named before, and has no deadline."""
+    task.update(label=lab.name, action=lab.action, state=SKIPPED if lab.action == aerosmith.SKIP else OPEN)
+    if lab.action == aerosmith.REPAIR:
+        task.update(goal={"key": tid, "source": LABEL_SOURCE, "evidence": "a repair is its own goal", "at": now},
+                    goal_question=None, before=[])
+
+
+def is_repair_goal(ledger, goal):
+    return ledger["tasks"].get(goal, {}).get("action") == aerosmith.REPAIR
 
 
 def new_bundle(ledger, goal, task_ids, now, mode=NEW_PR, base=None, pr=None):

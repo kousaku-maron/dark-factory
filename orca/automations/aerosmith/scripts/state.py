@@ -5,8 +5,8 @@
                                                          a processing.json, which the precheck takes away when its
                                                          agent is dead
     state.py [--home DIR] label <task> [<label>]         labels an unlabeled task: fix and improve open it for a
-                                                         bundle, skip records it skipped. <label> only when Jev
-                                                         left it unlabeled
+                                                         bundle, repair for one of its own, skip records it
+                                                         skipped. <label> only when Jev left it unlabeled
     state.py [--home DIR] stop-task <task> <reason>      a task not to work on (a stop condition holds)
     state.py [--home DIR] reopen-task <task>             a stopped task, open again (the owner asked)
     state.py [--home DIR] target <task> <N|none> --source candidates|inferred|owner --evidence TEXT [--before N]...
@@ -164,8 +164,7 @@ def label(home, writer, ledger, args):
     if lab is None:
         names = ", ".join(lab.name for lab in cfg.labels)
         return fail(f"{tid}: pick one of the labels: {names}" if not given else f"{given} is not a label ({names})")
-    task.update(label=lab.name, action=lab.action,
-                state=work_ledger.SKIPPED if lab.action == aerosmith.SKIP else work_ledger.OPEN)
+    work_ledger.give_label(task, tid, lab, state_files.now_iso())
     writer.write_ledger(ledger)
     return {"id": tid, "label": lab.name, "action": lab.action, "state": task["state"]}
 
@@ -207,6 +206,8 @@ def takes_goal(ledger, raw, source):
     if task["kind"] != work_ledger.ISSUE or task["state"] not in (work_ledger.UNLABELED, work_ledger.OPEN):
         raise SystemExit(fail(f"{tid} is a {task['kind']} task that is {task['state']}; only an issue task not yet in a "
                               "bundle takes a goal"))
+    if task["action"] == aerosmith.REPAIR:
+        raise SystemExit(fail(f"{tid} is a repair, which gets a new PR on the default branch; it takes no goal"))
     if source not in (work_ledger.CANDIDATES, work_ledger.INFERRED, work_ledger.OWNER_SOURCE):
         raise SystemExit(fail(f"--source must be candidates, inferred, or owner, not {source}"))
     if task.get("retarget") and source != work_ledger.OWNER_SOURCE:
@@ -215,9 +216,10 @@ def takes_goal(ledger, raw, source):
     return tid, task
 
 
-def bundle_with_pr(ledger, number):
+def joinable_bundle_with_pr(ledger, number):
+    """The bundle whose goal a task that PR #number caused takes, or None."""
     return next((b for b in ledger["bundles"].values()
-                 if github.pr_number((b.get("pr") or {}).get("url")) == number), None)
+                 if routing.pr_number(b) == number and not work_ledger.is_repair_goal(ledger, b["goal"])), None)
 
 
 def target(home, state, args):
@@ -239,7 +241,7 @@ def target(home, state, args):
     number = read = None
     if args[1].lstrip("#").isdigit():
         number = int(args[1].lstrip("#"))
-        if bundle_with_pr(known, number) is None:
+        if joinable_bundle_with_pr(known, number) is None:
             try:
                 read = github.read_target(cfg.repository, number, github.gh_user())
             except github.GhError as e:
@@ -255,7 +257,7 @@ def target(home, state, args):
     with state_writer.locked(state) as writer:
         ledger = work_ledger.read_ledger(state)
         tid, task = takes_goal(ledger, args[0], source)
-        own = bundle_with_pr(ledger, number) if number is not None else None
+        own = joinable_bundle_with_pr(ledger, number) if number is not None else None
         key = own["goal"] if own else task["ticket"] if number is None else work_ledger.pr_goal(number)
         if number is not None and own is None:
             if read is None:
@@ -407,8 +409,8 @@ def bundle_view(ledger, bid):
 
 
 def next_bundle(home, state, agent=None):
-    """Marks the oldest queued bundle running and prints it; exit 1 when none is queued, no slot is free, or
-    machine_gate.py says to wait.
+    """Marks the oldest queued bundle running and prints it; exit 1 when none is queued, no slot is free, a
+    running worker has the PR of each, or machine_gate.py says to wait.
     fix_comments says whether `done` will comment on the fixes, which the worker then reports."""
     cfg = aerosmith.load_config(home)
     worker_launch = aerosmith.resolve_worker_launch(cfg, home, agent=agent)
@@ -422,10 +424,13 @@ def next_bundle(home, state, agent=None):
             return fail("no bundle is queued")
         if len(running) >= limit:
             return fail(f"all {limit} worker slots are busy; {len(queued)} queued")
+        startable = routing.startable_bundles(ledger)
+        if not startable:
+            return fail(f"{len(queued)} queued: a running worker has the PR of each")
+        bid, b = startable[0]
         gate = machine_gate.ask_for_worker(machine_gate.START, cfg.state_dir, idle=not running)
         if not gate.start:
             return fail(f"{len(queued)} queued: {gate}")
-        bid, b = queued[0]
         b.update(state=work_ledger.RUNNING, dispatch=None, started_at=state_files.now_iso(), asked_at=None,
                  ended_at=None, silent_since=None)
         writer.write_ledger(ledger)
@@ -437,8 +442,8 @@ def wait_for_turn(cfg, state):
     """While a worker that another Automation or this one started keeps the turn, and there is memory. The next precheck
     comes only after half an hour, so that a bundle that waited for it would hardly ever run beside another one."""
     ledger = work_ledger.read_ledger(state)
-    running, queued = (len(work_ledger.bundles(ledger, (s,))) for s in (work_ledger.RUNNING, work_ledger.QUEUED))
-    if not queued or running >= cfg.max_parallel_workers:
+    running = len(work_ledger.bundles(ledger, (work_ledger.RUNNING,)))
+    if not routing.startable_bundles(ledger) or running >= cfg.max_parallel_workers:
         return
     stop_at = time.monotonic() + TURN_SECONDS
     while time.monotonic() < stop_at and machine_gate.ask_for_worker(machine_gate.LOOK, cfg.state_dir).soon:
@@ -496,11 +501,11 @@ def read_report(path):
             "reason": report.get("reason") or "the worker opened no PR"}
 
 
-def outcome_of(tid, kind, attempts, untouched, report, pr):
+def outcome_of(tid, task, attempts, untouched, report, pr):
     """What the report makes of a task of its run. A task in left opens again, but the MAX_UNTOUCHED-th time it stops.
     With a PR, a task the report leaves out opens again, but one left out MAX_ATTEMPTS times stops; without one, it
     stops."""
-    if tid in report["retarget"] and kind == work_ledger.ISSUE:
+    if tid in report["retarget"] and task["kind"] == work_ledger.ISSUE and task["action"] != aerosmith.REPAIR:
         return RETARGET
     if pr and tid in report["handled"]:
         return work_ledger.IN_PR
@@ -582,7 +587,7 @@ def record_report(ledger, bid, run, report):
     if pr != reported["pr"]:
         raise SystemExit(fail(f"the report of {bid} is recorded with {reported['pr'] or 'no PR'}, not {pr or 'no PR'}"))
     counts = {t: (n, reported.get("untouched", {}).get(t, 0)) for t, n in reported["attempts"].items()}
-    outcomes = {t: outcome_of(t, tasks[t]["kind"], *n, report, pr) for t, n in counts.items()}
+    outcomes = {t: outcome_of(t, tasks[t], *n, report, pr) for t, n in counts.items()}
     before = reported["outcomes"]
     changed = [t for t, outcome in outcomes.items() if before.get(t) != outcome]
     moved = [t for t in changed if t in before and not as_left(b, bid, tasks[t], before[t])]

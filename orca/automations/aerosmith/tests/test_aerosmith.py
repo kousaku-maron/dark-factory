@@ -232,7 +232,7 @@ class BotHome(unittest.TestCase):
     def done(self, bundle, run=None, **report):
         """`done` with the report of that run (the bundle's present one), whatever the PR's description says."""
         run = run or self.ledger()["bundles"][bundle]["run"]
-        path = os.path.join(self.home, f"report-{bundle}.json")
+        path = os.path.join(self.home, f"report-{bundle.replace('/', '-')}.json")
         with open(path, "w") as f:
             json.dump(report, f)
         return self.run_script("state.py", "done", bundle, "--run", str(run), "--report", path)

@@ -290,7 +290,7 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     route = [p["goal"] for p in routing.route_plans(cfg, ledger) if p["to"] not in routing.QUIET_ROUTES]
     running = len(work_ledger.bundles(ledger, (work_ledger.RUNNING,)))
     queued = len(work_ledger.bundles(ledger, (work_ledger.QUEUED,)))
-    startable = min(queued, max(0, cfg.max_parallel_workers - running))
+    startable = min(len(routing.startable_bundles(ledger)), max(0, cfg.max_parallel_workers - running))
     if startable:
         gate = machine_gate.ask_for_worker(machine_gate.RESERVE, cfg.state_dir, idle=not running)
         if not (gate.start or gate.soon):  # state.py next waits until it is its turn
