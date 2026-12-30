@@ -22,7 +22,10 @@ text in its arguments. how is one of
   empty   it is done, and the answer is {}
   freeze  it is done and answered, and then nothing is read any more, also not after SIGTERM
   hang    nothing is done, and no answer ever comes
+
+with notion.held(): nothing is done or answered until the block ends.
 """
+import contextlib
 import json
 import os
 import signal
@@ -66,6 +69,15 @@ class FakeNotion:
 
     def no_trouble(self):
         self.change(troubles=[])
+
+    @contextlib.contextmanager
+    def held(self):
+        with open(self.path + ".held", "w", encoding="utf-8"):
+            pass
+        try:
+            yield
+        finally:
+            os.remove(self.path + ".held")
 
     @property
     def pages(self):
@@ -238,6 +250,8 @@ def main():
         params = message.get("params") or {}
         if "tool" in params:
             log({"tool": params["tool"], "arguments": params["arguments"]})
+        while os.path.exists(notion.path + ".held"):
+            time.sleep(0.02)
         result, freeze = handle(notion, message["method"], params)
         if freeze:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
