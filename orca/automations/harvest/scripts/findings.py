@@ -19,11 +19,21 @@ def could_drift(cfg, item, pr_states):
 
 
 def unread_links(observed, tickets, links):
-    """{item key: its link in observed.json} of the URL links to a ticket that a run which read the view in part did
-    not read. They stand until a run reads that ticket: without its URLs, an item goes to another ticket that names it
-    too, or to none."""
+    """{item key: its link in observed.json} of the URL links to a ticket this run did not read, from a run that read
+    the view in part. They stand until a run reads that ticket: without its URLs, an item goes to another ticket that
+    names it too, or to none."""
     return {k: v for k, v in (observed.get("links") or {}).items()
             if v["ticket"] not in tickets and (k not in links or links[k].by == model.URL)}
+
+
+def read_bodies(reader, tickets, body_cache, ids):
+    """Reads the bodies of these tickets and adds the URLs in them to the tickets and to body_cache."""
+    read = reader.adapter("body", {"ids": ids}).get("bodies") or {}
+    for tid in ids:
+        urls = tuple((read.get(tid) or {}).get("urls") or ())
+        t = tickets[tid]
+        body_cache[tid] = {"updated_at": t.updated_at, "urls": list(urls)}
+        tickets[tid] = dataclasses.replace(t, urls=tuple(dict.fromkeys(t.urls + urls)))
 
 
 def plan(reader, cfg, decisions, observed, today):
@@ -67,20 +77,19 @@ def plan(reader, cfg, decisions, observed, today):
         (model.needs_body(cfg, items, pr_states, links, tid) or tid in unwritten.values())
         and not tracker_reads.body_fresh(body_cache.get(tid), t))))
     if stale:
-        read = reader.adapter("body", {"ids": stale}).get("bodies") or {}
-        for tid in stale:
-            urls = tuple((read.get(tid) or {}).get("urls") or ())
-            body_cache[tid] = {"updated_at": tickets[tid].updated_at, "urls": list(urls)}
-            t = tickets[tid]
-            tickets[tid] = dataclasses.replace(t, urls=tuple(dict.fromkeys(t.urls + urls)))
+        read_bodies(reader, tickets, body_cache, stale)
         links, conflicts = model.resolve_links(items, tickets, decided, found)
+
+    if not complete:
+        # a ticket read now would get an item of an unread one: whose it is decides the state of the ticket read
+        rivals = sorted({v["ticket"] for k, v in unread_links(observed, tickets, links).items() if k in links})
+        if rivals:
+            tracker_reads.get_tickets(reader, tickets, rivals)
+            read_bodies(reader, tickets, body_cache, rivals)
+            links, conflicts = model.resolve_links(items, tickets, decided, found)
 
     appends, appended = url_appends.append_plan(decisions, observed, items, tickets, unwritten)
     unread = {} if complete else unread_links(observed, tickets, links)
-    for tid in sorted({links[k].ticket for k in unread if k in links} - {None}):
-        # its state is not known without the other ticket, so nothing about its status is found, saved, or written
-        reader.note(f"ticket {tid} is not checked: an unread ticket has an item of it")
-        tickets[tid] = dataclasses.replace(tickets[tid], listed=False)
     drifts = model.detect(cfg, items, pr_states, tickets, links, conflicts)
     there = {d.key for d in drifts}
     if not complete:  # an unread ticket may link these items

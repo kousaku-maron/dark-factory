@@ -967,6 +967,12 @@ class FixStatusHome(BotHome):
         self.gh["items"] = [pr(2, draft=True), pr(3)]
         self.events()
 
+    def a_new_pr_on_another_ticket_too(self):
+        """As pr_3_on_another_ticket_too, but no run saw PR 3 yet, so a run that does not read the other ticket takes
+        it for T1's, which hides a drift of T1."""
+        self.tracker["tickets"][0]["urls"].append(gh_url(3))
+        self.tracker["tickets"].append(ticket("0" * 32, "In review", urls=[gh_url(3)]))
+        self.gh["items"].append(pr(3))
 
 
 class FixStatusTest(FixStatusHome):
@@ -1566,7 +1572,7 @@ class FixStatusTest(FixStatusHome):
         self.edit("In review", OTHER)
         self.assertEqual(self.events()[self.IN_REVIEW]["action"], "ask")
         for _ in range(2):
-            with self.view_read_in_part(reads_t1=True):  # PR 3 counts for T1 now, so In review looks right
+            with self.view_read_in_part(reads_t1=True):  # In review would look right if PR 3 counted for T1
                 self.assertNotIn(self.IN_REVIEW, self.events())
             self.assertNotIn(self.IN_REVIEW, self.events())
         self.assertEqual(self.writes(), [])
@@ -1575,9 +1581,7 @@ class FixStatusTest(FixStatusHome):
         self.edit("In review", OTHER)
         self.events()
         self.assertEqual(self.ledger("keep", self.IN_REVIEW).returncode, 0)
-        self.tracker["tickets"][0]["urls"].append(gh_url(3))
-        self.tracker["tickets"].append(ticket("0" * 32, "In review", urls=[gh_url(3)]))
-        self.gh["items"].append(pr(3))  # new, so no run has seen that both tickets have it
+        self.a_new_pr_on_another_ticket_too()
         with self.view_read_in_part(reads_t1=True):
             self.assertNotIn(self.IN_REVIEW, self.events())
         self.assertNotIn(self.IN_REVIEW, self.events())
@@ -1618,9 +1622,7 @@ class FixStatusTest(FixStatusHome):
         with self.view_read_in_part():
             self.assertEqual(self.events(), {})
         self.assertIn("answer_outdated", self.events()[key])
-        self.tracker["tickets"][0]["urls"].append(gh_url(3))
-        self.tracker["tickets"].append(ticket("0" * 32, "In review", urls=[gh_url(3)]))
-        self.gh["items"].append(pr(3))
+        self.a_new_pr_on_another_ticket_too()
         with self.view_read_in_part(reads_t1=True):  # PR 3 counts for T1 now, and hides the drift
             self.assertNotIn(key, self.events())
         self.assertNotIn(key, self.events())
@@ -1680,8 +1682,8 @@ class FixStatusTest(FixStatusHome):
         self.assertAskedAgainAndNotWritten()
 
     def test_an_answer_changed_to_keep_while_an_unread_ticket_hides_the_drift_stays_kept(self):
-        self.pr_3_on_another_ticket_too()
         self.asked_and_answered_fix()
+        self.a_new_pr_on_another_ticket_too()
         with self.view_read_in_part(reads_t1=True):
             self.assertNotIn(self.IN_REVIEW, self.events())
         self.assertEqual(self.ledger("keep", self.IN_REVIEW).returncode, 0)
@@ -1700,10 +1702,10 @@ class FixStatusTest(FixStatusHome):
         self.assertEqual([w["status"] for w in self.written()], ["In review", "In progress"] * 2)
 
     def test_a_kept_drift_that_went_away_is_asked_about_though_an_unread_ticket_hid_it_when_it_came_back(self):
-        self.pr_3_on_another_ticket_too()
         self.edit("In review", OTHER)
         self.events()
         self.assertEqual(self.ledger("keep", self.IN_REVIEW).returncode, 0)
+        self.a_new_pr_on_another_ticket_too()
         for status in ("In progress", "In review"):
             self.edit(status, OTHER)
             with self.view_read_in_part(reads_t1=True):

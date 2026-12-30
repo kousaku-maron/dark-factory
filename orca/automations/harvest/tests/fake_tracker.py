@@ -14,12 +14,14 @@ earliest time `history` reads back to; a `since` before it gets that as "since")
 "kill_after_write" (true: a set_status that writes kills the process that called it, as a crash would),
 "write_lost" (true: a set_status that writes leaves nothing in the version history, as a write Notion never took),
 "late_edit" ({"id", "by", "status", "late"}: a person sets the status after the view was read, as the first
-`history` call sees it, once for each value of "late"; the listed status stays, so pair it with "moved"), and "edit_at_write" ({"by", "status", "when"}: a person
-sets the status of the ticket a set_status writes, "before" its write and after its read again, or "after" its write
-and before it returns).
+`history` call sees it, once for each value of "late"; the listed status stays, so pair it with "moved"),
+"edit_after_list" ({"id", "by", "from", "status"}: the same, right after each `list`), and "edit_at_write"
+({"by", "status", "when"}: a person sets the status of the ticket a set_status writes, "before" its write and after its
+read again, or "after" its write and before it returns).
 `append` answers {"ok": true} and changes no fixture: a test that wants the URLs in the body sets body_urls.
 Each op is appended to the log as {"op", "payload", "at"}, a set_status that writes as {"op": "wrote"} too:
-the owner's edit in the version history, one that finds the status changed since `since` as {"op": "changed"}, and the edit of a late_edit or an edit_at_write as {"op": "edited"}.
+the owner's edit in the version history, one that finds the status changed since `since` as {"op": "changed"}, and
+a person's edit of the three keys above as {"op": "edited"}.
 A write never changes a listed status; a test does that.
 `list` reads the tickets in the view (in_view defaults to true) through notion_codex's query_rows, page_size rows at
 a time.
@@ -162,6 +164,9 @@ def main(argv):
             out = listed(fx, list(tickets.values()), payload)
         except Failure as e:
             return emit_error(e.kind, str(e), 1)
+        if fx.get("edit_after_list"):
+            with open(os.environ["FAKE_TRACKER_LOG"], "a", encoding="utf-8") as f:
+                f.write(json.dumps({"op": "edited", "payload": fx["edit_after_list"], "at": stamp()}) + "\n")
     elif op == "get":
         out = {"tickets": [ticket(tickets[i]) if i in tickets else {"id": i, "missing": True} for i in payload["ids"]]}
     elif op == "body":

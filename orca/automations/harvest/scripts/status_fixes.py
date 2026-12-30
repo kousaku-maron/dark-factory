@@ -148,9 +148,11 @@ def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, hi
         if d.key in written:
             fix.done = not written[d.key].get("not_fixed")
         elif answer.get("answer") == "fix":
-            if (answer.get("status"), answer.get("set_to")) == (ticket.status, set_to):
+            if told.get(d.key) == answer.get("at"):
+                pass  # the ask that said so replaced the one it answers, whatever the status is now
+            elif (answer.get("status"), answer.get("set_to")) == (ticket.status, set_to):
                 fix.status, fix.write = ticket.status, True
-            elif told.get(d.key) != answer.get("at"):
+            else:
                 fix.status, fix.outdated = ticket.status, outdated(answer, ticket.status, set_to)
         elif d.key in new_keys and fix.mode == harvest.AUTO:
             fix.write = True
@@ -178,22 +180,24 @@ def apply_fixes(reader, fixes, now, journal):
     the adapter's set_status makes none without fix.since: it reads the ticket and its version history again and writes
     only while the status is still fix.status, and has been since then. When the status is another, the Fix is deferred
     and nothing is recorded, so the next run decides again. When someone may have changed it and set it back, the Fix
-    asks. Returns {drift key: record}: a write or a failed write, each reported once. Before each write,
-    journal saves each write as pending at `now` before it is sent, and drops it once the adapter says it wrote nothing:
-    deferred, or failed with a kind in harvest.NOTHING_WRITTEN. Any other failure, such as a timeout, may have landed,
-    so its write stays pending and a run that dies before saving leaves it to the ticket to tell (settle).
-    The records of writes that landed are at the time the last write returned, so the next run reads the version
-    history from after harvest's own edits, with one call for all of them."""
+    asks. When two drifts of one ticket are marked write, each is reason enough, so the later since counts. Returns
+    {drift key: record}: a write or a failed write, each reported once. Before each write, journal saves each write as
+    pending at `now` before it is sent, and drops it once the adapter says it wrote nothing: deferred, or failed with a
+    kind in harvest.NOTHING_WRITTEN. Any other failure, such as a timeout, may have landed, so its write stays pending
+    and a run that dies before saving leaves it to the ticket to tell (settle). The records of writes that landed are
+    at the time the last write returned, so the next run reads the version history from after harvest's own edits, with
+    one call for all of them."""
     sent_to, records = {}, {}  # sent_to: {ticket: (why its write failed, set_status's answer)}
     for key, fix in sorted(fixes.items()):
         if fix.write:
             if fix.ticket not in sent_to:
+                same = {k: f for k, f in fixes.items() if f.write and f.ticket == fix.ticket}
                 sent = {k: {"ticket": f.ticket, "status": f.set_to, "from": f.status, "at": now}
-                        for k, f in fixes.items() if f.write and f.ticket == fix.ticket}
+                        for k, f in same.items()}
                 journal(sent)
                 try:
                     result = reader.adapter("set_status", {"id": fix.ticket, "status": fix.set_to, "from": fix.status,
-                                                           "since": fix.since})
+                                                           "since": max(f.since for f in same.values())})
                     sent_to[fix.ticket] = "", result
                     unwritten = not result.get("ok")
                 except reading.Stop as e:

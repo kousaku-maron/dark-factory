@@ -71,10 +71,10 @@ class PersonsEditTest(WriteGuardHome):
                 self.setUp()
                 self.pr_3_on_another_ticket_too()
                 self.edit("In review", person)
-                with self.view_read_in_part(reads_t1=True):  # PR 3 counts for T1 now, so In review looks right
-                    self.events()
-                    self.events()
-                self.assertEqual(self.assertAsksAndWritesNothing(IN_REVIEW)["cause"], cause)
+                with self.view_read_in_part(reads_t1=True):  # In review would look right if PR 3 counted for T1
+                    self.assertEqual(self.assertAsksAndWritesNothing(IN_REVIEW)["cause"], cause)
+                self.assertEqual(self.events(), {})
+                self.assertEqual(self.taken(), [])
 
     def test_a_status_set_back_after_it_moved_before_the_write_is_asked_about(self):
         self.pr_lands()
@@ -185,14 +185,85 @@ class WhatTheWriteNeedsTest(WriteGuardHome):
                 self.assertEqual(self.ledger("fix", IN_REVIEW).returncode, 0)
                 self.assertWritesOnceAndAsksNothing("In progress")
 
-    def test_a_ticket_that_a_partial_read_left_unchecked_is_written_by_the_next_whole_read(self):
-        self.pr_3_on_another_ticket_too()
-        with self.view_read_in_part(reads_t1=True):
-            self.pr_lands()
-            self.gh["items"].append(pr(3))
-            self.assertEqual(self.events(), {})
-            self.assertEqual(self.taken(), [])
-        self.assertWritesOnceAndAsksNothing("Done")
+    def test_a_run_that_missed_the_other_ticket_of_a_pr_still_writes(self):
+        def deleted(other):
+            self.tracker["tickets"].remove(other)
+
+        def left_the_data_source(other):
+            other["in_data_source"] = False
+
+        def left_the_view(other):
+            other["in_view"] = False
+
+        def names_the_pr_no_more(other):
+            other["urls"] = []
+
+        def names_the_pr_in_its_body(other):
+            other["urls"], other["body_urls"] = [], other["urls"]
+
+        for change in (None, deleted, left_the_data_source, left_the_view, names_the_pr_no_more,
+                       names_the_pr_in_its_body):
+            with self.subTest(change=change and change.__name__):
+                self.setUp()
+                self.pr_3_on_another_ticket_too()
+                if change:
+                    change(self.tracker["tickets"][1])
+                self.gh["items"] = [pr(n, state="MERGED", merged_at="2026-12-12T00:00:00Z") for n in (2, 3)]
+                with self.view_read_in_part(reads_t1=True):
+                    self.assertNotIn(LANDED, self.events())
+                    self.assertEqual(self.taken(), ["Done"])
+
+    def test_the_other_ticket_of_a_pr_keeps_it_while_it_names_it(self):
+        for body in (False, True):
+            with self.subTest(body=body):
+                self.setUp()
+                self.pr_3_on_another_ticket_too()
+                if body:
+                    other = self.tracker["tickets"][1]
+                    other["urls"], other["body_urls"] = [], other["urls"]
+                self.pr_lands()
+                self.gh["items"].append(pr(3))  # open: with it, T1 would be in review
+                with self.view_read_in_part(reads_t1=True):
+                    self.events()
+                    self.assertEqual(self.taken(), ["Done"])
+
+
+class TwoKindsTest(WriteGuardHome):
+    """all_prs_closed with a set_to: it is about whatever status the ticket has, next to a status_mismatch."""
+
+    def setUp(self):
+        super().setUp()
+        self.config["status_map"]["all_closed"] = {"allowed": ["Archived"], "set_to": "Archived"}
+        self.set_fix(**ASK)
+        self.gh["items"] = [pr(2, state="CLOSED")]
+        self.closed, self.mismatch = sorted(self.events())
+
+    def test_an_answer_to_the_newer_of_two_asks_is_enough(self):
+        self.edit("In review", OTHER)
+        self.events()
+        self.edit("In progress", OTHER)
+        self.assertEqual(list(self.events()), [self.mismatch])  # asked again, about a status set since the other ask
+        for key in (self.closed, self.mismatch):
+            self.assertEqual(self.ledger("fix", key).returncode, 0)
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.taken(), ["Archived"])
+
+    def test_an_answer_told_as_outdated_is_not_used_when_the_status_comes_back(self):
+        self.edit("In review", OTHER)
+        self.assertEqual(self.ledger("fix", self.closed).returncode, 0)
+        self.assertIn("answer_outdated", self.events_while_a_person_sets("In progress")[self.closed])
+        self.events()
+        self.events()
+        self.assertEqual(self.taken(), [])
+
+    def events_while_a_person_sets(self, status):
+        """The events of a run that lists the tickets before a person sets a status, and reads GitHub after it."""
+        listed = self.tracker["tickets"][0]["status"]
+        self.tracker["edit_after_list"] = {"id": T1, "by": OTHER, "from": listed, "status": status}
+        events = self.events()
+        del self.tracker["edit_after_list"]
+        self.tracker["tickets"][0]["status"] = status
+        return events
 
 
 if __name__ == "__main__":
