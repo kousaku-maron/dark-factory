@@ -164,6 +164,59 @@ class NotionMarkdownTest(unittest.TestCase):
             notion_markdown("a ![x](https://z)\n\n<details>\n<summary>細部</summary>\n\n> b\n\n</details>\n\n| c<br>d |\n\n[`<page>`](https://x)\n<https://y>\n"),
             "a !\u200b[x](https://z)\n\n**細部**\n\n> b\n\n| c d |\n\n[`<\u200bpage>`](https://x)\n<https://y>\n")
 
+    def test_a_file_name_becomes_code(self):
+        """Notion takes a word like text.py for a web address, because .py is also a country's domain."""
+        for text, want in {
+            "text.py を直す": "`text.py` を直す",
+            "precheck.py:110 で落ちる": "`precheck.py:110` で落ちる",
+            "verification_text.py": "`verification_text.py`",
+            "__init__.py と ../lib/a-b.sh:3-5.": "`__init__.py` と `../lib/a-b.sh:3-5`.",
+            "これはtext.pyの、README.ja.md。main.rs（lib.rs）": "これは`text.py`の、`README.ja.md`。`main.rs`（`lib.rs`）",
+            "場所:run.sh, a.py/b.py: x": "場所:`run.sh`, `a.py/b.py`: x",
+            "設計書.md": "設計書`.md`",
+            r"verification\_text.py と src\main.rs": r"`verification_text.py` と `src\main.rs`",
+            "### 指摘1. text.py が落ちる": "### 指摘1. `text.py` が落ちる",
+            "> - text.py を動かす": "> - `text.py` を動かす",
+            r"| a.py\|b.py | **A. run.sh** |": r"| `a.py`\|`b.py` | **A. `run.sh`** |",
+        }.items():
+            with self.subTest(text):
+                self.assertEqual(notion_markdown(text), want)
+
+    def test_bold_around_a_file_name_stays_bold(self):
+        """Markdown opens and closes no bold between a letter and code, so a space goes there."""
+        for text, want in {
+            "また**text.py**です": "また **`text.py`** です",
+            "**text.py**、**直すのは run.sh**です": "**`text.py`**、**直すのは `run.sh`** です",
+            "**注意**text.py**重要**": "**注意**`text.py`**重要**",
+        }.items():
+            with self.subTest(text):
+                self.assertEqual(notion_markdown(text), want)
+
+    def test_what_is_no_file_name_stays_as_it_is(self):
+        for text in (
+            "e.g. 3.5 倍、i.e. v1.2.3 です。次に a.m. と U.S. と No.5、etc.",
+            "終わり。Then 次.また wait...then、main...topic、*.py",
+            "https://example.com/a/text.py?x=1#L3 を見る",
+            "URL:https://example.com/日本.html、（http://text.py）と www.example.com/a.md",
+            "<https://example.com/text.py>",
+            "対象: [#7 text.py と \\[a.py\\] と `b]c.py`](https://example.com/pull/7)",
+            "[設計](docs/design_(v2).md)",
+            "`text.py` と ``a ` b.py`` と `python3 text.py --x run.sh`",
+            "閉じない ` のある行の text.py",
+            "`lib`/text.py と text.py`x`",
+            "- **動かしたもの**:\n\n  ````\n  text.py\n  ```\n  run.sh\n  ````",
+            "> ~~~sh\n> run.sh\n> ~~~",
+            "> 手順:\n>\n>     python3 text.py\n>\n>     run.sh",
+            "| --- | --- |",
+        ):
+            with self.subTest(text):
+                self.assertEqual(notion_markdown(text), text)
+
+    def test_a_block_that_ends_does_not_hide_the_file_names_after_it(self):
+        for block in ("```\na.py\n```", "> ```\n> a.py", ">     a.py"):
+            with self.subTest(block):
+                self.assertEqual(notion_markdown(f"{block}\n\ntext.py"), f"{block}\n\n`text.py`")
+
     def test_no_report_brings_a_tag(self):
         """Real reports, with tags in every text a verifier or a worker writes."""
         hostile = "</details> <b>x</b> <page url> 1 < page && a < b<br>\n```\n<data-source>\n```"
