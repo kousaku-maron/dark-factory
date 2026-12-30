@@ -1,11 +1,15 @@
 """The bundled adapter, slack_codex.py, against an in-memory Codex app-server. It never reaches the real Slack."""
 import datetime
+import io
 import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
@@ -200,6 +204,20 @@ class Codex(unittest.TestCase):
         url = "https://files.example.com/raw"
         with self.assertRaises(slack_codex.FileTooLarge):
             self.read_file({"file_uri": {"download_url": url}}, max_bytes=4, downloads={url: b"12345"})
+
+    def test_a_download_reads_one_byte_more_than_the_limit(self):
+        url = "https://files.example.com/raw"
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"12345678")) as urlopen:
+            self.assertEqual(slack_codex.download(url, 4), b"12345")
+        urlopen.assert_called_once_with(url, timeout=60)
+
+    def test_a_download_that_fails_is_a_connector_error(self):
+        for error in (urllib.error.HTTPError("https://files.example.com/raw", 403, "Forbidden", {}, None),
+                      urllib.error.URLError("no such host"), TimeoutError("timed out")):
+            with self.subTest(error=error), mock.patch("urllib.request.urlopen", side_effect=error):
+                with self.assertRaises(slack_codex.ConnectorError) as caught:
+                    slack_codex.download("https://files.example.com/raw", 10)
+                self.assertEqual(str(caught.exception), f"slack.slack_read_file: cannot download the file: {error}")
 
     def test_downloads_only_over_https(self):
         with self.assertRaises(slack_codex.ConnectorError):

@@ -1,12 +1,17 @@
 """Tests for orca/lib/notion_codex.py against an in-memory stand-in for Codex's app-server."""
+import http.server
 import json
 import os
 import sys
+import tempfile
+import threading
 import unittest
+import urllib.request
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import notion_codex  # noqa: E402
-from notion_codex import FETCH, QUERY, UPDATE_PAGE, Failure, NotionSession, Refused  # noqa: E402
+from notion_codex import FETCH, FILE_UPLOAD, QUERY, UPDATE_PAGE, Failure, NotionSession, Refused  # noqa: E402
 
 SOURCE = "1234abcd-0000-0000-0000-000000000000"
 
@@ -96,6 +101,95 @@ class ValuesTest(unittest.TestCase):
         self.assertEqual(notion_codex.property_values('["x", "y"]'), ["x", "y"])
         self.assertEqual(notion_codex.property_values(3), ["3"])
         self.assertEqual(notion_codex.property_values(None), [])
+
+
+class UploadTest(unittest.TestCase):
+    """upload() against a server on this machine that gets the file as Notion's upload URL would."""
+
+    def setUp(self):
+        self.posts, self.release = [], threading.Event()
+        self.answer = lambda handler: self.reply(handler, 200, {"suggested_markdown": "![](file-upload://1)"})
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                test.posts.append((dict(self.headers), self.rfile.read(int(self.headers["Content-Length"]))))
+                test.answer(self)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(self.release.set)
+        self.created = {"upload_url": f"http://127.0.0.1:{server.server_port}/upload", "content_type": "image/png",
+                        "upload_headers": {"X-Upload": "1"}, "upload_form_field": "shot"}
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = os.path.join(folder.name, "before.png")
+        with open(self.path, "wb") as f:
+            f.write(b"\x89PNG data")
+
+    @staticmethod
+    def reply(handler, code, data):
+        out = json.dumps(data).encode()
+        handler.send_response(code)
+        handler.send_header("Content-Length", str(len(out)))
+        handler.end_headers()
+        handler.wfile.write(out)
+
+    def upload(self):
+        codex = FakeServer()
+        codex.call_tool = lambda tool, args: codex.calls.append((tool, args)) or json.dumps(self.created)
+        markdown = session(codex, tools=(FILE_UPLOAD,)).upload(self.path)
+        self.assertEqual(codex.calls, [(FILE_UPLOAD, {"filename": "before.png", "content_type": "image/png",
+                                                      "link_id": "L1"})])
+        return markdown
+
+    def assert_fails(self, message):
+        with self.assertRaises(Failure) as caught:
+            self.upload()
+        self.assertEqual(caught.exception.kind, "upload")
+        self.assertRegex(str(caught.exception), message)
+        self.assertEqual(len(self.posts), 1, "it is sent once")
+
+    def test_sends_the_file_and_returns_what_places_it_on_a_page(self):
+        self.assertEqual(self.upload(), "![](file-upload://1)")
+        [(headers, body)] = self.posts
+        self.assertEqual(headers["X-Upload"], "1")
+        boundary = headers["Content-Type"].removeprefix("multipart/form-data; boundary=")
+        self.assertEqual(body, (f'--{boundary}\r\nContent-Disposition: form-data; name="shot"; filename="before.png"\r\n'
+                                "Content-Type: image/png\r\n\r\n").encode() + b"\x89PNG data" + f"\r\n--{boundary}--\r\n".encode())
+
+    def test_a_refusal_is_a_failure(self):
+        self.answer = lambda handler: self.reply(handler, 400, {"message": "wrong type"})
+        self.assert_fails("^uploading before.png failed: HTTP Error 400: ")
+
+    def test_a_cut_connection_is_a_failure(self):
+        self.answer = lambda handler: None
+        self.assert_fails("^uploading before.png failed: ")
+
+    def test_an_answer_that_is_no_json_is_a_failure(self):
+        self.answer = lambda handler: handler.wfile.write(b"HTTP/1.0 200 OK\r\n\r\n<html>")
+        self.assert_fails("^uploading before.png failed: Expecting value")
+
+    def test_an_answer_without_markdown_is_a_failure(self):
+        self.answer = lambda handler: self.reply(handler, 200, {"status": "uploaded"})
+        self.assert_fails("^Notion returned no markdown for before.png$")
+
+    def test_no_answer_in_time_is_a_failure(self):
+        self.answer = lambda handler: self.release.wait(30)
+        urlopen, waits = urllib.request.urlopen, []
+
+        def sooner(request, timeout):
+            waits.append(timeout)
+            return urlopen(request, timeout=0.2)
+
+        with mock.patch("urllib.request.urlopen", sooner):
+            self.assert_fails("^uploading before.png failed: .*timed out")
+        self.assertEqual(waits, [300])
 
 
 class GuardsTest(unittest.TestCase):
