@@ -508,3 +508,5 @@ moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item
 ```
 
 隔離された一時ディレクトリ内で `tests/fake_gh.py` に対して実行し、GitHub、Codex、Notion にはアクセスしない。
+
+起動前の確認が何をするかは、`scripts/turns.py` の `turns.decide` が決める。JSON を受けて JSON を返し、ほかには何も触らない関数である。このテストは、流した間のすべての判断も確かめる。`MOODY_BLUES_DECISIONS=<フォルダ>` を付けると、判断を `<フォルダ>/decisions.jsonl` に、1行に1組の `{"facts", "answer"}` で残す。

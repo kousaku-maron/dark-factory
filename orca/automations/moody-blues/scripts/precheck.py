@@ -8,10 +8,11 @@ repositories. When a PR has more than 100 checks, further calls read the rest. A
 yours.
 PRs are filtered by baseline recorded head_sha (<state>/seen.json), exclude rules, require_ci_green,
 path_globs (fetching paginated PR files only when a PR has more than 100 changed files), and whether
-an immutable artifact already exists for the PR's current head_sha. turns.py then decides which of them may be
-verified now: a stack goes from the bottom up. A PR whose own diff is the verified one gets its artifact here,
-without a worker (carry_over.py). The others go to pending.json when a worker slot is free and the memory of this machine
-has room for one more worker (machine_gate.py, which writes in a folder of its own under /tmp).
+an immutable artifact already exists for the PR's current head_sha. turns.decide says which of them may be verified now: a
+stack goes from the bottom up. It has no I/O: facts.py reads what it needs to know, and this file does what it answers.
+A PR whose own diff is the verified one gets its artifact here, without a worker (carry_over.py). The others go to
+pending.json when a worker slot is free and the memory of this machine has room for one more worker (machine_gate.py,
+which writes in a folder of its own under /tmp).
 
 What crazy-diamond will still do on the PRs is in the file `crazy_diamond_outlook` names. While that cannot be read, the
 PRs it matters for wait. <state>/outlook_unreadable.json says since when, and after 30 minutes pending.json has
@@ -50,7 +51,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import datetime
 import json
 import os
 import sys
@@ -60,6 +60,7 @@ import artifact_fields
 import artifact_store
 import carry_over
 import cli_args
+import facts
 import github
 import installed_skills
 import machine_gate
@@ -153,16 +154,6 @@ def parse_seen(data, path):
     return baseline_at, dict(prs)
 
 
-def prune_seen(seen_prs, prs, *, complete):
-    """Drops PRs whose head_sha moved, and (when all open PRs were returned) closed PRs."""
-    by_key = {pr.key: pr.head_sha for pr in prs}
-    return {
-        key: sha
-        for key, sha in seen_prs.items()
-        if (key in by_key and by_key[key] == sha) or (not complete and key not in by_key)
-    }
-
-
 def check_workers(cfg, workers, answers, now):
     """workers.json without the records that are settled. A worker that ended without an artifact for its head leaves a
     failed record, so that its slot is free and the PR gets another worker."""
@@ -180,65 +171,50 @@ def check_workers(cfg, workers, answers, now):
     return kept
 
 
-def track_heads(prev_heads, prs, now):
-    heads = {}
-    for pr in prs:
-        prev = prev_heads.get(pr.key) or {}
-        heads[pr.key] = prev if prev.get("head_sha") == pr.head_sha else {
-            "head_sha": pr.head_sha, "seen_at": now.isoformat(), "moves": None, "needs_worker": None}
-    return heads
-
-
-def track_unreadable(state, crazy, path, now, *, dry_run):
-    """(crazy, what the owner has to hear or None). An Unreadable gets the time since which it has been so without a
-    break, from outlook_unreadable.json."""
+def track_unreadable(state, outlook, path, now, *, dry_run):
+    """The outlook that facts.read_outlook gave. An unreadable one gets the time since which it has been so without a
+    break, and whether the owner has heard of it, from outlook_unreadable.json."""
     with state_writer.locked(state, dry_run=dry_run) as writer:
-        if not isinstance(crazy, turns.Unreadable):
+        if outlook is None or outlook["state"] != "unreadable":
             writer.write_outlook_unreadable(None)
-            return crazy, None
-        print(f"warning: crazy-diamond's {path} cannot be read: {crazy.why}", file=sys.stderr)
+            return outlook
+        print(f"warning: crazy-diamond's {path} cannot be read: {outlook['why']}", file=sys.stderr)
         known = state_files.read_json(state.outlook_unreadable) or {"since": now.isoformat(), "reported": False}
-        crazy = dataclasses.replace(crazy, since=datetime.datetime.fromisoformat(known["since"]))
-        told = {"since": known["since"], "why": crazy.why, "path": path}
-        writer.write_outlook_unreadable({**told, "reported": known["reported"]})
-    return crazy, told if crazy.is_long(now) and not known["reported"] else None
+        writer.write_outlook_unreadable(
+            {"since": known["since"], "why": outlook["why"], "path": path, "reported": known["reported"]})
+    return {**outlook, "since": known["since"], "reported": known["reported"]}
 
 
-def take_turns(cfg, prs, seen_prs, workers, heads, crazy, now, *, carry):
-    """The Turns of this run, after every PR that may be verified now and can do without a worker got its artifact. With
-    carry False nothing is compared or saved. heads gets why each PR that was compared needs a worker."""
-    by_key = {pr.key: pr for pr in prs}
-    standings = {
-        key: turns.standing(cfg, pr, seen_sha=seen_prs.get(key), record=workers.get(key),
-                            seen_at=datetime.datetime.fromisoformat(heads[key]["seen_at"]), now=now)
-        for key, pr in by_key.items()}
-    decided, findings_saved = {}, {}
-    if isinstance(crazy, turns.CrazyDiamond):
-        decided = crazy.decided
-        findings_saved = {key: turns.findings_saved_at(cfg.artifacts_dir, pr) for key, pr in by_key.items()}
-    board = turns.Turns(prs=by_key, standings=standings, records=workers, heads=heads, crazy=crazy,
-                        findings_saved=findings_saved, now=now)
-    board.note_moves()
-    compared, stop_at = 0, time.monotonic() + CARRY_OVER_SECONDS
-    while carry:
-        key = next((k for k in board.ready() if heads[k]["needs_worker"] is None), None)
-        if key is None or (compared and time.monotonic() > stop_at):
-            break
-        compared += 1
-        try:
-            why = carry_over.carry_over(cfg, by_key[key], None if isinstance(crazy, turns.Unreadable)
-                                        else decided.get(key) or {}, stop_at)
-        except carry_over.MaybeDecided as e:
-            heads[key]["maybe_decided"] = e.findings
-            continue
-        if why and compared > 1 and time.monotonic() > stop_at:
-            break  # it got no fair share of the time, and is the first in the next run
-        heads[key]["needs_worker"] = why
-        print(f"{key}: {'carried over to the new head' if why is None else f'needs a worker: {why}'}", file=sys.stderr)
-        if why is None:
-            board.standings[key] = turns.VERIFIED
-            board.note_moves()
-    return board
+def try_carry_over(cfg, pr, decided, stop_at) -> turns.Compared:
+    try:
+        why = carry_over.carry_over(cfg, pr, decided, stop_at)
+    except carry_over.MaybeDecided as e:
+        return {"key": pr.key, "needs_worker": None, "maybe_decided": e.findings}
+    return {"key": pr.key, "needs_worker": why, "maybe_decided": None}
+
+
+def look_and_carry_over(cfg, prs, known, decided) -> tuple[turns.Facts, turns.AskMemory | turns.Finish]:
+    """Does what turns.decide answers, until only the memory of this machine is open. Returns the facts it knows by then,
+    and the answer to them. prs is {key: model.PR}, and decided comes from facts.read_outlook."""
+    while True:
+        answer = turns.decide(known)
+        if answer["do"] == "look":
+            known = {**known, "looked": facts.look(cfg, prs, answer)}
+            stop_at = time.monotonic() + CARRY_OVER_SECONDS
+        elif answer["do"] != "compare":
+            return known, answer
+        elif known["compared"] and time.monotonic() > stop_at:
+            known = {**known, "comparing": "over"}
+        else:
+            key = answer["key"]
+            result = try_carry_over(cfg, prs[key], None if decided is None else decided.get(key) or {}, stop_at)
+            why = result["needs_worker"]
+            if why and known["compared"] and time.monotonic() > stop_at:
+                known = {**known, "comparing": "over"}  # it got no fair share of the time, and is the first in the next run
+                continue
+            known = {**known, "compared": [*known["compared"], result]}
+            if result["maybe_decided"] is None:
+                print(f"{key}: {f'needs a worker: {why}' if why else 'carried over to the new head'}", file=sys.stderr)
 
 
 def check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=False):
@@ -344,9 +320,15 @@ def record_baseline(cfg, state, *, dry_run):
 @dataclasses.dataclass(frozen=True)
 class Judged:
     """The open PRs as one run found them."""
-    board: turns.Turns
-    complete: bool  # the board has every open PR
-    unreadable: dict | None  # what track_unreadable has for the owner
+    prs: dict  # {key: model.PR}
+    records: dict  # workers.json
+    last_heads: dict  # heads.json of the last run
+    facts: turns.Facts
+    answer: turns.AskMemory | turns.Finish
+
+    @property
+    def standings(self):
+        return self.answer["standings"]
 
 
 @github_stops()
@@ -357,17 +339,28 @@ def judge(cfg, state, seen_prs, *, dry_run):
     running = [r for r in (state_files.read_json(state.workers) or {}).values() if r["state"] == state_files.RUNNING]
     answers = worker_runs.ask_orca(running, now)
     prs, complete = read_prs(cfg)
+    by_key = {pr.key: pr for pr in prs}
     with state_writer.locked(state, dry_run=dry_run) as writer:
         workers = check_workers(cfg, state_files.read_json(state.workers) or {}, answers, now)
-        by_key = {pr.key: pr for pr in prs}
         workers = {key: r for key, r in workers.items() if r["state"] == state_files.RUNNING or (
             by_key[key].head_sha == r["head_sha"] if key in by_key else not complete)}
         writer.write_workers(workers)
-    heads = track_heads((state_files.read_json(state.heads) or {}).get("prs") or {}, prs, now)
-    path = cfg.crazy_diamond_outlook
-    crazy, unreadable = track_unreadable(state, turns.read_crazy_diamond(path, now), path, now, dry_run=dry_run)
-    board = take_turns(cfg, prs, seen_prs, workers, heads, crazy, now, carry=not dry_run)
-    return Judged(board, complete, unreadable)
+    heads = (state_files.read_json(state.heads) or {}).get("prs") or {}
+    outlook, decided = facts.read_outlook(cfg.crazy_diamond_outlook, now)
+    outlook = track_unreadable(state, outlook, cfg.crazy_diamond_outlook, now, dry_run=dry_run)
+    known, answer = look_and_carry_over(cfg, by_key, facts.gather(
+        cfg, by_key, complete=complete, seen=seen_prs, heads=heads, workers=workers, outlook=outlook,
+        now=now, compare=not dry_run), decided)
+    return Judged(by_key, workers, heads, known, answer)
+
+
+def heads_to_save(judged, heads):
+    """The PRs of heads.json. An entry has maybe_decided only when there is something in it."""
+    def entry(key, head):
+        last = judged.last_heads.get(key) or {}
+        return {**(last if last.get("head_sha") == head["head_sha"] else {}),
+                **{name: value for name, value in head.items() if name != "maybe_decided" or value}}
+    return {key: entry(key, heads[key]) for key in judged.prs}
 
 
 def start_sender(cfg, state, home):
@@ -409,7 +402,7 @@ def resolve_launch(cfg, home, agent, *, check_quota):
 class Outcome:
     """How a run ended that did not stop."""
     code: int  # 0 or 1
-    board: turns.Turns | None = None  # None: the run did not judge the PRs
+    board: Judged | None = None  # None: the run did not judge the PRs
     cannot_start: bool = False  # a skill is missing, so no worker can start
     busy: bool = False
 
@@ -434,40 +427,34 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
     baseline_at, seen_prs = seen
 
     judged = judge(cfg, state, seen_prs, dry_run=dry_run)
-    board, unreadable = judged.board, judged.unreadable
-    ready = [board.prs[key] for key in board.ready() if dry_run or board.heads[key]["needs_worker"]]
-    pruned_seen = prune_seen(seen_prs, board.prs.values(), complete=judged.complete)
-    running = sum(r["state"] == state_files.RUNNING for r in board.records.values())
-    free_slots = max(0, cfg.max_parallel_workers - running)
-    memory_waits = None
-    if ready and free_slots:
+    answer, memory_waits = judged.answer, None
+    if answer["do"] == "ask_memory":
         gate = machine_gate.ask_for_worker(machine_gate.LOOK if dry_run else machine_gate.RESERVE, cfg.state_dir,
-                                           idle=not running)
+                                           idle=answer["idle"])
         memory_waits = None if gate.start else str(gate)
-    starting = ready if free_slots and not memory_waits else []
-    idle = not starting and not unreadable
-    said = board.waiting(free_slots, memory_waits)
+        answer = turns.decide({**judged.facts, "memory": {"waits": memory_waits}})
     with state_writer.locked(state, dry_run=dry_run) as writer:
-        writer.write_heads({"checked_at": board.now.isoformat(), "prs": {
-            key: dict(head, waiting=said[key]) for key, head in board.heads.items()}})
-        if pruned_seen != seen_prs:
-            writer.write_seen({"baseline_at": baseline_at, "prs": pruned_seen})
-        if idle:
+        writer.write_heads({"checked_at": judged.facts["now"], "prs": heads_to_save(judged, answer["heads"])})
+        if answer["forget_seen"]:
+            writer.write_seen({"baseline_at": baseline_at, "prs": {
+                key: sha for key, sha in seen_prs.items() if key not in answer["forget_seen"]}})
+        if not answer["wake"]:
             writer.write_pending(None)
-    if idle:
-        print(f"nothing to do: {len(ready)} PRs may be verified, {free_slots} worker slots are free"
+    if not answer["wake"]:
+        print(f"nothing to do: {answer['ready']} PRs may be verified, {answer['free_slots']} worker slots are free"
               + (f", but {memory_waits}" if memory_waits else ""))
-        return Outcome(1, board)
+        return Outcome(1, judged)
 
     prs_payload = []
-    for pr in starting:
+    for pr in (judged.prs[key] for key in answer["start"]):
         review_mode, previous_sha = artifact_store.resolve_review_mode(
             cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha
         )
         prs_payload.append(dict(pr.to_dict(review_mode=review_mode, previous_sha=previous_sha),
-                                needs_worker=board.heads[pr.key]["needs_worker"]))
+                                needs_worker=answer["heads"][pr.key]["needs_worker"]))
 
     worker_launch = resolve_launch(cfg, home, agent, check_quota=True)
+    outlook = judged.facts["outlook"]
     payload = {
         "generated_at": state_files.now_iso(),
         "prs": prs_payload,
@@ -475,13 +462,14 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
         "skills": list(cfg.enabled_skills()),
         "artifacts_dir": cfg.artifacts_dir,
         "max_parallel_workers": cfg.max_parallel_workers,
-        **({"outlook_unreadable": unreadable} if unreadable else {}),
+        **({"outlook_unreadable": {"since": outlook["since"], "why": outlook["why"], "path": cfg.crazy_diamond_outlook}}
+           if answer["tell_unreadable"] else {}),
         **worker_launch,
     }
     with state_writer.locked(state, dry_run=dry_run) as writer:
         writer.write_pending(payload)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
-    return Outcome(0, board)
+    return Outcome(0, judged)
 
 
 def record_stop(state, stop):
@@ -531,7 +519,7 @@ def say_cannot_start(cfg, state, started, *, dry_run):
         seen = read_seen(state)
         if seen is None:
             return
-        board = judge(cfg, state, seen[1], dry_run=True).board
+        board = judge(cfg, state, seen[1], dry_run=True)
     except Stop as e:
         problems = [e.message]
     else:

@@ -508,3 +508,5 @@ It never asks what to do about a finding. crazy-diamond decides that when its [`
 ```
 
 Tests run against `tests/fake_gh.py` inside isolated temporary directories and never call GitHub, Codex, or Notion.
+
+What the precheck does is decided by `turns.decide` in `scripts/turns.py`, a function that takes JSON, gives JSON, and touches nothing else. The run also checks every decision its tests led to. With `MOODY_BLUES_DECISIONS=<folder>`, it keeps them in `<folder>/decisions.jsonl`, one `{"facts", "answer"}` per line.
