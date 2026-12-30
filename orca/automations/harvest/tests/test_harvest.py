@@ -934,9 +934,10 @@ class FixStatusHome(BotHome):
                                                      "status": status})
         t["status"] = status
 
-    def edit_title(self, by):
-        """A person edits another property: the version history has the edit, with no status change."""
-        self.tracker.setdefault("edits", []).append({"id": T1, "at": stamp(), "by": by})
+    def edit_title(self, by, by_hand=True):
+        """A person edits another property: the version history has the edit, with no status change. A hook's skill
+        edits as the owner through an MCP client: not by hand."""
+        self.tracker.setdefault("edits", []).append({"id": T1, "at": stamp(), "by": by, "by_hand": by_hand})
 
     def landed(self, status):
         """harvest's write shows on the ticket; the fake's version history already has it as the owner's edit."""
