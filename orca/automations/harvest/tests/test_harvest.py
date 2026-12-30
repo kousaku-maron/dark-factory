@@ -1386,15 +1386,16 @@ class FixStatusTest(FixStatusHome):
         self.assertNotIn("pending", self.read("observed"))
 
     @contextlib.contextmanager
-    def view_read_in_part(self):
-        """Every run in the block runs out of its time budget before it reads T1."""
-        before = [ticket(f"{i:032x}", "Done") for i in range(4, 104)]
-        self.tracker["tickets"] = before + self.tracker["tickets"]
+    def view_read_in_part(self, reads_t1=False):
+        """Every run in the block runs out of its time budget before it reads the whole view: before T1, or after it."""
+        others = [ticket(f"{i:032x}", "Done") for i in range(4, 104)]
+        mine = self.tracker["tickets"]
+        self.tracker["tickets"] = mine[:1] + others + mine[1:] if reads_t1 else others + mine
         self.tracker["budget_pages"] = 1
         try:
             yield
         finally:
-            self.tracker["tickets"] = self.tracker["tickets"][len(before):]
+            self.tracker["tickets"] = mine
             del self.tracker["budget_pages"]
 
     def write_done_and_die(self):
@@ -1438,6 +1439,294 @@ class FixStatusTest(FixStatusHome):
         self.tracker["tickets"] = []  # the ticket is deleted
         self.events()
         self.assertNotIn("pending", self.read("observed"))
+
+    # The owner's answer, and runs that read the view in part
+
+    IN_REVIEW = f"status_mismatch:{T1}:draft:In review"
+
+    def asked_and_answered_fix(self):
+        self.edit("In review", OTHER)
+        self.assertEqual(self.events()[self.IN_REVIEW]["action"], "ask")
+        self.assertEqual(self.ledger("fix", self.IN_REVIEW).returncode, 0)
+
+    def assertAskedAgainAndNotWritten(self):
+        events = self.events()
+        self.assertEqual(self.writes(), [])
+        self.assertEqual({k: e["action"] for k, e in events.items()}, {self.IN_REVIEW: "ask"})
+        self.assertEqual(self.ledger("fix", self.IN_REVIEW).returncode, 0)
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.written(), [{"id": T1, "status": "In progress"}])  # the new answer counts
+
+    def test_an_answer_ends_with_its_drift_though_only_a_partial_read_saw_it_go(self):
+        self.asked_and_answered_fix()
+        self.edit("In progress", OTHER)
+        with self.view_read_in_part(reads_t1=True):
+            self.assertEqual(self.events(), {})
+        self.edit("In review", OTHER)
+        self.assertAskedAgainAndNotWritten()
+
+    def test_an_answer_ends_with_its_drift_though_the_partial_read_got_its_ticket_outside_the_view(self):
+        self.gh["items"] = [pr(2, draft=True, body=f"https://tracker.example/t/{T1}")]
+        self.asked_and_answered_fix()
+        self.edit("In progress", OTHER)
+        with self.view_read_in_part():  # T1 is not among the tickets read, and is got because PR 2 names it
+            self.assertEqual(self.events(), {})
+        self.assertEqual([c["payload"] for c in self.calls(self.tr_log) if c["op"] == "get"], [{"ids": [T1]}])
+        self.edit("In review", OTHER)
+        self.assertAskedAgainAndNotWritten()
+
+    def test_an_answer_ends_with_its_drift_though_only_a_partial_read_saw_github_end_it(self):
+        self.set_fix(github_moved="ask")
+        self.asked_and_answered_fix()
+        self.gh["items"] = [pr(2)]  # ready for review: In review is right
+        with self.view_read_in_part(reads_t1=True):
+            self.assertEqual(self.events(), {})
+        self.gh["items"] = [pr(2, draft=True)]
+        self.assertAskedAgainAndNotWritten()
+
+    def test_an_answer_ends_when_the_status_moved_before_the_write_of_a_partial_read(self):
+        self.asked_and_answered_fix()
+        self.tracker["moved"] = {T1: "Archived"}  # someone sets it after the view was read, and then back
+        with self.view_read_in_part(reads_t1=True):
+            self.assertEqual(self.events(), {})
+        self.assertEqual(len(self.writes()), 1)  # sent, and not made
+        del self.tracker["moved"]
+        os.remove(self.tr_log)
+        self.assertAskedAgainAndNotWritten()
+
+    def test_an_answer_waits_for_a_run_that_reads_its_ticket_and_is_then_written_once(self):
+        self.set_fix(github_moved="ask")  # so only the answer can write
+        self.asked_and_answered_fix()
+        with self.view_read_in_part():
+            self.assertEqual(self.events(), {})
+            self.assertEqual(self.events(), {})
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.written(), [{"id": T1, "status": "In progress"}])
+        self.landed("In progress")
+        self.assertEqual(self.events(), {})
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_an_answer_waits_while_partial_reads_get_its_unchanged_ticket_outside_the_view(self):
+        self.set_fix(github_moved="ask")
+        self.gh["items"] = [pr(2, draft=True, body=f"https://tracker.example/t/{T1}")]
+        self.asked_and_answered_fix()
+        with self.view_read_in_part():
+            self.assertEqual(self.events(), {})
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.written(), [{"id": T1, "status": "In progress"}])
+
+    def test_an_answer_stays_ended_when_the_partial_read_that_saw_its_drift_go_dies(self):
+        for answer, name in (("fix", "seen"), ("keep", "seen"), ("fix", "pending"), ("keep", "pending")):
+            with self.subTest(answer=answer, name=name):
+                self.edit("In review", OTHER)
+                self.assertEqual(self.events()[self.IN_REVIEW]["action"], "ask")
+                self.assertEqual(self.ledger(answer, self.IN_REVIEW).returncode, 0)
+                self.edit("In progress", OTHER)
+                before = self.gh["items"]
+                # T1 lacks PR 9's URL, a new drift: the run has an event, and writes pending.json
+                self.gh["items"] = before + [pr(9, draft=True, body=f"https://tracker.example/t/{T1}")]
+                with self.view_read_in_part(reads_t1=True):
+                    self.assertEqual(self.precheck_dying_after(f"{name}.json").returncode, -9)
+                self.gh["items"] = before
+                if name == "pending":
+                    os.remove(os.path.join(self.state, "pending.json"))  # the agent took it
+                self.edit("In review", OTHER)
+                self.assertEqual(self.events()[self.IN_REVIEW]["action"], "ask")
+                self.assertEqual(self.writes(), [])
+                self.edit("In progress", OTHER)
+                self.events()  # a full read: the next round starts with no drift
+
+    def test_a_drift_that_stays_is_asked_about_once_through_partial_and_full_reads(self):
+        self.edit("In review", OTHER)
+        self.assertEqual(self.events()[self.IN_REVIEW]["action"], "ask")
+        for reads_t1 in (True, False, True):
+            with self.view_read_in_part(reads_t1):
+                self.assertEqual(self.events(), {})
+            self.assertEqual(self.events(), {})
+        self.assertEqual(self.ledger("fix", self.IN_REVIEW).returncode, 0)
+        with self.view_read_in_part(reads_t1=True):
+            self.assertEqual(self.events(), {})
+        self.assertEqual(self.written(), [{"id": T1, "status": "In progress"}])
+
+    def pr_3_on_another_ticket_too(self):
+        other = ticket("0" * 32, "In review", urls=[gh_url(3)])  # PR 3 is on both tickets, and counts for this one
+        self.tracker["tickets"][0]["urls"].append(gh_url(3))
+        self.tracker["tickets"].append(other)
+        self.gh["items"] = [pr(2, draft=True), pr(3)]
+        self.events()
+
+    def test_a_drift_hidden_by_an_unread_ticket_with_the_same_pr_is_asked_about_once(self):
+        self.pr_3_on_another_ticket_too()
+        self.asked_and_answered_fix()  # an answer to an earlier occurrence, which ends here
+        self.edit("In progress", OTHER)
+        self.events()
+        self.edit("In review", OTHER)
+        self.assertEqual(self.events()[self.IN_REVIEW]["action"], "ask")
+        for _ in range(2):
+            with self.view_read_in_part(reads_t1=True):  # PR 3 counts for T1 now, so In review looks right
+                self.assertNotIn(self.IN_REVIEW, self.events())
+            self.assertNotIn(self.IN_REVIEW, self.events())
+        self.assertEqual(self.writes(), [])
+
+    def test_a_kept_drift_stays_kept_when_a_new_pr_of_an_unread_ticket_hides_it(self):
+        self.edit("In review", OTHER)
+        self.events()
+        self.assertEqual(self.ledger("keep", self.IN_REVIEW).returncode, 0)
+        self.tracker["tickets"][0]["urls"].append(gh_url(3))
+        self.tracker["tickets"].append(ticket("0" * 32, "In review", urls=[gh_url(3)]))
+        self.gh["items"].append(pr(3))  # new, so no run has seen that both tickets have it
+        with self.view_read_in_part(reads_t1=True):
+            self.assertNotIn(self.IN_REVIEW, self.events())
+        self.assertNotIn(self.IN_REVIEW, self.events())
+        self.assertEqual(self.writes(), [])
+
+    def asked_about_all_prs_closed(self):
+        self.config["status_map"]["all_closed"] = {"allowed": ["In progress", "In review", "Archived"],
+                                                   "set_to": "Archived"}
+        self.set_fix(github_moved="ask")
+        self.gh["items"] = [pr(2, state="CLOSED", body=f"https://tracker.example/t/{T1}")]
+        key = next(iter(self.events()))
+        self.assertTrue(key.startswith("all_prs_closed:"), key)
+        return key
+
+    def test_an_answer_on_all_prs_closed_ends_when_a_partial_read_gets_another_status(self):
+        key = self.asked_about_all_prs_closed()
+        self.assertEqual(self.ledger("fix", key).returncode, 0)
+        self.edit("Done", OTHER)  # right for a ticket whose PRs are all closed
+        with self.view_read_in_part():
+            self.assertEqual(self.events(), {})
+        self.edit("In progress", OTHER)
+        self.assertEqual(self.events()[key]["action"], "ask")
+        self.assertEqual(self.writes(), [])
+
+    def test_a_kept_all_prs_closed_stays_kept_when_a_partial_read_gets_another_status(self):
+        key = self.asked_about_all_prs_closed()
+        self.assertEqual(self.ledger("keep", key).returncode, 0)
+        self.edit("In review", OTHER)  # its PRs are still all closed
+        with self.view_read_in_part():
+            self.assertEqual(self.events(), {})
+        self.assertEqual(self.events(), {})
+
+    def test_an_answer_about_another_status_is_told_outdated_once_through_partial_reads(self):
+        key = self.asked_about_all_prs_closed()
+        self.set_fix(github_moved="ask", other_changed="auto")
+        self.assertEqual(self.ledger("fix", key).returncode, 0)
+        self.edit("In review", OTHER)  # its PRs are still all closed
+        with self.view_read_in_part():
+            self.assertEqual(self.events(), {})
+        self.assertIn("answer_outdated", self.events()[key])
+        self.tracker["tickets"][0]["urls"].append(gh_url(3))
+        self.tracker["tickets"].append(ticket("0" * 32, "In review", urls=[gh_url(3)]))
+        self.gh["items"].append(pr(3))
+        with self.view_read_in_part(reads_t1=True):  # PR 3 counts for T1 now, and hides the drift
+            self.assertNotIn(key, self.events())
+        self.assertNotIn(key, self.events())
+        self.assertEqual(self.writes(), [])
+
+    def test_an_all_prs_closed_harvest_wrote_is_not_asked_about_again_after_a_partial_read(self):
+        key = self.asked_about_all_prs_closed()
+        self.assertEqual(self.ledger("fix", key).returncode, 0)
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.written(), [{"id": T1, "status": "Archived"}])
+        self.landed("Archived")
+        with self.view_read_in_part():
+            self.assertEqual(self.events(), {})
+        self.assertEqual(self.events(), {})
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_a_drift_found_again_is_asked_about_though_the_run_that_found_it_dies(self):
+        self.gh["items"] = [pr(2, draft=True, body=f"https://tracker.example/t/{T1}")]
+        for answer, name in (("fix", "seen"), ("keep", "seen"), ("fix", "pending"), ("keep", "pending")):
+            with self.subTest(answer=answer, name=name):
+                self.edit("In review", OTHER)
+                self.assertEqual(self.events()[self.IN_REVIEW]["action"], "ask")
+                self.assertEqual(self.ledger(answer, self.IN_REVIEW).returncode, 0)
+                self.edit("In progress", OTHER)
+                with self.view_read_in_part():
+                    self.assertEqual(self.events(), {})
+                self.edit("In review", OTHER)
+                self.assertEqual(self.precheck_dying_after(f"{name}.json").returncode, -9)
+                if name == "pending":
+                    self.assertIn(self.IN_REVIEW, [e["key"] for e in self.read("pending")["events"]])
+                    os.remove(os.path.join(self.state, "pending.json"))  # the agent took it
+                self.assertEqual(self.events()[self.IN_REVIEW]["action"], "ask")
+                self.assertEqual(self.writes(), [])
+                self.edit("In progress", OTHER)
+                self.events()  # a full read: the next round starts with no drift
+
+    def test_an_answer_ends_with_its_drift_though_the_partial_read_that_saw_github_end_it_got_the_ticket_by_id(self):
+        self.set_fix(github_moved="ask")
+        body = f"https://tracker.example/t/{T1}"
+        self.gh["items"] = [pr(2, draft=True, body=body)]
+        self.asked_and_answered_fix()
+        self.gh["items"] = [pr(2, body=body)]
+        with self.view_read_in_part():
+            self.assertEqual(self.events(), {})
+        self.gh["items"] = [pr(2, draft=True, body=body)]
+        self.assertAskedAgainAndNotWritten()
+
+    def test_an_answer_given_after_a_partial_read_saw_github_end_the_drift_does_not_count(self):
+        self.set_fix(github_moved="ask")
+        self.edit("In review", OTHER)
+        self.assertEqual(self.events()[self.IN_REVIEW]["action"], "ask")
+        self.gh["items"] = [pr(2)]
+        with self.view_read_in_part(reads_t1=True):
+            self.assertEqual(self.events(), {})
+        self.assertEqual(self.ledger("fix", self.IN_REVIEW).returncode, 0)
+        self.gh["items"] = [pr(2, draft=True)]
+        self.assertAskedAgainAndNotWritten()
+
+    def test_an_answer_changed_to_keep_while_an_unread_ticket_hides_the_drift_stays_kept(self):
+        self.pr_3_on_another_ticket_too()
+        self.asked_and_answered_fix()
+        with self.view_read_in_part(reads_t1=True):
+            self.assertNotIn(self.IN_REVIEW, self.events())
+        self.assertEqual(self.ledger("keep", self.IN_REVIEW).returncode, 0)
+        self.assertNotIn(self.IN_REVIEW, self.events())
+        self.assertEqual(self.writes(), [])
+
+    def test_auto_goes_on_writing_when_every_read_is_partial_and_the_pr_goes_back_and_forth(self):
+        self.config["status_map"]["draft"] = {"allowed": ["In progress"], "set_to": "In progress"}
+        self.config["status_map"]["open_pr"] = {"allowed": ["In review"], "set_to": "In review"}
+        self.set_fix(github_moved="auto")
+        with self.view_read_in_part(reads_t1=True):
+            for draft in (False, True, False, True):
+                self.gh["items"] = [pr(2, draft=draft)]
+                self.assertEqual(self.events(), {})
+                self.landed(self.written()[-1]["status"])
+        self.assertEqual([w["status"] for w in self.written()], ["In review", "In progress"] * 2)
+
+    def test_a_kept_drift_that_went_away_is_asked_about_though_an_unread_ticket_hid_it_when_it_came_back(self):
+        self.pr_3_on_another_ticket_too()
+        self.edit("In review", OTHER)
+        self.events()
+        self.assertEqual(self.ledger("keep", self.IN_REVIEW).returncode, 0)
+        for status in ("In progress", "In review"):
+            self.edit(status, OTHER)
+            with self.view_read_in_part(reads_t1=True):
+                self.events()
+        self.assertEqual(self.events()[self.IN_REVIEW]["action"], "ask")
+        self.assertEqual(self.writes(), [])
+
+    def test_an_answer_ends_with_its_drift_though_the_pr_two_tickets_had_is_on_one_now(self):
+        self.set_fix(github_moved="ask")
+        self.pr_3_on_another_ticket_too()
+        self.asked_and_answered_fix()
+        self.tracker["tickets"][1]["urls"] = []  # PR 3 is T1's alone, and open: In review is right
+        with self.view_read_in_part(reads_t1=True):
+            self.events()
+        self.gh["items"] = [pr(2, draft=True), pr(3, state="CLOSED")]
+        self.assertAskedAgainAndNotWritten()
+
+    def test_an_answer_ends_with_its_drift_when_the_status_moves_though_an_unread_ticket_has_the_same_pr(self):
+        self.pr_3_on_another_ticket_too()
+        self.asked_and_answered_fix()
+        self.edit("Done", OTHER)
+        with self.view_read_in_part(reads_t1=True):
+            self.events()
+        self.edit("In review", OTHER)
+        self.assertAskedAgainAndNotWritten()
 
     def test_a_status_set_after_a_failed_write_whose_run_died_is_not_taken_for_harvests(self):
         self.edit("In review", OTHER)
