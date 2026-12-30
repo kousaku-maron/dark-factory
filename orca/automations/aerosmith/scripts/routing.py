@@ -2,6 +2,7 @@
 or to the owner as a question. No I/O. Python standard library only.
 """
 import aerosmith
+import github
 import work_ledger
 
 # Where `state.py route` sends a goal's open tasks. AWAITING_TARGET holds a ticket's open tasks with no goal yet;
@@ -28,7 +29,7 @@ def merge_question(ledger, goal):
 
 def goal_base(ledger, goal):
     """The base of a new PR for the goal: the branch a merged goal PR landed on, the head of an open one, or None
-    (the repository's default branch) for a ticket goal."""
+    (the repository's default branch) for any other goal."""
     target = ledger["targets"].get(str(work_ledger.goal_pr(goal)))
     if target is None:
         return None
@@ -50,10 +51,10 @@ def route_plan(cfg, ledger, goal):
     - No open bundle: a new one. For a pr#N goal, a merged goal PR gives a new PR on the branch it landed on; an
       open one is joined like an open PR (below), as a join_target bundle; a closed one holds the tasks.
     - A bundle whose worker runs or whose PR is open: join it (worker: hand the tasks to the running worker;
-      reopen: queue the bundle again on the same PR) when cfg.merge says auto for its PR's state and the PR is
-      the owner's, or when the owner answered merge; ask the owner otherwise, until ack-ask says that they were
-      asked. The answer new makes a new bundle beside it. While the bundle runs with no worker recorded, or with one that Orca says has ended, the tasks
-      it would take wait."""
+      reopen: queue the bundle again on the same PR) when the goal is a repair, when the owner answered merge, or
+      when cfg.merge says auto for its PR's state and the PR is the owner's; ask the owner otherwise, until ack-ask
+      says that they were asked. The answer new makes a new bundle beside it. While the bundle runs with no worker
+      recorded, or with one that Orca says has ended, the tasks it would take wait."""
     tasks = open_tasks(ledger, goal)
     plan = {"goal": goal, "tasks": tasks}
     if not tasks:
@@ -90,7 +91,8 @@ def route_plan(cfg, ledger, goal):
         asked = bool(q and not q.get("bundle") and q["asked_at"])
     if answer == SEPARATE:
         return dict(plan, to=NEW, mode=work_ledger.NEW_PR, base=goal_base(ledger, goal), bundle=None)
-    if answer == MERGE or (plan["own"] and cfg.merge.get(plan["pr_state"], aerosmith.ASK) == aerosmith.AUTO):
+    if (answer == MERGE or work_ledger.is_repair_goal(ledger, goal)
+            or (plan["own"] and cfg.merge.get(plan["pr_state"], aerosmith.ASK) == aerosmith.AUTO)):
         if join == NEW:
             return dict(plan, to=NEW, mode=work_ledger.JOIN_TARGET, base=target.get("base"))
         return dict(plan, to=join)
@@ -113,3 +115,14 @@ def route_plans(cfg, ledger):
                     if task["state"] == work_ledger.OPEN and task.get("goal")})
     plans = [route_plan(cfg, ledger, g) for g in goals]
     return [p for p in plans if p["tasks"]] + awaiting_target(ledger)
+
+
+def startable_bundles(ledger):
+    """The queued bundles, oldest first, but those whose PR a running worker has: a repair's PR may also be the goal
+    PR of a defect it caused, and two workers on one branch would push over each other."""
+    busy = {pr_number(b) for _, b in work_ledger.bundles(ledger, (work_ledger.RUNNING,))} - {None}
+    return [(bid, b) for bid, b in work_ledger.bundles(ledger, (work_ledger.QUEUED,)) if pr_number(b) not in busy]
+
+
+def pr_number(bundle):
+    return github.pr_number((bundle.get("pr") or {}).get("url"))

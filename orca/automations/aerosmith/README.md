@@ -14,7 +14,7 @@ Like the stand Aerosmith, whose carbon dioxide radar finds its targets, it finds
 - A worker opens one draft PR for each bundle. When it adds to an open PR, it puts commits on that PR's branch and adds to its description. It never merges or force-pushes, and it never changes a ticket's status.
 - The PR's description closes (`Closes #N`) every issue the PR fixes completely, so the issue closes when the PR lands on the default branch. When a worker reports, `state.py done` checks this on GitHub, and the agent adds a line that is missing.
 - An Orca item is created only for a ticket whose bundle starts, for a ticket with a question for you, and for a precheck stop. It asks, for example, when it cannot tell a task's goal, when the goal PR closed without merging, and before it adds to an open PR that someone else wrote or that the config says to ask about. The agent never asks the owner how to classify a task.
-- For each bundle a worker settles, the agent adds one heading at the end of the body of each of its tickets that names the bundle's tasks, with before-and-after images or videos and the PR link. It never changes the original body.
+- For each bundle a worker settles, except one of a [`repair`](#labels) task, the agent adds one heading at the end of the body of each of its tickets that names the bundle's tasks, with before-and-after images or videos and the PR link. It never changes the original body.
 
 The bot connects to Notion through Codex's Notion connector, without running a model (`../../lib/codex_connector`). It can call only `notion.fetch`, `notion.query-data-sources`, `notion.notion-get-version-changes`, `notion.notion-update-page`, and `notion.notion-create-file-upload`. The only write is an append (`insert_content`) to the end of the body of a ticket while a bundle holding a task of it has a running worker, at most once per run of that bundle for each ticket. Images and videos (20 MiB each at most; any other file is refused) are uploaded to Notion with `notion-create-file-upload` and placed in the append. An append that contains tags that move pages or databases (such as `<page>`) is also refused.
 
@@ -32,12 +32,13 @@ When the pull request that caused the problem is your own draft, aerosmith adds 
 |---|---|---|
 | Ticket | A Notion page you track. aerosmith holds its tasks | The page's 32-hex id |
 | Task | One piece of work: the ticket's body, or one issue of `repository` named in the body or in a `notion.url_properties` property | `<ticket>#body`, or `OWNER/REPO#N` (lowercase) |
-| Goal | The PR that caused a task (the goal PR), or, when none did, the task's ticket. A body task's goal is its ticket | `pr#N`, or the ticket's id |
+| Goal | The PR that caused a task (the goal PR), or, when none did, the task's ticket. A body task's goal is its ticket. A [`repair`](#labels) task is its own goal | `pr#N`, the ticket's id, or the task's id |
 | Bundle | The tasks of one goal that one worker settles in one PR. It may hold tasks of several tickets | `<goal>-b<n>` |
 
 - An issue is one task even when several tickets name it; the first ticket that names it holds it. An issue of another repository and a PR URL never become tasks.
 - An issue that is closed before it joins a bundle becomes `closed` and is never worked on. One that closes after that still goes to the worker, also when its bundle was only waiting.
 - `state.py route` puts a goal's open tasks in a new bundle when the goal has no open bundle, or in its queued bundle. When a bundle of the goal runs or its PR is open, `merge` in the config says, by the PR's state, whether new tasks join it or the agent asks you first ([Adding to an open PR](#adding-to-an-open-pr)). Once that PR merges or closes, new tasks go to a new bundle and a new PR.
+- When two bundles have the same PR, as when a `repair` task's open PR caused another issue, the second waits until the first one's worker is done.
 - A task with no goal yet waits (`awaiting_target`) while the agent asks you for it. Only that task waits.
 - The precheck follows each bundle's PR. When it merges, its tasks are merged. When it closes without merging, its tasks stop and the agent says so on the ticket's item; `state.py reopen-task <task>` opens one again.
 - A worker reports which tasks its PR holds. With a PR, the tasks it left out open again for a later bundle, and one that two workers did not finish stops. Without a PR, the bundle and its tasks stop, but those the report lists as left. A worker that did no work on a task (`left`, or `retarget` below) is not one of the two, but a task that three workers listed as left stops, until `state.py reopen-task` opens it again. A task the worker found under the wrong goal (`retarget` in the report) opens again with no goal, and the agent asks you for it.
@@ -55,6 +56,7 @@ An issue is fixed in the PR of its goal, so issues that follow up on one change 
 | A merged goal PR | A new PR on the branch the goal PR landed on: its base while that branch exists, else the base of the PR that branch was the head of, down the stack, else the default branch. Never a PR stacked on the goal PR |
 | A goal PR closed without merging | Nowhere. The agent asks you for another goal |
 | A ticket | A new PR on the default branch, one bundle per ticket |
+| The task itself, for a [`repair`](#labels) task | A new PR on the default branch, for that task alone |
 
 How the goal is found, in order:
 
@@ -63,7 +65,7 @@ How the goal is found, in order:
 3. With no candidate that did, the agent follows the git history of the files the issue names to the PRs that changed them (`--source inferred`), or decides there is no goal PR (the ticket).
 4. When it cannot tell, it asks you on the ticket's item (`--source owner`).
 
-The worker confirms the goal with `git blame` before it fixes anything, and writes the goal PR and the agent's evidence in the PR description.
+Except for a `repair` task, the worker confirms the goal with `git blame` before it fixes anything, and writes the goal PR and the agent's evidence in the PR description.
 
 A deadline, such as fixing something before a change that enables it ships, is kept by merge order. When the issue says so, the agent records the PRs the fix must merge before (`before`). The worker states it at the top of the PR description, and if one of those PRs merges first, the agent says so once on the ticket's item (`order_broken`).
 
@@ -101,6 +103,14 @@ Each task gets one of the `labels` in the config, and that label's `action` deci
 
 You can change the label names, descriptions, and `action`s in the config. The comments in `config.example.yaml` show how.
 
+No default label has the `action` `repair`. Give it to a label of your own for work that no screen shows, such as a failing test. A `repair` task differs from the others in these ways:
+
+- It is its own goal, so it gets a bundle and a new PR on the default branch. The agent looks for no PR that caused it, and asks you neither for one nor before it adds to the task's own open PR. It records no PRs that the fix must merge before; the worker writes a deadline that the issue names in the PR.
+- The worker records how the command the issue names fails, fixes the cause, and runs the same command until it passes. Both outputs go in the PR. It records nothing on screen, and the agent appends nothing to the ticket.
+- The worker runs a command from the issue only when it names a test or a script in the repository. It runs none that publishes, deploys, deletes, or installs something. It reports any other command without running it.
+- When the failure shows only on another system or in CI, the log of the CI run is the evidence, and the PR says that the run after the merge has to confirm the fix.
+- When there is nothing to fix, the worker opens no PR. The task stops, and the agent asks you on the ticket's item whether to try again.
+
 With `jev.enabled` set to `true`, the precheck has Jev (typesafe's judging model) pick the label of a new ticket's body task. A task with a `skip` label is recorded and stops there, so the agent does not wake for it. When Jev returns an error, times out, or answers with a label the config does not have, the precheck leaves that task and the rest of that run's body tasks unlabeled, and the agent picks one of the same labels. Issue tasks, and every task with `jev.enabled` set to `false` (the default), are labeled by the agent.
 
 With Jev on, each new ticket's title and body are sent to typesafe.
@@ -122,7 +132,7 @@ Create the bot in Orca first. Then run this with the bot's home and the bot's na
 orca/automations/aerosmith/install.sh ~/.orca/bots/<bot> --bot "<bot name>" --set timezone=Asia/Tokyo
 ```
 
-- Writes `<bot home>/skills/aerosmith/SKILL.md`, which sends the agent to this folder's `skills/aerosmith/SKILL.md`, and links `<bot home>/scripts/aerosmith` to this folder's `scripts/`.
+- Writes `<bot home>/skills/aerosmith/SKILL.md`, which sends the agent to this folder's `skills/aerosmith/SKILL.md` and the files beside it, and links `<bot home>/scripts/aerosmith` to this folder's `scripts/`.
 - Copies `config.example.yaml` to `<bot home>/config/automations/aerosmith.yaml` if that file does not exist.
 - Registers the Automation "Work Notion tickets" on the bot, disabled, from `automation.json` and `prompt.md`: every 30 minutes in the timezone you give, a 120-second precheck (the precheck starts Codex several times), and `--results-to none`. `--set schedule=<cron>` changes the schedule.
 - Gives the same result however many times it runs. It never writes where a file other than its link already exists, and it reuses the bot's Automation of the same name instead of adding one. [The installer](../../README.md#install-an-automation) lists its options.

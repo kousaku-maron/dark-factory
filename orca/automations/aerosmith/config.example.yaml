@@ -44,6 +44,8 @@ post_fix_comments: false        # true: when a bundle adds to a PR that was alre
 #   fix:     open the task for a bundle; a worker reproduces twice with /capture, fixes, confirms, and puts it in the PR
 #   improve: open the task for a bundle; a worker records the current behavior, changes it, records the result, and puts it in the PR
 #   skip:    record only (no item and no write to Notion)
+#   repair:  open the task for a bundle of its own, for work a command shows, such as a failing test; a worker fixes the cause and puts
+#            the command's output before and after in a new PR on the default branch (no images and no write to Notion)
 # The descriptions below are the defaults from scripts/aerosmith.py, kept in Japanese as Jev receives them.
 # labels:
 #   bug:

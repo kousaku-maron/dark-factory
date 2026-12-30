@@ -11,12 +11,13 @@ With jev.enabled, a new ticket's body task goes to Jev for a label; a label whos
 task as skipped. When Jev fails or times out, that task and the rest of the run's stay unlabeled for the agent.
 """
 import adapter_runner
-import aerosmith
+import aerosmith  # noqa: F401  (puts orca/lib on sys.path)
 import github
 import jev
 import notion_tickets
+import state_files
 import work_ledger
-from notion_codex import normalize_id  # aerosmith puts orca/lib on sys.path
+from notion_codex import normalize_id
 from stops import Stop
 
 REQUIRED_TYPES = (("title_property", "title"), ("status_property", "status"), ("assignee_property", "person"))
@@ -223,6 +224,5 @@ def label_body_tasks(home, cfg, key, ledger, added, bodies):
             print(f"jev: {e}; the agent labels the body tasks left")
             return
         lab = cfg.label(name)
-        task.update(label=lab.name, action=lab.action,
-                    state=work_ledger.SKIPPED if lab.action == aerosmith.SKIP else work_ledger.OPEN)
+        work_ledger.give_label(task, tid, lab, state_files.now_iso())
         print(f"labeled: {tid} {lab.name}")

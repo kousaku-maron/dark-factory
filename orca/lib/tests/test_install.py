@@ -1,6 +1,7 @@
 """Tests for orca/lib/install.py through each automation's install.sh, against tests/fake_orca.py, never the real orca."""
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -71,6 +72,8 @@ class Sandbox(unittest.TestCase):
         frontmatter = original[:original.index("\n---\n") + 5]
         self.assertTrue(text.startswith(frontmatter), text)
         self.assertIn(f"Read `{os.path.join(source, 'SKILL.md')}` and follow it.", text)
+        for link in re.findall(r"\]\((?!https?:|#)([^)#]+)", original):
+            self.assertTrue(os.path.isfile(os.path.join(source, link)), f"{source}/SKILL.md links to {link}")
 
     def snapshot(self):
         out = {}

@@ -46,7 +46,8 @@ for bot_dir in "$DIR"/*/; do
     grep -qF -- "$needle" "$skill" || fail "$skill does not say \`$needle\`. Copy its \"Telling the owner\" section from another automation's SKILL.md."
   done
 
-  for f in "$skill" "$bot_dir/README.md" "$bot_dir/config.example.yaml"; do
+  # test-reads: orca/automations/<bot>/skills/ orca/automations/<bot>/README.md orca/automations/<bot>/config.example.yaml
+  for f in "$bot_dir/skills/$bot"/*.md "$bot_dir/README.md" "$bot_dir/config.example.yaml"; do
     [[ -f "$f" ]] || continue
     hits="$(sed 's/Telling the owner//g' "$f" | grep -inE "$DIRECT_RE" || true)"
     [[ -z "$hits" ]] || fail "$f tells the agent to reach the owner directly, which --results-to none drops. Put it on the case's Orca item instead:
