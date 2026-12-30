@@ -15,6 +15,8 @@ from test_state_writer import FIRST, SECOND, Race
 import hierophant  # test_state_writer puts scripts/ on sys.path
 import slack
 
+TOO_LATE = hierophant.LAST_ANSWER + datetime.timedelta(minutes=1)  # this long after the deadline nothing is answered
+
 
 class OneReply(Race):
     def reply(self, text="answer"):
@@ -82,6 +84,36 @@ sys.exit(code)
         self.assertEqual(self.run_script(*(command or self.command())).returncode, -signal.SIGKILL)
         with open(config, "w", encoding="utf-8") as f:
             f.write(before)
+
+    def asked(self, minutes_ago, text, user=ALICE):
+        return dict(msg(0, user, text), ts=f"{time.time() - minutes_ago * 60:.6f}")
+
+    def registered_hours_ago(self, *messages, hours=5):
+        """A run that these messages woke, in a thread registered hours ago, so that the deadline can come after them."""
+        threads = self.state("threads.json")
+        threads["threads"][0]["created_at"] = hierophant.iso(hierophant.now() - datetime.timedelta(hours=hours))
+        self.save("threads.json", threads)
+        self.wake(*messages)
+
+    def unanswered(self):
+        return {k: [m["text"] for m in v]
+                for k, v in json.loads(self.ok("state.py", "show").stdout)["unanswered"].items()}
+
+    def lost(self, message=FIRST, *, posted):
+        """A run whose adapter fails with no word on whether the reply to the message is in the thread."""
+        run_adapter = hierophant.run_adapter
+
+        def lose(*args):
+            if posted:
+                run_adapter(*args)
+            raise hierophant.AdapterError("adapter", "cannot run it: timed out after 120 seconds")
+        if self.state("pending.json") is None:
+            self.wake(message)
+        with mock.patch.object(hierophant, "run_adapter", lose):
+            code, _, err = self.main(slack, *self.command(message)[1:])
+        self.assertEqual(code, 1)
+        self.assertIn("nobody knows whether the reply is in the thread", err)
+        self.end_run()
 
 
 class TwoRuns(OneReply):
@@ -163,22 +195,6 @@ class Dies(OneReply):
         self.threads({ID: [PARENT, FIRST, msg(9, ALICE, "one more?")]})
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual(self.new_texts(), ["one more?"])
-
-    def lost(self, message=FIRST, *, posted):
-        """A run whose adapter fails with no word on whether the reply to the message is in the thread."""
-        run_adapter = hierophant.run_adapter
-
-        def lose(*args):
-            if posted:
-                run_adapter(*args)
-            raise hierophant.AdapterError("adapter", "cannot run it: timed out after 120 seconds")
-        if self.state("pending.json") is None:
-            self.wake(message)
-        with mock.patch.object(hierophant, "run_adapter", lose):
-            code, _, err = self.main(slack, *self.command(message)[1:])
-        self.assertEqual(code, 1)
-        self.assertIn("nobody knows whether the reply is in the thread", err)
-        self.end_run()
 
     def answer_through(self, script):
         """main(slack post) with an adapter that only runs this shell script."""
@@ -336,17 +352,13 @@ class Dies(OneReply):
             with self.subTest(posted=posted):
                 self.start_over()
                 self.lost(posted=posted)
-                self.expire()
+                self.expire(ago=TOO_LATE)
                 self.assertEqual(self.precheck().returncode, 0)
                 self.assertEqual([r["id"] for r in self.state("pending.json")["expired"]], [ID])
                 claim = json.loads(self.ok("state.py", "show").stdout)["progress"][ID]["posting"]
                 self.assertEqual((claim["up_to"], claim["text"]), (FIRST["ts"], "answer"))
                 read = json.loads(self.ok("slack.py", "read", ID).stdout)
                 self.assertEqual([m["text"] for m in read["messages"]], ["parent", "question?"] + ["answer"] * posted)
-
-    def unanswered(self):
-        return {k: [m["text"] for m in v]
-                for k, v in json.loads(self.ok("state.py", "show").stdout)["unanswered"].items()}
 
     def test_the_run_that_reports_an_expiry_is_told_what_a_run_was_too_late_to_answer(self):
         self.lost(posted=False)
@@ -390,16 +402,6 @@ class Dies(OneReply):
                 mine = ["mine?"] if reply_to_owner == "true" else []
                 self.assertEqual(self.unanswered(), {ID: mine + ["another question?"]})
 
-    def asked(self, minutes_ago, text, user=ALICE):
-        return dict(msg(0, user, text), ts=f"{time.time() - minutes_ago * 60:.6f}")
-
-    def registered_hours_ago(self, *messages):
-        """A run that these messages woke, in a thread registered 5 hours ago, so that the deadline can come after them."""
-        threads = self.state("threads.json")
-        threads["threads"][0]["created_at"] = hierophant.iso(hierophant.now() - datetime.timedelta(hours=5))
-        self.save("threads.json", threads)
-        self.wake(*messages)
-
     def read_and_told(self):
         """What the run that reports the end is told once it has read the thread, as SKILL.md says."""
         self.assertEqual(self.precheck().returncode, 0)
@@ -407,27 +409,27 @@ class Dies(OneReply):
         return self.unanswered()
 
     def test_the_run_that_reports_an_expiry_is_told_what_was_asked_during_a_consult_wait(self):
-        first, second = self.asked(100, "question?"), self.asked(50, "asked while it waits?")
-        self.registered_hours_ago(first)
+        first, second = self.asked(1600, "question?"), self.asked(1550, "asked while it waits?")
+        self.registered_hours_ago(first, hours=30)
         self.ok("state.py", "consult", ID, first["ts"])
         self.end_run()
         self.threads({ID: [PARENT, first, second, self.asked(0, "asked after the deadline?")]})
         self.assertEqual(self.precheck().returncode, 1, "it waits for the consult answer")
-        self.expire()
+        self.expire(ago=TOO_LATE)
         self.assertEqual(self.read_and_told(), {ID: ["question?", "asked while it waits?"]})
 
     def test_the_run_that_reports_an_expiry_is_told_what_was_asked_during_the_wait_for_a_lost_reply(self):
         for posted in (False, True):
             with self.subTest(posted=posted):
                 self.start_over()
-                first = self.asked(100, "question?")
-                self.registered_hours_ago(first)
+                first = self.asked(1600, "question?")
+                self.registered_hours_ago(first, hours=30)
                 self.lost(first, posted=posted)
                 with open(self.fixture, encoding="utf-8") as f:
                     thread = json.load(f)["threads"][ID]
-                self.threads({ID: thread + [self.asked(50, "asked while it waits?")]})
+                self.threads({ID: thread + [self.asked(1550, "asked while it waits?")]})
                 self.assertEqual(self.precheck().returncode, 1, "it waits for the reply")
-                self.expire()
+                self.expire(ago=TOO_LATE)
                 self.assertEqual(self.read_and_told(), {ID: ["question?", "asked while it waits?"]},
                                  "the lost reply itself is no message to answer")
 
