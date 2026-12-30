@@ -317,6 +317,16 @@ def set_yaml_path(
     return text
 
 
+def comment_out_section(text: str, key: str) -> str:
+    """The text with the top-level key and all under it as comments, which taking "# " off the lines undoes."""
+    lines = text.splitlines(keepends=True)
+    found, _, _ = _find_block_children(lines, 0, len(lines), -1, key)
+    if found is None:
+        return text
+    start, end = found[:2]
+    return "".join(lines[:start] + [f"# {line}" if line.strip() else line for line in lines[start:end]] + lines[end:])
+
+
 def patch_automation_worker_models(
     original_text: str,
     default_specs: dict[str, ModelSpec],

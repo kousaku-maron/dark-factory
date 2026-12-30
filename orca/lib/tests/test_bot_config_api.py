@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -1774,6 +1775,120 @@ class ReplySettingsApiTest(BotConfigApiFixtureTest):
         _write(self.cd_path, REPLIES_SAMPLE.replace("    # between\n", "    wont_fix_allowed: react\n"))
         self.assertEqual(self.values()[0], ("react", True))
         self.assertIn("wont_fix_allowed: react is not one of post, draft", self.entry()["settingsError"])
+
+
+AEROSMITH_GITHUB_SAMPLE = """# takes issues
+source: github  # not tickets
+repository: "example-org/example-app"
+issues:
+  # whose text the workers follow
+  authors:
+    - "@me"
+    - "github-actions[bot]"
+max_parallel_workers: 1
+
+labels:
+  maintenance:
+    description: "a defect that no screen shows"
+    action: repair
+"""
+
+
+class AerosmithSourceApiTest(BotConfigApiFixtureTest):
+    NOTION_KEYS = [
+        "source", "repository", "merge.draft", "merge.review", "merge.approved", "jev.enabled", "jev.timeout_seconds",
+        "jev.api_key_file", "max_parallel_workers", "post_fix_comments", "notion.exclude_statuses",
+        "notion.url_properties", "notion.data_source_id", "notion.assignee_user_id", "adapter", "state_dir"]
+    GITHUB_KEYS = [
+        "source", "repository", "issues.authors", "merge.draft", "merge.review", "merge.approved",
+        "max_parallel_workers", "post_fix_comments", "state_dir"]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.path = os.path.join(self.make_bot("alpha"), "config", "automations", "aerosmith.yaml")
+
+    def entry(self) -> dict:
+        code, snap = self.run_json("snapshot", "--bots-root", self.bots_root, "--skip-catalog")
+        self.assertEqual(code, 0, snap)
+        return snap["bots"][0]["automations"][0]
+
+    def shown(self) -> list[str]:
+        entry = self.entry()
+        self.assertIsNone(entry["settingsError"])
+        return [field["key"] for field in entry["settingsSchema"]]
+
+    def save(self, patch: dict, code: int = 0) -> dict:
+        got, res = self.run_json(
+            "save", "--bots-root", self.bots_root, "--skip-catalog",
+            payload={"target": {"kind": "automation_settings", "botDir": "alpha", "automation": "aerosmith"},
+                     "expectedSha256": _sha256_file(self.path), "patch": patch})
+        self.assertEqual(got, code, res)
+        return res
+
+    def test_github_shows_its_own_settings_and_defaults(self) -> None:
+        _write(self.path, AEROSMITH_GITHUB_SAMPLE)
+        self.assertEqual(self.shown(), self.GITHUB_KEYS)
+        settings = self.entry()["settings"]
+        self.assertEqual(settings["issues.authors"], ["@me", "github-actions[bot]"])
+        self.assertEqual({settings[f"merge.{state}"] for state in ("draft", "review", "approved")}, {"auto"})
+
+    def test_each_save_with_github_changes_only_its_own_lines(self) -> None:
+        for patch, old, new in (
+            ({"max_parallel_workers": 3}, "max_parallel_workers: 1\n", "max_parallel_workers: 3\n"),
+            ({"issues.authors": ["@me", "octocat"]}, '    - "github-actions[bot]"\n', '    - "octocat"\n'),
+            ({"repository": "example-org/other"}, "example-org/example-app", "example-org/other"),
+            ({"source": "github"}, "", ""),
+            ({"merge.review": "ask"}, "    action: repair\n", '    action: repair\n\nmerge:\n  review: "ask"\n'),
+            ({"post_fix_comments": True}, "    action: repair\n", "    action: repair\n\npost_fix_comments: true\n"),
+        ):
+            with self.subTest(patch=patch):
+                _write(self.path, AEROSMITH_GITHUB_SAMPLE)
+                self.save(patch)
+                self.assertEqual(_read(self.path), AEROSMITH_GITHUB_SAMPLE.replace(old, new))
+                self.assertEqual(self.shown(), self.GITHUB_KEYS)
+
+    def test_github_without_authors_goes_back_to_the_owner(self) -> None:
+        _write(self.path, AEROSMITH_GITHUB_SAMPLE)
+        self.save({"issues.authors": []})
+        self.assertEqual(self.shown(), self.GITHUB_KEYS)
+        self.assertEqual(self.entry()["settings"]["issues.authors"], ["@me"])
+
+    def test_github_refuses_the_settings_of_notion(self) -> None:
+        _write(self.path, AEROSMITH_GITHUB_SAMPLE)
+        for patch in ({"jev.enabled": True}, {"adapter": "x"}, {"notion.exclude_statuses": ["Done"]},
+                      {"issues.authors": ["not a login"]}):
+            self.assertEqual(self.save(patch, code=1)["code"], "validation_error")
+        self.assertEqual(_read(self.path), AEROSMITH_GITHUB_SAMPLE)
+
+    def test_notion_keeps_its_settings(self) -> None:
+        _write(self.path, AEROSMITH_FULL_SAMPLE)
+        self.assertEqual(self.shown(), self.NOTION_KEYS)
+        self.save({"max_parallel_workers": 3})
+        self.assertEqual(
+            _read(self.path), AEROSMITH_FULL_SAMPLE.replace("max_parallel_workers: 2", "max_parallel_workers: 3"))
+        self.assertEqual(self.save({"issues.authors": ["@me"]}, code=1)["code"], "validation_error")
+
+    def test_notion_to_github_and_back(self) -> None:
+        _write(self.path, AEROSMITH_FULL_SAMPLE)
+        self.save({"source": "github"})
+        text = _read(self.path)
+        self.assertEqual(self.shown(), self.GITHUB_KEYS)
+        self.assertEqual(set(parse_yaml(text)), {"source", "repository", "state_dir", "max_parallel_workers", "merge",
+                                                 "worker_models"})
+        self.assertIn('# notion:\n#   data_source_id: "00000000-', text)
+        self.save({"issues.authors": ["@me", "octocat"]})
+
+        # Without the settings of Notion the answer names what is missing, and the file stays.
+        text = _read(self.path)
+        self.assertIn("notion.data_source_id: missing", self.save({"source": "notion"}, code=1)["error"])
+        self.assertEqual(_read(self.path), text)
+
+        _write(self.path, re.sub(r"^# (?!aerosmith top)", "", text, flags=re.MULTILINE))
+        self.save({"source": "notion"})
+        self.assertEqual(self.shown(), self.NOTION_KEYS)
+        text = _read(self.path)
+        self.assertIn('# issues:\n#   authors:\n#     - "@me"\n#     - "octocat"\n', text)
+        self.assertEqual(parse_yaml(text), {**parse_yaml(AEROSMITH_FULL_SAMPLE), "source": "notion"})
 
 
 class VerificationSettingsApiTest(BotConfigApiFixtureTest):

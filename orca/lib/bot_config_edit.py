@@ -187,7 +187,7 @@ def prepare_edit(
         if not exists or old_text is None:
             raise ApiError("validation_error", f"automation config does not exist: {target_path}")
         try:
-            parse_yaml(old_text)
+            settings_spec = settings_spec.for_config(parse_yaml(old_text))
         except YamlError as e:
             raise ApiError("validation_error", f"{target_path}: {e}") from None
         patch = validate_settings_patch(settings_spec, payload.get("patch"))

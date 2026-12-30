@@ -8,7 +8,7 @@ from typing import Any
 
 from automation_settings import AutomationSettingsSpec, SettingFieldSpec
 from bot_config_errors import ApiError
-from bot_config_yaml import set_yaml_path
+from bot_config_yaml import comment_out_section, set_yaml_path
 from yaml_subset import parse_yaml
 
 
@@ -179,4 +179,7 @@ def patch_automation_settings(
     for key, value in patch.items():
         field = field_map[key]
         updated = set_yaml_path(updated, field, value)
+        if field.comments_out:
+            for section in field.comments_out.get(value, ()):
+                updated = comment_out_section(updated, section)
     return updated
