@@ -4,6 +4,7 @@ that died. Runs the real scripts against tests/fake_gh.py and tests/fake_orca.py
 import datetime
 import json
 import os
+import tempfile
 import time
 import unittest
 
@@ -601,6 +602,30 @@ class Limit(TurnCase):
         self.tick()
         self.assertIn("stacked: waits for", self.waiting(2))
         self.assertEqual(self.waiting(7), "ready: waits for a free slot")
+
+    def precheck_with_time_for_one_comparison(self, *nodes):
+        scripts = tempfile.mkdtemp(dir=self.home)
+        with open(os.path.join(scripts, "precheck.py"), "w", encoding="utf-8") as f:
+            f.write(f"import sys\nsys.path.insert(0, {test_moody_blues.SCRIPTS!r})\nimport precheck\n"
+                    "precheck.CARRY_OVER_SECONDS = -1\nsys.exit(precheck.main(sys.argv[1:]))\n")
+        self.gh["prs"] = list(nodes)
+        with open(self.fixture, "w", encoding="utf-8") as f:
+            json.dump({"viewer": "alice", "repos": [REPO, OTHER_REPO], **self.gh}, f)
+        return self.run_script("precheck.py", scripts=scripts)
+
+    def test_a_pr_that_starts_next_is_not_said_to_wait_for_a_pr_nobody_compared_yet(self):
+        self.config("max_parallel_workers: 2")
+        self.assertEqual(self.tick(pr_node(8, sha=sha(8)), pr_node(9, sha=sha(9))), [8, 9])
+        green = [pr_node(n, sha=sha(n)) for n in (1, 2, 3)]
+        checking = [pr_node(n, sha=sha(n), **CI_RUNS) for n in (1, 2)]
+        self.tick(*checking, green[2])
+        self.assertEqual(self.waiting(3), "ready: waits for a free slot")
+        self.edit_state("heads.json", lambda h: [h["prs"][key(n)].update(seen_at=ago(minutes=10 - n)) for n in (1, 2, 3)])
+        self.edit_state("workers.json", lambda w: w.clear())
+        self.assertEqual(self.precheck_with_time_for_one_comparison(*green).returncode, 0)
+        self.assertEqual([self.waiting(n) for n in (1, 2, 3)],
+                         ["ready: starts next", "ready: not yet compared with its verified head", "ready: starts next"])
+        self.assertEqual([self.numbered(record["key"]) for record in self.start_all()], [1, 3])
 
 
 class LostWorkers(TurnCase):

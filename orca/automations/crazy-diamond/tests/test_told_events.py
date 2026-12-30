@@ -171,6 +171,94 @@ class TellsTheRunningWorker(Agent, StackCase):
         self.assertEqual([e["kind"] for e in self.workers()[key(1)]["events"]], ["conflict", "comment"])
 
 
+class WhileAWorkerStarts(Agent, StackCase):
+    """An agent that a worker's report woke got PR 1 from `state.py next` and starts its worker, which has no dispatch yet,
+    when another agent routes a comment on that PR."""
+
+    def setUp(self):
+        super().setUp()
+        self.baseline(pr_node(1), pr_node(2))
+        self.set_prs(pr_node(1, **CONFLICT), pr_node(2))
+        self.first = self.claim("conflict")
+        self.assertEqual(self.route(self.first)["to"], "queue")
+        self.finish()
+        r = self.run_script("state.py", "next")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.record = json.loads(r.stdout)
+        self.set_prs(pr_node(1, **CONFLICT, **REMARK), pr_node(2))
+        self.event = self.claim("comment")
+
+    def assert_the_comment_is_not_lost(self):
+        """The first worker ends, and it was never told of the comment. The comment starts the next one."""
+        self.started(key(1), self.record["run"], "ctx_first")
+        self.done(1)
+        self.die()
+        self.assertEqual(self.route(self.claim("comment"))["to"], "queue")
+        [record] = self.start_all()
+        self.assertEqual([e["kind"] for e in record["events"]], ["comment"])
+
+    def test_an_agent_that_acks_without_telling_loses_nothing(self):
+        self.route(self.event)
+        self.assertIn("route it again", self.ack(self.event, code=1).stderr)
+        self.assert_the_comment_is_not_lost()
+
+    def test_an_agent_that_finishes_without_telling_loses_nothing(self):
+        self.route(self.event)
+        r = self.run_script("state.py", "finish", self.state_file("processing.json")["generated_at"])
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(self.event["key"], r.stderr)
+        self.assert_the_comment_is_not_lost()
+
+    def test_it_waits_and_goes_to_the_worker_once_that_has_a_dispatch(self):
+        self.assertEqual(self.route(self.event), {"to": "wait", "key": key(1)})
+        self.assertEqual(self.route(self.event)["to"], "wait")
+        self.started(key(1), self.record["run"], "ctx_first")
+        answer = self.route(self.event)
+        self.assertEqual((answer["to"], answer["dispatch"]), ("worker", "ctx_first"))
+        self.ack(self.event)
+        self.finish()
+        self.assertEqual([e["kind"] for e in self.workers()[key(1)]["events"]], ["conflict", "comment"])
+
+    def test_it_goes_to_the_queue_when_the_start_is_given_up(self):
+        self.assertEqual(self.route(self.event)["to"], "wait")
+        self.die()
+        self.edit_state("workers.json", lambda w: w[key(1)].update(started_at=minutes_ago(16)))
+        self.assertEqual(self.route(self.claim("comment"))["to"], "queue")
+        [record] = self.start_all()
+        self.assertEqual([e["kind"] for e in record["events"]], ["conflict", "comment"])
+
+    def test_what_next_gave_to_the_starting_worker_does_not_wait(self):
+        """An agent died after `route` queued the event and before it marked it, so the event comes again."""
+        self.edit_state("processing.json", lambda p: p["events"].append(self.first))
+        self.assertEqual(self.route(self.first), {"to": "queue", "key": key(1)})
+        self.assertEqual([e["kind"] for e in self.workers()[key(1)]["events"]], ["conflict"])
+
+
+class TheSameEventTwice(Agent, StackCase):
+    """A claim can hold one twice, when an agent claimed pending.json while a precheck read GitHub and then died."""
+
+    def setUp(self):
+        super().setUp()
+        self.baseline(pr_node(1), pr_node(2))
+        self.set_prs(pr_node(1, **CONFLICT), pr_node(2))
+
+    def twice(self, kind):
+        event = self.claim(kind)
+        self.edit_state("processing.json", lambda p: p["events"].append(dict(event)))
+        return event
+
+    def test_one_route_ends_both(self):
+        self.assertEqual(self.route(self.twice("conflict"))["to"], "queue")
+        self.finish()
+
+    def test_one_ack_ends_both(self):
+        self.config(actions={"conflict": "notify"})
+        event = self.twice("conflict")
+        self.assertEqual(self.route(event)["to"], "owner")
+        self.ack(event)
+        self.finish()
+
+
 class Refuses(Agent, StackCase):
     def test_an_event_that_is_not_claimed(self):
         self.assertIn("is not an event in processing.json", self.ack({"key": "nope"}, code=1).stderr)

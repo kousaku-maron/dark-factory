@@ -372,7 +372,8 @@ class _Board:
 
     def waiting(self, free_slots, memory_waits):
         """{key: SavedHead.waiting}"""
-        said, starting = {}, self.ready()[:free_slots]
+        said = {}
+        starting = [key for key in self.ready() if self.heads[key]["needs_worker"] is not None][:free_slots]
         for key, s in self.standings.items():
             if s != READY:
                 said[key] = STOPS.get(s) or MOVES[s]

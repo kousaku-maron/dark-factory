@@ -78,7 +78,7 @@ class ReportHome(QuestionHome):
         self.assertNotIn("Traceback", r.stderr)
         if self.state_file("pending.json"):
             self.assertEqual(self.run_script("state.py", "claim").returncode, 0)
-            self.finish()
+            self.drop_claim()
         self.wait_for_sender()
         return r
 

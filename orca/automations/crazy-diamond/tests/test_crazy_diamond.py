@@ -162,13 +162,17 @@ class BotHome(unittest.TestCase):
         r = self.run_script("state.py", "finish", self.state_file("processing.json")["generated_at"])
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def drop_claim(self):
+        """The claim is over, as after an agent that routed all of it, and none of its events left a trace."""
+        os.remove(os.path.join(self.state, "processing.json"))
+
     def events(self):
         """Runs the precheck, asserts it wrote pending.json, claims it, and returns its events."""
         r = self.precheck()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         claimed = self.run_script("state.py", "claim")
         self.assertEqual(claimed.returncode, 0, claimed.stderr)
-        self.finish()
+        self.drop_claim()
         return json.loads(claimed.stdout)["events"]
 
     def assert_quiet(self):
@@ -905,7 +909,7 @@ class HoldExpiry(BotHome):
         self.assertEqual(self.run_script("state.py", "ack-event", expired["key"]).returncode, 0)
         self.assertEqual(self.state_file("holds.json")["holds"], {})
         self.assertEqual(self.route(expired["key"]), "none")
-        self.finish()
+        self.drop_claim()
         self.assert_quiet()
 
     def test_a_hold_released_or_renewed_before_routing_routes_to_none(self):
@@ -1284,7 +1288,10 @@ print({answer!r})
         self.assertEqual(ev["worker_model"],
                          {"agent": "claude", "model": "global-m", "effort": "high", "source": "global"})
         self.assertEqual(ev["worker_start_args"], ["--agent", "claude", "--model", "global-m", "--effort", "high"])
-        self.assertEqual(self.next_worker()["worker_model"]["source"], "global")
+        rec = self.next_worker()
+        self.assertEqual(rec["worker_model"]["source"], "global")
+        done = self.run_script("state.py", "done", rec["key"], "--run", rec["run"], "--head-sha", "sha1")
+        self.assertEqual(done.returncode, 0, done.stderr)
 
         other_root = tempfile.mkdtemp(prefix="crazy-diamond-other-root.")
         self.addCleanup(shutil.rmtree, other_root)
@@ -1734,7 +1741,7 @@ class RoundLimitsTests(BotHome):
         self.assertEqual([c["id"] for c in lr["detail"]["blocked_comments"]], ["C3"])
         route = json.loads(self.run_script("state.py", "route", lr["key"]).stdout)
         self.assertEqual(route["to"], "owner")
-        self.finish()
+        self.drop_claim()
         # Never calls gh to post comments (only the GraphQL search call happened)
         self.assertEqual(len(self.calls()), calls_before + 1)
         self.assertTrue(self.calls()[-1]["search"])
@@ -2088,7 +2095,7 @@ class VerifierTests(BotHome):
         self.assertIn("root must be an object", r.stderr)
         self.assertIn("non-file verifier artifact", r.stderr)
         claimed = json.loads(self.run_script("state.py", "claim").stdout)["events"]
-        self.finish()
+        self.drop_claim()
         self.assertEqual([(e["kind"], e["pr"]["key"]) for e in claimed], [("verifier", f"{REPO}#12")])
         self.assertIsNone(claimed[0]["detail"]["blocking"][0]["line"])
 
@@ -2213,7 +2220,7 @@ class VerifierTests(BotHome):
         self.assertNotIn("worker_model", claimed[0])
         route = json.loads(self.run_script("state.py", "route", claimed[0]["key"]).stdout)
         self.assertEqual(route["to"], "owner")
-        self.finish()
+        self.drop_claim()
 
         # ignore: recorded, wakes nobody
         self.enable_verifier(actions={"verifier": "ignore"})
@@ -2577,7 +2584,7 @@ class VerifierTriageTests(BotHome):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("skipping invalid verifier triage entry", r.stderr)
         claimed = json.loads(self.run_script("state.py", "claim").stdout)["events"]
-        self.finish()
+        self.drop_claim()
         self.assertEqual(len(claimed), 1)
         self.assertEqual([b["fingerprint"] for b in claimed[0]["detail"]["blocking"]], [fp_a, fp_b])
 
@@ -2597,7 +2604,7 @@ class VerifierTriageTests(BotHome):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("skipping invalid verifier triage entry", r.stderr)
         claimed = json.loads(self.run_script("state.py", "claim").stdout)["events"]
-        self.finish()
+        self.drop_claim()
         self.assertEqual(len(claimed), 1)
         self.assertEqual(claimed[0]["detail"]["blocking"], [{
             "fingerprint": fp_b,

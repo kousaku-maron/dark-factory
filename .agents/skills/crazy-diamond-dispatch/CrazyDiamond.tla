@@ -37,8 +37,12 @@
 (*   Route          state.py route: a conflict queues the PR's record, and *)
 (*                  is then marked routed in processing.json; one for a    *)
 (*                  running worker, and a hold_expired, change nothing     *)
-(*                  yet, and the agent tells the worker or the owner. It   *)
+(*                  yet, and the agent tells the worker or the owner. A    *)
+(*                  conflict for a worker with no dispatch waits, unless   *)
+(*                  that worker was given it: then it is marked routed. It *)
 (*                  does nothing when the event is not in that file        *)
+(*   LeaveOpen      SKILL.md step 2: `route` still says "wait", and the    *)
+(*                  agent ends without finish                              *)
 (*   Ack            state.py ack-event, after the agent told them: marks   *)
 (*                  the event routed, and removes the expired hold. A      *)
 (*                  conflict whose record went meanwhile is routed again   *)
@@ -93,6 +97,7 @@ CONSTANTS
     StartCheck,       \* the worker stops when the branch is not at the record's head_sha
     RetryAfterReject, \* TRUE: a worker whose push is rejected pulls and pushes again
     RouteChecksUntil, \* route and ack-event take a hold for the expired one only when its until matches the event's
+    WaitForDispatch,  \* an event for a worker that has no dispatch yet stays open, because nobody can tell that worker
     AckAfterTelling,  \* an event is marked routed, and its hold removed, after the owner or the worker was told, not before
     Reconcile,        \* the precheck queues the PR of a lost worker again
     AskAgain,         \* the precheck asks Orca again about a worker it said has ended, before it gives it up
@@ -233,8 +238,14 @@ PLook ==
 \* The agent of processing.json works, and did not touch the file for 60 minutes.
 LooksDead == pre = "idle" /\ ~pending.on /\ AgentWorks /\ long < MaxLong
 
+\* The precheck that takes over the processing.json of a run that ended does so 60 minutes after its last sign. A record that
+\* had no dispatch then is past its 15 minutes, and the same precheck gives it up. A session may have started that worker
+\* since and died, which only the configs with SlowRuns have.
+GiveUpFirst == Reconcile /\ ~SlowRuns /\ proc.on /\ ~AgentWorks /\ rec.st = "running" /\ ~rec.disp
+               /\ (\A s \in Sessions : ~sess[s].cur) /\ (\A w \in Workers : ~cdw[w].cur)
+
 PRead ==
-    /\ (pre = "idle" /\ ~Busy) \/ pre = "reading" \/ LooksDead
+    /\ ((pre = "idle" /\ ~Busy) \/ pre = "reading" \/ LooksDead) /\ ~GiveUpFirst
     /\ long' = IF LooksDead THEN long + 1 ELSE long
     /\ LET began   == KeepWorking /\ pre = "reading" /\ AgentWorks
            fire    == gh.conflict /\ ~seen /\ MayWake(hold, now)
@@ -322,7 +333,19 @@ Told(e) == IF e.k = "expiry" THEN [notes EXCEPT ![e.v] = @ + 1] ELSE notes
 
 \* An event for the owner or for a running worker. route writes nothing about it, so to die between route and telling is
 \* to die before route, and both are one step. With AckAfterTelling = FALSE this step marks it, and Ack tells.
-Telling(e) == IF e.k = "conflict" THEN rec.st = "running" ELSE hold # NoHold /\ (RouteChecksUntil => hold = e.v)
+Telling(e) == IF e.k = "conflict" THEN rec.st = "running" /\ (WaitForDispatch => rec.disp)
+              ELSE hold # NoHold /\ (RouteChecksUntil => hold = e.v)
+
+\* A conflict for a worker that is only just starting. The worker was given it when the record had it before `next`, and then
+\* Route marks it routed. Otherwise it waits: no step of Route, or LeaveOpen. The record of the model does not say which
+\* conflicts it had, so both may happen.
+Waits(e) == WaitForDispatch /\ e.k = "conflict" /\ rec.st = "running" /\ ~rec.disp
+
+LeaveOpen(s) ==
+    /\ sess[s].pc = "route" /\ sess[s].ev # {} /\ \A e \in sess[s].ev : Waits(e)
+    /\ SetPc(s, "idle")
+    /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, rec, cdw, hold, holder, nholds,
+                   crashes, notes, badPush, stops, ran, long>>
 
 Route(s) ==
     /\ sess[s].pc = "route"
@@ -508,8 +531,8 @@ HolderCrash ==
 
 Progress ==
     \/ Tick \/ PLook \/ PRead \/ PWriteSeen \/ GiveUp
-    \/ \E s \in Sessions : Claim(s) \/ Route(s) \/ Ack(s) \/ Next(s) \/ NextRead(s) \/ NextWrite(s) \/ Start(s)
-                           \/ Finish(s) \/ Done(s)
+    \/ \E s \in Sessions : Claim(s) \/ Route(s) \/ LeaveOpen(s) \/ Ack(s) \/ Next(s) \/ NextRead(s) \/ NextWrite(s)
+                           \/ Start(s) \/ Finish(s) \/ Done(s)
     \/ \E w \in Workers : WorkerStarted(w) \/ WorkerCheck(w) \/ WorkerPush(w)
 
 NextStep ==
@@ -521,8 +544,8 @@ NextStep ==
 
 Spec == Init /\ [][NextStep]_vars
         /\ WF_vars(Tick) /\ WF_vars(PLook) /\ WF_vars(PRead) /\ WF_vars(PWriteSeen) /\ WF_vars(GiveUp) /\ WF_vars(HoldCheck)
-        /\ \A s \in Sessions : WF_vars(Claim(s) \/ Route(s) \/ Ack(s) \/ Next(s) \/ NextRead(s) \/ NextWrite(s) \/ Start(s)
-                                       \/ Finish(s) \/ Done(s))
+        /\ \A s \in Sessions : WF_vars(Claim(s) \/ Route(s) \/ LeaveOpen(s) \/ Ack(s) \/ Next(s) \/ NextRead(s) \/ NextWrite(s)
+                                       \/ Start(s) \/ Finish(s) \/ Done(s))
         /\ \A w \in Workers : WF_vars(WorkerStarted(w) \/ WorkerCheck(w) \/ WorkerPush(w))
 
 ----------------------------------------------------------------------------
@@ -558,6 +581,12 @@ OneNoticePerExpiry == \A u \in Times : notes[u] <= 1 + crashes + long
 
 \* An agent that routes still has the processing.json it claimed, unless a precheck took it for dead.
 EventsKept == \A s \in Sessions : (sess[s].pc \in {"route", "ack"} /\ ~sess[s].dead) => proc.on /\ proc.owner = s
+
+\* A handoff to a running worker has a dispatch to go to. While a precheck takes a session for dead, the record can change
+\* under it, and ack-event then sends it back to route.
+HandoffHasAddress ==
+    \A s \in Sessions : (long = 0 /\ sess[s].pc = "ack" /\ rec.st = "running" /\ \E e \in sess[s].tell : e.k = "conflict")
+        => rec.disp
 
 \* A crashed hold-taker's hold leaves holds.json, and the owner is told.
 HoldLeavesAndIsTold == holder.st = "crashed" ~> (hold = NoHold /\ \E u \in Times : notes[u] >= 1)

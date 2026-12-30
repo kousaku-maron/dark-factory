@@ -204,7 +204,8 @@ class Events(Race):
         late = self.run_script("state.py", "finish", first)
         self.assertEqual((late.returncode, late.stderr),
                          (1, "processing.json holds the events of another claim; nothing was deleted\n"))
-        self.assertEqual(self.run_script("state.py", "route", self.event["key"]).returncode, 0)
+        for ev in self.state_file("processing.json")["events"]:
+            self.assertEqual(self.run_script("state.py", "route", ev["key"]).returncode, 0)
         self.finish()
         self.assertIsNone(self.state_file("processing.json"))
         self.assertEqual(self.run_script("state.py", "finish", first).returncode, 0)
