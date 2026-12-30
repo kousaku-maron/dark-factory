@@ -234,6 +234,31 @@ class WhileAWorkerStarts(Agent, StackCase):
         self.assertEqual([e["kind"] for e in self.workers()[key(1)]["events"]], ["conflict"])
 
 
+class TheSameEventTwice(Agent, StackCase):
+    """A claim can hold one twice, when an agent claimed pending.json while a precheck read GitHub and then died."""
+
+    def setUp(self):
+        super().setUp()
+        self.baseline(pr_node(1), pr_node(2))
+        self.set_prs(pr_node(1, **CONFLICT), pr_node(2))
+
+    def twice(self, kind):
+        event = self.claim(kind)
+        self.edit_state("processing.json", lambda p: p["events"].append(dict(event)))
+        return event
+
+    def test_one_route_ends_both(self):
+        self.assertEqual(self.route(self.twice("conflict"))["to"], "queue")
+        self.finish()
+
+    def test_one_ack_ends_both(self):
+        self.config(actions={"conflict": "notify"})
+        event = self.twice("conflict")
+        self.assertEqual(self.route(event)["to"], "owner")
+        self.ack(event)
+        self.finish()
+
+
 class Refuses(Agent, StackCase):
     def test_an_event_that_is_not_claimed(self):
         self.assertIn("is not an event in processing.json", self.ack({"key": "nope"}, code=1).stderr)

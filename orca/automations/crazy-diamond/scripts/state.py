@@ -162,6 +162,13 @@ def claimed_event(state, key):
     return processing, ev
 
 
+def mark_routed(processing, key):
+    """Ends every copy of the event: a claim can hold it twice, from two prechecks."""
+    for ev in processing["events"]:
+        if ev["key"] == key:
+            ev["routed"] = True
+
+
 def route(state, writer, key):
     """Prints where one claimed event goes. One that the agent has to tell someone about stays open until ack_event, so
     that the precheck gives it to the next run when this one dies first."""
@@ -170,7 +177,7 @@ def route(state, writer, key):
         return 1
     answer = destination(state, writer, {k: v for k, v in ev.items() if k != "routed"})
     if answer["to"] in ("queue", "none"):
-        ev["routed"] = True
+        mark_routed(processing, key)
     writer.write_processing(processing)  # in any case: its age says that the agent works
     return cli_args.emit(answer)
 
@@ -230,7 +237,7 @@ def ack_event(state, writer, key):
             print(f"{key} is with no worker of {ev['pr']['key']} any more; nothing was acknowledged, route it again",
                   file=sys.stderr)
             return 1
-    ev["routed"] = True
+    mark_routed(processing, key)
     writer.write_processing(processing)
     print(f"acknowledged: {key}")
     return 0

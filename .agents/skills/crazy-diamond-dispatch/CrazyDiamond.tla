@@ -238,8 +238,9 @@ PLook ==
 \* The agent of processing.json works, and did not touch the file for 60 minutes.
 LooksDead == pre = "idle" /\ ~pending.on /\ AgentWorks /\ long < MaxLong
 
-\* The precheck that takes over the processing.json of a run that ended, 60 minutes after its last sign, finds a record that
-\* had no dispatch then past its 15 minutes, and gives it up in the same run. A slow run may have started that worker since.
+\* The precheck that takes over the processing.json of a run that ended does so 60 minutes after its last sign. A record that
+\* had no dispatch then is past its 15 minutes, and the same precheck gives it up. A session may have started that worker
+\* since and died, which only the configs with SlowRuns have.
 GiveUpFirst == Reconcile /\ ~SlowRuns /\ proc.on /\ ~AgentWorks /\ rec.st = "running" /\ ~rec.disp
                /\ (\A s \in Sessions : ~sess[s].cur) /\ (\A w \in Workers : ~cdw[w].cur)
 
