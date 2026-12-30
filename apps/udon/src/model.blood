@@ -1,0 +1,174 @@
+/// What udon keeps and says: one queue of orders for the whole machine. An order is one piece of work for an agent. udon
+/// knows no program that uses it.
+/// Times are milliseconds since 1970.
+namespace udon
+
+/// The format of the file and of every message. A change that an older udon would misread raises it.
+pub const FORMAT: u64 = 1
+
+/// Why an order may not start. udon itself gives the reasons no_slot and no_memory; every other one comes from the source.
+@derive(std.Json, Eq)
+pub struct Wait {
+    pub reason: str
+    pub detail: str = ""
+}
+
+/// The free memory in bytes, and the percentage of time in which programs waited for memory, where the system tells it.
+@derive(std.Json, Copy, Eq)
+pub struct Memory {
+    pub free: u64
+    pub pressure: Option<f64>
+}
+
+/// What an order asks for, in the words of its source. udon keeps it and gives it back, and reads none of it.
+@derive(std.Json, Eq)
+pub struct Slip {
+    pub kind: str = ""
+    pub title: str = ""
+    /// Why the order has its place in the queue.
+    pub why: str = ""
+    /// The name of the way to start the order, for the program that takes it. udon starts nothing.
+    pub starter: str = ""
+    pub content: std.json.Value = std.json.Value.Null
+}
+
+/// Taken: `next` gave the order away under this ticket, and it is due back `within_ms` after `at` unless it runs by then.
+@derive(std.Json, Eq)
+pub enum State {
+    Waiting
+    Taken { ticket: u64, at: i64, within_ms: i64 }
+    Running { run: str, since: i64 }
+}
+
+/// `source` names who put the order in and does it, in words of the caller's choice. An `id` is unique only within it, and
+/// each source changes only its own orders. `tries` counts how often the order was taken since it last ran.
+@derive(std.Json, Eq)
+pub struct Order {
+    pub source: str
+    pub id: str
+    pub slip: Slip
+    pub waits: Vec<Wait>
+    pub tries: u64
+    pub state: State
+}
+
+@derive(std.Json, Eq)
+pub struct Source {
+    pub name: str
+    pub max_running: u64
+}
+
+/// The place in `orders` is the only priority there is. `memory` is what the last `next` was told.
+@derive(std.Json, Eq)
+pub struct Queue {
+    pub format: u64
+    pub next_ticket: u64
+    pub memory: Option<Memory>
+    pub sources: Vec<Source>
+    pub orders: Vec<Order>
+}
+
+/// `run` names the worker that has the order, or is empty while none has.
+@derive(std.Json)
+pub struct ReportedOrder {
+    pub id: str
+    pub kind: str = ""
+    pub title: str = ""
+    pub why: str = ""
+    pub starter: str = ""
+    pub content: std.json.Value = std.json.Value.Null
+    pub run: str = ""
+    pub waits: Vec<Wait> = []
+}
+
+/// All orders of a source that have not ended.
+@derive(std.Json)
+pub struct Report {
+    pub format: u64
+    pub source: str
+    pub max_running: u64
+    pub orders: Vec<ReportedOrder>
+}
+
+/// `start_within` is in seconds.
+@derive(std.Json, Copy)
+pub struct NextCall {
+    pub format: u64
+    pub memory: Option<Memory>
+    pub start_within: i64
+}
+
+@derive(std.Json, Eq)
+pub struct Take {
+    pub ticket: u64
+    pub source: str
+    pub id: str
+    pub kind: str
+    pub title: str
+    pub why: str
+    pub starter: str
+    pub content: std.json.Value
+    pub tries: u64
+}
+
+@derive(std.Json, Eq)
+pub struct WaitingOrder {
+    pub source: str
+    pub id: str
+    pub reason: str
+    pub detail: str
+}
+
+/// In every answer, `trouble` is what udon found broken and went on without.
+@derive(std.Json)
+pub struct Done {
+    pub format: u64
+    pub trouble: Vec<str>
+}
+
+@derive(std.Json)
+pub struct NextAnswer {
+    pub format: u64
+    pub take: Vec<Take>
+    pub waits: Vec<WaitingOrder>
+    pub trouble: Vec<str>
+}
+
+@derive(std.Json)
+pub struct BackAnswer {
+    pub format: u64
+    pub returned: bool
+    pub trouble: Vec<str>
+}
+
+@derive(std.Json)
+pub struct WithdrawAnswer {
+    pub format: u64
+    pub withdrawn: bool
+    pub trouble: Vec<str>
+}
+
+/// `state` is "waiting", "taken" or "running". A waiting order with an empty `reason` could start right now.
+@derive(std.Json)
+pub struct Row {
+    pub place: u64
+    pub source: str
+    pub id: str
+    pub kind: str
+    pub title: str
+    pub why: str
+    pub starter: str
+    pub content: std.json.Value
+    pub state: str
+    pub run: str
+    pub tries: u64
+    pub reason: str
+    pub detail: str
+}
+
+@derive(std.Json)
+pub struct Listing {
+    pub format: u64
+    pub orders: Vec<Row>
+    pub trouble: Vec<str>
+}

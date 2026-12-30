@@ -1,0 +1,72 @@
+/// The one file of udon, queue.json, read and written under the lock .udon.lock beside it.
+///
+/// Rules for all of src/, because of open compiler bugs that change what a program does without a word
+/// (tests/check-style.awk checks them):
+/// - #5452: no `?` and no `try` in a function that returns Result or Option. Use `fails`.
+/// - #9078: no closure that fails, and no `@inline`. Release the lock with `defer`.
+/// - #5652: no closure that returns a Result and uses `?`.
+namespace udon
+
+pub const LOCK_SECONDS: i64 = 10
+
+/// The queue is of a newer udon than this one.
+pub struct NewerFormat { pub path: str }
+
+@derive(std.Json, Copy)
+priv struct Head { format: u64 }
+
+priv enum Loaded {
+    Newer
+    Broken { why: str }
+    Ready { queue: Queue }
+}
+
+pub struct Folder { pub dir: str }
+
+pub fn Folder.queue_path(f: Folder) -> str { "${f.dir}/queue.json" }
+
+/// std locks the hidden file beside this name: .udon.lock.
+pub fn Folder.lock_name(f: Folder) -> str { "${f.dir}/udon" }
+
+/// Deletes the half-written files of calls that were killed. Only the holder of the lock writes, so all of them are.
+pub fn Folder.sweep(f: Folder) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(f.dir)? {
+        if entry.name.contains(".blood-tmp-") { std.sys.Fs.remove("${f.dir}/${entry.name}")? }
+    }
+}
+
+priv fn read(path: str) -> Loaded needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text: str = ""
+    try { text = std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => return .Broken("not UTF-8"),
+        std.sys.IoError { kind, path: at } => fail std.sys.IoError { kind, path: at },
+    }
+    let format: u64 = 0
+    try { format = std.json.decode<Head>(text)?.format } catch {
+        std.json.Bad { at, .. } => return .Broken("no format, at byte $at"),
+    }
+    if format > FORMAT { return .Newer }
+    if format < FORMAT { return .Broken("there is no format $format") }
+    try { .Ready(std.json.decode<Queue>(text)?) } catch {
+        std.json.Bad { at, expected, .. } => .Broken("$expected expected at byte $at"),
+    }
+}
+
+/// The saved queue. A broken one is put aside: the next report of each source fills the queue again.
+pub fn Folder.load(f: Folder, mut trouble: Vec<str>, now: i64) -> Queue needs { std.sys.Fs } fails { std.sys.IoError, NewerFormat } {
+    let path = f.queue_path()
+    if !std.sys.Fs.exists(path)? { return Queue.empty(now) }
+    match move read(path)? {
+        .Ready(queue) => queue,
+        .Newer => fail NewerFormat { path },
+        .Broken(why) => {
+            std.sys.Fs.rename(path, "$path.broken")?
+            trouble.push("$path was broken ($why) and is put aside as $path.broken")
+            Queue.empty(now)
+        }
+    }
+}
+
+pub fn Folder.save(f: Folder, queue: Queue) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_durable(f.queue_path(), std.json.encode(queue), std.os.SyncMode.Stable)?
+}

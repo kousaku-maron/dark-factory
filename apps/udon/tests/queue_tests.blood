@@ -1,0 +1,350 @@
+/// The rules of the queue one by one, and then a long random run that checks what must always hold.
+namespace udon
+
+const NOW: i64 = 1_800_000_000_000
+const SECOND: i64 = 1_000
+const LIMIT_MS: i64 = 300_000
+const PLENTY: Memory = Memory { free: 1_000_000_000_000, pressure: .Some(0.0) }
+
+priv fn waiting(id: str) -> ReportedOrder { ReportedOrder { id: id.clone() } }
+
+priv fn running(id: str, run: str) -> ReportedOrder { ReportedOrder { id: id.clone(), run: run.clone() } }
+
+priv fn blocked(id: str) -> ReportedOrder {
+    ReportedOrder { id: id.clone(), waits: [Wait { reason: "stacked", detail: "first" }, Wait { reason: "held", detail: "second" }] }
+}
+
+priv fn report(source: str, max_running: u64, orders: Vec<ReportedOrder>) -> Report {
+    Report { format: FORMAT, source: source.clone(), max_running, orders: orders.clone() }
+}
+
+priv fn memory_for(orders: u64) -> Option<Memory> { Option.Some(Memory { free: orders * ORDER_MEMORY + 1, pressure: .None }) }
+
+/// Each order of the queue in one word: its source, its id and the first letter of its state.
+priv fn seen(q: Queue) -> str {
+    let words = ""
+    for row in rows(q, NOW) { words.push("${row.source}/${row.id}:${row.state} ") }
+    words
+}
+
+priv fn taken(answer: NextAnswer) -> str {
+    let words = ""
+    for t in answer.take { words.push("${t.source}/${t.id} ") }
+    words
+}
+
+priv fn reasons(answer: NextAnswer) -> str {
+    let words = ""
+    for w in answer.waits { words.push("${w.id}=${w.reason} ") }
+    words
+}
+
+test "a new order goes to the end, and a known one keeps its place whatever the report's order" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 1, [waiting("1"), waiting("2")]), NOW)
+    put(mut q, report("b", 1, [waiting("1")]), NOW)
+    put(mut q, report("a", 1, [waiting("4"), waiting("2"), waiting("3"), waiting("1")]), NOW)
+    assert seen(q) == "a/1:waiting a/2:waiting b/1:waiting a/4:waiting a/3:waiting "
+}
+
+test "an order that the report leaves out is gone in every state, and other sources keep theirs" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("b", 1, [waiting("1")]), NOW)
+    put(mut q, report("a", 2, [running("1", "w"), waiting("2"), waiting("3")]), NOW)
+    let _ = next(mut q, .Some(PLENTY), LIMIT_MS, NOW)
+    assert seen(q) == "b/1:taken a/1:running a/2:taken a/3:waiting "
+    put(mut q, report("a", 2, []), NOW)
+    assert seen(q) == "b/1:taken "
+}
+
+test "the report changes the waits of an order" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 1, [blocked("1")]), NOW)
+    assert reasons(next(mut q, .Some(PLENTY), LIMIT_MS, NOW)) == "1=stacked "
+    put(mut q, report("a", 1, [waiting("1")]), NOW)
+    assert taken(next(mut q, .Some(PLENTY), LIMIT_MS, NOW)) == "a/1 "
+}
+
+test "a run makes an order run from any state, and the time counts from its first report" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 1, [waiting("1"), waiting("2")]), NOW)
+    let _ = next(mut q, .Some(PLENTY), LIMIT_MS, NOW)
+    assert q.orders[0].tries == 1
+    put(mut q, report("a", 1, [running("1", "w1"), running("2", "w2"), running("3", "w3")]), NOW + 1)
+    assert q.orders[0].tries == 0
+    for i in 0..3 { assert q.orders[i].state == State.Running { run: "w${i + 1}", since: NOW + 1 } }
+    put(mut q, report("a", 1, [running("1", "w1"), running("2", "other"), running("3", "w3")]), NOW + 5)
+    assert q.orders[0].state == State.Running { run: "w1", since: NOW + 1 }
+    assert q.orders[1].state == State.Running { run: "other", since: NOW + 5 }
+}
+
+test "without a run, a taken order stays taken and a running one waits again in its place" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 2, [running("1", "w"), waiting("2"), waiting("3")]), NOW)
+    let _ = next(mut q, .Some(PLENTY), LIMIT_MS, NOW)
+    put(mut q, report("a", 2, [waiting("1"), waiting("2"), waiting("3")]), NOW)
+    assert seen(q) == "a/1:waiting a/2:taken a/3:waiting "
+}
+
+test "next takes from the top, whoever put the order, and passes over those that cannot start" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 1, [blocked("1"), waiting("2"), waiting("3")]), NOW)
+    put(mut q, report("b", 2, [waiting("4"), waiting("5"), waiting("6")]), NOW)
+    let answer = next(mut q, memory_for(2), LIMIT_MS, NOW)
+    assert taken(answer) == "a/2 b/4 "
+    assert reasons(answer) == "1=stacked 3=no_slot 5=no_memory 6=no_memory "
+    assert answer.waits[0].detail == "first"
+    assert answer.take[0].ticket != answer.take[1].ticket
+    assert answer.take[0].tries == 1
+}
+
+test "the same id of two sources is two orders, each with the slots and the reports of its own source" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("bot-a/check", 1, [waiting("7"), waiting("8")]), NOW)
+    put(mut q, report("bot-b/check", 1, [waiting("7"), waiting("8")]), NOW)
+    assert taken(next(mut q, .Some(PLENTY), LIMIT_MS, NOW)) == "bot-a/check/7 bot-b/check/7 "
+    put(mut q, report("bot-a/check", 1, [running("7", "w"), waiting("8")]), NOW)
+    assert seen(q) == "bot-a/check/7:running bot-a/check/8:waiting bot-b/check/7:taken bot-b/check/8:waiting "
+    assert withdraw(mut q, "bot-a/check", "8")
+    assert move_to(mut q, "bot-b/check", "8", 1)
+    put(mut q, report("bot-a/check", 1, []), NOW)
+    assert seen(q) == "bot-b/check/8:waiting bot-b/check/7:taken "
+}
+
+test "a source may report more workers than its slots, and then gets no more" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 1, [running("1", "w1"), running("2", "w2"), waiting("3")]), NOW)
+    assert reasons(next(mut q, .Some(PLENTY), LIMIT_MS, NOW)) == "3=no_slot "
+    put(mut q, report("a", 3, [running("1", "w1"), running("2", "w2"), waiting("3")]), NOW)
+    assert taken(next(mut q, .Some(PLENTY), LIMIT_MS, NOW)) == "a/3 "
+}
+
+test "an order counts against the free memory until it has run for a minute" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 9, [waiting("1"), waiting("2")]), NOW)
+    assert taken(next(mut q, memory_for(1), LIMIT_MS, NOW)) == "a/1 "
+    assert taken(next(mut q, memory_for(1), LIMIT_MS, NOW)) == ""
+    put(mut q, report("a", 9, [running("1", "w"), waiting("2")]), NOW)
+    assert taken(next(mut q, memory_for(1), LIMIT_MS, NOW + MEMORY_SHOWS_MS - 1)) == ""
+    assert taken(next(mut q, memory_for(1), LIMIT_MS, NOW + MEMORY_SHOWS_MS)) == "a/2 "
+}
+
+test "the three reasons for no memory differ, and no reading means no limit" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 9, [waiting("1"), waiting("2")]), NOW)
+    let little = next(mut q, memory_for(0), LIMIT_MS, NOW).waits[0].clone()
+    let pressed = next(mut q, .Some(Memory { free: PLENTY.free, pressure: .Some(PRESSURE_LIMIT) }), LIMIT_MS, NOW).waits[0].clone()
+    let above = next(mut q, memory_for(1), LIMIT_MS, NOW).waits[0].clone()
+    assert little.reason == "no_memory" && pressed.reason == "no_memory" && above.reason == "no_memory"
+    assert little.detail != pressed.detail && pressed.detail != above.detail && above.detail != little.detail
+    assert taken(next(mut q, .None, LIMIT_MS, NOW)) == "a/2 "
+}
+
+test "an order that did not start in time waits again in its place, and its tries add up" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 1, [waiting("1"), waiting("2")]), NOW)
+    let _ = next(mut q, .Some(PLENTY), LIMIT_MS, NOW)
+    catch_up(mut q, NOW + LIMIT_MS - 1)
+    assert seen(q) == "a/1:taken a/2:waiting "
+    catch_up(mut q, NOW + LIMIT_MS)
+    assert seen(q) == "a/1:waiting a/2:waiting "
+    assert next(mut q, .Some(PLENTY), LIMIT_MS, NOW + LIMIT_MS).take[0].tries == 2
+}
+
+test "a clock that went back makes no wait longer than it was" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 2, [waiting("1"), running("2", "w")]), NOW)
+    let _ = next(mut q, .Some(PLENTY), LIMIT_MS, NOW)
+    let earlier = NOW - 86_400 * SECOND
+    catch_up(mut q, earlier)
+    assert q.orders[1].state == State.Running { run: "w", since: earlier }
+    catch_up(mut q, earlier + LIMIT_MS)
+    assert seen(q) == "a/1:waiting a/2:running "
+}
+
+test "back returns only the order that its ticket still holds" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 1, [waiting("1"), waiting("2")]), NOW)
+    let old = next(mut q, .Some(PLENTY), LIMIT_MS, NOW).take[0].ticket
+    assert back(mut q, old)
+    assert seen(q) == "a/1:waiting a/2:waiting "
+    assert !back(mut q, old)
+    let _ = next(mut q, .Some(PLENTY), LIMIT_MS, NOW)
+    assert !back(mut q, old)
+    assert seen(q) == "a/1:taken a/2:waiting "
+    put(mut q, report("a", 1, [running("1", "w"), waiting("2")]), NOW)
+    assert !back(mut q, q.next_ticket - 1)
+}
+
+test "a queue that was lost never gives a ticket of the old one again" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 9, [waiting("1"), waiting("2")]), NOW)
+    let old = next(mut q, .Some(PLENTY), LIMIT_MS, NOW).take
+    let again = Queue.empty(NOW + SECOND)
+    put(mut again, report("a", 9, [waiting("1"), waiting("2")]), NOW + SECOND)
+    let _ = next(mut again, .Some(PLENTY), LIMIT_MS, NOW + SECOND)
+    for t in old { assert !back(mut again, t.ticket) }
+}
+
+test "move puts an order where it is told and leaves the order of the others" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 1, [waiting("1"), waiting("2")]), NOW)
+    put(mut q, report("b", 1, [waiting("1"), waiting("2")]), NOW)
+    assert move_to(mut q, "b", "2", 1)
+    assert seen(q) == "b/2:waiting a/1:waiting a/2:waiting b/1:waiting "
+    assert move_to(mut q, "b", "2", 3)
+    assert seen(q) == "a/1:waiting a/2:waiting b/2:waiting b/1:waiting "
+    assert move_to(mut q, "a", "1", std.u64.MAX)
+    assert seen(q) == "a/2:waiting b/2:waiting b/1:waiting a/1:waiting "
+    assert !move_to(mut q, "a", "3", 1)
+}
+
+test "the rows give a waiting order a reason, unless it could start by the last reading" {
+    let q = Queue.empty(NOW)
+    put(mut q, report("a", 1, [running("1", "w"), waiting("2")]), NOW)
+    put(mut q, report("b", 1, [blocked("1")]), NOW)
+    put(mut q, report("c", 1, [waiting("1")]), NOW)
+    let listed = rows(q, NOW)
+    assert listed[0].run == "w" && listed[0].reason == ""
+    assert listed[1].reason == "no_slot"
+    assert listed[2].reason == "stacked" && listed[2].detail == "first"
+    assert listed[3].place == 4 && listed[3].reason == ""
+}
+
+priv struct World {
+    source: str
+    max_running: u64
+    orders: Vec<ReportedOrder>
+}
+
+priv fn keys(q: Queue) -> Vec<str> { [ "${order.source}/${order.id}" for order in q.orders ] }
+
+/// The keys of `all` that `kept` has too, in the order of `all`.
+priv fn common(all: Vec<str>, kept: Vec<str>) -> Vec<str> { [ key.clone() for key in all if kept.contains(key) ] }
+
+/// Checks an answer against the queue before it, without the code of `plan`: an order is taken exactly when it waits for
+/// nothing, and the busy orders and those taken above it leave a slot and memory for it.
+priv fn check_takes(before: Queue, answer: NextAnswer, fits: u64, now: i64) needs { std.test.Asserts } {
+    let took = [ "${t.source}/${t.id}" for t in answer.take ]
+    let unseen: u64 = 0
+    for order in before.orders {
+        if order.state is .Taken { .. } { unseen += 1 }
+        if order.state is .Running { since, .. } && now - since < MEMORY_SHOWS_MS { unseen += 1 }
+    }
+    let above: u64 = 0
+    for i in 0..before.orders.len() {
+        let order = before.orders[i]
+        let mine = took.contains("${order.source}/${order.id}")
+        let slots: u64 = 0
+        for s in before.sources { if s.name == order.source { slots = s.max_running } }
+        let busy: u64 = 0
+        for j in 0..before.orders.len() {
+            let other = before.orders[j]
+            if other.source != order.source { continue }
+            if !(other.state is .Waiting) || (j < i && took.contains("${other.source}/${other.id}")) { busy += 1 }
+        }
+        let can = order.state is .Waiting && order.waits.is_empty() && busy < slots && unseen + above < fits
+        assert mine == can
+        if mine { above += 1 }
+    }
+    assert above == answer.take.len()
+}
+
+@timeout(ms: 60000)
+test "a long random day keeps the rules" (seed: u64, mut t: std.Tape) {
+    let worlds: Vec<World> = [
+        World { source: "a", max_running: 2, orders: [] },
+        World { source: "b", max_running: 1, orders: [] },
+        World { source: "c", max_running: 3, orders: [] },
+    ]
+    let q = Queue.empty(NOW)
+    let now = NOW
+    let made: u64 = 0
+    let tickets: Vec<u64> = []
+    let takes: u64 = 0
+    let backs: u64 = 0
+    let late: u64 = 0
+    for step in 0..3000 {
+        now += t.pick(40).to_i64() * SECOND
+        if t.pick(200) == 0 { now -= 3600 * SECOND }
+        catch_up(mut q, now)
+        let before = q.clone()
+        let moved = false
+        let w = t.pick(worlds.len())
+        match t.pick(11) {
+            0 | 1 => {
+                for _i in 0..=t.pick(2) {
+                    if worlds[w].orders.len() >= 8 { break }
+                    made += 1
+                    worlds[w].orders.push(if t.pick(4) == 0 { blocked("$made") } else { waiting("$made") })
+                }
+            }
+            10 => {
+                if !q.orders.is_empty() {
+                    let gone = q.orders[t.pick(q.orders.len())].clone()
+                    assert withdraw(mut q, gone.source, gone.id) == !(gone.state is .Running { .. })
+                    let key = "${gone.source}/${gone.id}"
+                    assert [ k.clone() for k in keys(before) if k != key ] == [ k.clone() for k in keys(q) if k != key ]
+                }
+            }
+            2 => {
+                // a worker ends, an order is withdrawn or free to go, or a worker dies
+                if !worlds[w].orders.is_empty() {
+                    let j = t.pick(worlds[w].orders.len())
+                    match t.pick(3) {
+                        0 => { let _ = worlds[w].orders.try_remove(j) }
+                        1 => { worlds[w].orders[j].waits = [] }
+                        _ => { worlds[w].orders[j].run = "" }
+                    }
+                }
+            }
+            3 | 4 | 5 => {
+                put(mut q, report(worlds[w].source, worlds[w].max_running, worlds[w].orders), now)
+                let mine = [ order.id.clone() for order in q.orders if order.source == worlds[w].source ]
+                assert mine.len() == worlds[w].orders.len()
+            }
+            6 | 7 => {
+                let fits = t.pick(6)
+                let answer = next(mut q, memory_for(fits), LIMIT_MS, now)
+                check_takes(before, answer, fits, now)
+                for take in answer.take {
+                    assert !tickets.contains(take.ticket)
+                    tickets.push(take.ticket)
+                    takes += 1
+                    // two of three start
+                    if t.pick(3) == 0 { continue }
+                    for world in mut worlds {
+                        if world.source != take.source { continue }
+                        for order in mut world.orders { if order.id == take.id { order.run = "w${take.ticket}" } }
+                    }
+                }
+                for row in rows(q, now) { assert row.state != "waiting" || row.reason != "" }
+            }
+            8 => {
+                if !tickets.is_empty() {
+                    let ticket = tickets[tickets.len() - 1 - t.pick(std.num.min(tickets.len(), 6))]
+                    let held = [ order.id.clone() for order in q.orders if order.state is .Taken { ticket: n, .. } && n == ticket ].len()
+                    assert back(mut q, ticket) == (held == 1)
+                    if held == 1 { backs += 1 } else { late += 1 }
+                    if held == 0 { assert q == before }
+                }
+            }
+            _ => {
+                if t.pick(4) == 0 && !q.orders.is_empty() {
+                    moved = true
+                    let from = q.orders[t.pick(q.orders.len())].clone()
+                    let place = 1 + t.pick(q.orders.len() + 3)
+                    assert move_to(mut q, from.source, from.id, place)
+                    assert q.orders[std.num.min(place, q.orders.len()) - 1] == from
+                    let others = [ key.clone() for key in keys(q) if key != "${from.source}/${from.id}" ]
+                    assert common(keys(before), others) == others
+                }
+            }
+        }
+        if !moved { assert common(keys(before), keys(q)) == common(keys(q), keys(before)) }
+        for order in q.orders {
+            if order.state is .Taken { at, within_ms, .. } { assert at <= now && now - at < within_ms }
+        }
+    }
+    assert takes > 60 && backs > 2 && late > 10
+}

@@ -1,0 +1,170 @@
+/// udon: one queue of the orders of this machine. It takes the next orders off the top as far as there is room, and says why
+/// the others wait.
+///
+///     udon put --dir DIR    < report.json
+///     udon next --dir DIR   < call.json
+///     udon back --dir DIR TICKET
+///     udon withdraw --dir DIR SOURCE ID
+///     udon move --dir DIR SOURCE ID first|last|N
+///     udon list --dir DIR
+///
+/// Exit code 0 means that the one line on stdout is the answer. Every other exit code means that there is no answer.
+namespace udon
+
+pub const BAD_INPUT: u8 = 20
+pub const NEWER_FORMAT: u8 = 21
+pub const LOCK_BUSY: u8 = 22
+pub const IO_FAILED: u8 = 23
+
+pub const USAGE: str = "usage: udon put|next|list --dir DIR, udon back --dir DIR TICKET, udon withdraw --dir DIR SOURCE ID, udon move --dir DIR SOURCE ID first|last|N"
+pub const INPUT_BYTES: u64 = 16_000_000
+/// A day. It keeps the milliseconds far from the largest number.
+pub const LONGEST_START_SECONDS: i64 = 86_400
+
+pub struct BadInput { pub why: str }
+
+priv enum Command {
+    Put { report: Report }
+    Next { call: NextCall }
+    Back { ticket: u64 }
+    Withdraw { source: str, id: str }
+    Move { source: str, id: str, place: u64 }
+    List
+}
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+priv fn read_input<T: std.Json>() -> T needs { std.sys.Stdio } fails { std.sys.IoError, BadInput } {
+    let bytes = std.sys.Stdio.read_all_bytes(INPUT_BYTES)?
+    let text = bytes.to_str() catch { std.Malformed { .. } => fail BadInput { why: "stdin is not UTF-8" } }
+    std.json.decode<T>(text) catch { std.json.Bad { at, expected, .. } => fail BadInput { why: "$expected expected at byte $at of stdin" } }
+}
+
+priv fn check_format(format: u64) fails { BadInput } {
+    if format != FORMAT { fail BadInput { why: "format $format is not $FORMAT" } }
+}
+
+priv fn check_report(report: Report) fails { BadInput } {
+    check_format(report.format)?
+    if report.source.is_empty() { fail BadInput { why: "source is empty" } }
+    let ids: Set<str> = Set.new()
+    for order in report.orders {
+        if order.id.is_empty() { fail BadInput { why: "the id of an order is empty" } }
+        if !ids.insert(order.id.clone()) { fail BadInput { why: "the id ${order.id} is there twice" } }
+        for wait in order.waits {
+            if wait.reason.is_empty() { fail BadInput { why: "${order.id} waits without a reason" } }
+        }
+    }
+}
+
+priv fn check_next(call: NextCall) fails { BadInput } {
+    check_format(call.format)?
+    if call.start_within < 1 || call.start_within > LONGEST_START_SECONDS {
+        fail BadInput { why: "start_within is not between 1 and $LONGEST_START_SECONDS" }
+    }
+}
+
+/// A number of digits only. One that is too large is beyond every place and every ticket.
+priv fn number(text: str) -> u64 fails { BadInput } {
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { fail BadInput { why: "$text is not a number" } }
+    }
+    std.num.parse_u64(text) catch {
+        std.Malformed { .. } => fail BadInput { why: "$text is not a number" },
+        std.Overflow { .. } => std.u64.MAX,
+    }
+}
+
+priv fn place(text: str) -> u64 fails { BadInput } {
+    if text == "first" { return 1 }
+    if text == "last" { return std.u64.MAX }
+    let n = number(text)?
+    if n == 0 { fail BadInput { why: "the first place is 1" } }
+    n
+}
+
+/// Reads and checks all of the input, so that nothing is created or changed for a bad one.
+priv fn command(args: Vec<str>) -> Command needs { std.sys.Stdio } fails { std.sys.IoError, BadInput } {
+    if args.len() < 3 || args[1] != "--dir" || args[2].is_empty() { fail BadInput { why: USAGE } }
+    match (args[0], args.len()) {
+        ("put", 3) => {
+            let report = read_input<Report>()?
+            check_report(report)?
+            Command.Put { report }
+        }
+        ("next", 3) => {
+            let call = read_input<NextCall>()?
+            check_next(call)?
+            Command.Next { call }
+        }
+        ("back", 4) => Command.Back { ticket: number(args[3])? },
+        ("withdraw", 5) => Command.Withdraw { source: args[3].clone(), id: args[4].clone() },
+        ("move", 6) => Command.Move { source: args[3].clone(), id: args[4].clone(), place: place(args[5])? },
+        ("list", 3) => Command.List,
+        _ => fail BadInput { why: USAGE },
+    }
+}
+
+priv fn apply(mut q: Queue, command: Command, now: i64, trouble: Vec<str>) -> str fails { BadInput } {
+    match command {
+        .Put { report } => put(mut q, report, now),
+        .Next { call } => {
+            let answer = next(mut q, call.memory, call.start_within * 1000, now)
+            answer.trouble = trouble.clone()
+            return std.json.encode(answer)
+        }
+        .Back { ticket } => {
+            return std.json.encode(BackAnswer { format: FORMAT, returned: back(mut q, ticket), trouble: trouble.clone() })
+        }
+        .Withdraw { source, id } => {
+            return std.json.encode(WithdrawAnswer { format: FORMAT, withdrawn: withdraw(mut q, source, id), trouble: trouble.clone() })
+        }
+        .Move { source, id, place } => {
+            if !move_to(mut q, source, id, place) { fail unknown_order(source, id, trouble) }
+        }
+        .List => return std.json.encode(Listing { format: FORMAT, orders: rows(q, now), trouble: trouble.clone() }),
+    }
+    std.json.encode(Done { format: FORMAT, trouble: trouble.clone() })
+}
+
+priv fn unknown_order(source: str, id: str, trouble: Vec<str>) -> BadInput {
+    let why = "the queue has no order $id of $source"
+    for t in trouble { why.push(". $t") }
+    BadInput { why }
+}
+
+priv fn run(args: Vec<str>) -> str needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, BadInput, NewerFormat } {
+    let command = command(args)?
+    let folder = Folder { dir: args[2].clone() }
+    if command is .Move { source, id, .. } && !std.sys.Fs.exists(folder.queue_path())? { fail unknown_order(source, id, []) }
+    std.sys.Fs.make_dir_all(folder.dir)?
+    let lock = std.sys.Fs.lock_path_within(folder.lock_name(), std.time.seconds(LOCK_SECONDS))?
+    defer std.sys.Fs.Lock.release(move lock)
+    folder.sweep()?
+    let now = now_ms()
+    let trouble: Vec<str> = []
+    let queue = folder.load(mut trouble, now)?
+    catch_up(mut queue, now)
+    let line = apply(mut queue, command, now, trouble)?
+    if !(command is .List) { folder.save(queue)? }
+    line
+}
+
+priv fn no_answer(code: u8, why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("udon: $why")
+    code
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    try {
+        let line = run(std.os.args())?
+        std.sys.Stdio.write_out("$line\n")?
+        0
+    } catch {
+        BadInput { why } => no_answer(BAD_INPUT, why),
+        NewerFormat { path } => no_answer(NEWER_FORMAT, "$path is of a newer udon"),
+        std.sys.IoError { kind, path } => {
+            if kind is .TimedOut { no_answer(LOCK_BUSY, "another process holds $path") } else { no_answer(IO_FAILED, "$path: $kind") }
+        }
+    }
+}

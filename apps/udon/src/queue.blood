@@ -1,0 +1,219 @@
+/// Every change of the queue, and the plan of what may start. No I/O and no clock, and nothing here can fail.
+namespace udon
+
+/// The memory that one order is expected to need: 3 GiB.
+pub const ORDER_MEMORY: u64 = 3_221_225_472
+pub const PRESSURE_LIMIT: f64 = 5.0
+/// The memory of an order that has just started shows only after this time.
+pub const MEMORY_SHOWS_MS: i64 = 60_000
+
+/// The tickets start at the time, so that one of a queue that was lost never fits an order of the new queue.
+pub fn Queue.empty(now: i64) -> Queue {
+    Queue { format: FORMAT, next_ticket: std.num.max(now, 1).to_u64(), memory: .None, sources: [], orders: [] }
+}
+
+/// What the time alone changes. A saved time that is still to come is from before the clock went back, and becomes now.
+pub fn catch_up(mut q: Queue, now: i64) {
+    for order in mut q.orders {
+        order.state = match order.state {
+            .Waiting => State.Waiting,
+            .Taken { ticket, at, within_ms } => {
+                let since = std.num.clamp(at, 0, now)
+                if now - since >= within_ms { State.Waiting } else { State.Taken { ticket, at: since, within_ms } }
+            }
+            .Running { run, since } => State.Running { run: run.clone(), since: std.num.clamp(since, 0, now) },
+        }
+    }
+}
+
+priv fn reported_state(before: State, run: str, now: i64) -> State {
+    match before {
+        .Running { run: same, .. } if same == run => before.clone(),
+        _ if !run.is_empty() => State.Running { run: run.clone(), since: now },
+        .Running { .. } => State.Waiting,
+        .Waiting | .Taken { .. } => before.clone(),
+    }
+}
+
+priv fn slip_of(told: ReportedOrder) -> Slip {
+    Slip { kind: told.kind.clone(), title: told.title.clone(), why: told.why.clone(), starter: told.starter.clone(), content: told.content.clone() }
+}
+
+priv fn set_max_running(mut q: Queue, name: str, max_running: u64) {
+    for source in mut q.sources {
+        if source.name == name {
+            source.max_running = max_running
+            return
+        }
+    }
+    q.sources.push(Source { name: name.clone(), max_running })
+}
+
+/// Makes the orders of one source what it reports. The ids in the report are different from each other.
+pub fn put(mut q: Queue, report: Report, now: i64) {
+    set_max_running(mut q, report.source, report.max_running)
+    let place_in_report: Map<str, u64> = Map.new()
+    for i in 0..report.orders.len() { place_in_report.insert(report.orders[i].id.clone(), i) }
+    let known: Set<str> = Set.new()
+    let orders: Vec<Order> = []
+    for order in q.orders {
+        if order.source != report.source {
+            orders.push(order.clone())
+            continue
+        }
+        let .Some(i) = place_in_report.lookup(order.id) else { continue }
+        let told = report.orders[i]
+        known.insert(order.id.clone())
+        orders.push(Order {
+            source: order.source.clone(), id: order.id.clone(), slip: slip_of(told), waits: told.waits.clone(),
+            tries: if told.run.is_empty() { order.tries } else { 0 },
+            state: reported_state(order.state, told.run, now),
+        })
+    }
+    for told in report.orders {
+        if known.contains(told.id) { continue }
+        orders.push(Order {
+            source: report.source.clone(), id: told.id.clone(), slip: slip_of(told), waits: told.waits.clone(), tries: 0,
+            state: reported_state(State.Waiting, told.run, now),
+        })
+    }
+    q.orders = move orders
+}
+
+@derive(Eq)
+pub enum Verdict {
+    Busy
+    Start
+    Stay { why: Wait }
+}
+
+priv struct Room {
+    left: u64
+    why: str
+}
+
+priv fn room(memory: Option<Memory>, unseen: u64) -> Room {
+    let .Some(m) = memory else { return Room { left: std.u64.MAX, why: "" } }
+    if (m.pressure ?? 0.0) >= PRESSURE_LIMIT { return Room { left: 0, why: "programs wait for memory" } }
+    let fits = m.free / ORDER_MEMORY
+    if fits == 0 { return Room { left: 0, why: "less than 3 GiB of memory is free" } }
+    Room { left: fits.saturating_sub(unseen), why: "the orders above or just started take the free memory" }
+}
+
+/// What each order may do now, by the last memory reading, in the order of the queue.
+pub fn plan(q: Queue, now: i64) -> Vec<Verdict> {
+    let busy: Map<str, u64> = Map.new()
+    let unseen: u64 = 0
+    for order in q.orders {
+        let shows = match order.state {
+            .Waiting => continue,
+            .Taken { .. } => false,
+            .Running { since, .. } => now - since >= MEMORY_SHOWS_MS,
+        }
+        if !shows { unseen += 1 }
+        busy.insert(order.source.clone(), (busy.lookup(order.source) ?? 0) + 1)
+    }
+    let max_running: Map<str, u64> = Map.new()
+    for source in q.sources { max_running.insert(source.name.clone(), source.max_running) }
+    let space = room(q.memory, unseen)
+    let verdicts: Vec<Verdict> = []
+    for order in q.orders {
+        if !(order.state is .Waiting) {
+            verdicts.push(.Busy)
+            continue
+        }
+        let running = busy.lookup(order.source) ?? 0
+        let slots = max_running.lookup(order.source) ?? 0
+        if !order.waits.is_empty() {
+            verdicts.push(.Stay { why: order.waits[0].clone() })
+        } else if running >= slots {
+            verdicts.push(.Stay { why: Wait { reason: "no_slot", detail: "$running of $slots workers run or are about to" } })
+        } else if space.left == 0 {
+            verdicts.push(.Stay { why: Wait { reason: "no_memory", detail: space.why.clone() } })
+        } else {
+            space.left -= 1
+            busy.insert(order.source.clone(), running + 1)
+            verdicts.push(.Start)
+        }
+    }
+    verdicts
+}
+
+pub fn next(mut q: Queue, memory: Option<Memory>, within_ms: i64, now: i64) -> NextAnswer {
+    q.memory = memory
+    let verdicts = plan(q, now)
+    let take: Vec<Take> = []
+    let waits: Vec<WaitingOrder> = []
+    for i in 0..verdicts.len() {
+        match verdicts[i] {
+            .Busy => {}
+            .Stay { why } => {
+                waits.push(WaitingOrder {
+                    source: q.orders[i].source.clone(), id: q.orders[i].id.clone(), reason: why.reason.clone(), detail: why.detail.clone(),
+                })
+            }
+            .Start => {
+                let ticket = q.next_ticket
+                q.next_ticket += 1
+                q.orders[i].tries += 1
+                q.orders[i].state = State.Taken { ticket, at: now, within_ms }
+                let order = q.orders[i].clone()
+                take.push(Take {
+                    ticket, source: order.source, id: order.id, kind: order.slip.kind, title: order.slip.title, why: order.slip.why,
+                    starter: order.slip.starter, content: order.slip.content, tries: order.tries,
+                })
+            }
+        }
+    }
+    NextAnswer { format: FORMAT, take, waits, trouble: [] }
+}
+
+/// Whether an order was still taken under this ticket, and waits again now.
+pub fn back(mut q: Queue, ticket: u64) -> bool {
+    for order in mut q.orders {
+        if order.state is .Taken { ticket: held, .. } && held == ticket {
+            order.state = State.Waiting
+            return true
+        }
+    }
+    false
+}
+
+/// Removes an order, unless a worker has it. True when it was removed.
+pub fn withdraw(mut q: Queue, source: str, id: str) -> bool {
+    let before = q.orders.len()
+    q.orders.retain({ order => order.source != source || order.id != id || order.state is .Running { .. } })
+    q.orders.len() < before
+}
+
+/// Puts an order at a place, counted from 1. Any place beyond the end is the last one. False when there is no such order.
+pub fn move_to(mut q: Queue, source: str, id: str, place: u64) -> bool {
+    let moved: Vec<Order> = []
+    let others: Vec<Order> = []
+    for order in q.orders {
+        if order.source == source && order.id == id { moved.push(order.clone()) } else { others.push(order.clone()) }
+    }
+    if moved.is_empty() { return false }
+    let at = std.num.min(std.num.max(place, 1) - 1, others.len())
+    let orders = others.slice(0, at)
+    orders.append_cloned(moved)
+    orders.append_cloned(others.slice(at, others.len()))
+    q.orders = move orders
+    true
+}
+
+pub fn rows(q: Queue, now: i64) -> Vec<Row> {
+    let verdicts = plan(q, now)
+    let rows: Vec<Row> = []
+    for i in 0..q.orders.len() {
+        let order = q.orders[i]
+        let state = match order.state { .Waiting => "waiting", .Taken { .. } => "taken", .Running { .. } => "running" }
+        let run = if order.state is .Running { run: r, .. } { r.clone() } else { "" }
+        let why = if verdicts[i] is .Stay { why: w } { w.clone() } else { Wait { reason: "" } }
+        rows.push(Row {
+            place: i + 1, source: order.source.clone(), id: order.id.clone(), kind: order.slip.kind.clone(), title: order.slip.title.clone(),
+            why: order.slip.why.clone(), starter: order.slip.starter.clone(), content: order.slip.content.clone(), state, run, tries: order.tries, reason: why.reason.clone(), detail: why.detail.clone(),
+        })
+    }
+    rows
+}
