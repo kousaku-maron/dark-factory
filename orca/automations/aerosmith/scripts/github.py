@@ -43,12 +43,18 @@ class GhError(Exception):
     pass
 
 
+def _finished(args):
+    try:
+        return subprocess.run(["gh"] + list(args), capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise GhError(f"gh {' '.join(args[:2])} took longer than 60 seconds") from None
+    except OSError as e:
+        raise GhError(f"cannot run gh: {e}") from None
+
+
 def run_gh(args):
     """What `gh <args>` prints, or raises GhError."""
-    try:
-        p = subprocess.run(["gh"] + list(args), capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise GhError(f"cannot run gh: {e}") from None
+    p = _finished(args)
     if p.returncode != 0:
         detail = (p.stderr or p.stdout or "").strip().splitlines()
         raise GhError(f"gh {' '.join(args[:2])} exited {p.returncode}: {detail[-1] if detail else 'no output'}")
@@ -66,6 +72,25 @@ def gh_json(args):
 def gh_lines(args):
     """The non-empty lines `gh <args>` prints (as with --jq), stripped, or raises GhError."""
     return [line.strip() for line in run_gh(args).splitlines() if line.strip()]
+
+
+def graphql(query, **variables):
+    """The `data` of a GraphQL query whose variables are strings, ints, or None to leave one out. Raises GhError unless
+    the answer is complete: for a partial one gh prints the data all the same. The message never quotes that data,
+    which can hold anybody's text."""
+    args = ["api", "graphql", "-f", f"query={query}"]
+    for name, value in variables.items():
+        if value is not None:
+            args += ["-F" if isinstance(value, int) else "-f", f"{name}={value}"]
+    p = _finished(args)
+    try:
+        answer = json.loads(p.stdout)
+    except ValueError:
+        answer = {}
+    if p.returncode == 0 and answer.get("data") and not answer.get("errors"):
+        return answer["data"]
+    said = [e.get("message", "") for e in answer.get("errors") or []] or p.stderr.strip().splitlines()[-1:]
+    raise GhError(f"gh api graphql exited {p.returncode}: {'; '.join(said) or 'no complete answer'}")
 
 
 def pr_url(repository, number):
