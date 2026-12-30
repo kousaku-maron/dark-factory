@@ -196,6 +196,13 @@ def ended_since(before, entries):
     return {key for key, entry in entries.items() if entry != before.get(key)}
 
 
+def push_unread(entry, head_sha, now):
+    """True while head_sha, the head that a precheck read, may be from before the last worker's push, because no precheck
+    has read the PR since `state.py done` recorded that push."""
+    push = (entry or {}).get("worker_push")
+    return bool(push) and head_sha != entry["last_worker_head_sha"] and now < parse_iso(push["at"]) + GITHUB_LAG
+
+
 def reconcile_rounds_for_pr(entry, head_sha, was_running, now):
     """(the entry after this precheck, what it did). was_running: a worker was on the PR when its head was read."""
     current = _copy_round_entry(entry)

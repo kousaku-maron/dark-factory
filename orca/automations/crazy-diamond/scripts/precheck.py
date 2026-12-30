@@ -220,7 +220,6 @@ def run(cfg, state, home, agent=None):
         prs = read.prs
         seen = state_files.read_json(state.seen)
         prev_heads = (state_files.read_json(state.heads) or {}).get("prs") or {}
-        heads = pr_heads.track_heads(prev_heads, prs, now)
         holds = (state_files.read_json(state.holds) or {}).get("holds") or {}
         triage_entries = verifier_triage.read_log(state.verifier_triage)
         verifier_artifacts = verifier_findings.load_verifier_artifacts(cfg, prs, triage_entries)
@@ -228,7 +227,7 @@ def run(cfg, state, home, agent=None):
             _, new_seen, _, _ = pr_events.plan(cfg, read.viewer, {}, prs, verifier_artifacts=verifier_artifacts)
             with state_writer.locked(state) as writer:
                 writer.write_outlook(None)
-                write_heads(writer, heads, new_seen)
+                write_heads(writer, pr_heads.track_heads(prev_heads, prs, now), new_seen)
                 writer.write_seen({"baseline_at": now.isoformat(), "prs": new_seen})
                 outlook.create(writer, cfg, state, now)
             print(f"baseline: recorded {len(new_seen)} PRs; only changes from now on wake the agent")
@@ -237,26 +236,33 @@ def run(cfg, state, home, agent=None):
             workers_now = state_files.read_json(state.workers, {}) or {}
             rounds_now = read_rounds(state)
             ended = round_counts.ended_since(rounds_before, rounds_now)
-            reconciled_snapshot = {
-                pr.key: round_counts.reconcile_rounds_for_pr(
+            reconciled_snapshot, old_reads = {}, set(ended)
+            for pr in prs:
+                reconciled_snapshot[pr.key], did = round_counts.reconcile_rounds_for_pr(
                     rounds_now.get(pr.key),
                     pr.head_sha,
                     pr.key in ended or (workers_now.get(pr.key) or {}).get("state") == worker_queue.RUNNING,
                     now,
-                )[0]
-                for pr in prs
-            }
+                )
+                if did == "github_lags":
+                    old_reads.add(pr.key)
         blocked = {pr.key for pr in prs if pr_holds.blocked(pr.key, pr.head_ref, holds, now)}
-        ci_waits = pr_events.ci_failures_wait(cfg, prs, heads, workers_now, answers, now)
+        # The head of a PR in old_reads may be from before a worker's push, so the work that was read there waits for a
+        # later run. A conflict that is gone is recorded: the next one must be news.
+        known_prs = [dataclasses.replace(pr, mergeable="UNKNOWN")
+                     if pr.key in old_reads and pr.mergeable == "CONFLICTING" else pr for pr in prs]
+        heads = pr_heads.track_heads(prev_heads, known_prs, now)
+        ci_waits = pr_events.ci_failures_wait(cfg, prs, heads, workers_now, answers, now) | old_reads
+        known_artifacts = {key: found for key, found in verifier_artifacts.items() if key not in old_reads}
 
         def planned(blocked):
-            return pr_events.plan(cfg, read.viewer, seen.get("prs") or {}, prs, blocked, ci_waits,
+            return pr_events.plan(cfg, read.viewer, seen.get("prs") or {}, known_prs, blocked, ci_waits,
                                   round_limits=cfg.round_limits, rounds_prs=reconciled_snapshot,
-                                  verifier_artifacts=verifier_artifacts)
+                                  verifier_artifacts=known_artifacts)
 
         events, new_seen, new_notified, leftovers = planned(blocked)
         held_changes = blocked & {e["pr"]["key"] for e in planned(frozenset())[0] if outlook.starts_worker(e)}
-        pr_heads.add_due(cfg, prs, heads, new_seen, ci_waits, held_changes, reconciled_snapshot, now)
+        pr_heads.add_due(cfg, known_prs, heads, new_seen, ci_waits, held_changes, reconciled_snapshot, now)
         add_replies(cfg.replies, events)
         replies = reply_ledger.load(state)
         open_keys = {pr.key for pr in prs}
@@ -286,6 +292,10 @@ def run(cfg, state, home, agent=None):
         ended = round_counts.ended_since(rounds_before, rounds_prs)
         worker_queue.check_workers(cfg, raw_workers, rounds_prs, answers, now)
         worker_queue.queue_moved(cfg, raw_workers, prs, workers_before)
+        dropped = worker_queue.drop_old_failures(cfg, raw_workers, prs)
+        if dropped:  # before workers.json: a crash in between must not leave a failure as told that no record has
+            writer.write_seen(dict(seen, prs={key: dict(entry, ci={}) if key in dropped else entry
+                                              for key, entry in seen["prs"].items()}))
         reconciled_prs = dict(rounds_prs)
         reconcile_actions = {}
         for pr in prs:

@@ -62,6 +62,27 @@ def queue_moved(cfg, workers, prs, before):
         print(f"queued again: {pr.key}: someone else pushed while its worker ran")
 
 
+def drop_old_failures(cfg, workers, prs):
+    """Takes the CI failures of another commit than the head that was read out of the queued records in workers, and the
+    records with nothing else too. Returns the keys of their PRs. While a check fails on the head too, they stay, and so
+    they do on an excluded PR, whose failures are no events. As in queue_moved, the record of a lost worker stays."""
+    dropped = set()
+    for pr in prs:
+        record = workers.get(pr.key)
+        if not record or record["state"] != QUEUED or record.get("lost") or pr.failing or model.is_excluded(cfg, pr):
+            continue
+        events = [ev for ev in record["events"] if ev["kind"] != "ci_failed" or still_stands(ev, pr)]
+        if len(events) == len(record["events"]):
+            continue
+        dropped.add(pr.key)
+        if events:
+            record["events"] = events
+        else:
+            del workers[pr.key]
+            print(f"nothing left to do: {pr.key}: its CI failure was of an earlier commit")
+    return dropped
+
+
 def check_workers(cfg, workers, rounds_prs, answers, now):
     """Puts the PR of each lost worker back in the queue, in workers and rounds_prs."""
     for key, record in workers.items():
