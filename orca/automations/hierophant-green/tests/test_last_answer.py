@@ -28,7 +28,7 @@ class LastAnswer(OneReply):
         self.sit_still()
         self.threads({ID: [PARENT, self.first, *messages]})
 
-    def end(self, minutes_ago=30):
+    def end(self, minutes_ago=20):
         self.expire(ago=datetime.timedelta(minutes=minutes_ago))
 
     def woken_for(self):
@@ -55,7 +55,7 @@ class LastAnswer(OneReply):
         self.assertEqual(self.replies(), ["answer"])
 
     def test_all_that_was_asked_before_the_deadline_is_answered_together_and_nothing_after_it(self):
-        second, late = self.asked(31, "asked right before it?"), self.asked(29, "asked after it?")
+        second, late = self.asked(21, "asked right before it?"), self.asked(19, "asked after it?")
         self.agent_down(second, late)
         self.end()
         self.assertEqual(self.woken_for(), (["question?", "asked right before it?"], []))
@@ -90,19 +90,21 @@ class LastAnswer(OneReply):
         with open(self.fixture, encoding="utf-8") as f:
             thread = json.load(f)["threads"][ID]
         self.threads({ID: [*thread, self.asked(2, "asked right before it?")]})
+        self.age(read_at=5, changed_at=5)
         self.end(minutes_ago=1)
         self.fail_op("read_thread", kind="rate_limited", message="ratelimited", times=1)
         self.assertIsNone(self.woken_for(), "nobody knows yet whether something is left to answer")
         self.assertEqual(self.woken_for(), (["asked right before it?"], []))
 
     def test_a_thread_that_cannot_be_read_after_the_deadline_is_told_to_the_owner(self):
-        self.agent_down()
+        self.agent_down(self.asked(10, "asked after it?"))
         self.end()
-        self.fail_op("read_thread", message="timed out")
+        self.fail_op("read_thread", message="timed out", times=hierophant.MAX_FAILURES)
         for _ in range(hierophant.MAX_FAILURES - 1):
             self.assertIsNone(self.woken_for())
         self.assertEqual(self.woken_for(), ([], []))
         self.assertEqual([e["id"] for e in self.state("pending.json")["stopped"]], [ID])
+        self.ok("slack.py", "read", ID)
         self.assertEqual(self.unanswered(), {ID: ["question?"]})
 
     def test_a_registration_the_owner_stopped_answers_nothing(self):
@@ -171,6 +173,7 @@ class LastAnswer(OneReply):
                 self.start_over()
                 self.registered_hours_ago(self.first)
                 self.end(minutes_ago=1)
+                self.threads({ID: [PARENT, self.first, self.asked(0, "asked after it?")]})
                 self.lost(self.first, posted=posted)
                 if posted:
                     self.assert_over()

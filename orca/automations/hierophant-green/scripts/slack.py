@@ -20,8 +20,8 @@
 
 read prints "complete": false when Slack's rate limit stopped it; run it again a minute later and it goes on
 where it stopped. files fails when listing the attachments fails, such as for the rate limit; run it again too.
-post refuses unless hierophant.post_refusal allows the thread, and the adapter checks again right before it sends. It
-also refuses when one of the messages was answered meanwhile, and while another post to the thread is not settled.
+post refuses unless hierophant.refusal allows the reply, and the adapter checks again right before it sends. It also
+refuses when one of the messages was answered meanwhile, and while another post to the thread is not settled.
 Exit 0 done; 1 refused or failed (nothing is marked handled), maybe posted, or posted with no record of it, which
 stderr tells; 2 usage.
 """
@@ -141,9 +141,6 @@ def post(home, reg_id, path, first, up_to):
     """Posts the reply in the file at path, once: state.claim_post tells what first and up_to are. Returns the exit
     code."""
     reg = state.registration(home, reg_id)
-    refusal = hierophant.post_refusal(home, reg["channel"], reg["thread_ts"])
-    if refusal:
-        raise Problem(refusal)
     text, cfg = state.reply_text(path), hierophant.load_config(home)
     claim = state.claim_post(home, reg["id"], first, up_to, text)
     try:
@@ -177,8 +174,9 @@ def main(argv):
         if len(rest) == 2 and rest[0] == "read":
             reg = state.registration(home, rest[1])
             with state_writer.reading(home, READING_SECONDS):
+                at = hierophant.now()  # what was posted since may be missing in the pages
                 pages, added, done, error = refresh(home, hierophant.load_config(home), reg, READ_PAGES)
-                fields = read_fields(hierophant.now(), pages, added, done)
+                fields = read_fields(at, pages, added, done)
                 with state_writer.locked(home) as writer:
                     hierophant.update_progress(writer, home, reg["id"], **fields)
             print(json.dumps({"messages": hierophant.mirrored(home, reg["id"]), "complete": done}, ensure_ascii=False,

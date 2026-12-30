@@ -15,6 +15,8 @@ from test_state_writer import FIRST, SECOND, Race
 import hierophant  # test_state_writer puts scripts/ on sys.path
 import slack
 
+TOO_LATE = hierophant.LAST_ANSWER + datetime.timedelta(minutes=1)  # this long after the deadline nothing is answered
+
 
 class OneReply(Race):
     def reply(self, text="answer"):
@@ -350,7 +352,7 @@ class Dies(OneReply):
             with self.subTest(posted=posted):
                 self.start_over()
                 self.lost(posted=posted)
-                self.expire()
+                self.expire(ago=TOO_LATE)
                 self.assertEqual(self.precheck().returncode, 0)
                 self.assertEqual([r["id"] for r in self.state("pending.json")["expired"]], [ID])
                 claim = json.loads(self.ok("state.py", "show").stdout)["progress"][ID]["posting"]
@@ -407,27 +409,27 @@ class Dies(OneReply):
         return self.unanswered()
 
     def test_the_run_that_reports_an_expiry_is_told_what_was_asked_during_a_consult_wait(self):
-        first, second = self.asked(100, "question?"), self.asked(50, "asked while it waits?")
-        self.registered_hours_ago(first)
+        first, second = self.asked(1600, "question?"), self.asked(1550, "asked while it waits?")
+        self.registered_hours_ago(first, hours=30)
         self.ok("state.py", "consult", ID, first["ts"])
         self.end_run()
         self.threads({ID: [PARENT, first, second, self.asked(0, "asked after the deadline?")]})
         self.assertEqual(self.precheck().returncode, 1, "it waits for the consult answer")
-        self.expire()
+        self.expire(ago=TOO_LATE)
         self.assertEqual(self.read_and_told(), {ID: ["question?", "asked while it waits?"]})
 
     def test_the_run_that_reports_an_expiry_is_told_what_was_asked_during_the_wait_for_a_lost_reply(self):
         for posted in (False, True):
             with self.subTest(posted=posted):
                 self.start_over()
-                first = self.asked(100, "question?")
-                self.registered_hours_ago(first)
+                first = self.asked(1600, "question?")
+                self.registered_hours_ago(first, hours=30)
                 self.lost(first, posted=posted)
                 with open(self.fixture, encoding="utf-8") as f:
                     thread = json.load(f)["threads"][ID]
-                self.threads({ID: thread + [self.asked(50, "asked while it waits?")]})
+                self.threads({ID: thread + [self.asked(1550, "asked while it waits?")]})
                 self.assertEqual(self.precheck().returncode, 1, "it waits for the reply")
-                self.expire()
+                self.expire(ago=TOO_LATE)
                 self.assertEqual(self.read_and_told(), {ID: ["question?", "asked while it waits?"]},
                                  "the lost reply itself is no message to answer")
 

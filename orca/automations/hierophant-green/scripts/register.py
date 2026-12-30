@@ -13,7 +13,8 @@ is still active keeps that time, and registering again starts a stopped registra
 thread when max_active registrations are active. --reply-to-owner overrides config reply_to_owner for this thread.
 --adapter and --link-name override, for this thread, the Slack link config slack.workspaces names for its
 workspace; add refuses a thread whose workspace neither names.
-Registrations that expired more than a day ago are dropped when this writes. Exit 0 done; 1 refused; 2 usage.
+add drops the registrations that expired more than a day ago, once the owner was told all there is to tell of them.
+Exit 0 done; 1 refused; 2 usage.
 """
 import datetime
 import sys
@@ -23,7 +24,7 @@ import state_writer
 from hierophant import Problem
 
 USAGE = __doc__.split("\n\n", 1)[1]
-KEEP_EXPIRED = datetime.timedelta(days=1)  # the precheck reports an expiry within minutes
+KEEP_EXPIRED = datetime.timedelta(days=1)
 
 
 def options(args, names):
@@ -59,8 +60,11 @@ def deadline(opts, at):
     return until
 
 
-def kept(threads, at):
-    return [r for r in threads if hierophant.parse_iso(r["expires_at"]) + KEEP_EXPIRED > at]
+def kept(reg, p, at):
+    """Whether add keeps a registration: until KEEP_EXPIRED after its deadline, and while the precheck still has its end or
+    a lost follow-up to report."""
+    return hierophant.parse_iso(reg["expires_at"]) + KEEP_EXPIRED > at or not hierophant.end_told(reg, p) or \
+        bool(p.get("lost_follow_ups"))
 
 
 def ended_waits(p):
@@ -94,12 +98,12 @@ def add(home, args, at):
                               if "--reply-to-owner" in opts else None),
            "slack": {k[2:].replace("-", "_"): opts[k] for k in ("--adapter", "--link-name") if k in opts}}
     with state_writer.locked(home) as writer:
-        threads = kept(hierophant.load_threads(home), at)
+        progress = hierophant.load_progress(home)
+        threads = [r for r in hierophant.load_threads(home) if kept(r, progress.get(r["id"], {}), at)]
         old = hierophant.find(threads, reg_id)
         extends = old and hierophant.is_active(old, at)
         reg["created_at"] = old["created_at"] if extends else hierophant.iso(at)
         chosen = hierophant.slack_link(cfg, reg)
-        progress = hierophant.load_progress(home)
         threads = [r for r in threads if r["id"] != reg_id]
         active = [r for r in threads if hierophant.is_active(r, at) and not progress.get(r["id"], {}).get("stopped")]
         if len(active) >= cfg.max_active:
@@ -114,7 +118,7 @@ def add(home, args, at):
     return 0
 
 
-def stop(home, args, at):
+def stop(home, args):
     if len(args) != 1:
         raise Problem("stop takes one thread link")
     _, channel, thread_ts = hierophant.parse_thread_link(args[0])
@@ -124,7 +128,7 @@ def stop(home, args, at):
         if hierophant.find(threads, reg_id) is None:
             print(f"not registered: {args[0]}")
             return 0
-        writer.write_threads([r for r in kept(threads, at) if r["id"] != reg_id])
+        writer.write_threads([r for r in threads if r["id"] != reg_id])
     print(f"stopped {args[0]}")
     return 0
 
@@ -163,7 +167,7 @@ def main(argv):
         if rest[:1] == ["add"]:
             return add(home, rest[1:], at)
         if rest[:1] == ["stop"]:
-            return stop(home, rest[1:], at)
+            return stop(home, rest[1:])
         if rest == ["list"]:
             return show(home, at)
     except (Problem, state_writer.LockBusy) as e:

@@ -16,9 +16,11 @@ The Automation runs with `--results-to none`, so your final message reaches no o
 
 ## 0. Check why you woke
 
-Run `python3 S/state.py show`. If `pending` is null (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .`. Exit 1 means nothing to do: finish. Exit 0: run `show` again.
+Run `python3 S/state.py show`. If `pending` is null (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .`. Exit 0: run `show` again. Exit 1 with `nothing new` means nothing to do: finish. `busy:` means that another process is at work, and says nothing about what there is to do, so wait a minute and run the precheck again, up to five times. When it is still busy, or prints another problem, finish: the scheduled precheck goes on looking.
 
-`pending` has `created_at`, which names this run in "5. Finish", `threads` (each with its `id`, its `registration`, the new messages as `new`, and `reply_to_owner`), `expired` (registrations whose deadline passed), `stopped` (registrations whose thread could not be read, each with its `id`, `registration`, `at`, and `reason`), and `lost_follow_ups` (answers posted with `--follow-up` that are not in the thread, whose run may have died before it said so, each with its `id`, `registration`, `up_to`, `at`, and `text`). Next to `pending`, `unanswered.<id>` holds the messages of a registration in `expired` or `stopped` that were posted before that end and that no run answered or marked handled; an `<id>` with none is not there. It knows only what was read from Slack so far, so step 1 reads the thread first.
+`pending` has `created_at`, which names this run in "5. Finish", `threads` (each with its `id`, its `registration`, the new messages as `new`, and `reply_to_owner`), `expired` (registrations whose deadline passed, with nothing left to answer), `stopped` (registrations whose thread could not be read, each with its `id`, `registration`, `at`, and `reason`), and `lost_follow_ups` (answers posted with `--follow-up` that are not in the thread, whose run may have died before it said so, each with its `id`, `registration`, `up_to`, `at`, and `text`). Next to `pending`, `unanswered.<id>` holds the messages of a registration in `expired` or `stopped` that were posted before that end and that no run answered or marked handled; an `<id>` with none is not there. It knows only what was read from Slack so far, so step 1 reads the thread first.
+
+An entry in `threads` whose registration `expires_at` has passed holds the messages from before the deadline that nobody answered in time. Answer them like any other, once and in one reply, and nothing posted after them. A later run then reports the expiry.
 
 ## 1. Report each expiry, stop, and lost follow-up once
 
@@ -62,13 +64,13 @@ The registration's `note` overrides these defaults where they disagree.
 
 ## 4. Post
 
-Write the reply to a file, then run `python3 S/slack.py post <id> --text-file <file> --from <first ts> --up-to <last ts>`, with the `ts` of the first and of the last message in `new`, also after a consult answer. It posts only in a registered thread before its deadline, marks the thread handled up to the last message, and records the reply so that it never wakes you. Each message gets one reply, also when another run works on it. When the command exits 1, do what its message calls for:
+Write the reply to a file, then run `python3 S/slack.py post <id> --text-file <file> --from <first ts> --up-to <last ts>`, with the `ts` of the first and of the last message in `new`, also after a consult answer. It posts only in a registered thread, and after the deadline only the answer to messages from before it, for one day. It marks the thread handled up to the last message, and records the reply so that it never wakes you. Each message gets one reply, also when another run works on it. When the command exits 1, do what its message calls for:
 
 - `the messages up to <ts> were answered meanwhile`: another run settled them. When `new` holds later messages that call for an answer, write a reply to only those and post it with `--from` the first message in `new` after `<ts>`. Otherwise post nothing and run `python3 S/state.py handled <id> <last ts>`.
 - `another post to this thread is not settled yet`: run it again a minute later, up to three times.
 - `nobody knows whether the reply is in the thread`: do not post it again. The precheck reads the thread to find out, and wakes a run when the reply is not there. After `--follow-up`, do what is said below.
 - `the reply is in the thread`: do not post it again. Run the `state.py handled` command it names, and when that fails, run it again a minute later, up to three times.
-- Anything else: post nothing else for that thread; the next run tries again. When the registration expired or stopped meanwhile, the next run puts the messages left without an answer on the thread's Orca item instead (step 1).
+- Anything else: post nothing else for that thread; the next run tries again. When the registration expired or stopped meanwhile, the next run puts the messages left without an answer on the thread's Orca item instead (step 1). When `expires_at` has passed and the error is not a rate limit, trying again rarely helps: report the expiry now as in step 1, with these messages as the ones without an answer, and run its `ack-expired`.
 
 When the owner gives you the answer to a question that you answered with `確認して後ほど回答します`, read the thread again and post it with `python3 S/slack.py post <id> --text-file <file> --follow-up <ts>`, with the `ts` of the message that asked. Use `--follow-up` for nothing else: it posts a second reply. No later run repeats it, so when it fails, run `orca bot item set <n> --status needs-you --comment '<what the command said, with the thread link>'` on the thread's Orca item. When the command names a `state.py ack-lost` command, run that right after the comment, so that no later run tells the same loss again.
 
