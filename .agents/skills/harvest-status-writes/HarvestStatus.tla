@@ -13,16 +13,18 @@
 (*                  run, with the version history read once                *)
 (*                  (status_fixes.History, notion_adapter.history):        *)
 (*                  model.detect, then in status_fixes settle              *)
-(*                  (model.changes_since, uncertain), undone, plan_fixes,  *)
-(*                  model.fix_cause (with ignored_setters), model.fix_mode *)
+(*                  (own_write, model.changes_since, uncertain), undone,   *)
+(*                  plan_fixes, model.fix_cause (with ignored_setters),    *)
+(*                  model.fix_mode                                         *)
 (*   Journal        status_fixes.journal_to: the pending write, beside the *)
 (*                  writes and statuses, into observed.json                *)
 (*   ReRead         notion_adapter.set_status: read the page again         *)
 (*   Write, WriteFails, WriteUnsure  notion_adapter.set_status:            *)
-(*                  notion-update-page, as the owner: the version history  *)
-(*                  names the owner. A deferred write, or one that fails   *)
-(*                  with a kind in harvest.NOTHING_WRITTEN, leaves pending *)
-(*                  (DropUnsent); any other failure may have landed        *)
+(*                  notion-update-page, as the owner and not by hand, as   *)
+(*                  the version history says. A deferred write, or one     *)
+(*                  that fails with a kind in harvest.NOTHING_WRITTEN,     *)
+(*                  leaves pending (DropUnsent); any other failure may     *)
+(*                  have landed                                            *)
 (*   ReReadAndWrite ReRead and Write as one step, when Gap is FALSE        *)
 (*   DropUnsent     status_fixes.apply_fixes: journal({}, drop=sent), a    *)
 (*                  second write of observed.json under state.lock         *)
@@ -38,8 +40,9 @@
 (*                  or gives up there because it cannot get state.lock     *)
 (*   PersonSetsStatus, PersonEditsProperty   a person edits the ticket;    *)
 (*                  a person in Ignored is one ignored_setters names. A    *)
-(*                  hook's skill edits the ticket as the owner and never   *)
-(*                  its status: PersonEditsProperty("owner")               *)
+(*                  hook's skill edits the ticket as the owner through an  *)
+(*                  MCP client, and never its status:                      *)
+(*                  PersonEditsProperty("mcp")                             *)
 (*   GitHubMoves    the linked PR lands                                    *)
 (*   OwnerAnswers   ledger.py fix|keep <key>, any time after the ask       *)
 (*   OwnerSetsAction  the owner sets actions.status_mismatch in the config *)
@@ -59,7 +62,7 @@ CONSTANTS
     Ignored,          \* {}: no ignored_setters. {"ignored"}: one person every entry matches
     StatusSetters,    \* the people who may set the status
     OncePerPerson,    \* TRUE: each of them sets it at most once
-    PropEditors,      \* the people who may edit another property
+    PropEditors,      \* the people who may edit another property; "mcp" is a hook's skill
     ModeGithubMoved,  \* fix_status.github_moved: "auto" | "ask"
     ModeOwnerChanged, \* fix_status.owner_changed
     ModeOtherChanged, \* fix_status.other_changed
@@ -89,12 +92,14 @@ Mode(c) == CASE c = "github_moved"   -> ModeGithubMoved
 CauseOf(p) == IF p = "owner" THEN "owner_changed" ELSE IF p \in Ignored THEN "ignored_setter" ELSE "other_changed"
 PersonCauses == {"owner_changed", "other_changed", "ignored_setter"}
 
-\* The version history: one entry per property edit, oldest first, with who
-\* Notion names (harvest writes as the owner) and the status after it. A run
-\* reads it from a time, here the number of entries then.
+\* The version history: one entry per property edit, oldest first, with who made
+\* it and the status after it. "mcp" is the owner through an MCP client, as
+\* harvest writes: Notion names the owner, and says that the edit was not by
+\* hand. A run reads the history from a time, here the number of entries then.
 Entry(w, s) == [who |-> w, s |-> s]
 StatusAt(h, n) == IF n = 0 THEN "InReview" ELSE h[n].s
-Editors(h, from) == {h[i].who : i \in {j \in 1..Len(h) : j > from}}
+Makers(h, from) == {h[i].who : i \in {j \in 1..Len(h) : j > from}}
+Editors(h, from) == {IF w = "mcp" THEN "owner" ELSE w : w \in Makers(h, from)}
 \* model.changes_since: the status the ticket ended with, or "none" when it
 \* ended as it began
 EndStatus(h, from) == IF StatusAt(h, Len(h)) = StatusAt(h, from) THEN "none" ELSE StatusAt(h, Len(h))
@@ -253,9 +258,20 @@ ReadNotion(i) ==
                        ![i].byPerson = byPerson]
     /\ UNCHANGEDExceptRun
 
-\* status_fixes.settle: a pending write is one a dead run sent. It is done when the
-\* ticket shows its status, or any status but the one before it (undone then
-\* takes it as set back), and the status record is then its status at its `at`.
+\* status_fixes.own_write: whether the status of a pending write, which the ticket
+\* shows now, is that write. It is when the owner edited through an MCP client
+\* and nothing else was edited, and it is not when the owner edited nothing.
+Own(k, at, s, ok, h) ==
+    IF ~ok THEN "unsure"
+    ELSE IF "owner" \notin Editors(h, at[k]) THEN "no"
+    ELSE IF Makers(h, at[k]) = {"mcp"} /\ EndStatus(h, at[k]) = s THEN "yes" ELSE "unsure"
+
+\* status_fixes.settle: a pending write is one a dead run sent, or one it could not
+\* drop. It is done when the ticket shows its status and Own does not say that a
+\* person set it, or when the ticket shows a third status (undone then takes it
+\* as set back). The status record is then its status at its `at`, or the
+\* status before it when a person set the status. When nothing tells who set
+\* it, FixCause says so (Doubtful).
 \* Otherwise the status before it comes back, and the drift keeps the write record
 \* and the ticket the status record the last run saved; when the version history
 \* shows an edit since the write's `at`, or cannot be read, the write is
@@ -263,10 +279,14 @@ ReadNotion(i) ==
 Landed(s, k) == s = SetTo(k[1]) \/ s # k[2]
 NotLanded(p, s) == {k \in p : ~Landed(s, k)}
 Uncertain(p, at, s, ok, h) == {k \in NotLanded(p, s) : ~ok \/ Editors(h, at[k]) # {}}
-Settled(w, p, s) == [k \in Keys |-> IF k \in p /\ Landed(s, k) THEN "done" ELSE w[k]]
-SettledStatus(p, at, s, prev, prevAt) ==
+OwnIs(p, at, s, ok, h, o) == {k \in p : s = SetTo(k[1]) /\ Own(k, at, s, ok, h) = o}
+Doubtful(p, at, s, ok, h) == OwnIs(p, at, s, ok, h, "unsure")
+Settled(w, p, at, s, ok, h) ==
+    [k \in Keys |-> IF k \in p \ OwnIs(p, at, s, ok, h, "no") /\ Landed(s, k) THEN "done" ELSE w[k]]
+SettledStatus(p, at, s, ok, h, prev, prevAt) ==
     IF NotLanded(p, s) # {} THEN <<prev, prevAt>>
-    ELSE IF p # {} THEN LET k == CHOOSE k \in p : TRUE IN <<SetTo(k[1]), at[k]>>
+    ELSE IF p # {} THEN LET k == CHOOSE k \in p : TRUE
+                        IN <<IF k \in OwnIs(p, at, s, ok, h, "no") THEN k[2] ELSE SetTo(k[1]), at[k]>>
     ELSE <<prev, prevAt>>
 
 \* the version history is read after the scope view, so it may hold edits the
@@ -278,9 +298,10 @@ ReadGitHub(i) ==
            g      == gh
            h      == hist
            k      == KeyOf(g, m.s)
-           settled == Settled(m.obsWrites, m.obsPending, m.s)
-           prevRec == SettledStatus(m.obsPending, m.obsAt, m.s, m.obsStatus, m.obsStatusAt)
+           settled == Settled(m.obsWrites, m.obsPending, m.obsAt, m.s, ok, h)
+           prevRec == SettledStatus(m.obsPending, m.obsAt, m.s, ok, h, m.obsStatus, m.obsStatusAt)
            unsure == Uncertain(m.obsPending, m.obsAt, m.s, ok, h)
+           noName == unsure # {} \/ Doubtful(m.obsPending, m.obsAt, m.s, ok, h) # {}
            \* status_fixes.undone: a written drift that is back means a person changed the
            \* status back. It and each uncertain drift lose their write record and
            \* seen entry, so they are new again.
@@ -297,7 +318,7 @@ ReadGitHub(i) ==
            \* reported again after ignore
            decided == k # NoKey /\ ~inSeen
            cause  == IF k = NoKey THEN "github_moved"
-                     ELSE IF decided THEN FixCause(m.s, prevRec[1], prevRec[2], unsure # {}, ok, h) ELSE seenR[k]
+                     ELSE IF decided THEN FixCause(m.s, prevRec[1], prevRec[2], noName, ok, h) ELSE seenR[k]
            \* plan_fixes: an answer of fix for a drift that is gone
            gone   == \E j \in Keys : j # k /\ m.fixes[j] = "fix" /\ seenR[j] # "-" /\ wrote[j] = "-"
            done   == k # NoKey /\ wrote[k] # "-"
@@ -366,16 +387,16 @@ ReRead(i) ==
        THEN /\ pc' = [pc EXCEPT ![i] = "write"] /\ UNCHANGED r /\ UNCHANGEDExceptRun
        ELSE Deferred(i)
 
-\* the write lands: harvest writes as the owner, through Codex
-\* the write lands; set_status says so with result "done", or fails anyway
-\* (WriteUnsure) with result "failed"
+\* the write lands: harvest writes as the owner, through Codex, an MCP client.
+\* set_status says so with result "done", or fails anyway (WriteUnsure) with
+\* result "failed"
 LandsAs(i, result, event) ==
     LET k == r[i].key
         \* a person set it since harvest last looked, and it is not just back
         \* where harvest saw it with no write of harvest's in between
         fresh == setter \in People /\ ver > ackVer /\ (status # ackStatus \/ harvestVer > ackVer)
     IN
-    /\ status' = SetTo(r[i].g) /\ hist' = Append(hist, Entry("owner", SetTo(r[i].g)))
+    /\ status' = SetTo(r[i].g) /\ hist' = Append(hist, Entry("mcp", SetTo(r[i].g)))
     /\ ver' = ver + 1 /\ setter' = "harvest" /\ harvestVer' = ver + 1
     \* a write on the owner's answer is the owner's decision; NoStaleAnswer checks it
     /\ overwroteFresh' = (overwroteFresh \/ (fresh /\ ~r[i].byAnswer /\ status # SetTo(r[i].g)
@@ -552,7 +573,7 @@ Silenced(k) == seen[k] = "ignored_setter" \/ act = "ignore"
 DriftNotLeft == \A k \in Keys : [](CurKey = k => <>(CurKey # k \/ toldKey = k \/ Silenced(k)))
 
 TypeOK ==
-    /\ status \in Statuses /\ gh \in Gh /\ \A j \in 1..Len(hist) : hist[j].who \in People
+    /\ status \in Statuses /\ gh \in Gh /\ \A j \in 1..Len(hist) : hist[j].who \in People \cup {"mcp"}
     /\ \A i \in Runs : pc[i] \in {"idle", "loadFiles", "readNotion", "readGitHub", "journal",
                                   "reread", "rereadAndWrite", "write", "unsent", "dropGone", "commitPending",
                                   "commitObserved", "commitSeen"}

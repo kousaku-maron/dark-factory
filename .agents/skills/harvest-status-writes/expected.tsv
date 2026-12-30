@@ -84,10 +84,10 @@ FailedWriteKept	DriftNotLeft	holds
 FailedWriteKept	NoDoubleNotice	holds
 FailedWriteKept	NoDoubleWrite	holds
 FailedWriteKept	NoNoticeWithoutWrite	holds
-FailedWriteKept	NoOverwriteOfFreshEdit	breaks
+FailedWriteKept	NoOverwriteOfFreshEdit	holds
 FailedWriteKept	NoSelfAsPerson	holds
 FailedWriteKept	NoStaleAnswer	holds
-FailedWriteKept	RightPerson	breaks
+FailedWriteKept	RightPerson	holds
 FailedWriteKept	TypeOK	holds
 Gap	DriftNotLeft	holds
 Gap	NoDoubleNotice	holds
