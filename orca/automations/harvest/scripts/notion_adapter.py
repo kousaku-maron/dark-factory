@@ -22,15 +22,16 @@ overwritten. append adds one section at the end of the page's body: a heading an
     find_by_url   {"urls": [...]}                 -> {"ids": {url: [ticket ids whose page has that URL]}}
     search        {"query", "limit"}              -> {"tickets": [Ticket]}
     self          {}                              -> {"user_id"}: the Notion user of the Codex link (the owner)
-    history       {"since"}                       -> {"since", "tickets": {id: {"status", "editors"}}}: one
+    history       {"since"}                       -> {"since", "tickets": {id: {"status", "editors", "by_hand"}}}: one
                                                      notion-get-version-changes call on the data source from `since`
                                                      to now, as far back as Notion reads in one call ("since" is
                                                      where it starts). Each row with a property edited in that range
                                                      has the status it ended with, or null when the status ended as
                                                      it began, and the users who edited its properties ("no author
-                                                     (<source>)" for an edit Notion names no user for). When Notion
-                                                     gives no changes (no edit access, a range older than the plan
-                                                     keeps): {"since": "", "reason"}
+                                                     (<source>)" for an edit Notion names no user for). `by_hand` are
+                                                     those with an edit no MCP client made; set_status edits
+                                                     through one. When Notion gives no changes (no edit access, a
+                                                     range older than the plan keeps): {"since": "", "reason"}
     set_status    {"id", "status", "from"}        -> {"ok": true}, or {"ok": false, "status": the status now} when
                                                      the page, read again just before writing, is no longer `from`
     append        {"id", "urls"}                  -> {"ok": true}: APPEND_HEADING and one line per URL, at the end of
@@ -220,12 +221,13 @@ class Notion(NotionSession):
             if not page_id:
                 continue
             after = change.get("after") or {}
-            row = tickets.setdefault(page_id, {"status": None, "editors": []})
+            row = tickets.setdefault(page_id, {"status": None, "editors": [], "by_hand": []})
             if status in after:
                 row["status"] = str(after[status] or "")
-            authors = [str(c.get("author") or f"no author ({c.get('source') or 'unknown'})")
+            authors = [(str(c.get("author") or f"no author ({c.get('source') or 'unknown'})"), c.get("source"))
                        for c in change.get("contributors") or []]
-            row["editors"] = sorted(set(row["editors"]) | set(authors))
+            row["editors"] = sorted({*row["editors"], *(author for author, _ in authors)})
+            row["by_hand"] = sorted({*row["by_hand"], *(author for author, source in authors if source != "mcp")})
         return {"since": got["since"], "tickets": tickets}
 
     def set_status(self, raw_id, status, expected):

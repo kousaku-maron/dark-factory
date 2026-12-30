@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from test_harvest import HERE, REPO, SCRIPTS, T1, T2, BotHome, FixStatusHome, HookHome, issue, pr
+from test_harvest import HERE, OTHER, OWNER, REPO, SCRIPTS, T1, T2, BotHome, FixStatusHome, HookHome, issue, pr
 
 sys.path.insert(0, SCRIPTS)
 import findings  # noqa: E402
@@ -330,6 +330,91 @@ class WaitingAfterAWrite(FixStatusHome, HeldLock):
         self.landed("Done")
         self.assertEqual(self.events(), {})
         self.assertEqual(self.written(), [{"id": T1, "status": "Done"}])
+
+
+class WriteStaysPending(FixStatusHome, HeldLock):
+    """A run whose write of In progress stays in observed.json as pending, because the run could not save after it.
+    Then the PR lands, and the ticket shows In progress."""
+
+    KEY = f"status_mismatch:{T1}:landed:In progress"
+
+    def owner_answers_fix(self):
+        self.edit("In review", OTHER)
+        key = f"status_mismatch:{T1}:draft:In review"
+        self.assertEqual(self.events()[key]["cause"], "other_changed")
+        self.assertEqual(self.ledger("fix", key).returncode, 0)
+
+    def refused(self):
+        """Notion refuses the write, and the run cannot get state.lock to drop it from the pending ones."""
+        self.owner_answers_fix()
+        self.tracker["fail"] = {"set_status": {"kind": "write", "message": "validation error"}}
+        journal_to = precheck.status_fixes.journal_to
+        with contextlib.ExitStack() as after:
+            def journal_that_waits(state):
+                journal = journal_to(state)
+
+                def saved(pending, drop=()):
+                    if drop:
+                        after.enter_context(self.held())
+                    return journal(pending, drop)
+                return saved
+            with mock.patch.object(precheck.status_fixes, "journal_to", journal_that_waits):
+                code, out, _ = self.main(precheck)
+        self.assertEqual((code, out.split(":")[0]), (1, "busy"))
+        self.assertEqual([w["status"] for w in self.read("observed")["pending"].values()], ["In progress"])
+        del self.tracker["fail"]
+
+    def landed_and_died(self):
+        """Notion takes the write, and the run dies before it saves anything more."""
+        self.owner_answers_fix()
+        self.tracker["kill_after_write"] = True
+        self.precheck()
+        del self.tracker["kill_after_write"]
+        self.landed("In progress")
+
+    def after_the_pr_lands(self):
+        """(events, statuses written) of the next run."""
+        before = len(self.writes())
+        self.gh["items"] = [pr(2, state="MERGED", merged_at="2026-12-12T00:00:00Z")]
+        return self.events(), [w["status"] for w in self.writes()[before:]]
+
+    def assertAsked(self, cause):
+        events, written = self.after_the_pr_lands()
+        self.assertEqual(written, [])
+        self.assertEqual({k: (e["action"], e["cause"]) for k, e in events.items()}, {self.KEY: ("ask", cause)})
+
+    def test_the_same_status_set_by_someone_else_after_a_refused_write_is_asked_about(self):
+        self.refused()
+        self.edit("In progress", OTHER)
+        self.assertAsked("other_changed")
+
+    def test_the_same_status_set_by_the_owner_by_hand_after_a_refused_write_is_asked_about(self):
+        self.refused()
+        self.edit("In progress", OWNER)
+        self.assertAsked("unknown")  # a landed write and the owner's edit of the title look the same
+
+    def test_a_status_whose_editor_cannot_be_read_after_a_refused_write_is_asked_about(self):
+        self.refused()
+        self.edit("In progress", OTHER)
+        self.tracker["history_unreadable"] = "You need edit access to read this page's history."
+        self.assertAsked("unknown")
+
+    def test_a_write_that_landed_is_harvests_and_asks_nothing(self):
+        self.landed_and_died()
+        self.assertEqual(self.after_the_pr_lands(), ({}, ["Done"]))
+
+    def test_a_write_that_landed_is_harvests_also_when_a_hooks_skill_edited_the_ticket(self):
+        self.landed_and_died()
+        self.edit_title(OWNER, by_hand=False)
+        self.assertEqual(self.after_the_pr_lands(), ({}, ["Done"]))
+
+    def test_a_write_that_landed_before_a_persons_edit_of_the_title_names_no_one(self):
+        for person in (OWNER, OTHER):
+            with self.subTest(person=person):
+                self.setUp()
+                self.landed_and_died()
+                self.edit_title(person)
+                self.assertAsked("unknown")
 
 
 if __name__ == "__main__":

@@ -6,9 +6,9 @@
 The fixture holds "accounts", "schema" ({"properties", "status_options"}), "tickets" ([{id, title, status,
 urls?, body_urls?, updated_at?, in_data_source?, in_view?}]), "find" ({url: [ids]}), "self" (the
 owner's user id), "moved" ({id: status}: what set_status reads again just before writing, when it differs
-from the listed status), "edits" ([{id, at, by, from?, status?}]: the version history of people's property edits,
-with the status before and after for a status edit), "history_from" (the earliest time `history` reads back to;
-a `since` before it gets that as "since"), "history_unreadable" (a reason: `history` gives no changes), "fail"
+from the listed status), "edits" ([{id, at, by, from?, status?, by_hand?}]: the version history of people's
+property edits, with the status before and after for a status edit; by_hand defaults to true), "history_from" (the
+earliest time `history` reads back to; a `since` before it gets that as "since"), "history_unreadable" (a reason: `history` gives no changes), "fail"
 ({op: {"kind", "message"}} or {op: "crash"}), "no_next_cursor" (true: a view page that has more gives no cursor),
 "budget_pages" (the time budget runs out after this many pages: `list` returns complete false),
 "kill_after_write" (true: a set_status that writes kills the process that called it, as a crash would),
@@ -84,7 +84,8 @@ def when(value):
 
 def history(fx, since):
     """Like notion_adapter's history: each ticket with an edit after `since`, the status it ended with when that
-    differs from the status it began with, and its editors. harvest's writes are the owner's edits."""
+    differs from the status it began with, its editors, and those with an edit by hand. harvest's writes are the owner's
+    edits, and not by hand."""
     if fx.get("history_unreadable"):
         return {"since": "", "reason": fx["history_unreadable"]}
     start = max(when(since), when(fx.get("history_from") or since))
@@ -102,19 +103,22 @@ def history(fx, since):
         p = call["payload"]
         if call["op"] == "wrote":
             edits.append({"id": p["id"], "at": call["at"], "by": fx.get("self", ""), "from": p["from"],
-                          "status": p["status"]})
+                          "status": p["status"], "by_hand": False})
         elif call["op"] == "edited":
             edits.append({"id": p["id"], "at": call["at"], "by": p["by"], "from": p["from"], "status": p["status"]})
     tickets = {}
     for e in sorted((e for e in edits if when(e["at"]) > start), key=lambda e: when(e["at"])):
-        row = tickets.setdefault(e["id"], {"began": None, "status": None, "editors": set()})
+        row = tickets.setdefault(e["id"], {"began": None, "status": None, "editors": set(), "by_hand": set()})
         row["editors"].add(e["by"])
+        if e.get("by_hand", True):
+            row["by_hand"].add(e["by"])
         if "status" in e:
             row["began"] = e["from"] if row["began"] is None else row["began"]
             row["status"] = e["status"]
     return {"since": start.isoformat(),
             "tickets": {i: {"status": r["status"] if r["status"] != r["began"] else None,
-                            "editors": sorted(r["editors"])} for i, r in tickets.items()}}
+                            "editors": sorted(r["editors"]), "by_hand": sorted(r["by_hand"])}
+                        for i, r in tickets.items()}}
 
 
 def main(argv):

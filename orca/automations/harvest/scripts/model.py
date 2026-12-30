@@ -359,15 +359,15 @@ def parse_time(stamp):
 
 def changes_since(history, ticket_id, since):
     """(row, why): what the tracker's version history says about a ticket since `since`, or (None, why it cannot).
-    `history` is the adapter's `history` answer: {"since", "tickets": {id: {"status", "editors"}}}, read from a
-    time at or before `since`, or {"since": "", "reason"} when it could not be read. A ticket it does not list had no
-    property edited: {"status": None, "editors": []}."""
+    `history` is the adapter's `history` answer: {"since", "tickets": {id: {"status", "editors", "by_hand"}}}, read
+    from a time at or before `since`, or {"since": "", "reason"} when it could not be read. A ticket it does not list
+    had no property edited: {"status": None, "editors": [], "by_hand": []}."""
     if not history.get("since"):
         return None, f"the version history cannot be read: {history.get('reason') or 'no reason given'}"
     covered, start = parse_time(history["since"]), parse_time(since)
     if not (covered and start and covered <= start):
         return None, "the version history does not reach back to the last run"
-    return (history.get("tickets") or {}).get(ticket_id) or {"status": None, "editors": []}, ""
+    return (history.get("tickets") or {}).get(ticket_id) or {"status": None, "editors": [], "by_hand": []}, ""
 
 
 def fix_cause(ticket, previous, owner, history, ignored=frozenset()):
@@ -384,7 +384,7 @@ def fix_cause(ticket, previous, owner, history, ignored=frozenset()):
     if not previous:
         return harvest.UNKNOWN_CAUSE, "no status from an earlier run"
     if previous.get("uncertain"):
-        return harvest.UNKNOWN_CAUSE, "the write may not have landed, or someone set it back"
+        return harvest.UNKNOWN_CAUSE, previous["uncertain"]
     if ticket.status == previous.get("status"):
         return harvest.GITHUB_MOVED, ""
     row, why = changes_since(history(previous.get("at")), ticket.id, previous.get("at"))

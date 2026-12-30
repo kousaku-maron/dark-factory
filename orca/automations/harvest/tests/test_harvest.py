@@ -927,16 +927,18 @@ class FixStatusHome(BotHome):
     def written(self):
         return [{k: w[k] for k in ("id", "status")} for w in self.writes()]
 
-    def edit(self, status, by):
-        """A person sets the status: the ticket shows it, and the version history has the edit."""
+    def edit(self, status, by, by_hand=True):
+        """A person sets the status: the ticket shows it, and the version history has the edit. With OWNER and not by
+        hand, it is a write of harvest's that landed."""
         t = self.tracker["tickets"][0]
         self.tracker.setdefault("edits", []).append({"id": T1, "at": stamp(), "by": by, "from": t["status"],
-                                                     "status": status})
+                                                     "status": status, "by_hand": by_hand})
         t["status"] = status
 
-    def edit_title(self, by):
-        """A person edits another property: the version history has the edit, with no status change."""
-        self.tracker.setdefault("edits", []).append({"id": T1, "at": stamp(), "by": by})
+    def edit_title(self, by, by_hand=True):
+        """A person edits another property: the version history has the edit, with no status change. A hook's skill
+        edits as the owner through an MCP client: not by hand."""
+        self.tracker.setdefault("edits", []).append({"id": T1, "at": stamp(), "by": by, "by_hand": by_hand})
 
     def landed(self, status):
         """harvest's write shows on the ticket; the fake's version history already has it as the owner's edit."""
@@ -1366,7 +1368,7 @@ class FixStatusTest(FixStatusHome):
         r = self.precheck_dying_after("last-run.json")
         self.assertEqual(r.returncode, -signal.SIGKILL, r.stdout + r.stderr)
         del self.tracker["fail"]
-        self.edit("Done", OWNER)  # it had landed: harvest's edit, as the owner
+        self.edit("Done", OWNER, by_hand=False)  # it had landed: harvest's edit, as the owner
         self.edit("In progress", OTHER)  # a person sets it back
         ev = self.events()[f"status_mismatch:{T1}:landed:In progress"]
         self.assertEqual((ev["action"], ev["cause"]), ("ask", "unknown"))
