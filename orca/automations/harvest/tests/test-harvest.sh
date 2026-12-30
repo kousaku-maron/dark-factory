@@ -14,7 +14,8 @@ trap 'rm -rf "$SANDBOX"' EXIT
 export HOME="$SANDBOX/home"
 mkdir -p "$HOME"
 export TMPDIR="$SANDBOX"
-export PYTHONDONTWRITEBYTECODE=1
+# The compiled modules are kept for the whole run, outside the repository.
+export PYTHONPYCACHEPREFIX="$SANDBOX/pycache"
 unset GH_TOKEN GITHUB_TOKEN GH_HOST CODEX_HOME CODEX_BIN
 
 cd "$SCRIPT_DIR/.."

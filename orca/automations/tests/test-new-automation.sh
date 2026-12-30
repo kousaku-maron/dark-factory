@@ -22,7 +22,7 @@ trap 'rm -rf "$SANDBOX"' EXIT
 mkdir "$SANDBOX/bin"
 printf '#!/bin/bash\nHOME=%q exec %q "$@"\n' "$HOME" "$(command -v shellcheck)" > "$SANDBOX/bin/shellcheck"
 chmod +x "$SANDBOX/bin/shellcheck"
-export PATH="$SANDBOX/bin:$PATH" HOME="$SANDBOX/home" TMPDIR="$SANDBOX" GIT_CONFIG_NOSYSTEM=1 PYTHONDONTWRITEBYTECODE=1
+export PATH="$SANDBOX/bin:$PATH" HOME="$SANDBOX/home" TMPDIR="$SANDBOX" GIT_CONFIG_NOSYSTEM=1 PYTHONPYCACHEPREFIX="$SANDBOX/pycache"
 # CI=true makes check-repo fail on the text the template leaves to replace.
 unset CI TEST_PART
 mkdir -p "$HOME" "$SANDBOX/repo"

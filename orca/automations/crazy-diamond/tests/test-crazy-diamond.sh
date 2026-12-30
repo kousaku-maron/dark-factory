@@ -16,7 +16,8 @@ trap 'rm -rf "$SANDBOX"' EXIT
 export HOME="$SANDBOX/home"
 mkdir -p "$HOME"
 export TMPDIR="$SANDBOX"
-export PYTHONDONTWRITEBYTECODE=1
+# The compiled modules are kept for the whole run, outside the repository.
+export PYTHONPYCACHEPREFIX="$SANDBOX/pycache"
 # A test that forgets its fake must not reach the real one.
 export CODEX_BIN=/nonexistent/codex
 unset GH_TOKEN GITHUB_TOKEN GH_HOST
