@@ -3,12 +3,14 @@ import dataclasses
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import machine_gate  # noqa: E402
@@ -107,7 +109,7 @@ class Wait(Case):
 
     def test_waits_for_the_running_one_to_end(self):
         slot = self.other_run()
-        start = self.wait(Machine(BUSY, [(300, slot.release)]))
+        start = self.wait(Machine(BUSY, [(300, slot.close)]))
         self.assertEqual((start["why"], start["waited"], start["others"]), ("idle", 300, 0))
 
     def test_waits_for_the_machine_to_calm_down(self):
@@ -139,6 +141,19 @@ class Wait(Case):
         machine = Machine(BUSY, [(2695, lambda: self.place.mark_start(NOW + 2695))])
         self.assertEqual(self.wait(machine)["waited"], 2760)
 
+    def test_the_one_that_came_first_starts_first(self):
+        slot = self.other_run()
+        earlier = self.place.join_queue(NOW - 1)
+        later = self.place.join_queue(NOW + 1)
+        self.addCleanup(later.close)
+        self.assertEqual(self.wait(Machine(CALM, [(5, slot.close), (120, earlier.close)]))["waited"], 120)
+
+    def test_one_that_waits_and_dies_is_no_longer_in_the_queue(self):
+        dead = self.place.join_queue(NOW - 1)
+        dead.file.close()
+        self.assertEqual(self.wait(Machine(CALM))["waited"], 0)
+        self.assertEqual(os.listdir(self.place.waiting_dir), [])
+
     def test_the_file_of_a_dead_run_does_not_count_and_goes_away(self):
         self.other_run().file.close()
         self.assertEqual(self.wait(Machine(BUSY))["why"], "idle")
@@ -160,7 +175,7 @@ class Wait(Case):
 
     def test_says_each_minute_what_it_waits_for(self):
         slot = self.other_run(started=NOW - 600)
-        self.wait(Machine(BUSY, [(150, slot.release)]))
+        self.wait(Machine(BUSY, [(150, slot.close)]))
         self.assertEqual(len(self.said), 4)  # at 0, 60 and 120 seconds, and the start
         self.assertIn("other for 10m", self.said[0])
         self.assertIn("CPU pressure 98%", self.said[0])
@@ -174,6 +189,7 @@ class Wait(Case):
         with self.assertRaises(machine_gate.Interrupted):
             self.wait(machine)
         self.assertEqual([run["run"] for run in self.place.running()], ["other"])
+        self.assertEqual(os.listdir(self.place.waiting_dir), [])
         with open(self.place.gate, "a", encoding="utf-8") as gate:
             self.assertTrue(machine_gate._try_lock(gate))
 
@@ -191,7 +207,7 @@ class Wait(Case):
             for i in range(300):
                 slot = self.place.take_slot({"run": i})
                 self.assertEqual([run["run"] for run in self.place.running()], [i])
-                slot.release()
+                slot.close()
         finally:
             stop.set()
             for cleaner in cleaners:
@@ -228,6 +244,21 @@ class RealWait(Case):
         self.assertLessEqual(int(done.stdout), 5)  # at 0, 0.5, 1, 1.5, and 2 seconds
 
 
+class StopAll(unittest.TestCase):
+    def test_a_process_gets_the_signal_before_what_it_started(self):
+        sent = []
+        living = {8, 1}  # a set gives these as 8, 1
+
+        def send(pid, number):
+            sent.append((pid, number))
+            living.discard(pid)
+
+        with mock.patch.multiple(machine_gate, _send=send, _alive=living.__contains__,
+                                 _processes_of=lambda known, mark: set(living)):
+            machine_gate._stop_all(mock.Mock(), "mark", Machine(CALM), machine_gate.LIMITS, told=False)
+        self.assertEqual(sent, [(1, signal.SIGTERM), (8, signal.SIGTERM)])
+
+
 class Ask(Case):
     def ask(self, load=CALM):
         return machine_gate.ask(self.place, read=lambda: load, wall=lambda: NOW)
@@ -243,6 +274,10 @@ class Ask(Case):
         with open(self.place.gate, "a", encoding="utf-8") as first:
             machine_gate._try_lock(first)
             self.assertEqual(self.ask(), Answer(False, "not-first"))
+        waiting = self.place.join_queue(NOW)
+        self.assertEqual(self.ask(), Answer(False, "not-first"))
+        waiting.close()
+        self.assertEqual(self.ask(), Answer(True, "idle"))
 
     def test_yes_when_the_gate_fails(self):
         shutil.rmtree(self.place.path)

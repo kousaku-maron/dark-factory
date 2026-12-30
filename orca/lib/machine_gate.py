@@ -5,10 +5,14 @@
 
 Everything is in one folder per machine and user (Place), which may vanish at any time nothing runs:
 
-    gate.lock    held by the one that is first in the queue, while it looks at the machine
-    running/     one file per run that started, locked for as long as it runs. A file nobody locks is left over
+    waiting/     one file per run that waits, named by when it came, and locked for as long as it waits
+    gate.lock    held by the one that is first in the queue, while it looks at the machine. The one that came first
+                 takes it, so runs start in the order they came
+    running/     one file per run that started, locked for as long as it runs
     last-start   its modification time is when the last run started
     log.jsonl    one line per event; log.1.jsonl holds the older ones
+
+A file in waiting/ or running/ that nobody locks is left over, and whoever sees it deletes it.
 
 There is no process that manages this. flock frees the lock of a process that dies, however it dies, and Python opens
 files so that no child gets them, so a program that a test leaves behind holds nothing.
@@ -22,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import dataclasses
 import fcntl
 import json
@@ -150,8 +155,9 @@ WAITS_FOR = {
 class Place:
     def __init__(self, path=None):
         self.path = path or os.environ.get(FOLDER) or f"/tmp/dark-factory-gate-{os.getuid()}"
-        self.gate, self.running_dir, self.last_start, self.log, self.old_log = (
-            os.path.join(self.path, name) for name in ("gate.lock", "running", "last-start", "log.jsonl", "log.1.jsonl"))
+        self.gate, self.waiting_dir, self.running_dir, self.last_start, self.log, self.old_log = (
+            os.path.join(self.path, name)
+            for name in ("gate.lock", "waiting", "running", "last-start", "log.jsonl", "log.1.jsonl"))
 
     def create(self):
         try:
@@ -160,39 +166,24 @@ class Place:
             found = os.lstat(self.path)
             if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
                 raise PermissionError(f"{self.path} is not a folder of this user") from None
-        os.makedirs(self.running_dir, exist_ok=True)
+        for folder in (self.waiting_dir, self.running_dir):
+            os.makedirs(folder, exist_ok=True)
 
     def running(self):
-        """What take_slot() wrote for each run that goes on. Deletes the files nobody locks. Many may do this at once:
-        the shared lock keeps nobody from seeing that a file is free, and take_slot() notices a deleted file."""
-        found = []
-        for name in sorted(os.listdir(self.running_dir)):
-            path = os.path.join(self.running_dir, name)
-            try:
-                with open(path, encoding="utf-8") as f:
-                    if _try_lock(f, fcntl.LOCK_SH):
-                        os.unlink(path)
-                    else:
-                        found.append(_parse(f.read()))
-            except FileNotFoundError:
-                pass
-        return found
+        """What take_slot() wrote for each run that goes on."""
+        return list(_locked_files(self.running_dir).values())
 
     def take_slot(self, about):
-        while True:
-            # A new name each time: running() may still be about to delete the last one.
-            path = os.path.join(self.running_dir, uuid.uuid4().hex)
-            f = open(path, "x", encoding="utf-8")
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX)
-                if os.path.exists(path):  # else running() saw it before the lock. Now nobody can delete it.
-                    f.write(json.dumps(about))
-                    f.flush()
-                    return Slot(path, f)
-            except BaseException:
-                f.close()
-                raise
-            f.close()
+        return _locked_file(self.running_dir, "", about)
+
+    def join_queue(self, now):
+        # The time has the same number of digits each time, so the names sort by it.
+        return _locked_file(self.waiting_dir, f"{int(now * 1e6):020d}-", {})
+
+    def waiting(self, before=None):
+        """How many runs wait, or how many of them came before the one with this Slot."""
+        names = _locked_files(self.waiting_dir)
+        return sum(before is None or name < os.path.basename(before.path) for name in names)
 
     def since_start(self, now):
         try:
@@ -205,11 +196,46 @@ class Place:
             os.utime(self.last_start, (now, now))
 
 
+def _locked_files(folder):
+    """What _locked_file() wrote into each file that is still locked, by name. Deletes the others. Many may do this at
+    once: the shared lock keeps nobody from seeing that a file is free, and _locked_file() notices a deleted file."""
+    found = {}
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if _try_lock(f, fcntl.LOCK_SH):
+                    os.unlink(path)
+                else:
+                    found[name] = _parse(f.read())
+        except FileNotFoundError:
+            pass
+    return found
+
+
+def _locked_file(folder, prefix, about):
+    """The Slot of a new file that stays locked until its close(), or until this process ends."""
+    while True:
+        # A new name each time: _locked_files() may still be about to delete the last one.
+        path = os.path.join(folder, prefix + uuid.uuid4().hex)
+        f = open(path, "x", encoding="utf-8")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            if os.path.exists(path):  # else _locked_files() saw it before the lock. Now nobody can delete it.
+                f.write(json.dumps(about))
+                f.flush()
+                return Slot(path, f)
+        except BaseException:
+            f.close()
+            raise
+        f.close()
+
+
 class Slot:
     def __init__(self, path, file):
         self.path, self.file = path, file
 
-    def release(self):
+    def close(self):
         try:
             os.unlink(self.path)
         except OSError:
@@ -307,7 +333,9 @@ def ask(place=None, read=read_load, limits=LIMITS, wall=time.time):
     try:
         place.create()
         with open(place.gate, "a", encoding="utf-8") as gate:
-            return look(place, wall(), read, limits).answer if _try_lock(gate) else Answer(False, "not-first")
+            if place.waiting() or not _try_lock(gate):
+                return Answer(False, "not-first")
+            return look(place, wall(), read, limits).answer
     except Exception as e:  # pylint: disable=broad-except # whatever it is, the work goes on
         return Answer(True, f"gate-failed: {e}")
 
@@ -357,11 +385,11 @@ def wait_for_turn(place, about, machine, limits, log, say):
     began = machine.steady()
     said = None
     first = False
-    with open(place.gate, "a", encoding="utf-8") as gate:
+    with contextlib.closing(place.join_queue(machine.wall())) as ticket, open(place.gate, "a", encoding="utf-8") as gate:
         while True:
             if machine.stop_signal:
                 raise Interrupted
-            first = first or _try_lock(gate)
+            first = first or not place.waiting(before=ticket) and _try_lock(gate)
             view = look(place, machine.wall(), machine.load, limits)
             for run in view.running:
                 if "pid" in run and not _alive(run["pid"]):
@@ -437,7 +465,7 @@ def run(command, place, machine, limits=LIMITS):
         outcome, code = _supervise(command, about["run"], machine, limits)
     finally:
         if slot:
-            slot.release()
+            slot.close()
     if outcome == "timeout":
         say(f"stopped the command and what it started, because it took over {_duration(limits.longest_run)}")
     log.add("end", outcome=outcome, code=code)
@@ -478,7 +506,9 @@ def _stop_all(child, mark, machine, limits, told):
     a second one would cut their cleanup short, so the first step only waits."""
     known = _processes_of({child.pid} if child.poll() is None else set(), mark)
     for number in (*([None] if told else []), signal.SIGTERM, signal.SIGKILL):
-        for pid in known if number else ():
+        # The parents first, which have the lower numbers: a test whose child ends goes on to its cleanup, and its own
+        # signal would come in the middle of that.
+        for pid in sorted(known) if number else ():
             _send(pid, number)
         stop_at = machine.steady() + limits.stop_grace
         while machine.steady() < stop_at:

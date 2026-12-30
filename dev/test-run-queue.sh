@@ -199,6 +199,16 @@ touch "$GO"
 until_true has "end holder" "$RAN"
 
 fresh
+begin_test holder wait; holder=$PID
+until_true has "start holder" "$RAN"
+begin_test one ""; until_true has "waited 0s" "$SANDBOX/one.out"
+begin two ""; until_true has "waited 0s" "$SANDBOX/two.out"
+begin_test three ""; until_true has "waited 0s" "$SANDBOX/three.out"
+touch "$GO"
+until_true has "end one" "$RAN" && until_true has "end two" "$RAN" && until_true has "end three" "$RAN"
+check "runs start in the order they came" "holder one two three" "$(sed -n 's/^start //p' "$RAN" | paste -s -d' ' -)"
+
+fresh
 rc=0; NAME=a DOES=leave "$REPO/dev/run-all.sh" > "$SANDBOX/a.out" 2>&1 || rc=$?
 rc2=0; NAME=b DOES="" "$REPO/dev/run-all.sh" > "$SANDBOX/b.out" 2>&1 || rc2=$?
 check "a program that a test left behind goes on and holds no turn" "0 0 alive no" \
