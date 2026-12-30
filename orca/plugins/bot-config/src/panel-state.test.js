@@ -4,45 +4,40 @@ import {
   EFFORT_UNSET_VALUE,
   formatAgentDisplayName,
 } from './domain.js'
+import { contextKey, hostDisplayLabel, resolveContextAction, resolveSelectedBot } from './bot-selection.js'
 import {
   addModalFallback,
-  apiErrorToPanelError,
-  availableAgentsFor,
-  beginModalSave,
   buildDeleteRowPayload,
   buildModalSavePayload,
-  buildRemoveListItemPayload,
-  buildRemoveMapEntryPayload,
-  buildSettingModalSavePayload,
-  buildToggleSettingPayload,
-  buildViewSections,
-  closeModal,
-  contextKey,
-  failModalSave,
   getModalEffortState,
   getModalFallbackState,
   getModalModelList,
-  hostDisplayLabel,
-  isSettingOptionSelected,
   moveModalFallback,
   openAddAutomationModal,
   openAddBotModal,
   openAddServerModal,
   openEditModal,
-  openSettingModal,
   removeModalFallback,
   replaceModalFallback,
-  resolveContextAction,
-  resolveSelectedBot,
   selectModalModel,
   setModalAgent,
   setModalEffort,
   setModalMinRemainingPercent,
   setModalScope,
   setModalSearch,
+} from './model-edit.js'
+import { apiErrorToPanelError, beginModalSave, closeModal, failModalSave } from './request-state.js'
+import {
+  buildRemoveListItemPayload,
+  buildRemoveMapEntryPayload,
+  buildSettingModalSavePayload,
+  buildToggleSettingPayload,
+  isSettingOptionSelected,
+  openSettingModal,
   setSettingModalMapKey,
   setSettingModalValue,
-} from './panel-state.js'
+} from './setting-edit.js'
+import { availableAgentsFor, buildViewSections } from './view-rows.js'
 import { UI } from './ui-text.js'
 
 const SHA_GLOBAL = 'a'.repeat(64)

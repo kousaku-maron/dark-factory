@@ -74,7 +74,7 @@ The panel uses Orca's native grouped-row settings layout with three sections:
 
 ## Tests
 
-Run the pure logic suite directly with Node (covers `core.ts`, `domain.js`, `panel-state.js`, and `worker` transport helpers):
+Run the logic suite directly with Node (covers every file in `src/` but the ones that draw or hold the panel, `panel*.js`, and `worker.ts`):
 
 ```bash
 ./orca/plugins/bot-config/tests/test-bot-config-plugin.sh

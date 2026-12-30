@@ -3,45 +3,41 @@ import {
   findBotInSnapshot,
   formatUnknownError,
 } from './domain.js'
+import { contextKey, hostDisplayLabel, resolveContextAction, resolveSelectedBot } from './bot-selection.js'
 import {
   addModalFallback,
-  apiErrorToPanelError,
-  beginModalSave,
   buildDeleteRowPayload,
   buildModalSavePayload,
-  buildRemoveListItemPayload,
-  buildRemoveMapEntryPayload,
-  buildSettingModalSavePayload,
-  buildToggleSettingPayload,
-  buildViewSections,
-  closeModal,
-  contextKey,
-  failModalSave,
   getModalEffortState,
   getModalFallbackState,
   getModalModelList,
-  hostDisplayLabel,
-  isPrefixedValue,
-  isSettingOptionSelected,
   moveModalFallback,
   openAddAutomationModal,
   openAddBotModal,
   openAddServerModal,
   openEditModal,
-  openSettingModal,
   removeModalFallback,
   replaceModalFallback,
-  resolveContextAction,
-  resolveSelectedBot,
   selectModalModel,
   setModalAgent,
   setModalEffort,
   setModalMinRemainingPercent,
   setModalScope,
   setModalSearch,
+} from './model-edit.js'
+import { apiErrorToPanelError, beginModalSave, closeModal, failModalSave } from './request-state.js'
+import {
+  buildRemoveListItemPayload,
+  buildRemoveMapEntryPayload,
+  buildSettingModalSavePayload,
+  buildToggleSettingPayload,
+  isPrefixedValue,
+  isSettingOptionSelected,
+  openSettingModal,
   setSettingModalMapKey,
   setSettingModalValue,
-} from './panel-state.js'
+} from './setting-edit.js'
+import { buildViewSections } from './view-rows.js'
 import { UI } from './ui-text.js'
 
 const REQUEST_TIMEOUT_MS = 90_000
