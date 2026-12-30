@@ -7,7 +7,8 @@
     state.py [--home DIR] route <event key>                       sends a claimed event to the owner, the PR's
                                                                   running worker, or the PR's queued record
     state.py [--home DIR] next [--agent ID]                        starts the oldest queued PR that may start, if a
-                                                                  slot is free; outlook.py says which may
+                                                                  slot is free and machine_gate.py says that a worker
+                                                                  may start; outlook.py says which PR may
     state.py [--home DIR] started <pr key> --run R --dispatch D [--item N]
                                                                   records a running worker's dispatch and item;
                                                                   exit 1 when run R is no longer the PR's worker,
@@ -84,6 +85,14 @@
                                                                   this since; exit 1 when it is about another stop
                                                                   by now
     state.py [--home DIR] unreported-stop                         exit 0 when stop.json is not reported yet
+    state.py [--home DIR] ack-columns <since>                     the owner has been told about the columns.json with
+                                                                  this since; exit 1 when it is about other problems
+                                                                  by now
+    state.py [--home DIR] unreported-columns                      exit 0 when columns.json is not reported yet
+    state.py [--home DIR] recheck-columns                         the owner says that the columns in Notion are right:
+                                                                  the next precheck with a report to write has them
+                                                                  looked at, and the owner is told again of what is
+                                                                  still wrong
     state.py [--home DIR] show
 """
 import datetime
@@ -96,6 +105,7 @@ import ci_wait
 import cli_args
 import crazy_diamond
 import github
+import machine_gate
 import outlook
 import pr_holds
 import reply_leftovers
@@ -198,7 +208,7 @@ def read_quota_before_lock(cfg, home, agent):
 
 def next_worker(cfg, state, writer, home, agent=None):
     """Marks the oldest queued PR that may start running and prints its record, with the head and base the precheck
-    last read; exit 1 when none is queued, no slot is free, or no queued PR may start."""
+    last read; exit 1 when none is queued, no slot is free, no queued PR may start, or machine_gate.py says to wait."""
     now = state_files.utcnow()
     board = outlook.load(cfg, state, now)
     workers, heads, queue = board.workers, board.heads, board.queue()
@@ -218,6 +228,10 @@ def next_worker(cfg, state, writer, home, agent=None):
     except crazy_diamond.ConfigError as e:
         print(e, file=sys.stderr)
         raise SystemExit(10) from None
+    gate = machine_gate.ask_for_worker(machine_gate.START, cfg.state_dir, idle=not board.running())
+    if not gate.start:
+        print(f"{len(queue)} queued, none can start: {gate}", file=sys.stderr)
+        return 1
     head = heads.get(key) or {}
     first_ev_sha = ((workers[key].get("events") or [{}])[0].get("pr") or {}).get("head_sha")
     start_head_sha = head.get("head_sha") or first_ev_sha
@@ -347,6 +361,20 @@ def ack_stop(state, writer, since):
         return 1
     writer.write_stop(dict(stop, reported=True))
     print(f"acknowledged: {stop.get('message')}")
+    return 0
+
+
+def ack_columns(state, writer, since):
+    columns = state_files.read_json(state.columns)
+    if not columns:
+        print("no wrong columns to acknowledge")
+        return 0
+    if columns["since"] != since:
+        print(f"columns.json is about other problems, since {columns['since']}: {' '.join(columns['problems'])}; nothing was "
+              "acknowledged", file=sys.stderr)
+        return 1
+    writer.write_columns(dict(columns, reported=True))
+    print(f"acknowledged: {' '.join(columns['problems'])}")
     return 0
 
 
@@ -485,6 +513,14 @@ def run_command(argv):
     if cmd == "ack-stop" and len(args) == 1:
         with state_writer.locked(state) as writer:
             return ack_stop(state, writer, args[0])
+    if cmd == "ack-columns" and len(args) == 1:
+        with state_writer.locked(state) as writer:
+            return ack_columns(state, writer, args[0])
+    if cmd == "recheck-columns" and not args:
+        with state_writer.locked(state) as writer:
+            writer.write_columns(None)
+        print("the next precheck with a report to write has the columns looked at")
+        return 0
     if cmd == "record-triage":
         return verifier_commands.record_triage(home, state, args, *verifier_commands.verifier_config(home))
     if cmd == "record-round":
@@ -502,6 +538,9 @@ def run_command(argv):
     if cmd == "unreported-stop" and not args:
         stop = state_files.read_json(state.stop)
         return 0 if stop and not stop.get("reported") else 1
+    if cmd == "unreported-columns" and not args:
+        columns = state_files.read_json(state.columns)
+        return 0 if columns and not columns["reported"] else 1
     if cmd == "show" and not args:
         return show(home, state)
     return cli_args.usage_exit(USAGE)

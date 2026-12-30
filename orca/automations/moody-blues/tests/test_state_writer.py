@@ -181,6 +181,7 @@ class Waiting(RaceCase):
             before = self.state_files()
             for run, args in (
                     (state_command, ("next",)), (state_command, ("ack-stop", LONG_AGO)),
+                    (state_command, ("ack-columns", LONG_AGO)), (state_command, ("recheck-columns",)),
                     (state_command, ("ack-missing-skills",)), (state_command, ("ack-outlook-unreadable",)),
                     (state_command, ("started", KEY, "--run", "r", "--dispatch", "d")),
                     (state_command, ("done", KEY, "--run", "r")),

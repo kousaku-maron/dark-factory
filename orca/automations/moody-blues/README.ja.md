@@ -189,7 +189,7 @@ PR に worker が付く時期は、2 つの別々の判断で決まる。`state.
 
 crazy-diamond の状態は、`crazy_diamond_outlook` に書いたファイルから読む。crazy-diamond のプログラムは何も動かさない。設定がなければ、crazy-diamond のために待つ PR はない。単独の PR、別々のスタック、同じベースブランチから分かれた PR は、互いに待たない。輪になって積まれた PR も互いに待たない。fork からの PR は、どの PR の下にもないものとして扱う。
 
-**枠が空いているか。** `max_parallel_workers` は、PC の負荷と利用枠を守る安全弁で、順番を決めるものではない。始めてよいのに枠がない PR は、列に残る。worker が 1 つ終われば、ほかの worker を待たずに、次の precheck がいちばん長く待った PR を始める。1 つの PR に worker が 2 つ付くことはない。
+**枠が空いているか。** `max_parallel_workers` は、PC の負荷と利用枠を守る安全弁で、順番を決めるものではない。始めてよいのに枠がない PR は、列に残る。worker が 1 つ終われば、ほかの worker を待たずに、次の precheck がいちばん長く待った PR を始める。1 つの PR に worker が 2 つ付くことはない。枠があっても、[worker をもう1人始めるメモリがない](../../README.ja.md#worker-をもう1人始めるメモリがあるか)間は待つ。
 
 ### crazy-diamond の状態が読めないとき
 
@@ -429,22 +429,25 @@ python3 scripts/moody-blues/precheck.py --home . [--agent ID] [--skills-home DIR
 `state/moody-blues/seen.json` が存在しない初回実行では、更新の新しい20件までの open PR（除外対象・CI 未完了・`path_globs` 不一致も含む）の現在の `head_sha` を ISO8601 UTC の `baseline_at` とともに `seen.json` に記録し、`baseline: recorded <N> PRs; only new PRs or new commits from now on wake the agent` を出力してエージェントを起こさずに終了コード `1` で終わる。
 
 - `pstack` スキルの事前実在チェックは baseline 記録より先に走る。スキルが欠けている間は `missing_skills` を報告するだけで `seen.json` は書かないため、スキル導入後の初回実行で正しく baseline が刻まれる。
-- `--dry-run` を付けると `seen.json`・`pending.json`・`missing_skills.json`・`outlook_unreadable.json`・`stop.json` の書き込みや削除を行わない。
+- `--dry-run` を付けると `seen.json`・`pending.json`・`missing_skills.json`・`outlook_unreadable.json`・`columns.json`・`stop.json` の書き込みや削除を行わない。
 - 2 回目以降の実行では、`head_sha` が `seen.json` と一致する PR は `exclude`・`require_ci_green`・`path_globs` の設定が変わってもスキップされる。新規 PR と `head_sha` が進んだ既存 PR は通常どおり検証候補として扱われる。
 - `head_sha` が進んだエントリは `seen.json` から整理され、全 open PR が取得できたとき（`issueCount <= 20`）はクローズ済み PR も整理される。`seen.json` ファイルと `baseline_at` は常に残るため、2 回目以降に初回 baseline へ逆戻りすることはない。
 - `crazy-diamond` と同じく、GraphQL 1 回の取得対象は初回 baseline・2 回目以降ともに更新順の上位 20 件（`MAX_PRS = 20`）まで。
 
 | 終了コード | 意味 |
 |---|---|
-| 0 | 検証する PR と空き枠があるか、足りないスキルや読めない `outlook.json` を知らせる必要があり、`state/moody-blues/pending.json` を書いた（`--dry-run` 時は、書くはずだった） |
-| 1 | 対象なし、空き枠なし、実行中（`pending.json` ができてから 15 分以内、またはほかのコマンドが 10 秒を超えて `state.lock` を持っている）、または初回 baseline を記録した |
+| 0 | 検証する PR、空き枠、worker を始めるメモリがそろっているか、足りないスキルや読めない `outlook.json` を知らせる必要があり、`state/moody-blues/pending.json` を書いた（`--dry-run` 時は、書くはずだった） |
+| 1 | 対象なし、空き枠なし、worker を始めるメモリなし、実行中（`pending.json` ができてから 15 分以内、またはほかのコマンドが 10 秒を超えて `state.lock` を持っている）、または初回 baseline を記録した |
 | 2 | 使い方の誤り |
 | 10 | 設定エラー（`report_to: github` で public のリポジトリがあるときも）、`seen.json` の形式不正、またはリポジトリが見つからない／読めない |
 | 11 | `gh` がログインしていない |
 | 12 | `gh` 不在・失敗、または GitHub API エラー |
 | 13 | [コミットステータス](#pr-のコミットステータス)を GitHub に断られた、またはほかの何かが同じ名前で書いている。検証は止まらず、検証する PR がある実行は `0` で終わる |
+| 14 | 対象がなく、[Notion の列が必要な構成と違う](../../README.ja.md#notion-のレポート)。検証は止まらない。ほかのコードになる実行は、そのコードで終わる |
 
-終了コード `10` 以上のときは理由を `state/moody-blues/stop.json` に記録する。`automation-precheck.sh` は `state.py ack-stop <since>` が実行されるまで、新しい停止ごとに 1 回だけエージェントを起こす。`<since>` は、エージェントがオーナーに伝えた停止の `since`。そのときの `stop.json` が別の停止なら、何も変えずに `1` で終わる。
+終了コード `10` から `13` のときは理由を `state/moody-blues/stop.json` に記録する。`automation-precheck.sh` は `state.py ack-stop <since>` が実行されるまで、新しい停止ごとに 1 回だけエージェントを起こす。`<since>` は、エージェントがオーナーに伝えた停止の `since`。そのときの `stop.json` が別の停止なら、何も変えずに `1` で終わる。
+
+列のどこが違うかは `state/moody-blues/columns.json` に残す。`stop.json` とは別なので、片方がもう片方を隠さない。エージェントは、このファイルに紐づく item に 1 回だけ書く。`state.py ack-columns <since>` が、`ack-stop` と同じように、伝えた印を付ける。`state.py recheck-columns` はこのファイルを消す。書くレポートがある次の precheck で、列をすぐに見直す。
 
 ### `state.py`
 
@@ -455,6 +458,9 @@ python3 scripts/moody-blues/state.py --home . started <OWNER/REPO#N> --run <run>
 python3 scripts/moody-blues/state.py --home . done <OWNER/REPO#N> --run <run>
 python3 scripts/moody-blues/state.py --home . ack-stop <since>
 python3 scripts/moody-blues/state.py --home . unreported-stop
+python3 scripts/moody-blues/state.py --home . ack-columns <since>
+python3 scripts/moody-blues/state.py --home . unreported-columns
+python3 scripts/moody-blues/state.py --home . recheck-columns
 python3 scripts/moody-blues/state.py --home . ack-missing-skills
 python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
 python3 scripts/moody-blues/state.py --home . show
@@ -465,7 +471,7 @@ python3 scripts/moody-blues/state.py --home . earlier-findings <OWNER/REPO> <PR_
 python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUMBER> <SHA>
 ```
 
-`next` は、`pending.json` の先頭の PR を `workers.json` で実行中にし、worker に渡す内容を出力する。PR が残っていないか、枠がなければ `1` で終わる。`pending.json` に `outlook_unreadable` があれば、`ack-outlook-unreadable` で伝えたことを記録するまで、それだけを出力する。`started` は worker の dispatch を記録し、`done` は記録を消す。`<run>` がもうその PR の worker でなければ、どちらも何も変えずに `1` で終わる。
+`next` は、`pending.json` の先頭の PR を `workers.json` で実行中にし、worker に渡す内容を出力する。PR が残っていないか、枠がないか、メモリの空きを待つときは `1` で終わる。`pending.json` に `outlook_unreadable` があれば、`ack-outlook-unreadable` で伝えたことを記録するまで、それだけを出力する。`started` は worker の dispatch を記録し、`done` は記録を消す。`<run>` がもうその PR の worker でなければ、どちらも何も変えずに `1` で終わる。
 
 `write-original` は `--input-file` または stdin から [原本](#原本) を保存し、そのパスを出力する。成功は `0`、その原本がすでにあれば `3`、入力が JSON でないとき、レビューのフォルダがないとき、`<run>` がもうその PR の worker でないときは `1`、使い方エラーは `2`。
 

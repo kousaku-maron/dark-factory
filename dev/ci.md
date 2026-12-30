@@ -41,6 +41,13 @@ A file that no test reaches runs every entry point, or every test under `orca/` 
 
 `dev/lib/test-users.awk` finds what uses a file. A bot, a plugin, and a module of `orca/lib/` each count as one. A file uses another when it has its name as a whole word, in code, a path, or a shell call, and users of users count too. A test in `dev/` uses what it opens as `"$ROOT/<path>"`. Markdown, workflows, pictures, and comment lines use nothing. The top of that file has all the rules.
 
+The name of a bot often stands in a message, a label, or a docstring, and that alone is no use of the bot. It counts when the file also has a path to other bots than its own:
+
+- a path into the folder of the bots, such as `"$ROOT/orca/automations/$bot"` or `join(ORCA, "automations", bot)`. Two paths do not count: one into the file's own bot, and `config/automations/`, which holds settings
+- a path to a bot beside its own, such as `../<bot>/` or `<bot>/scripts/`
+
+The name and the path may be in two files when one uses the other, as with a module that builds the path from a name it gets. In `orca/automations/tests/` the name alone counts, because those tests are there to run or read the bots.
+
 A file that builds a module name at run time, such as one with `importlib` or `f"{name}.py"`, counts as using everything, and so does a shared test that lists the bots. Write what it really reads in a comment on the line above, or in several such comments in a row, and only that counts:
 
 ```python
@@ -54,6 +61,7 @@ The search does not see:
 
 - a name built at run time without one of the signs that `COMPUTED` in that file lists
 - a file that lists a folder and reads what it finds, outside the shared tests
+- a bot that a file names, when nothing in the file or in what it uses shows the path to the bots. Examples are `dirname(dirname(path))` with no `automations` in it, `"../" + name`, and `DIR=orca/automations` without quotes. Write a comment `test-reads:` there
 - a README that a test opens without its folder's name, as a bot's own test would. Check the examples of a bot's README in `orca/automations/tests/test_bot_config_forms.py` instead
 - a comment `test-reads:` that names too little
 - a use through a symlink, or in a file whose name has a tab, a quote, or a backslash

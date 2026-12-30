@@ -75,6 +75,26 @@ Every Automation starts with its precheck, on a schedule. The precheck is a prog
 
 ![The precheck, a program, runs on a schedule and reads Notion or GitHub. When there is nothing to do, the run ends there and no AI wakes up. When there is work, or an error stopped the precheck, the agent wakes and sorts the work. The queue, a program, picks one that may start, and a worker, an AI, does that work and reports to the agent. When the agent needs you, it asks on the Orca item, and your answer goes back to it.](./assets/one-run.svg)
 
+### Is there memory for one more worker
+
+aerosmith, moody-blues, and crazy-diamond start a worker only when the memory of the machine has room for it, however many workers other Automations, other bots, or you have started. `max_parallel_workers` stays the most that one Automation runs at once.
+
+- **There is room** when at least 3 GB are free: enough for one worker and one run of the tests. On Linux, programs must also wait for memory less than 5% of the time. The load of the CPU does not count.
+- **One at a time.** After a start, the next worker on the machine waits 60 seconds, because the memory of a new one shows only after a while. A precheck that wakes an agent to start a worker keeps the turn for it, for 2 minutes at most, and that worker starts even when the memory got short in the meantime. The agent of aerosmith, whose precheck runs only every half hour, waits up to 90 seconds for its turn.
+- **Without room, the work stays in the queue** and wakes no agent. The first precheck that finds room starts it. No worker that runs is stopped.
+- **An Automation none of whose workers run** waits for memory for 30 minutes at most, or it would never start on a machine that is always short of it. Then it starts one worker all the same. Each Automation has its own 30 minutes, which count only while none of its workers run.
+- **When the memory cannot be read, or this check itself fails**, workers start as if there were room, up to `max_parallel_workers`. The precheck says so.
+
+Before you start a worker by hand, ask in the same way. The command prints one line with the reason, and exits 0 when a worker may start and 1 when it has to wait. After a 0, the next worker waits 60 seconds. With `--look` it only answers.
+
+```bash
+python3 orca/lib/machine_gate.py worker          # in this repository
+python3 orca/lib/machine_gate.py worker --look
+python3 orca/lib/machine_gate.py report          # how many started, how often one had to wait, and why
+```
+
+`DARK_FACTORY_GATE=off` in the environment turns the check off. The numbers are in `Limits` at the top of [`machine_gate.py`](./lib/machine_gate.py).
+
 ### Verifying and fixing repeat
 
 When crazy-diamond pushes, the new commit goes back to CI and verification. By default, it pushes to one pull request at most 2 times for moody-blues findings, 5 for comments from bots, 10 each for conflicts, CI failures, and comments from people, and 20 in all. The count starts again from 0 when someone else pushes. moody-blues tells you about a `pass` and a `fail` on the Orca item, and asks nothing. With the dotted arrow set up, crazy-diamond fixes the findings and asks you about the ones it cannot decide. Without it, you decide what to do about them.
@@ -119,6 +139,7 @@ To set up `notion`:
 - **Writing a page holds nothing up.** The precheck starts a process of its own for it and does not wait. That process ends after 120 seconds, and the next run writes what is left. Until the page is there, the commit status opens the pull request.
 - **A pull request that is merged or closed before its page is there** gets the link too. A later precheck changes the link of its commit status, once, and leaves the state and the text as they are. When GitHub refuses that with 403, 404, or 422, the link stays the pull request.
 - **When Notion fails**, the commit status is written all the same, and the report does not go to GitHub instead. The precheck names the report and the error on stderr, and a run at least 10 minutes later tries again, also when the report already has a page. Notion may still carry out what the failed run asked for: a new page, or an older text on the page there is. What comes even later stays as a second page, or as the older text until the report changes again.
+- **When the columns differ from the list above**, moody-blues or crazy-diamond tells you once, as a Needs you item in Orca that says what to change. A column can be missing or have another type, and a select can lack an option that this bot writes. Until the columns are right, it writes no page, and everything else goes on. It looks at them again every 10 minutes and then writes all the pages that wait. It never changes the columns itself. Further columns and options are fine. Each bot tells you on its own, also when both use the same database.
 - **What this does not prevent:** in a public repository, the diff of a fix still lets a reader infer what was wrong. And that the AI keeps a finding out of its commit messages, pull request descriptions, and replies is only an instruction, not a lock.
 
 ## Worker models

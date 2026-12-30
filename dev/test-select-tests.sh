@@ -251,6 +251,47 @@ check "and what that bot uses" "${PANEL}panel.js names bot-b; orca/automations/b
 check "and no other bot" "" "$(panel_reason orca/automations/bot-a/scripts/run.py)"
 git -C "$REPO" checkout -q orca/plugins/panel/panel.js
 
+# A bot that a file only mentions is not used. bot-b mentions bot-a here.
+RUN_B=orca/automations/bot-b/scripts/run.py
+INNER=orca/lib/pkg/inner.py
+BOT_A_AND_B="$BOT_A orca/automations/bot-b/tests/test-bot-b.sh"
+of_bot_a() { changed "$1" "$2" "" orca/automations/bot-a/scripts/more.py; }
+file "$INNER" '"""What bot-a and its like call."""' "X = 3"
+of_bot_a "a bot named in the docstring of a module: not what uses the module" "$BOT_A"
+git -C "$REPO" checkout -q "$INNER"
+file "$RUN_B" 'print("bot-a has not run yet")'
+of_bot_a "a bot named in a message of another bot: not that one" "$BOT_A"
+for code in 'join(ORCA, "automations", name)' $'join(\n    ORCA,\n    "automations",\n    name)' 'ORCA / "automations" / name' 'DIR="$ROOT/orca/automations"' 'x = root + "/automations/"' \
+  'cat orca/automations/bot-a/run' 'cat automations/bot-b-2/run' 'cat automations/$name/run' 'f"see automations/{name}/run"' 'cat automations/*/run' '"cat automations/%s/run" % name' \
+  '"cat automations/" + name' 'sh -c "cat automations/"$name' 'cat ../../bot-a/run' 'join(HERE, "..", "bot-a")' 'cat "$HERE/../$name/run"' 'cat "$HERE/../"$name' 'cat ../*/run' \
+  'f"{HERE}/../{name}/run"' 'join(HERE, "..", name)' 'path.resolve(HERE, "..", name)' 'cat "$DIR/bot-a/scripts/run"' 'join(DIR, "bot-a", "tests")' 'cat "$DIR/bot-a/skills/x"'; do
+  file "$RUN_B" 'name = "bot-a"' "$code"
+  of_bot_a "a bot that names another and has $code: that one too" "$BOT_A_AND_B"
+done
+for code in 'state["automations"]' 'run(["automations", "list"])' 'orca("automations", "list")' '{"bots": [], "automations": []}' '"""Reads orca/automations/<name>/."""' \
+  'print("see orca/automations")' '"orca/automations holds the bots"' "f\"it is '../{SHA}'\"" "f\"a path without '..', not {bad}\"" 'join(HERE, "..", "skills")' 'cat "$HERE/../notes.txt"' 'cat ../bot-a-notes' \
+  'cat "$ROOT/orca/automations/bot-b/scripts/run"' 'join(ORCA, "automations", "bot-b", "scripts")' 'join(DIR, "bot-b", "scripts")' 'cat ../bot-b/run' \
+  'join(HOME, "config", "automations", name)' 'cat "$HOME/config/automations/$name.yaml"'; do
+  file "$RUN_B" 'name = "bot-a"' "$code"
+  of_bot_a "a bot that names another and has $code: not that one" "$BOT_A"
+done
+file "$RUN_B" "from pkg.inner import NAME" 'join(ORCA, "automations", NAME)'
+file "$INNER" 'NAME = "bot-a"'
+of_bot_a "the name in a module and the path in the bot that uses it: that bot too" "$BOT_A_AND_B"
+file "$RUN_B" "from pkg.inner import folder" 'folder("bot-a")'
+file "$INNER" 'def folder(name): return join(ORCA, "automations", name)'
+of_bot_a "the path in the module and the name in the bot: that bot too" "$BOT_A_AND_B"
+git -C "$REPO" checkout -q "$INNER"
+file "$RUN_B" 'name = "bot-a"'
+file "${PANEL}panel.js" 'run("orca/automations/bot-b/scripts/run.py")'
+of_bot_a "a bot named in one that a plugin runs: the plugin's tests, and not that bot's" "$BOT_A orca/automations/tests/test-owner-contact.sh orca/plugins/panel/tests/test-panel.sh"
+check "--why names the files between them" "${PANEL}panel.js names bot-b; $RUN_B names bot-a; changed orca/automations/bot-a/scripts/more.py" \
+  "$(panel_reason orca/automations/bot-a/scripts/more.py)"
+git -C "$REPO" checkout -q "$RUN_B" "${PANEL}panel.js"
+owner_contact "# test-reads: nothing" 'for bot in "$DIR"/*/; do :; done' 'check bot-a'
+of_bot_a "a bot that a shared test names: that test too" "$BOT_A $OWNER_CONTACT"
+git -C "$REPO" checkout -q "$OWNER_CONTACT"
+
 mkdir "$SANDBOX/no-awk"
 printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/no-awk/awk"
 chmod +x "$SANDBOX/no-awk/awk"

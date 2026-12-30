@@ -15,6 +15,10 @@ task yet becomes an unlabeled task (its id is OWNER/REPO#N); a new ticket also g
 With jev.enabled, a new ticket's body task goes to Jev for a label; a label whose action is skip records the
 task as skipped. When Jev fails or times out, that task and the rest of the run's stay unlabeled for the agent.
 
+A queued bundle with a free slot wakes an agent only when the memory of this machine has room for one more worker
+(machine_gate.py, which writes in a folder of its own under /tmp). When only the turn of another worker is in the way,
+it wakes one too, and `state.py next` waits for that turn.
+
 Exit codes: 0 wrote pending.json (or recorded the baseline); 1 nothing to do or busy; 2 usage;
 10 config, 11 account, 12 schema, 13 adapter, connector, or gh, 14 no baseline yet, 15 Jev enabled with no
 API key, 16 the data source has no last_edited_time property. A stop (10 and up) is printed as
@@ -30,6 +34,7 @@ import adapter_runner
 import aerosmith
 import github
 import jev
+import machine_gate
 import notion_tickets
 import routing
 import state_files
@@ -479,6 +484,11 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     running = len(work_ledger.bundles(ledger, (work_ledger.RUNNING,)))
     queued = len(work_ledger.bundles(ledger, (work_ledger.QUEUED,)))
     startable = min(queued, max(0, cfg.max_parallel_workers - running))
+    if startable:
+        gate = machine_gate.ask_for_worker(machine_gate.RESERVE, cfg.state_dir, idle=not running)
+        if not (gate.start or gate.soon):  # state.py next waits until it is its turn
+            print(f"{queued} queued bundles stay in the queue: {gate}")
+            startable = 0
     labels = [{"name": lab.name, "description": lab.description, "action": lab.action} for lab in cfg.labels]
     with state_writer.locked(state) as writer:
         if overtaken(state, saved):

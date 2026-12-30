@@ -68,7 +68,7 @@ def recording(home, part, reg_id, named):
 def mark_handled(home, reg_id, up_to, posted_ts=None, text="", posted_at=""):
     """Everything up to up_to is handled, as hierophant.settled_fields says. After a reply, its claim (claim_post) ends
     and its ts never wakes the agent. With a reply but no ts from the adapter ("" as posted_ts), everything up to
-    posted_at is handled, and the reply's text is kept so that the precheck can tell the reply apart when it reads it
+    posted_at is handled, unless that is after the deadline, and the reply's text is kept so that the precheck can tell the reply apart when it reads it
     (unmatched_reply). A lost follow-up with this text to the same message is in the thread now."""
     with recording(home, "threads", reg_id, up_to) as writer:
         p = hierophant.load_progress(home).get(reg_id, {})
@@ -76,7 +76,9 @@ def mark_handled(home, reg_id, up_to, posted_ts=None, text="", posted_at=""):
         if posted_ts:
             fields["posted"] = hierophant.with_posted(p, posted_ts)
         elif posted_ts == "":
-            fields["handled_ts"] = f"{max(float(fields['handled_ts']), float(posted_at)):.6f}"
+            reg = hierophant.find(hierophant.load_threads(home), reg_id)
+            if reg and hierophant.by_deadline(reg, posted_at):  # a later reply wakes nobody anyway
+                fields["handled_ts"] = f"{max(float(fields['handled_ts']), float(posted_at)):.6f}"
             fields["unmatched_reply"] = hierophant.unmatched_reply(text, posted_at)
         if posted_ts is not None and (p.get("posting") or {}).get("up_to") == up_to:
             fields["posting"] = None
@@ -87,31 +89,40 @@ def mark_handled(home, reg_id, up_to, posted_ts=None, text="", posted_at=""):
 
 
 def claim_post(home, reg_id, first, up_to, text):
-    """Takes the right to post the one reply to the messages from first to up_to, or raises Problem when one of them has
-    its answer, or while another claim on the thread is open. first is None for a follow-up, which answers them again.
-    Saved before the post, so that a run that dies with it leaves the text and the time by which the precheck finds out
-    whether the reply is in the thread (precheck.settle_claim). Returns the claim, for release_claim."""
+    """Takes the right to post the one reply to the messages from first to up_to, or raises Problem when
+    hierophant.refusal refuses it, when one of them has its answer, or while another claim on the thread is open. first is
+    None for a follow-up, which answers them again. Saved before the post, so that a run that dies with it leaves the text
+    and the time by which the precheck finds out whether the reply is in the thread (precheck.settle_claim). Returns the
+    claim, for release_claim."""
     with state_writer.locked(home) as writer:
-        registration(home, reg_id)
-        p = hierophant.load_progress(home).get(reg_id, {})
+        reg, p = registration(home, reg_id), hierophant.load_progress(home).get(reg_id, {})
+        claim = {"up_to": up_to, "at": f"{time.time():.6f}", "text": text}
+        if first is None:
+            claim["follow_up"] = True  # when it is lost, no message wakes a run again (hierophant.with_lost)
         if p.get("posting"):
             raise Problem(f"{reg_id}: another post to this thread is not settled yet; nothing was posted")
         answered = p.get("answered_ts") or "0"
         if first and float(first) <= float(answered):
             raise Problem(f"{reg_id}: the messages up to {answered} were answered meanwhile, or need no answer; nothing "
                           "was posted")
-        claim = {"up_to": up_to, "at": f"{time.time():.6f}", "text": text}
-        if first is None:
-            claim["follow_up"] = True  # when it is lost, no message wakes a run again (hierophant.with_lost)
+        refusal = hierophant.refusal(reg, dict(p, posting=claim), hierophant.now())
+        if refusal:
+            raise Problem(refusal)
         hierophant.update_progress(writer, home, reg_id, posting=claim)
         return claim
 
 
-def release_claim(home, reg_id, claim):
-    """Ends a claim whose reply is surely not in the thread."""
+def release_claim(home, reg_id, claim, error):
+    """Ends a claim whose reply is surely not in the thread, for the AdapterError. When that is one that retrying does not
+    fix, and the deadline has passed, it stops the registration too, so that the precheck wakes a run to tell the owner
+    what has no answer instead of one to try again every minute."""
     with state_writer.locked(home) as writer:
-        if (hierophant.load_progress(home).get(reg_id, {}).get("posting") or {}).get("at") == claim["at"]:
-            hierophant.update_progress(writer, home, reg_id, posting=None)
+        if (hierophant.load_progress(home).get(reg_id, {}).get("posting") or {}).get("at") != claim["at"]:
+            return
+        reg, at = hierophant.find(hierophant.load_threads(home), reg_id), hierophant.now()
+        ends = reg and not hierophant.is_active(reg, at) and hierophant.classify(error) == hierophant.PERMANENT
+        stopped = {"stopped": {"at": hierophant.iso(at), "reason": f"cannot post the answer: {error}"}} if ends else {}
+        hierophant.update_progress(writer, home, reg_id, posting=None, **stopped)
 
 
 def wait_for_consult(home, reg_id, up_to, hours):
@@ -184,11 +195,11 @@ def done(home, created_at):
 
 def unanswered(home, pending, progress):
     """{id: the messages posted before the end and never settled}, for the registrations whose end pending.json tells of.
-    No later run answers them, because a post to an ended registration is refused. They come from the mirror, so what was
-    posted after its last read, such as during a consult wait, is there only once slack.py read ran. A message that woke a
-    run counts also when Slack's clock is ahead, and a reply that nobody knows to be in the thread is none of them."""
+    No later run answers them, because a post is refused by then. They come from the mirror, so what was posted after its
+    last read, such as during a consult wait, is there only once slack.py read ran. A message that woke a run counts also
+    when Slack's clock is ahead, and a reply that nobody knows to be in the thread is none of them."""
     ends = [(r, r["expires_at"]) for r in pending.get("expired") or []]
-    ends += [(e["registration"], e["at"]) for e in pending.get("stopped") or []]
+    ends += [(e["registration"], min(e["at"], e["registration"]["expires_at"])) for e in pending.get("stopped") or []]
     cfg, found = hierophant.load_config(home) if ends else None, {}
     for reg, end in ends:
         p, owner = progress.get(reg["id"], {}), hierophant.known_owner(home, cfg, reg)

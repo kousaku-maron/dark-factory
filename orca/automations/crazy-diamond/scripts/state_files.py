@@ -20,6 +20,7 @@ FILE_NAMES = {
     "verifier_questions": "verifier-questions.jsonl",
     "triage_reports": "triage-reports.json",
     "reports": "reports.json",
+    "columns": "columns.json",
     "outlook": "outlook.json",
     "replies": "replies.json",
     "reply_notices": "reply-notices.json",
