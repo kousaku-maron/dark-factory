@@ -29,7 +29,7 @@ QUEUED, RUNNING, PR_OPEN, PR_MERGED, PR_CLOSED, BUNDLE_STOPPED = (
     "queued", "running", "pr_open", "merged", "closed", "stopped")
 OPEN_BUNDLE_STATES = (QUEUED, RUNNING, PR_OPEN)
 # A task that this many workers worked on and did not finish stops instead of opening again. join_bundle counts each
-# worker ahead in the task's `attempts`; uncount_unstarted and state.counts_after take back one that did no work on it.
+# worker ahead in the task's `attempts`; uncount_unstarted and reports.counts_after take back one that did no work on it.
 MAX_ATTEMPTS = 2
 # So does a task that this many workers did not touch (`untouched`), so that a run that does nothing is not repeated
 # without end. Once the task came too late for a worker, once a start went wrong; a third time needs the owner.
