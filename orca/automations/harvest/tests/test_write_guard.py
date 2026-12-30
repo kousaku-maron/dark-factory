@@ -108,5 +108,92 @@ class PersonsEditTest(WriteGuardHome):
         self.assertEqual(self.taken(), [])
 
 
+class WhatTheWriteNeedsTest(WriteGuardHome):
+    """What makes a write be asked about, and what does not."""
+
+    def assertWritesOnceAndAsksNothing(self, status):
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.taken(), [status])
+        self.landed(status)
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.taken(), [status])
+
+    def test_github_moving_on_is_written_at_once(self):
+        self.pr_lands()
+        self.assertWritesOnceAndAsksNothing("Done")
+
+    def test_an_answer_is_written_at_once_however_many_runs_there_were_between(self):
+        self.set_fix(**ASK)
+        self.edit("In review", OTHER)
+        self.events()
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.ledger("fix", IN_REVIEW).returncode, 0)
+        self.assertWritesOnceAndAsksNothing("In progress")
+
+    def test_edits_of_other_properties_ask_nothing(self):
+        self.asked_and_answered_fix()
+        self.edit_title(OTHER)
+        self.edit_title(OWNER)
+        self.assertWritesOnceAndAsksNothing("In progress")
+        self.edit_title(OTHER)
+        self.pr_lands()
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.taken(), ["In progress", "Done"])
+
+    def test_a_write_the_config_makes_over_a_persons_edit_asks_nothing(self):
+        self.set_fix(github_moved="auto", owner_changed="auto", other_changed="auto")
+        self.edit("In review", OTHER)
+        self.assertWritesOnceAndAsksNothing("In progress")
+
+    def test_a_status_a_person_set_and_a_run_accepted_is_no_edit_since(self):
+        self.edit("Not started", OTHER)  # right for a draft PR
+        self.assertEqual(self.events(), {})
+        self.pr_lands()
+        self.assertWritesOnceAndAsksNothing("Done")
+
+    def test_a_history_that_cannot_tell_is_asked_about_with_the_reason(self):
+        self.pr_lands()
+        for fixture, value, why in (("history_unreadable", "You need edit access.", "You need edit access."),
+                                    ("history_from", "2099-01-01T00:00:00+00:00", "does not reach back")):
+            with self.subTest(why=why):
+                self.setUp()
+                self.pr_lands()
+                self.tracker[fixture] = value
+                ev = self.assertAsksAndWritesNothing(LANDED)
+                self.assertEqual(ev["cause"], "unknown")
+                self.assertIn(why, ev["cause_detail"])
+
+    def test_the_new_answer_is_written_after_an_ask_that_replaced_a_write(self):
+        self.asked_and_answered_fix()
+        self.edit("In progress", OTHER)
+        self.edit("In review", OTHER)
+        self.assertIn("status changed", self.assertAsksAndWritesNothing(IN_REVIEW)["cause_detail"])
+        self.assertEqual(self.ledger("fix", IN_REVIEW).returncode, 0)
+        self.assertWritesOnceAndAsksNothing("In progress")
+
+    def test_an_ask_that_replaced_a_write_is_told_again_when_its_run_dies(self):
+        for name in ("last-run.json", "pending.json", "seen.json:2"):
+            with self.subTest(name=name):
+                self.setUp()
+                self.asked_and_answered_fix()
+                self.edit("In progress", OTHER)
+                self.edit("In review", OTHER)
+                self.dies_after(name)
+                events = self.events()
+                self.assertEqual(self.taken(), [])
+                self.assertEqual([e["action"] for e in events.values()], [] if name == "seen.json:2" else ["ask"])
+                self.assertEqual(self.ledger("fix", IN_REVIEW).returncode, 0)
+                self.assertWritesOnceAndAsksNothing("In progress")
+
+    def test_a_ticket_that_a_partial_read_left_unchecked_is_written_by_the_next_whole_read(self):
+        self.pr_3_on_another_ticket_too()
+        with self.view_read_in_part(reads_t1=True):
+            self.pr_lands()
+            self.gh["items"].append(pr(3))
+            self.assertEqual(self.events(), {})
+            self.assertEqual(self.taken(), [])
+        self.assertWritesOnceAndAsksNothing("Done")
+
+
 if __name__ == "__main__":
     unittest.main()

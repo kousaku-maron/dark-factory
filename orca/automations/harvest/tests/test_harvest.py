@@ -923,7 +923,9 @@ class FixStatusHome(BotHome):
         self.write_config()
 
     def writes(self):
-        return [c["payload"] for c in self.calls(self.tr_log) if c["op"] == "set_status"]
+        """The status writes harvest asked for, without the time each needs the status unchanged since."""
+        return [{k: v for k, v in c["payload"].items() if k != "since"}
+                for c in self.calls(self.tr_log) if c["op"] == "set_status"]
 
     def written(self):
         return [{k: w[k] for k in ("id", "status")} for w in self.writes()]

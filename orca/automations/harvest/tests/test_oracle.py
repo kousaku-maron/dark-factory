@@ -222,7 +222,9 @@ class Recorder:
         event = events[0]["action"] if events else "none"
         if event == "ask" and model_key(events[0]["key"]) not in self.asked:
             self.asked.append(model_key(events[0]["key"]))
-        result = ("none" if not sent else "failed" if write_fails else "done" if wrote else "deferred")
+        reasked = any(c["op"] == "changed" for c in calls)
+        result = ("none" if not sent else "failed" if write_fails else "done" if wrote
+                  else "reasked" if reasked else "deferred")
         seen = {model_key(k): (d.get("fix") or {}).get("cause", "-")
                 for k, d in ((h.read("seen") or {}).get("drifts") or {}).items() if k.startswith("status_mismatch:")}
         status = (observed.get("statuses") or {}).get(T1, {}).get("status", "In review")
@@ -412,6 +414,8 @@ MUTANTS = [
      'if not asked or not asked.get("asked"):', "if not asked:", 15),
     ("a drift reported again after ignore has its cause decided anew", "status_fixes.py",
      "        if d.key not in seen_drifts:", "        if d.key in new_keys:", 5),
+    ("a write that needs the status unchanged only since now", "status_fixes.py",
+     '"since": fix.since})', '"since": stamp()})', 1),
 ]
 
 

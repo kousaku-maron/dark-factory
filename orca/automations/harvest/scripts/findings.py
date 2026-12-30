@@ -18,6 +18,14 @@ def could_drift(cfg, item, pr_states):
                               or (state == model.LANDED and (item.merged_at or "")[:10] >= (cfg.ask_from or "")))
 
 
+def unread_links(observed, tickets, links):
+    """{item key: its link in observed.json} of the URL links to a ticket that a run which read the view in part did
+    not read. They stand until a run reads that ticket: without its URLs, an item goes to another ticket that names it
+    too, or to none."""
+    return {k: v for k, v in (observed.get("links") or {}).items()
+            if v["ticket"] not in tickets and (k not in links or links[k].by == model.URL)}
+
+
 def plan(reader, cfg, decisions, observed, today):
     """Reads GitHub and the tracker and returns what the run found. Only reads; writes nothing."""
     reread, reread_runs = hook_runs.hook_rechecks(decisions, observed)
@@ -68,6 +76,11 @@ def plan(reader, cfg, decisions, observed, today):
         links, conflicts = model.resolve_links(items, tickets, decided, found)
 
     appends, appended = url_appends.append_plan(decisions, observed, items, tickets, unwritten)
+    unread = {} if complete else unread_links(observed, tickets, links)
+    for tid in sorted({links[k].ticket for k in unread if k in links} - {None}):
+        # its state is not known without the other ticket, so nothing about its status is found, saved, or written
+        reader.note(f"ticket {tid} is not checked: an unread ticket has an item of it")
+        tickets[tid] = dataclasses.replace(tickets[tid], listed=False)
     drifts = model.detect(cfg, items, pr_states, tickets, links, conflicts)
     there = {d.key for d in drifts}
     if not complete:  # an unread ticket may link these items
@@ -75,10 +88,10 @@ def plan(reader, cfg, decisions, observed, today):
         there |= {d.key for d in model.detect(cfg, items, pr_states, {
             tid: dataclasses.replace(t, listed=True) for tid, t in tickets.items()}, links, conflicts)}
         drifts = [d for d in drifts if d.kind not in tracker_reads.UNREAD_SCOPE_KINDS]
-    kept = {k: it for k, it in items.items() if it.in_scope or (links.get(k) and links[k].ticket)}
+    kept = {k: it for k, it in items.items() if it.in_scope or (links.get(k) and links[k].ticket) or k in unread}
     new_observed = {
-        "links": {k: {"ticket": link.ticket, "route": link.route} for k, link in sorted(links.items())
-                  if link.by == model.URL},
+        "links": dict({k: {"ticket": link.ticket, "route": link.route} for k, link in sorted(links.items())
+                       if link.by == model.URL}, **unread),
         "items": {k: it.to_dict() for k, it in sorted(kept.items())},
         "find": {k: v for k, v in sorted(found_cache.items()) if k in kept},
         "bodies": {tid: v for tid, v in sorted(body_cache.items()) if tid in tickets and tickets[tid].listed},

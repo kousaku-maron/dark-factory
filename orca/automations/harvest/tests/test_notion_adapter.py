@@ -56,6 +56,30 @@ def history_answer(**extra):
                  "authors": [{"url": OWNER_USER, "name": "Owner"}], "changes": changes}, **extra)
 
 
+SINCE = "2026-12-15T08:00:00.000+00:00"
+
+
+def edits_of(page_id, edits):
+    """The version history of one row's edits, [(HH:MM, property, before, after)], as Notion tells it: a function of the
+    call's start_time that gives the edits after it as one record, with only the properties that ended changed."""
+    def answer(start_time):
+        start = start_time[11:16]
+        after_start = [e for e in edits if e[0] > start]
+        out = history_answer(start_time=start_time, changes=[])
+        if after_start:
+            before, after = {"Edited": start}, {"Edited": after_start[-1][0]}
+            for name in {e[1] for e in after_start}:
+                values = [e[2:] for e in after_start if e[1] == name]
+                if values[0][0] != values[-1][1]:
+                    before[name], after[name] = values[0][0], values[-1][1]
+            stamps = [f"2026-12-15T{e[0]}:00.000Z" for e in (after_start[0], after_start[-1])]
+            out["changes"] = [{"contributors": [{"author": OTHER_USER}], "first_edit_time": stamps[0],
+                               "last_edit_time": stamps[1], "type": "properties", "action": "edited",
+                               "url": f"https://app.notion.com/p/{page_id}", "before": before, "after": after}]
+        return out
+    return answer
+
+
 def page(title, status, body, inside=True, pr_url=""):
     parent = SOURCE if inside else "99999999-9999-9999-9999-999999999999"
     props = {"Name": title, "Status": status, "PR URL": pr_url, "Edited": "2026-12-01T00:00:00Z"}
@@ -117,7 +141,7 @@ class FakeServer:
         if tool == notion_adapter.HISTORY:
             if isinstance(self.history, Exception):
                 raise self.history
-            return json.dumps(self.history)
+            return json.dumps(self.history(args["start_time"]) if callable(self.history) else self.history)
         if tool == notion_adapter.UPDATE_PAGE:
             if self.fail_update:
                 raise notion_adapter.ToolError("validation error")
@@ -271,8 +295,70 @@ class AdapterTest(unittest.TestCase):
     def test_self_is_the_user_of_the_codex_link(self):
         self.assertEqual(notion_adapter.dispatch(self.n, "self", {}), {"user_id": "0123abcd-0000-0000-0000-000000000000"})
 
+    def set_status(self, page_id=P1, status="Done", expected="Not started", since=SINCE, edits=()):
+        self.server.history = edits_of(P1, edits)
+        return self.n.set_status(page_id, status, expected, since)
+
+    def updates(self):
+        return [a for t, a in self.server.calls if t == notion_adapter.UPDATE_PAGE]
+
+    def history_reads(self):
+        return [a["start_time"] for t, a in self.server.calls if t == notion_adapter.HISTORY]
+
+    def test_set_status_reads_the_history_then_the_page_then_writes(self):
+        self.assertEqual(self.set_status(), {"ok": True})
+        self.assertEqual([t for t, _ in self.server.calls][-3:],
+                         [notion_adapter.HISTORY, notion_adapter.FETCH, notion_adapter.UPDATE_PAGE])
+        self.assertEqual(self.history_reads(), ["2026-12-15T08:00:00.000+00:00"])
+
+    def test_set_status_writes_nothing_when_the_status_was_changed_and_set_back(self):
+        back_and_forth = [("08:10", "Status", "Not started", "Done"), ("08:20", "Status", "Done", "Not started")]
+        title = [("08:05", "Name", "a", "b")]
+        for edits, reads in ((back_and_forth, 2), (title + back_and_forth, 3),
+                             (back_and_forth + [("08:30", "Name", "a", "b")], 2)):
+            with self.subTest(edits=edits):
+                self.server.calls = []
+                got = self.set_status(edits=edits)
+                self.assertEqual((got["ok"], got["status"]), (False, "Not started"))
+                self.assertIn("the status changed after 2026-12-15T08:00:00", got["changed"])
+                self.assertEqual(self.updates(), [])
+                self.assertEqual(len(self.history_reads()), reads)
+
+    def test_set_status_writes_though_other_properties_and_other_rows_were_edited(self):
+        titles = [("08:10", "Name", "a", "b"), ("08:20", "Name", "b", "a"), ("08:30", "PR URL", "", PR_URL)]
+        self.assertEqual(self.set_status(edits=titles), {"ok": True})
+        self.server.calls = []
+        self.server.history = edits_of(P3, [("08:10", "Status", "Not started", "Done")])
+        self.assertEqual(self.n.set_status(P1, "Done", "Not started", SINCE), {"ok": True})
+        self.assertEqual(len(self.updates()), 1)
+
+    def test_set_status_writes_nothing_when_the_history_cannot_tell(self):
+        many = [(f"08:{m:02}", "Name", str(m), str(m + 1)) for m in range(1, 20)]
+        no_time = edits_of(P1, many)(SINCE)
+        del no_time["changes"][0]["first_edit_time"]
+        for since, history, why in (
+                (None, edits_of(P1, []), "no time to read the version history from"),
+                (SINCE, notion_adapter.ToolError("You need edit access"), "cannot be read"),
+                (SINCE, notion_adapter.ConnectorError("app-server exited"), "cannot be read"),
+                (SINCE, {"type": "unavailable", "reason": "plan_retention"}, "cannot be read"),
+                (SINCE, history_answer(older_changes_end_time="2026-12-15T08:00:01Z", changes=[]), "does not reach back"),
+                (SINCE, no_time, "does not say when"),
+                (SINCE, edits_of(P1, many), "too many to tell")):
+            with self.subTest(why=why, history=history):
+                self.server.history = history
+                got = self.n.set_status(P1, "Done", "Not started", since)
+                self.assertFalse(got["ok"])
+                self.assertIn(why, got["changed"])
+        self.assertEqual(self.updates(), [])
+
+    def test_the_set_status_op_without_since_writes_nothing(self):
+        self.server.history = edits_of(P1, [])
+        payload = {"id": P1, "status": "Done", "from": "Not started"}
+        self.assertFalse(notion_adapter.dispatch(self.n, "set_status", payload)["ok"])
+        self.assertEqual(notion_adapter.dispatch(self.n, "set_status", dict(payload, since=SINCE)), {"ok": True})
+
     def test_set_status_writes_only_the_status_property_of_a_row(self):
-        self.assertEqual(self.n.set_status(P1, "Done", "Not started"), {"ok": True})
+        self.assertEqual(self.set_status(), {"ok": True})
         writes = [a for t, a in self.server.calls if t == notion_adapter.UPDATE_PAGE]
         self.assertEqual(writes, [{"page_id": P1, "command": "update_properties", "properties": {"Status": "Done"},
                                    "link_id": "L1"}])
@@ -280,17 +366,17 @@ class AdapterTest(unittest.TestCase):
     def test_set_status_refuses_an_unknown_status_and_a_page_outside_the_data_source(self):
         for page_id, status in ((P1, "Shipped"), (P2, "Done"), ("d" * 32, "Done"), ("", "Done")):
             with self.assertRaises(Refused, msg=(page_id, status)):
-                self.n.set_status(page_id, status, "Not started")
+                self.set_status(page_id, status)
         self.assertFalse(any(t == notion_adapter.UPDATE_PAGE for t, _ in self.server.calls))
 
     def test_a_failed_write_is_a_write_failure(self):
         self.server.fail_update = True
         with self.assertRaises(notion_adapter.Failure) as e:
-            self.n.set_status(P1, "Done", "Not started")
+            self.set_status()
         self.assertEqual(e.exception.kind, "write")
 
     def test_set_status_reads_the_page_again_and_writes_nothing_when_its_status_moved(self):
-        self.assertEqual(self.n.set_status(P1, "Done", "In review"), {"ok": False, "status": "Not started"})
+        self.assertEqual(self.set_status(expected="In review"), {"ok": False, "status": "Not started"})
         self.assertEqual([t for t, _ in self.server.calls if t == notion_adapter.UPDATE_PAGE], [])
         self.assertIn((notion_adapter.FETCH, {"id": P1, "link_id": "L1"}), self.server.calls)
 

@@ -36,6 +36,7 @@ const last = (v) => v.hist[v.hist.length - 1].who;
 
 export const step = (action, from, to) => {
   const name = action.split("(")[0];
+  const isNew = (result) => Object.values(to.r).some((x) => x.result === result) && !Object.values(from.r).some((x) => x.result === result);
   switch (name) {
     case "PersonSetsStatus": return `${who(last(to))} sets ${STATUS[to.status]}`;
     case "PersonEditsProperty": return `${who(last(to))} edits another property`;
@@ -45,9 +46,10 @@ export const step = (action, from, to) => {
     case "Start": case "LoadFiles": case "ReadNotion": return "harvest reads";
     case "ReadGitHub": return "harvest decides";
     case "Journal": return "harvest notes the write it will make";
-    case "ReRead": return "harvest reads the ticket again";
+    case "ReRead": return isNew("reasked") ? "the status changed and was set back; harvest asks" : "harvest reads the ticket again";
     case "Write": case "ReReadAndWrite":
-      return Object.values(to.r).some((x) => x.result === "deferred") && !Object.values(from.r).some((x) => x.result === "deferred")
+      if (isNew("reasked")) return "the status changed and was set back; harvest asks";
+      return isNew("deferred")
         ? "the ticket moved; harvest writes nothing"
         : `harvest writes ${STATUS[to.status]}`;
     case "WriteFails": return "the write fails";
