@@ -235,7 +235,8 @@ class Turns:
     def waiting(self, free_slots, memory_waits):
         """{key: what the PR waits for, or that it waits for nothing}, for state.py show. memory_waits: why no worker
         may start on this machine, or None."""
-        said, starting = {}, self.ready()[:free_slots]
+        said = {}
+        starting = [key for key in self.ready() if self.heads[key]["needs_worker"]][:free_slots]
         for key, s in self.standings.items():
             if s != READY:
                 said[key] = STOPS.get(s) or MOVES[s]

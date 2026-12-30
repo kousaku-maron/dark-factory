@@ -168,7 +168,7 @@ class BotHome(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         claimed = self.run_script("state.py", "claim")
         self.assertEqual(claimed.returncode, 0, claimed.stderr)
-        self.finish()
+        os.remove(os.path.join(self.state, "processing.json"))  # as after an agent that routed them all
         return json.loads(claimed.stdout)["events"]
 
     def assert_quiet(self):

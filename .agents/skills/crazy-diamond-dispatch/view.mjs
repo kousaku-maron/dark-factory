@@ -24,6 +24,7 @@ const routeText = (from, to) => {
   if (s === undefined) return "the agent has no event left to route";
   const own = from.proc.on && String(from.proc.owner) === s;
   const changed = to.proc.ev.length < from.proc.ev.length || to.rec.st !== from.rec.st || to.hold !== from.hold;
+  if (own && to.rec.st === "running" && !to.rec.disp) return "the agent routes a conflict that the starting worker was given";
   return own || changed ? "the agent routes an event"
     : "the agent routes an event after its processing.json went, and nothing changes";
 };
@@ -42,6 +43,7 @@ export const step = (action, from, to) => {
     case "PCrash": return "the precheck dies before seen.json";
     case "Claim": return "an agent run claims pending.json";
     case "Route": return routeText(from, to);
+    case "LeaveOpen": return "the agent ends without finish, because the PR's worker has no dispatch yet";
     case "Ack": return "state.py ack-event records that they were told";
     case "Next": case "NextWrite": return to.rec.st === "running" && from.rec.st !== "running"
       ? "state.py next marks the PR running" : "state.py next starts nothing";

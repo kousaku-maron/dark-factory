@@ -6,7 +6,9 @@
                                                                   precheck takes away when its agent is dead
     state.py [--home DIR] route <event key>                       says where a claimed event goes: to the owner, the
                                                                   PR's running worker, or the PR's queued record,
-                                                                  where it is then
+                                                                  where it is then. "wait": the PR's worker is only
+                                                                  just starting, so nobody can be told yet. The event
+                                                                  stays open: route it again
     state.py [--home DIR] ack-event <event key>                   the owner or the running worker that route named has
                                                                   been told about the event; without it, the event of a
                                                                   run that died goes to the next one. Exit 1 when the
@@ -85,7 +87,7 @@
                                                                   cannot tell
     state.py [--home DIR] finish <generated_at>                   deletes the processing.json that claim printed with
                                                                   this generated_at; exit 1 when it is another
-                                                                  claim's
+                                                                  claim's, or an event in it is still open
     state.py [--home DIR] ack-stop <since>                        the owner has been told about the stop.json with
                                                                   this since; exit 1 when it is about another stop
                                                                   by now
@@ -185,6 +187,9 @@ def destination(state, writer, ev):
     workers = state_files.read_json(state.workers, {}) or {}
     pr = ev["pr"]
     record = workers.get(pr["key"])
+    if record and record["state"] == worker_queue.RUNNING and record["dispatch"] is None:
+        # Its worker gets the events `next` printed, and nobody can hand it another one before it has a dispatch.
+        return {"to": "queue" if worker_queue.has_event(record, ev) else "wait", "key": pr["key"]}
     if record is None:
         seq = 1 + max((r.get("seq", 0) for r in workers.values()), default=0)
         record = workers[pr["key"]] = {"state": worker_queue.QUEUED, "seq": seq, "url": pr["url"], "title": pr["title"],
@@ -381,6 +386,10 @@ def finish(state, writer, generated_at):
     processing = state_files.read_json(state.processing)
     if processing and processing.get("generated_at") != generated_at:
         print("processing.json holds the events of another claim; nothing was deleted", file=sys.stderr)
+        return 1
+    still_open = [e["key"] for e in (processing or {}).get("events", []) if not e.get("routed")]
+    if still_open:
+        print(f"nobody has these events yet: {', '.join(still_open)}; nothing was deleted, route them again", file=sys.stderr)
         return 1
     writer.write_processing(None)
     return 0
