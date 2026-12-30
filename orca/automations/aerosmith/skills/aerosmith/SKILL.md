@@ -63,7 +63,7 @@ Run `python3 S/state.py claim`. When it exits 1 and says `processing.json holds 
   - `pr_closed`: a bundle's PR closed without merging (`bundle`). Its tasks are already stopped.
   - `order_broken`: a PR the bundle's PR had to merge before (`before`) merged first (`bundle`).
   - `target_closed`: a goal PR closed without merging while tasks of its goal wait (`goal`). They wait until the owner names another goal.
-  - `worker_lost`: a bundle's worker (`dispatch`) ended without a report anyone handled (`why`), and `tasks` stopped, because two workers have not finished them. `ticket`, `tickets`, and `item` are of those tasks, not of the whole bundle. After the first such worker there is no event: the precheck queues the bundle again, or, when it has a PR, opens its tasks for `route`.
+  - `worker_lost`: a bundle's worker (`dispatch`) ended without a report anyone handled (`why`), and `tasks` stopped, because it was at least the second worker that did not finish them. `ticket`, `tickets`, and `item` are of those tasks, not of the whole bundle. No event comes for the tasks that a later worker gets: they wait with their bundle, or, when it has a PR, open again for `route`.
 - `workers`: bundle worker counts (`running`, `queued`, `max`, `startable`).
 - `labels`: the labels to choose from (`name`, `description`, `action`).
 - `worker_model` (optional): the resolved worker model (`agent`, `model`, `effort`, `source`). Present when `<bot home>/bot.json` exists or `--agent <agent>` was passed to `precheck.py`.
@@ -77,7 +77,7 @@ One run lasts from the claim to the `release` in step 8, and the precheck does n
 2. For each `pr_closed` event, comment on the ticket's item (`item`) that the PR was closed without merging and that its tasks were stopped. The owner can open a task again with `state.py reopen-task <task>`.
 3. For each `order_broken` event, set the ticket's item to Needs you: the bundle's PR (`pr`) had to merge before `before`, which merged first. Ask whether to merge the fix now or change its base.
 4. For each `target_closed` event, set the ticket's item to Needs you: the goal PR (`pr`) closed without merging. Ask, per task, for another goal PR or none (`--option` for each), and record each answer with `target <task> <N|none> --source owner` as in step 3.
-5. For each `worker_lost` event, set the ticket's item to Needs you: name `tasks`, say that they stopped after two workers did not finish them and that the last one ended without a report (`why`, `dispatch`), and ask whether to open them again (`--option` for each answer; `state.py reopen-task <task>` opens one).
+5. For each `worker_lost` event, set the ticket's item to Needs you: name `tasks`, say that they stopped because the workers on them did not finish them, and that the last one ended without a report (`why`, `dispatch`), and ask whether to open them again (`--option` for each answer; `state.py reopen-task <task>` opens one).
 
 ## 3. Triage
 

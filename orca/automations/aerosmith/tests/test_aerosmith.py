@@ -628,7 +628,7 @@ class Goals(BotHome):
         self.assertEqual((b["pr"]["url"], b["target"]["head"], sorted(b["tickets"])),
                          (pr(100), "feature/100", [A, E]))
         for ticket, code in ((A, 0), (E, 0), (E, 3)):
-            payload = {"id": ticket, "bundle": "pr#100-b1", "heading": "Bot: fixed", "text": "PR: " + pr(100)}
+            payload = {"id": ticket, "bundle": "pr#100-b1", "run": 1, "heading": "Bot: fixed", "text": "PR: " + pr(100)}
             r = self.run_script("notion_codex_adapter.py", "append", stdin=json.dumps(payload))
             self.assertEqual(r.returncode, code, "each ticket of the bundle gets its section once")
 

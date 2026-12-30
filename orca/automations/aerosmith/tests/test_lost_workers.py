@@ -291,6 +291,50 @@ class Tries(LostWorker):
         self.lose("w2")
         self.assertEqual((self.run_of()[0], self.ledger()["tasks"][key(2)]["bundle"]), ("pr_open", f"{A}-b2"))
 
+    def test_the_owners_answer_about_a_bundle_without_a_pr_outlives_a_lost_worker(self):
+        for answer, bundle in (("new", f"{A}-b2"), ("merge", FIRST)):
+            for answered_late in (False, True):
+                with self.subTest(answer, answered_late=answered_late):
+                    self.write_config(dict(base_config(), max_parallel_workers="1", merge={"draft": "ask"}))
+                    self.begin("w1")
+                    self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"}})
+                    self.tick()
+                    if not answered_late:
+                        self.ok("answer", A, answer)
+                    self.lose("w1")
+                    if answered_late:
+                        self.assertEqual(self.tasks(A)[key(1)], "open")
+                        self.ok("answer", A, answer)
+                        self.tick()
+                    self.assertEqual((self.run_of(), self.ledger()["tasks"][key(1)]["bundle"]),
+                                     (("queued", 2, None), bundle))
+                self.setUp()
+
+    def test_a_run_that_got_no_worker_does_not_start_again_on_a_pr_that_landed(self):
+        self.with_a_pr()
+        self.ok("next")
+        self.set_pr(PR, state="MERGED")
+        self.half_an_hour()
+        self.assertEqual((self.run_of()[0], self.tasks(A)[body(A)]), ("merged", "merged"))
+        self.assertEqual((self.run_of(f"{A}-b2"), self.tries(key(1))), (("queued", 1, None), ("bundled", 1)))
+
+    def test_a_ticket_that_was_withdrawn_does_not_lead_the_next_run(self):
+        self.set_pr(pr(100), state="MERGED")
+        self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"},
+                          D: {"body": issue(2), "edited": "2026-12-02T00:00:00.000Z"}})
+        self.precheck()
+        self.agent_run(targets={key(1): 100, key(2): 100})
+        ledger = self.ledger()
+        bid = ledger["tasks"][key(1)]["bundle"]
+        ledger["bundles"][bid]["seq"] = 0
+        self.save("state", ledger)
+        self.assertEqual(self.begin("w1")["ticket"], A)
+        self.edit_rows(**{A: {"status": "Done"}})
+        self.lose("w1")
+        again = self.begin("w2")
+        self.assertEqual((again["bundle"], again["ticket"], list(again["tickets"]), [t["id"] for t in again["tasks"]]),
+                         (bid, D, [D], [key(2)]))
+
     def test_a_bundle_with_a_pr_goes_on_following_it_when_its_new_tasks_stop(self):
         self.with_a_pr()
         for w in ("w2", "w3"):
