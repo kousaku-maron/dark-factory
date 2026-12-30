@@ -544,8 +544,9 @@ NoOverlapWithHold == (holder.st = "working" /\ now < holder.lease) => \A w \in W
 NoPushAfterMove == ~badPush
 
 \* Each worker that stops at a moved head has met a push of its own: none starts on a head already known to be old.
-\* The push can be one of crazy-diamond's own: a change routed right after a worker reported starts the next one on
-\* the head from before that worker's push, since no precheck has read the PR in between.
+\* The push can be one of crazy-diamond's own: here a change routed right after a worker reported may start the next one on
+\* the head from before that worker's push, since no precheck has read the PR in between. The code waits for that precheck,
+\* for 5 minutes at most (round_counts.push_unread).
 OneStopPerPush == stops <= gh.head
 
 \* The head cannot move under one PR's workers again and again without the owner hearing of it.
