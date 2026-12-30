@@ -201,6 +201,71 @@ class LastAnswer(OneReply):
         self.age(consult_until=121)
         self.assertEqual(self.woken_for(), (["question?"], []))
 
+    def test_a_late_answer_that_slack_will_never_take_is_told_to_the_owner_with_all_that_waits(self):
+        self.registered_hours_ago(self.first)
+        self.threads({ID: [PARENT, self.first, self.asked(2, "asked right before it?")]})
+        self.age(read_at=5, changed_at=5)
+        self.end(minutes_ago=1)
+        self.fail_op("post_reply", kind="permanent", message="is_archived")
+        self.assertEqual(self.answer(self.first).returncode, 1)
+        self.end_run()
+        self.assertEqual(self.woken_for(), ([], []))
+        [stopped] = self.state("pending.json")["stopped"]
+        self.assertIn("is_archived", stopped["reason"])
+        self.ok("slack.py", "read", ID)
+        self.assertEqual(self.unanswered(), {ID: ["question?", "asked right before it?"]})
+        self.ack_stopped()
+        self.end_run()
+        self.assertIsNone(self.woken_for())
+
+    def test_a_late_answer_that_slack_refused_for_now_is_tried_again(self):
+        self.agent_down()
+        self.end()
+        self.assertEqual(self.woken_for(), (["question?"], []))
+        self.fail_op("post_reply", kind="rate_limited", message="ratelimited", times=1)
+        self.assertEqual(self.answer(self.first).returncode, 1)
+        self.end_run()
+        self.assertEqual(self.woken_for(), (["question?"], []))
+        self.assertEqual(self.answer(self.first).returncode, 0)
+
+    def test_the_second_of_two_runs_is_told_that_the_first_answered(self):
+        self.registered_hours_ago(self.first)
+        self.end(minutes_ago=1)
+        self.assertEqual(self.answer(self.first).returncode, 0)
+        late = self.answer(self.first, text="again")
+        self.assertEqual((late.returncode, self.replies()), (1, ["answer"]))
+        self.assertIn("were answered meanwhile", late.stderr)
+
+    def test_a_message_posted_after_the_deadline_while_the_precheck_reads_wakes_nobody(self):
+        self.registered_hours_ago(self.first)
+        self.end_run()
+        self.threads({ID: [PARENT, self.first, self.asked(-1, "asked after it?")]})
+        self.expire(ago=datetime.timedelta(seconds=-30))
+        self.assertEqual(self.woken_for(), (["question?"], []))
+
+    def test_registering_again_tells_which_messages_get_no_answer(self):
+        self.registered_hours_ago(self.first)
+        self.ok("state.py", "consult", ID, self.first["ts"])
+        self.end_run()
+        self.assertNotIn("no answer", self.ok("register.py", "add", LINK).stdout, "an extension goes on waiting")
+        self.end(minutes_ago=1)
+        told = self.ok("register.py", "add", LINK).stdout
+        self.assertIn(f"/p{self.first['ts'].replace('.', '')}?thread_ts=", told)
+        self.assertNotIn("no answer", self.ok("register.py", "add", LINK).stdout)
+
+    def test_a_late_reply_with_no_ts_leaves_the_other_question_from_before_the_deadline(self):
+        self.registered_hours_ago(self.first)
+        second = self.asked(2, "asked right before it?")
+        self.threads({ID: [PARENT, self.first, second, self.asked(0, "asked after it?")]}, no_ts=True)
+        self.age(read_at=5, changed_at=5)
+        self.end(minutes_ago=1)
+        self.assertEqual(self.answer(self.first).returncode, 0)
+        self.end_run()
+        self.assertEqual(self.woken_for(), (["asked right before it?"], []))
+        self.assertEqual(self.answer(second, text="the other").returncode, 0)
+        self.end_run()
+        self.assert_over()
+
     def test_a_read_that_began_before_the_deadline_does_not_count_as_one_after_it(self):
         self.threads({ID: [PARENT]})
         began, ended = hierophant.now(), hierophant.now() + datetime.timedelta(minutes=4)

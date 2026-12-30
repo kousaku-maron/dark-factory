@@ -55,7 +55,9 @@
 
 利用上限に達したなどでエージェントが動けないあいだに、期限が過ぎることがある。そこで precheck は、期限の後にもう一度スレッドを読み、期限までに届いてまだ答えのない書き込みでエージェントを起こす。エージェントは1つの返信でまとめて答え、次の回が期限切れを知らせる。期限の後に届いた書き込みには答えない。相談先の Bot を待つあいだと、返信が載ったかを確かめるあいだは、期限を過ぎても待ち続ける。
 
-答えるのは期限の後1日まで（`scripts/hierophant.py` の `LAST_ANSWER`）。一晩の停止や、数時間で戻る利用上限には足り、何日も前の質問に突然答えることはない。それまでに答えられなかった書き込みは、期限切れと一緒にオーナーに知らせる。`/emerald-splash stop` をすれば、すぐに終わる。
+答えるのは期限の後1日まで（`scripts/hierophant.py` の `LAST_ANSWER`）。一晩の停止や、数時間で戻る利用上限には足り、何日も前の質問に突然答えることはない。それまでに答えられなかった書き込みは、期限切れと一緒にオーナーに知らせる。`/emerald-splash stop` をすれば、すぐに終わる。`is_archived` のように、続けても直らないエラーで Slack が答えの投稿を断ったら、登録を止め、答えのない書き込みと一緒にオーナーに知らせる。
+
+期限の後に同じスレッドを登録し直すと、新しい登録として始まる。まだ答えていなかった書き込みには答えず、スレッドを読めた範囲で、コマンドがそのリンクを出す。
 
 登録は、期限切れか停止と、載らなかった `--follow-up` をオーナーに知らせ終わるまで、何日かかっても `threads.json` に残る。
 
@@ -146,7 +148,7 @@ Slack の読み書きはすべて、スレッドの Slack の連携の adapter �
 | `read_thread` | `{"workspace", "channel", "thread_ts", "url", "link_name", "cursor", "limit"}` | `{"messages": [{"ts", "user", "text"}], "next_cursor"}`。ts が `cursor` より新しい書き込みを古い順に `limit` 件まで（`""` なら最初から）。`next_cursor` は続きを読むときの ts で、終わりなら `""` |
 | `list_files` | `read_thread` と同じ | `{"messages": [{"ts", "files": [{"id", "name", "mime_type", "size"}]}], "next_cursor"}`。同じ書き込みの添付を、Slack が持つ一覧から返す。投稿者が打てる本文からは取らない。`size` はバイト数か `null` |
 | `read_file` | `{"workspace", "channel", "thread_ts", "url", "link_name", "file_id", "path", "max_bytes"}` | `{"name", "mime_type", "size"}`。ファイルの中身を `path` に書く。`max_bytes` を超えるファイルは kind `too_large` で失敗する |
-| `post_reply` | `{"workspace", "channel", "thread_ts", "url", "link_name", "text"}` | `{"ok": true, "ts"}`。返信の ts。Slack の答えに ts がなければ `""` で、そのときは投稿した時刻までの書き込みをすべて処理済みとし、誰も起こさない。送るなら、始めてから 10 分以内に送る |
+| `post_reply` | `{"workspace", "channel", "thread_ts", "url", "link_name", "text"}` | `{"ok": true, "ts"}`。返信の ts。Slack の答えに ts がなければ `""` で、そのときは投稿した時刻までの書き込みをすべて処理済みとし、誰も起こさない。期限の後の投稿では、その返信が答えた書き込みだけを処理済みとする。送るなら、始めてから 10 分以内に送る |
 
 `link_name` は Slack の連携の `link_name` で、なければ `""`。Slack の回数制限はエラーの kind `rate_limited` で、続けても直らない失敗は `permanent` で返す。`post_refusal` が断った `post_reply` は、kind `refused` で返す。`post_reply` では、この3つの kind と、回数制限や続けても直らない Slack のエラーを名指すメッセージを、返信を送っていないという意味に取り、次の回がもう一度投稿する。送ったかもしれないときは、`adapter` などほかの kind にし、そうしたエラーを名指さない。
 

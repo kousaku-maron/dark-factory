@@ -147,7 +147,7 @@ def post(home, reg_id, path, first, up_to):
         out = hierophant.run_adapter(home, cfg, reg, "post_reply", {"text": text})
     except AdapterError as e:
         if hierophant.surely_not_posted(e):
-            state.release_claim(home, reg["id"], claim)
+            state.release_claim(home, reg["id"], claim, e)
             raise
         then = ("the precheck reads the thread to find out, and wakes a run when it is not there" if first else
                 "no run posts a follow-up again, so say it on the thread's Orca item, and then run state.py ack-lost "

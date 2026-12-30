@@ -13,6 +13,7 @@ is still active keeps that time, and registering again starts a stopped registra
 thread when max_active registrations are active. --reply-to-owner overrides config reply_to_owner for this thread.
 --adapter and --link-name override, for this thread, the Slack link config slack.workspaces names for its
 workspace; add refuses a thread whose workspace neither names.
+Registering again after the deadline drops the messages that were still to be answered; add prints their links.
 add drops the registrations that expired more than a day ago, once the owner was told all there is to tell of them.
 Exit 0 done; 1 refused; 2 usage.
 """
@@ -80,6 +81,17 @@ def ended_waits(p):
                 unmatched_reply=hierophant.unmatched_reply(claim["text"], claim["at"]))
 
 
+def dropped(home, cfg, old, p, at):
+    """The links of the messages that the old registration would still answer after its deadline, as far as the thread was
+    read. A new registration answers none of them."""
+    owner = hierophant.known_owner(home, cfg, old)
+    if not owner or not hierophant.answers(old, p, at):
+        return []
+    new = hierophant.new_messages(cfg, old, owner, hierophant.mirrored(home, old["id"]), p)
+    return [f"https://{old['workspace']}.slack.com/archives/{old['channel']}/p{m['ts'].replace('.', '')}"
+            f"?thread_ts={old['thread_ts']}&cid={old['channel']}" for m in new if hierophant.by_deadline(old, m["ts"])]
+
+
 def add(home, args, at):
     cfg = hierophant.load_config(home)
     opts, rest = options(args, ("--for", "--until", "--note", "--consult", "--reply-to-owner", "--adapter",
@@ -108,6 +120,7 @@ def add(home, args, at):
         active = [r for r in threads if hierophant.is_active(r, at) and not progress.get(r["id"], {}).get("stopped")]
         if len(active) >= cfg.max_active:
             raise Problem(f"{len(active)} threads are registered, the most max_active allows; stop one first")
+        left = dropped(home, cfg, old, progress.get(reg_id, {}), at) if old and not extends else []
         writer.write_threads(threads + [reg])
         if reg_id in progress:
             waits = {} if extends else ended_waits(progress[reg_id])
@@ -115,6 +128,9 @@ def add(home, args, at):
                                        error=None, **waits)
     print(f"registered {reg['url']} until {reg['expires_at']} ({hierophant.remaining(reg['expires_at'], at)} left)"
           f" through {describe(chosen)}")
+    if left:
+        print("no answer is known to these messages from before the old deadline, and no run answers them now: "
+              + " ".join(left))
     return 0
 
 

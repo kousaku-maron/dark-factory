@@ -55,7 +55,9 @@ The agent follows `skills/hierophant-green/SKILL.md`. A registration's note over
 
 The agent can be down while the deadline passes, such as when its usage limit is reached. The precheck therefore reads the thread once more after the deadline, and wakes the agent for the messages from before it that have no answer. The agent answers them in one reply, and the next run reports the expiry. A message posted after the deadline gets no answer. A wait for a consult bot, and a wait to find out whether a reply is in the thread, go on past the deadline.
 
-This lasts one day after the deadline (`LAST_ANSWER` in `scripts/hierophant.py`). That is enough for a night, or for a usage limit that resets within hours, and it keeps an old question from getting a sudden answer days later. What has no answer by then goes to you with the expiry. `/emerald-splash stop` ends it at once.
+This lasts one day after the deadline (`LAST_ANSWER` in `scripts/hierophant.py`). That is enough for a night, or for a usage limit that resets within hours, and it keeps an old question from getting a sudden answer days later. What has no answer by then goes to you with the expiry. `/emerald-splash stop` ends it at once. When Slack refuses the answer in a way that retrying cannot fix, such as `is_archived`, the registration stops, and you are told with the messages left without an answer.
+
+Registering the thread again after the deadline starts anew: what was still to be answered gets no answer, and the command prints the links of those messages, as far as the thread was read.
 
 A registration stays in `threads.json` until you were told that it expired or stopped, and of each lost `--follow-up`, however long that takes.
 
@@ -146,7 +148,7 @@ All Slack reads and writes go through the adapter of the thread's Slack link: `<
 | `read_thread` | `{"workspace", "channel", "thread_ts", "url", "link_name", "cursor", "limit"}` | `{"messages": [{"ts", "user", "text"}], "next_cursor"}`: up to `limit` messages newer than the ts `cursor` (`""` from the start), oldest first. `next_cursor` is the ts to read on from, `""` at the end |
 | `list_files` | as `read_thread` | `{"messages": [{"ts", "files": [{"id", "name", "mime_type", "size"}]}], "next_cursor"}`: the attachments of the same messages, as Slack lists them, never from text a poster can type. `size` is in bytes or `null` |
 | `read_file` | `{"workspace", "channel", "thread_ts", "url", "link_name", "file_id", "path", "max_bytes"}` | `{"name", "mime_type", "size"}`: writes the file's content to `path`. A file over `max_bytes` fails with the kind `too_large` |
-| `post_reply` | `{"workspace", "channel", "thread_ts", "url", "link_name", "text"}` | `{"ok": true, "ts"}`: the reply's ts, or `""` when Slack's answer names none. With `""`, every message up to the time of the post counts as handled, and wakes nobody. It must send within 10 minutes of its start or not at all |
+| `post_reply` | `{"workspace", "channel", "thread_ts", "url", "link_name", "text"}` | `{"ok": true, "ts"}`: the reply's ts, or `""` when Slack's answer names none. With `""`, every message up to the time of the post counts as handled, and wakes nobody; after the deadline, only the messages that the reply answers do. It must send within 10 minutes of its start or not at all |
 
 `link_name` is the Slack link's `link_name`, `""` when it has none. An adapter reports Slack's rate limit as the error kind `rate_limited`, and a failure that retrying cannot fix as `permanent`. A `post_reply` that `post_refusal` refuses fails with the kind `refused`. From `post_reply`, these three kinds, and a message that names a rate limit or a lasting Slack error, mean that no reply was sent, and the next run posts again. When a reply may have been sent, use another kind, such as `adapter`, and name no such error.
 

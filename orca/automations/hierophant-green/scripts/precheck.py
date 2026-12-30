@@ -248,8 +248,7 @@ def save(writer, home, cfg, reads, at):
         p = progress[reg["id"]] = settle_unmatched(p, owner, messages)
         lost += [{"id": reg["id"], "registration": reg, **f} for f in p.get("lost_follow_ups") or ()
                  if not can_arrive(p, float(f["at"]))]
-        new = [m for m in hierophant.new_messages(cfg, reg, owner, messages, p)
-               if not over or hierophant.by_deadline(reg, m["ts"])]
+        new = [m for m in hierophant.new_messages(cfg, reg, owner, messages, p) if hierophant.by_deadline(reg, m["ts"])]
         if not new:
             expired += [reg] if over else []
         elif not p.get("posting") and not after(p, "consult_until", at):
