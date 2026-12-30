@@ -77,9 +77,13 @@ style "$SANDBOX/good.blood" || fail "the style check flags good code"
 style "$PACKAGE"/src/*.blood || fail "src/ has a shape that Blood compiles into something else"
 echo "test-blood: src/ has no shape that Blood miscompiles."
 
-COPY="$SANDBOX/copy"
-mkdir -p "$COPY/src" "$COPY/tests"
+COPY="$SANDBOX/orca/automations/moody-blues/blood" # build.sh reads the Python that decides too
+TURNS="$COPY/../scripts/turns.py"
+PR_STACK="$COPY/../../../lib/pr_stack.py"
+mkdir -p "$COPY/src" "$COPY/tests" "$(dirname -- "$TURNS")" "$SANDBOX/orca/lib"
 cp "$PACKAGE/build.sh" "$PACKAGE/package.blood" "$COPY/"
+cp "$PACKAGE/../scripts/turns.py" "$TURNS"
+cp "$PACKAGE/../../../lib/pr_stack.py" "$PR_STACK"
 echo "// the source" >"$COPY/src/decide.blood"
 BUILT="$HOME/.local/share/moody-blues"
 CALLS="$SANDBOX/calls"
@@ -128,7 +132,12 @@ equal "what is left in the temporary folder" "$(ls "$TMPDIR")" ""
 : >"$CALLS"
 equal "the Blood of --blood" "$("$COPY/build.sh" --blood)" "$HOME/.blood/toolchains/v1.2.3/blood"
 equal "the builds of --blood" "$(builds)" 0
+target="$("$COPY/build.sh" --target)"
+equal "the builds of --target" "$(builds)" 0
+[[ ! -e "$BUILT" ]] || fail "--target left $(find "$BUILT")"
 path="$("$COPY/build.sh")"
+equal "the path of --target" "$target" "$path"
+equal "--target after the build" "$("$COPY/build.sh" --target)" "$path"
 equal "the built command" "$("$path")" decided
 equal "the path of a second call" "$("$COPY/build.sh")" "$path"
 echo "// a test" >"$COPY/tests/decide.blood"
@@ -141,11 +150,21 @@ changed="$("$COPY/build.sh")"
 equal "the builds after a changed source" "$(builds)" 2
 [[ -x "$path" && -x "$changed" ]] || fail "a command is gone"
 
+for python in "$TURNS" "$PR_STACK"; do
+  before="$("$COPY/build.sh" --target)"
+  echo "# changed" >>"$python"
+  after="$("$COPY/build.sh" --target)"
+  [[ "$after" != "$before" ]] || fail "a changed ${python##*/} has the path of the old one"
+done
+changed="$("$COPY/build.sh")"
+equal "the path of a build after changed Python" "$changed" "$after"
+equal "the builds after changed Python" "$(builds)" 3
+
 blood 1.2.4
 set_version 1.2.4
 newer="$("$COPY/build.sh")"
 [[ "$newer" != "$changed" ]] || fail "another toolchain has the path of the old one"
-equal "the builds after another toolchain" "$(builds)" 3
+equal "the builds after another toolchain" "$(builds)" 4
 
 echo "// changed again" >>"$COPY/src/decide.blood"
 SLOW=1 "$COPY/build.sh" >"$SANDBOX/one" &
