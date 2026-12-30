@@ -1,4 +1,5 @@
-"""Behavior of aerosmith against a fake Codex app-server (tests/fake_codex.py) and a fake gh (tests/fake_gh.py).
+"""Behavior of aerosmith against a fake Codex app-server (tests/fake_codex.py), a fake gh (tests/fake_gh.py), and a fake
+orca (tests/fake_orca.py).
 
 Every test runs the real scripts as subprocesses in a temporary bot home and asserts exit codes,
 state files, and output. Run: python3 -m unittest discover -s tests (tests/test-aerosmith.sh).
@@ -22,6 +23,7 @@ AUTOMATION = os.path.dirname(HERE)
 SCRIPTS = os.path.join(AUTOMATION, "scripts")
 FAKE = os.path.join(HERE, "fake_codex.py")
 FAKE_GH = os.path.join(HERE, "fake_gh.py")
+FAKE_ORCA = os.path.join(HERE, "fake_orca.py")
 
 DS = "00000000-0000-0000-0000-000000000000"
 OWNER = "00000000-0000-0000-0000-000000000001"
@@ -104,6 +106,8 @@ class BotHome(unittest.TestCase):
         with open(os.path.join(self.bin, "gh"), "w") as f:
             f.write(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_GH}" "$@"\n')
         os.chmod(os.path.join(self.bin, "gh"), 0o755)
+        os.symlink(FAKE_ORCA, os.path.join(self.bin, "orca"))
+        self.orca_file = os.path.join(self.home, "orca.json")
         self.write_gh({})
         self.write_config(base_config())
         self.write_fixture(dict(base_fixture(), rows=[]))
@@ -158,7 +162,8 @@ class BotHome(unittest.TestCase):
 
     def env(self):
         return dict(os.environ, CODEX_BIN=FAKE, FAKE_CODEX_FIXTURE=self.fixture, FAKE_CODEX_LOG=self.log,
-                    FAKE_GH_FIXTURE=self.gh_fixture, FAKE_GH_LOG=self.gh_log,
+                    FAKE_GH_FIXTURE=self.gh_fixture, FAKE_GH_LOG=self.gh_log, FAKE_ORCA=self.orca_file,
+                    FAKE_ORCA_LOCK=os.path.join(self.state, "state.lock"),
                     PATH=self.bin + os.pathsep + os.environ.get("PATH", ""))
 
     def run_script(self, name, *args, stdin=""):
@@ -626,7 +631,7 @@ class Goals(BotHome):
         self.assertEqual((b["pr"]["url"], b["target"]["head"], sorted(b["tickets"])),
                          (pr(100), "feature/100", [A, E]))
         for ticket, code in ((A, 0), (E, 0), (E, 3)):
-            payload = {"id": ticket, "bundle": "pr#100-b1", "heading": "Bot: fixed", "text": "PR: " + pr(100)}
+            payload = {"id": ticket, "bundle": "pr#100-b1", "run": 1, "heading": "Bot: fixed", "text": "PR: " + pr(100)}
             r = self.run_script("notion_codex_adapter.py", "append", stdin=json.dumps(payload))
             self.assertEqual(r.returncode, code, "each ticket of the bundle gets its section once")
 
@@ -768,7 +773,7 @@ class Goals(BotHome):
         self.assertIn("pr#100-b1", started)
         self.assertIn("pr#101-b1", started)
         for bid in ("pr#101-b1", "pr#100-b1"):
-            payload = {"id": A, "bundle": bid, "heading": f"Bot: {bid}", "text": "PR: https://example.com/pr/1"}
+            payload = {"id": A, "bundle": bid, "run": 1, "heading": f"Bot: {bid}", "text": "PR: https://example.com/pr/1"}
             r = self.run_script("notion_codex_adapter.py", "append", stdin=json.dumps(payload))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         bundles = self.ledger()["bundles"]

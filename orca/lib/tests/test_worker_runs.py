@@ -185,6 +185,10 @@ class WorkerRuns(unittest.TestCase):
                 self.assertEqual((rec.get("ended_at"), lost), (None, None))
                 self.assertIn("6 hours", self.follow(record(silent_since=ago(hours=6)))[1])
 
+    def test_without_a_limit_a_worker_orca_says_nothing_about_counts_as_alive(self):
+        rec, lost = worker_runs.check(record(silent_since=ago(days=3)), {"r1": None}, NOW, no_answer_limit=None)
+        self.assertEqual((lost, rec["silent_since"]), (None, ago(days=3)))
+
     def test_a_worker_with_no_dispatch_is_lost_after_a_quarter_of_an_hour(self):
         self.assertIsNone(self.follow(record(dispatch=None, started_at=ago(minutes=14)))[1])
         self.assertIn("before it recorded a dispatch", self.follow(record(dispatch=None, started_at=ago(minutes=15)))[1])

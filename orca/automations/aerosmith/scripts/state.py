@@ -33,6 +33,10 @@
                                                          4: recorded, but GitHub did not answer. After either, run
                                                          it again with the same report, or a corrected one. Exit 1
                                                          and no change when R is not the bundle's run
+    state.py [--home DIR] done <bundle> --run R --dispatch D
+                                                         run R's worker D ended without a report: the next precheck
+                                                         gives the run up, as it does when Orca says that the worker
+                                                         ended. Exit 1 and no change when D is not the worker of R
     state.py [--home DIR] stop <bundle> <reason>         stops a bundle and its tasks
     state.py [--home DIR] release <generated_at>         deletes the processing.json that claim printed with this
                                                          generated_at; exit 1 when another claim replaced it
@@ -54,6 +58,7 @@ import routing
 import state_files
 import state_writer
 import work_ledger
+import worker_runs
 from notion_codex import normalize_id  # aerosmith puts orca/lib on sys.path
 
 USAGE = __doc__.split("\n\n", 1)[1]
@@ -331,7 +336,8 @@ def next_bundle(home, state, agent=None):
         if not gate.start:
             return fail(f"{len(queued)} queued: {gate}")
         bid, b = queued[0]
-        b.update(state=work_ledger.RUNNING, dispatch=None, started_at=state_files.now_iso())
+        b.update(state=work_ledger.RUNNING, dispatch=None, started_at=state_files.now_iso(), asked_at=None,
+                 ended_at=None, silent_since=None)
         writer.write_ledger(ledger)
     return emit(dict(bundle_view(ledger, bid), fix_comments=cfg.post_fix_comments and bool(b["pr"]),
                      **worker_launch))
@@ -548,12 +554,31 @@ def finish(bid, pr, links, comments):
     return MUST_FIX if must_fix else TRY_AGAIN
 
 
+def lost(writer, ledger, bid, run, dispatch):
+    """Records that the worker of that run ended without a report. The next precheck gives the run up. The dispatch tells
+    it from a worker that `started` refused, whose end leaves the run's own worker at work."""
+    b = bundle_of(ledger, bid, work_ledger.RUNNING)
+    if b["run"] != run:
+        return fail(f"{bid} is at run {b['run']}, not run {run}; nothing was changed")
+    if b["dispatch"] != dispatch:
+        return fail(f"the worker of run {run} of {bid} is {b['dispatch'] or 'not recorded yet'}, not {dispatch}; nothing "
+                    "was changed")
+    b.update(worker_runs.without_report(b, state_files.utcnow()))
+    writer.write_ledger(ledger)
+    return {"bundle": bid, "lost": True}
+
+
 def done(home, state, args):
     """Records the report, then checks the PR's links on GitHub, then comments. The record is written first, so
-    neither GitHub nor a broken config holds a bundle's slot."""
+    neither GitHub nor a broken config holds a bundle's slot. With --dispatch, records that there is no report."""
     flags = dict(zip(args[1::2], args[2::2]))
-    if len(args) != 5 or set(flags) != {"--run", "--report"} or not flags["--run"].isdigit():
+    if (len(args) != 5 or set(flags) not in ({"--run", "--report"}, {"--run", "--dispatch"})
+            or not flags["--run"].isdigit()):
         return aerosmith.usage_exit(USAGE)
+    if "--dispatch" in flags:
+        with state_writer.locked(state) as writer:
+            result = lost(writer, work_ledger.read_ledger(state), args[0], int(flags["--run"]), flags["--dispatch"])
+        return result if isinstance(result, int) else emit(result)
     bid, run, report = args[0], int(flags["--run"]), read_report(flags["--report"])
     with state_writer.locked(state) as writer:
         ledger = work_ledger.read_ledger(state)

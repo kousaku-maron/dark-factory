@@ -93,6 +93,36 @@ def new_bundle(ledger, goal, task_ids, now, mode=NEW_PR, base=None, pr=None):
     return bid
 
 
+def give_up_run(ledger, bid, why):
+    """Ends the run of a running bundle whose worker is gone, or that got none, for `why`, and returns the tasks that
+    stopped for it. Only a recorded worker counts in the attempts of its tasks, and one it was the MAX_ATTEMPTS-th of
+    stops. The others wait with the bundle for its next run. But when the bundle has a PR they open again, as after a report that handled none, because the PR may have landed or closed, and the owner may
+    want them in another one. So does a task whose ticket is no longer one to work on."""
+    b, tasks = ledger["bundles"][bid], ledger["tasks"]
+    uncount_unstarted(ledger, b)
+    stopped, waiting, opened = [], [], []
+    for tid in [t for t in b["tasks"] if tasks[t]["state"] == BUNDLED]:
+        task = tasks[tid]
+        if b["dispatch"] and task["attempts"] >= MAX_ATTEMPTS:
+            stopped.append(tid)
+            task.update(state=STOPPED, reason=f"{task['attempts']} workers did not finish it; the last: {why}")
+        elif b["pr"] or not ledger["tickets"][task["ticket"]].get("active"):
+            opened.append(tid)
+            task.update(state=OPEN)
+        else:
+            waiting.append(tid)
+    b["tasks"] = [t for t in b["tasks"] if t not in opened]
+    if waiting:
+        join_bundle(ledger, bid, waiting)
+        b["tickets"] = [t for t in b["tickets"] if t in {tasks[tid]["ticket"] for tid in b["tasks"]}]
+        b.update(state=QUEUED, run=b["run"] + 1, dispatch=None)
+    elif b["pr"]:
+        b.update(state=PR_OPEN, dispatch=None)
+    else:
+        b.update(state=BUNDLE_STOPPED, reason=why, dispatch=None)
+    return stopped
+
+
 def uncount_unstarted(ledger, bundle):
     """Before a bundle ends: takes back the count of its tasks that no worker got, because none is recorded."""
     for tid in bundle["tasks"]:

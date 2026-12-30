@@ -37,7 +37,7 @@ Notion には Codex の Notion 連携で、モデルを動かさずに接続す�
 
 - 同じ issue を複数のチケットが書いていても、タスクは1つ。最初に書いたチケットが持つ。ほかのリポジトリの issue と PR の URL はタスクにしない。
 - 作業束に入る前に閉じた issue は `closed` になり、作業しない。作業束に入ったあとに閉じた issue は、待っている間に閉じても worker に渡る。
-- `state.py route` は、目的に開いた作業束がなければ、その目的の開いたタスクを新しい作業束に入れる。まだ始まっていない待ちの作業束があれば、そこに入れる。目的の作業束が動いている間や PR が開いている間は、設定の `merge` が PR の状態ごとに、新しいタスクをそこへ入れるか、先にオーナーに聞くかを決める（[開いている PR への合流](#開いている-pr-への合流)）。その PR がマージされるか閉じられたあとは、新しいタスクは新しい作業束と新しい PR になる。
+- `state.py route` は、目的に開いた作業束がなければ、その目的の開いたタスクを新しい作業束に入れる。待ちの作業束があれば、そこに入れる。目的の作業束が動いている間や PR が開いている間は、設定の `merge` が PR の状態ごとに、新しいタスクをそこへ入れるか、先にオーナーに聞くかを決める（[開いている PR への合流](#開いている-pr-への合流)）。その PR がマージされるか閉じられたあとは、新しいタスクは新しい作業束と新しい PR になる。
 - 目的がまだ決まらないタスクは、エージェントがオーナーに聞く間、待つ（`awaiting_target`）。待つのはそのタスクだけ。
 - precheck は作業束の PR を追う。マージされたら、そのタスクはマージ済みになる。マージされずに閉じられたら、そのタスクは止まり、エージェントがチケットの item で知らせる。`state.py reopen-task <task>` でもう一度開ける。
 - worker は、PR に入れたタスクを報告する。PR があるときは、報告に出なかったタスクを開き直し、あとの作業束に回す。2人の worker が終えられなかったタスクは止める。PR がないときは、作業束とそのタスクを止める。報告で `left` に挙げたタスクだけは開き直す。タスクに手をつけなかった worker（`left` か、後に書く `retarget`）は、この2人に数えない。ただし、3人が `left` に挙げたタスクは止め、`state.py reopen-task` で開けるまで動かさない。worker が目的が違うと報告したタスク（報告の `retarget`）は、目的を空にして開き直し、エージェントがオーナーに聞く。
@@ -195,7 +195,15 @@ precheck は、Notion と GitHub を読んでいる間はロックを持たな�
 
 `state.py next` が作業束の1回の作業を始め、`state.py started` がその回の worker を記録する。worker も、何かをする前に自分で `started` を呼ぶ。15 分たっても worker が記録されない回は取りやめになり、次の precheck が作業束を待ちに戻す。`started` は 1 回につき worker を 1 人だけ受け付け、取りやめた回の worker は断る。断られた worker は何も変えない。`state.py done <bundle> --run <run> --report <file>` は、名指した回を終わらせる。作業束がもうその回でなければ断るので、流し直しても、後の worker の回を終わらせない。
 
-worker が報告しないまま止まったときは、`state.py stop <bundle> '<理由>'` でその作業束を止めると枠が空く。
+### 報告しないまま終わった worker
+
+precheck は、動いている作業束の worker のことを Orca に聞く。worker が終わっていて、10 分たってもだれも `state.py done` を実行していなければ、precheck はその回を取りやめ、作業束を元の順番のまま待ちに戻す。作業束に PR があるときは、代わりにタスクを開き直し、`state.py route` が新しいタスクと同じように扱う。その PR の作業として待ちに戻すか、PR がマージされたか閉じたときは新しい作業束に入れるか、先にあなたに聞く（[開いている PR への合流](#開いている-pr-への合流)）。もう対象でないチケットのタスクは、そのまま待つ。いなくなった worker は、受け持っていたタスクそれぞれの 1 回に数える。2 人の worker が終えられなかったタスクは止まり、エージェントがチケットの Orca の item を Needs you にして知らせる（`worker_lost`）。`state.py reopen-task <task>` で、もう一度開ける。
+
+再起動の直後の Orca は、まだ動いている worker を「終わった」と答えることがある。だから、10 分たった後の答えだけで決める。Orca が生きていると答える worker は、何時間かかっても作業束を持ち続ける。Orca の答えがはっきりしない worker も同じに扱う。2 人目が同じ作業をしてしまうからである。
+
+報告しないまま止まった worker は、端末が開いたまま残ることがあり、その間 Orca は「生きている」と答える。あなたかエージェントがこれに気づいたら、その worker の dispatch を付けて `state.py done <bundle> --run <run> --dispatch <dispatch>` を実行する。次の precheck がその回を取りやめる。作業束とそのタスクをもう動かさないときは、`state.py stop <bundle> '<理由>'` で止める。
+
+取りやめた後に届いた報告は、何も変えない。エージェントが item に載せる。
 
 ## worker のモデル設定
 
@@ -245,7 +253,7 @@ orca automations edit <id> --enabled
 | `fetch` | `{"id"}` | `{"text"}`（ページ全体） |
 | `bodies` | `{"ids": [...]}` | `{"bodies": {id: 本文}}` |
 | `history` | `{"id", "since"?}` | `{"text"}`（変更履歴） |
-| `append` | `{"id", "heading", "text", "files"?, "bundle"?}` | `{"ok": true, "files": 上げた数}`（本文の最後に見出しと文と画像・動画を足し、そのあとのチケットの最終更新日時をチケットの `own_writes` に記録する） |
+| `append` | `{"id", "heading", "text", "files"?, "bundle"?, "run"?}`（`bundle` と、その worker の `run` は、両方を書く） | `{"ok": true, "files": 上げた数}`（本文の最後に見出しと文と画像・動画を足し、そのあとのチケットの最終更新日時をチケットの `own_writes` に記録する） |
 
 チケットは `{"id", "url", "title", "status", "assignees", "properties", "edited_at", "urls"}`。`id` は32桁の16進数、`assignees` はユーザーの UUID の配列。`properties` は `include` と `exclude` に書いたプロパティの値で、`{名前: [値]}`（空なら `[]`）。`edited_at` は最終更新日時（ISO 8601、ミリ秒）、`urls` は `notion.url_properties` の値。失敗は終了コード 1 と `{"error": {"kind", "message"}}`、断ったときは終了コード 3 と `kind: "refused"`。`kind: "account"` は precheck の 11、それ以外は 13 になる。
 

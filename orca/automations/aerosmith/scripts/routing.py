@@ -15,14 +15,13 @@ OPEN_PR_STATES = aerosmith.MERGE_STATES
 
 def merge_question(ledger, goal):
     """The goal's question to the owner while the PR it is about can still take tasks; else None. A question
-    about a bundle's PR holds while that bundle runs or its PR is open; one about the goal PR before any bundle
+    about a bundle's PR holds while that bundle is open; one about the goal PR before any bundle
     holds while the goal PR is open."""
     q = ledger["questions"].get(goal)
     if not q:
         return None
     if q.get("bundle"):
-        return q if ledger["bundles"].get(q["bundle"], {}).get("state") in (work_ledger.RUNNING,
-                                                                            work_ledger.PR_OPEN) else None
+        return q if ledger["bundles"].get(q["bundle"], {}).get("state") in work_ledger.OPEN_BUNDLE_STATES else None
     target = ledger["targets"].get(str(work_ledger.goal_pr(goal)), {})
     return q if target.get("state") in OPEN_PR_STATES else None
 
@@ -46,30 +45,34 @@ def open_tasks(ledger, goal):
 def route_plan(cfg, ledger, goal):
     """{"to", "goal", "tasks", "bundle"?, "pr"?, "pr_state"?, "own"?, "mode"?, "base"?} for the goal's open tasks.
 
-    - A queued bundle of the goal: join it.
+    - A queued bundle of the goal: join it, unless the owner was asked about it while a worker that is gone had it. Then
+      it is as with a bundle whose worker runs.
     - No open bundle: a new one. For a pr#N goal, a merged goal PR gives a new PR on the branch it landed on; an
       open one is joined like an open PR (below), as a join_target bundle; a closed one holds the tasks.
     - A bundle whose worker runs or whose PR is open: join it (worker: hand the tasks to the running worker;
       reopen: queue the bundle again on the same PR) when cfg.merge says auto for its PR's state and the PR is
       the owner's, or when the owner answered merge; ask the owner once otherwise. The answer new makes a new
-      bundle beside it. While the bundle runs with no worker recorded, the tasks it would take wait."""
+      bundle beside it. While the bundle runs with no worker recorded, or with one that Orca says has ended, the tasks
+      it would take wait."""
     tasks = open_tasks(ledger, goal)
     plan = {"goal": goal, "tasks": tasks}
     if not tasks:
         return dict(plan, to=WAIT)
     open_bundles = work_ledger.bundles(ledger, work_ledger.OPEN_BUNDLE_STATES, goal=goal)
     queued = [bid for bid, b in open_bundles if b["state"] == work_ledger.QUEUED]
-    if queued:
+    q = merge_question(ledger, goal)
+    if queued and (q or {}).get("bundle") != queued[0]:
         return dict(plan, to=QUEUE, bundle=queued[0])
     number = work_ledger.goal_pr(goal)
     target = ledger["targets"].get(str(number)) if number else None
-    q = merge_question(ledger, goal)
     if open_bundles:
-        bid, b = open_bundles[-1]
+        bid = queued[0] if queued else open_bundles[-1][0]
+        b = ledger["bundles"][bid]
         pr_state = (b.get("pr") or {}).get("state") or "draft"
         own = b["mode"] == work_ledger.NEW_PR or bool((target or {}).get("own"))
         plan.update(bundle=bid, pr=(b.get("pr") or {}).get("url"), pr_state=pr_state, own=own)
-        join = REOPEN if b["state"] == work_ledger.PR_OPEN else WORKER if b["dispatch"] else WAIT
+        at_work = b["dispatch"] and not b.get("ended_at")
+        join = {work_ledger.PR_OPEN: REOPEN, work_ledger.QUEUED: QUEUE}.get(b["state"], WORKER if at_work else WAIT)
         answer = q.get("answer") if q and q.get("bundle") == bid else None
         asked = bool(q and q.get("bundle") == bid)
     elif number is None:

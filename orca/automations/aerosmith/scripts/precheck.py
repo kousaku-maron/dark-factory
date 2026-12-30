@@ -315,13 +315,32 @@ def closed_targets(ledger):
     return events
 
 
-def requeue_unstarted(ledger, now):
-    """A bundle `next` marked running that got no worker in START_LIMIT goes back to the queue: its agent died. Its next
-    start is another run, so `started` refuses a worker of this one that comes late."""
-    for _, b in work_ledger.bundles(ledger, (work_ledger.RUNNING,)):
-        started_at = datetime.datetime.fromisoformat(b["started_at"])
-        if not b["dispatch"] and datetime.datetime.fromisoformat(now) >= started_at + worker_runs.START_LIMIT:
-            b.update(state=work_ledger.QUEUED, run=b["run"] + 1)
+def worker_record(bid, b):
+    """The bundle as worker_runs reads a record. Its run names one start among all bundles, whose own runs count 1, 2, ..."""
+    return dict(b, run=f"{bid}/{b['run']}")
+
+
+def check_workers(ledger, now):
+    """Asks Orca about the workers, and gives up the run of each running bundle whose worker is gone, or that got none in
+    worker_runs.START_LIMIT. A worker Orca says nothing clear about counts as alive, because a second one would do the same
+    work. Returns (an event for each bundle with tasks that stopped at the limit of tries, a line for each run)."""
+    now, events, given_up = datetime.datetime.fromisoformat(now), [], []
+    running = work_ledger.bundles(ledger, (work_ledger.RUNNING,))
+    answers = worker_runs.ask_orca([worker_record(bid, b) for bid, b in running], now)
+    for bid, b in running:
+        record, why = worker_runs.check(worker_record(bid, b), answers, now, no_answer_limit=None)
+        b.update(record, run=b["run"])
+        if why is None:
+            continue
+        run, dispatch = b["run"], b["dispatch"]
+        given_up.append(f"given up: run {run} of {bid}: {why}")
+        stopped = work_ledger.give_up_run(ledger, bid, why)
+        if stopped:
+            tickets = sorted({ledger["tasks"][t]["ticket"] for t in stopped})
+            events.append(bundle_event(ledger, "worker_lost", bid, b, id=f"worker_lost:{bid}:{run}", tasks=stopped,
+                                       ticket=tickets[0], tickets=tickets,
+                                       item=ledger["tickets"][tickets[0]].get("item"), dispatch=dispatch, why=why))
+    return events, given_up
 
 
 def age(path):
@@ -454,10 +473,10 @@ def run(home, cfg, state, take_baseline=False, agent=None):
                   - seen)
     fetched = adapter(home, cfg, "get", {"ids": gone}).get("tickets", []) if gone else []
     changed = changed_tickets(cfg, ledger, queried, fetched)
+    lost, given_up = check_workers(ledger, now)  # before the reads of GitHub, which settle the tasks and PRs it leaves
     check_issues(cfg, ledger)
     refresh_targets(cfg, ledger)
-    events = check_prs(cfg, ledger) + closed_targets(ledger)
-    requeue_unstarted(ledger, now)
+    events = lost + check_prs(cfg, ledger) + closed_targets(ledger)
     label_body_tasks(home, cfg, key, ledger, added, bodies)
 
     triage = triage_view(ledger)
@@ -483,6 +502,8 @@ def run(home, cfg, state, take_baseline=False, agent=None):
             "workers": {"running": running, "queued": queued, "max": cfg.max_parallel_workers, "startable": startable},
             "labels": labels, **worker_launch} if wakes else None)
         writer.write_processing(None)  # after pending.json, which has its changes and events now
+    for line in given_up:
+        print(line)
     if not wakes:
         print("nothing to do")
         return 1
