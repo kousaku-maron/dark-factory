@@ -58,12 +58,12 @@ Every config has one ticket, one PR that can land once (`open` to `landed`), and
 | `AfterWrite` | One crash after `pending.json`. Only the owner sets the status, so a write the owner sets back is asked about, and the owner's answer writes and tells again | 1 |
 | `IgnoredSetter` | One person `ignored_setters` names, for every drift. The ignored person and the owner each set the status at most once; the ignored person edits another property once; nobody else edits | 2 |
 | `FailedWriteCrash` | One crash after the write landed, or after a failed write was dropped from the pending writes, and before the run's last `observed.json`. Only someone else sets the status | 2 |
-| `FailedWriteKept` | One crash between a write that failed or was deferred and `apply_fixes` dropping it from the pending writes, and one edit of another property, also by a hook's skill | 2 |
+| `FailedWriteKept` | One crash between a write that failed or was deferred and `apply_fixes` dropping it from the pending writes | 2 |
 | `FailedWriteCrashAuto` | One crash just before the write, or right after it landed or a failed one was dropped from the pending writes, and before the run writes another state file. `owner_changed` is `auto` | 1 |
 | `UnsureWrite` | `CrashAfterWrite` where `set_status` may fail in a way that says nothing of the write, as a timeout does, and the write may land anyway (`WriteUnsure`) | 1 |
 | `ActionToggle` | The owner switches `actions.status_mismatch` to `ignore` and back, twice in all (`OwnerSetsAction`). Only the owner sets the status. `github_moved` is `ask`, so a drift taken for GitHub moving on is asked about | 1 |
 
-Each config stays under 140,000 states, and takes at most a few minutes on one worker; `CrashAnywhere`, `IgnoredSetter`, `NoHistory`, and `FailedWriteCrash` are the largest. A rule that holds under a config holds only within its bounds.
+Each config stays under 160,000 states, and takes at most a few minutes on one worker; `FailedWriteKept`, `CrashAnywhere`, `IgnoredSetter`, `NoHistory`, and `FailedWriteCrash` are the largest. A rule that holds under a config holds only within its bounds.
 
 ## What the current code breaks (`expected.tsv`)
 
