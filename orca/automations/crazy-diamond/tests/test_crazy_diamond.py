@@ -191,6 +191,8 @@ class BotHome(unittest.TestCase):
             r = self.run_script("state.py", "route", ev["key"])
             self.assertEqual(r.returncode, 0, r.stderr)
             routes.append(json.loads(r.stdout))
+            if routes[-1]["to"] in ("owner", "worker"):
+                self.assertEqual(self.run_script("state.py", "ack-event", ev["key"]).returncode, 0)
         self.finish()
         return routes
 
@@ -900,6 +902,7 @@ class HoldExpiry(BotHome):
         self.assertNotIn("pr", expired)
         self.assertEqual([e["kind"] for e in claimed if e is not expired], ["conflict"])
         self.assertEqual(self.route(expired["key"]), "owner")
+        self.assertEqual(self.run_script("state.py", "ack-event", expired["key"]).returncode, 0)
         self.assertEqual(self.state_file("holds.json")["holds"], {})
         self.assertEqual(self.route(expired["key"]), "none")
         self.finish()

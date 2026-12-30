@@ -52,7 +52,13 @@ One run lasts from the claim to the `finish` in step 6, and the precheck does no
 
 ## 2. Route each event
 
-For each event, run `python3 S/state.py route <event key>` and act on `to` in its JSON output.
+Take the events one after the other. For each, run `python3 S/state.py route <event key>` and act on `to` in its JSON output. `queue` and `none` are over with that. For `owner` and `worker`, tell them first, and only when the item or the handoff has the event, run:
+
+```bash
+python3 S/state.py ack-event <event key>
+```
+
+Never run it before. Until then the event is open, and when your run dies, the precheck gives it to a later run. So an event can come a second time, when the run that told of it died before `ack-event`: when the PR's item already says it, do not write it again, and run `ack-event`. When you cannot tell them, because a command fails, leave the event without `ack-event`.
 
 - `owner`: the action is `notify`. Put what changed on the PR, with its URL, on the PR's item with Needs you, and start no worker. Never post on the GitHub PR; report only via the Orca item.
   - For a `limit_reached` event, include the bucket, count/limit, head SHA, and blocked kinds (plus any `blocked_comments` URLs). Write the question and options in the bot's own language:
@@ -65,10 +71,10 @@ For each event, run `python3 S/state.py route <event key>` and act on `to` in it
       2. Reset all counts for this PR and resume (`python3 S/state.py reset-rounds <repo#num>`)
       3. Leave it and check myself
   - For a `worker_lost` event, say that the last workers on the PR ended without a report anyone handled, with each `why`, its dispatch, and the kinds of change they had. crazy-diamond took the PR out of its queue, and only a new change on the PR starts a worker again. Ask whether to try again. When the owner says yes, start a worker as "Holds" says, because no event starts it, with the event's `lost` in its spec, and do not run `state.py done` when it reports.
-  - For a `replies_left` event, follow "Replies that were left" in step 5.
+  - For a `replies_left` event, follow "Replies that were left" in step 5, and then run `ack-event`, also when `settle` left nothing to put on the item.
   - For a `hold_expired` event, use the expired hold's item instead: say that the hold on `<repo> <target>` reached its `until` without a `release`, that crazy-diamond works on those PRs again from now on, and ask whether the work under the hold finished.
 - `none`: a `hold_expired` event whose hold was released, renewed, or already told about, or a `replies_left` event the owner was already told about. Do nothing.
-- `worker`: the PR already has a running worker. Its spec holds only the instructions for the kinds it started with. So write a file with the event JSON and a copy of the step 4 instructions for this event's `kind` and `action`, plus the step 4 sections those instructions name, with `<bot home>` replaced by this bot's home (`$PWD`). Send it with `orca orchestration send --to dispatch:<dispatch> --type handoff --subject "<kind> on <PR key>" --body-file <file>`.
+- `worker`: the PR already has a running worker. Its spec holds only the instructions for the kinds it started with. So write a file with the event JSON and a copy of the step 4 instructions for this event's `kind` and `action`, plus the step 4 sections those instructions name, with `<bot home>` replaced by this bot's home (`$PWD`). Send it with `orca orchestration send --to dispatch:<dispatch> --type handoff --subject "<kind> on <PR key>" --body-file <file>`, and then run `ack-event`. When `ack-event` exits 1 and says `route it again`, the worker's record went meanwhile, so nobody has the event: run `route` for it again. When the send fails because the worker has ended, handle that end as in step 5 first. When `done` then prints `lost`, the PR's record keeps the event for the next worker, so run `ack-event`. Otherwise run `route` for it again.
 - `queue`: the event waits in the PR's record and goes to the worker that step 3 starts. Do nothing yet.
 
 ## 3. Start the next workers
@@ -505,7 +511,7 @@ It works on the PR's newest verified commit and prints `result`: `published`, `q
 
 ## 6. Finish
 
-When every claimed event is routed, run `python3 S/state.py finish <generated_at>` with the `generated_at` that the `claim` of this run printed, and end with `NO_REPLY`. When it exits 1 and says `processing.json holds the events of another claim`, you worked for over an hour and another run has your events: leave its file alone, and end with `NO_REPLY` all the same.
+When every claimed event is routed, and each one that went to the owner or a worker has its `ack-event`, run `python3 S/state.py finish <generated_at>` with the `generated_at` that the `claim` of this run printed, and end with `NO_REPLY`. When it exits 1 and says `processing.json holds the events of another claim`, you worked for over an hour and another run has your events: leave its file alone, and end with `NO_REPLY` all the same. When an event has no `ack-event` because you could not tell of it, do not run `finish`, which would drop it: end with `NO_REPLY`, and the precheck gives it to a new run after an hour.
 
 ## Holds
 

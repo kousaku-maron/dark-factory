@@ -307,7 +307,8 @@ class Waiting(QuestionHome):
         with self.held("state.lock"):
             before = self.saved()
             for script, *args in (
-                    (precheck,), (state_command, "claim"), (state_command, "route", "x"), (state_command, "next"),
+                    (precheck,), (state_command, "claim"), (state_command, "route", "x"),
+                    (state_command, "ack-event", "x"), (state_command, "next"),
                     (state_command, "started", KEY, "--run", "r", "--dispatch", "d"),
                     (state_command, "done", KEY, "--run", "r"), (state_command, "reset-rounds", KEY),
                     (state_command, "hold", REPO, "1", "--for", "1h"), (state_command, "release", REPO, "1"),

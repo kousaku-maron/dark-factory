@@ -59,7 +59,7 @@ def pending_events(state):
 
 
 def unrouted_events(state):
-    """The events a precheck wrote that no agent has routed yet."""
+    """The events a precheck wrote that no agent has queued yet, or told the owner or the running worker about."""
     claimed = (state_files.read_json(state.processing) or {}).get("events", [])
     return [*pending_events(state), *(e for e in claimed if not e.get("routed"))]
 

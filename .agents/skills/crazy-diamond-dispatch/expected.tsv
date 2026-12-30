@@ -32,6 +32,7 @@ LongRun	OneStopPerPush	holds
 LongRun	OneWorker	holds
 LongRun	RetriesEnd	holds
 LongRun	TypeOK	holds
+NoAckAfterTelling	HoldLeavesAndIsTold	breaks
 NoAskAgain	OneWorker	breaks
 NoCap	RetriesEnd	breaks
 NoClaimWaits	ConflictNotLeft	breaks
