@@ -50,6 +50,8 @@ Exit codes: 0 wrote pending.json; 1 nothing to do, busy, or baseline recorded; 2
 stop.json: it takes the place of 1 while <state>/columns.json says that the columns in Notion are wrong, and
 `columns (14): <message>` says what the owner has to change.
 """
+from __future__ import annotations
+
 import dataclasses
 import os
 import random
