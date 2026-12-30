@@ -150,6 +150,18 @@ class TellsTheRunningWorker(Agent, StackCase):
         self.assertIn("route it again", self.ack(event, code=1).stderr)
         self.assertEqual(self.route(event)["to"], "queue")
 
+    def test_the_worker_turns_out_to_have_ended_without_a_report(self):
+        event = self.claim("comment")
+        self.assertEqual(self.route(event)["to"], "worker")
+        r = self.run_script("state.py", "done", key(1), "--run", self.workers()[key(1)]["run"])
+        self.assertTrue(json.loads(r.stdout)["lost"])
+        self.ack(event)
+        self.finish()
+        self.age(1, "ended_at", 1)
+        self.assertEqual(self.precheck().returncode, 0)
+        [record] = self.start_all()
+        self.assertEqual([e["kind"] for e in record["events"]], ["conflict", "comment"])
+
     def test_a_worker_lost_before_it_was_told_leaves_the_change_to_the_next_one_once(self):
         event = self.claim("comment")
         self.route(event)
