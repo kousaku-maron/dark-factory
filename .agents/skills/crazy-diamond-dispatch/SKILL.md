@@ -153,10 +153,10 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `skills/crazy-diamond/SKILL.md`: step 2 (`ack-event` only after the owner or the worker was told), step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.ask_orca`, `check`, and `without_report`. The stack model also has `machine_gate.ask_for_worker`, as one bit that keeps `next` and the precheck from starting a worker. `CrazyDiamond.tla` leaves that wait out: there it is only a later `next`, which each of its steps may already be
 
-Sync commit: `3d742ae`. The models describe the covered code at this commit, and every config ran on `2d0789b`, whose covered code does the same. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
+Sync commit: `6d5d647`. The models describe the covered code at this commit, and every config ran on `2d0789b`, whose covered code does the same. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
 
 ```bash
-git log --oneline 3d742ae..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
+git log --oneline 6d5d647..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
   orca/lib/locked_files.py orca/lib/pr_stack.py orca/lib/worker_runs.py
 ```
 
