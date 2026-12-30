@@ -36,7 +36,7 @@ CONSTANT Trace
 VARIABLES
     l,      \* the next step of Trace
     ev,     \* the event the current run put in pending.json: "ask" | "notify" | "none"
-    res,    \* the current run's write: "done" | "failed" | "deferred" | "none"
+    res,    \* the current run's write: "done" | "failed" | "deferred" | "reasked" | "none"
     moved   \* TRUE once the current run's concurrent status edit happened
 
 traceVars == <<vars, l, ev, res, moved>>

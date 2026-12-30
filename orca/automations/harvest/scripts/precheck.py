@@ -100,11 +100,12 @@ def run(home, cfg, state, mode):
     read_at = status_fixes.stamp()  # before the tracker is read: the next run reads the version history from here
 
     found = findings.plan(reader, cfg, decisions, observed, today)
+    read_by = status_fixes.stamp()  # after the tracker is read, and before its version history is
     drifts = found["drifts"]
     new_observed = found["observed"]
     history = status_fixes.History(reader, read_at)
     owner = status_fixes.Owner(reader)
-    observed, uncertain = status_fixes.settle(observed, found, owner, history)
+    observed, uncertain = status_fixes.settle(observed, found, owner, history, read_by)
     observed, back = status_fixes.came_back((seen or {}).get("drifts") or {}, observed, decisions, found)
     reverted = status_fixes.undone(observed, found) | uncertain | back
     observed = dict(observed, writes={k: v for k, v in (observed.get("writes") or {}).items() if k not in reverted})
@@ -114,10 +115,12 @@ def run(home, cfg, state, mode):
     new = [d for d in drifts if d.key not in previous
            or (previous[d.key].get("action") == harvest.IGNORE and cfg.actions[d.kind] != harvest.IGNORE)]
     new_keys = {d.key for d in new}
-    fixes = status_fixes.plan_fixes(cfg, found, new_keys, observed, decisions, previous, owner, history) \
+    fixes = status_fixes.plan_fixes(cfg, found, new_keys, observed, decisions, previous, owner, history, read_by) \
         if seen is not None and mode != SHADOW else {}
     records = status_fixes.apply_fixes(reader, fixes, read_at, status_fixes.journal_to(state)) \
         if mode == LIVE else {}
+    new = [d for d in drifts if d.key in new_keys or (d.key in fixes and fixes[d.key].reasked)]
+    new_keys = {d.key for d in new}
     appends = found["appends"] if seen is not None and mode != SHADOW else {}
     appended = url_appends.apply_appends(reader, appends, new_observed) if mode == LIVE else set()
     if appended:
@@ -138,7 +141,7 @@ def run(home, cfg, state, mode):
                                  or (fix and (fix.not_fixed or fix.outdated))):
             events.append(drift_events.event(cfg, found, d, new_observed, fix))
             if fix and events[-1]["action"] == harvest.ASK:
-                fix.asked = True
+                fix.asked, fix.since = True, read_by
     new_observed["statuses"] = status_fixes.next_statuses(found, observed.get("statuses") or {}, records, read_at)
     new_observed["outdated"] = status_fixes.told_outdated(fixes, observed, decisions)
     new_seen = {"baseline_at": (seen or {}).get("baseline_at") or now, "saved_at": read_at,

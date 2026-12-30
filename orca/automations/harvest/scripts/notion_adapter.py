@@ -6,9 +6,10 @@
 
 Exit 0 with the result; exit 1 with {"error": {"kind", "message"}}. Only the tools in ALLOWED_TOOLS are called.
 There are two writes, each to one row of the data source and nothing else, with no comment. set_status sets the
-status property to one of its options. It reads the page again first and writes only while the status is still the
-one harvest decided on. Notion has no conditional write, so an edit between that read and the write can still be
-overwritten. append adds one section at the end of the page's body: a heading and GitHub issue or PR URLs.
+status property to one of its options, only while the status is the one harvest decided on and has not changed since
+harvest did: it reads the version history from that time first, then the page again. Notion has no conditional write,
+so an edit between that read of the page and the write can still be overwritten. append adds one section at the end
+of the page's body: a heading and GitHub issue or PR URLs.
 
     accounts      {}                              -> {"accounts": [{"name", "workspace"}]}
     schema        {}                              -> {"properties": {name: type}, "status_options": [...],
@@ -32,8 +33,11 @@ overwritten. append adds one section at the end of the page's body: a heading an
                                                      those with an edit no MCP client made; set_status edits
                                                      through one. When Notion gives no changes (no edit access, a
                                                      range older than the plan keeps): {"since": "", "reason"}
-    set_status    {"id", "status", "from"}        -> {"ok": true}, or {"ok": false, "status": the status now} when
-                                                     the page, read again just before writing, is no longer `from`
+    set_status    {"id", "status", "from",        -> {"ok": true}, or, with nothing written, {"ok": false, "status":
+                   "since"}                          the status now} when the page, read again just before writing, is
+                                                     no longer `from`, with "changed" when it is `from` but may not
+                                                     have been since `since`: why, such as someone who changed the
+                                                     status and set it back, or a version history that cannot tell
     append        {"id", "urls"}                  -> {"ok": true}: APPEND_HEADING and one line per URL, at the end of
                                                      the page's body; every URL is a GitHub issue or PR
 
@@ -48,6 +52,7 @@ import sys
 import time
 
 import harvest
+import model
 from codex_connector import AppServer, ConnectorError, ToolError  # harvest puts orca/lib on sys.path
 from notion_codex import (FETCH, HISTORY, QUERY, SELF, UPDATE_PAGE, Failure, NotionSession, Refused, emit_error,
                           normalize_id, option_names, page_content, page_url, property_values, tagged_json)
@@ -58,6 +63,7 @@ ID = r"[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-
 URL_PATTERN = rf"https?://(?:[\w-]+\.)?notion\.(?:so|site|com)/[^\s)\]>\"'|]*?(?P<id>{ID})"
 VIEW_ID = re.compile(r"(?:view://|[?&]v=)([0-9a-fA-F-]{32,36})")
 MAX_CANDIDATES = 5  # pages read to confirm one search
+MAX_EDITS = 8  # edits of one ticket followed to tell whether its status changed
 APPEND_HEADING = "## GitHub"
 NOT_FOUND = re.compile(r"could not find|not found|does not exist|object_not_found", re.I)
 
@@ -230,20 +236,52 @@ class Notion(NotionSession):
             row["by_hand"] = sorted({*row["by_hand"], *(author for author, source in authors if source != "mcp")})
         return {"since": got["since"], "tickets": tickets}
 
-    def set_status(self, raw_id, status, expected):
-        """Sets the status property of one row of the data source to one of its options, if the page, read now,
-        still has the status `expected`. Only that property changes: no other property, no content, no comment."""
+    def status_changed(self, page_id, since):
+        """Why the status of a row may not have been the same all the time since `since`, or "" when it was. One read of
+        the version history cannot tell a status that someone set back from an edit of another property: both end as
+        they began. So this reads again from after the row's first edit, while there is one: a status that was set back
+        shows as changed in the read that begins with it changed."""
+        start, source = model.parse_time(since), f"collection://{self.data_source_id}"
+        if not start:
+            return f"no time to read the version history from: {since!r}"
+        for _ in range(MAX_EDITS + 1):
+            try:
+                got = self.version_changes(source, start.isoformat(timespec="milliseconds"))
+            except (Failure, ConnectorError) as e:
+                return f"the version history cannot be read: {e}"
+            covered = model.parse_time(got["since"])
+            if not covered or covered > start:
+                return f"the version history does not reach back to {since}"
+            edits = [c for c in got["changes"] if c.get("type") == "properties"
+                     and normalize_id(c.get("url") or "") == page_id]
+            if not edits:
+                return ""
+            if any(self.cfg.status_property in (c.get(side) or {}) for c in edits for side in ("before", "after")):
+                return f"the version history shows that the status changed after {since}"
+            times = [model.parse_time(c.get("first_edit_time")) for c in edits]
+            if None in times or min(times) <= start:
+                return f"the version history does not say when the ticket was edited after {since}"
+            start = min(times)
+        return f"the ticket has more than {MAX_EDITS} edits after {since}: too many to tell whether its status changed"
+
+    def set_status(self, raw_id, status, expected, since):
+        """Sets the status property of one row of the data source to one of its options, if the page, read now, still
+        has the status `expected` and has had it since `since` (status_changed). The page is read after the history, so
+        an edit in between is seen. Only that property changes: no other property, no content, no comment."""
         page_id = normalize_id(raw_id or "")
         if not page_id:
             raise Refused(f"{raw_id!r} is not a page id")
         if status not in self.schema()["status_options"]:
             raise Refused(f"{status!r} is not a status of the data source")
+        changed = self.status_changed(page_id, since)
         text = self.page(page_id)
         if text is None or not self.in_data_source(text):
             raise Refused(f"{page_id} is not a row of the data source")
         now = str((tagged_json(text, "properties") or {}).get(self.cfg.status_property, ""))
         if now != expected:
             return {"ok": False, "status": now}
+        if changed:
+            return {"ok": False, "status": now, "changed": changed}
         try:
             self.call(UPDATE_PAGE, {"page_id": page_id, "command": "update_properties",
                                     "properties": {self.cfg.status_property: status}})
@@ -300,7 +338,7 @@ def dispatch(n, op, payload):
         return n.history(str(payload.get("since") or ""))
     if op == "set_status":
         return n.set_status(str(payload.get("id") or ""), str(payload.get("status") or ""),
-                            str(payload.get("from") or ""))
+                            str(payload.get("from") or ""), payload.get("since"))
     if op == "append":
         return n.append(str(payload.get("id") or ""), payload.get("urls"))
     return n.search(str(payload.get("query", "")), int(payload.get("limit") or 5))

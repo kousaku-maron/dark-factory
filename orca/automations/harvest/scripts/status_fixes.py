@@ -26,16 +26,21 @@ class Fix:
     detail: str        # why the cause is unknown, or ""
     mode: str          # auto | ask, from fix_status; ignore for an ignored setter or a kind actions ignore
     write: bool        # this run writes set_to: auto on a new drift, or the owner answered fix
+    since: str         # no one may have changed the status after this time, or it is not written: when harvest judged
+                       # the status, or asked the owner about it
     not_fixed: str = ""   # why this run did not write, for the owner: a failed write
     outdated: str = ""    # why the owner's answer of fix no longer holds; the event asks again
     done: bool = False    # an earlier run wrote it: nothing to tell or write
     deferred: bool = False  # the status moved before the write; the next run decides again
     asked: bool = False     # an ask event about it went to the owner, on this run or an earlier one
+    reasked: bool = False   # the write found that the status may have changed since `since`: a new case, asked now
 
     def context(self):
         """What seen.json keeps of it, so ledger.py records an answer only to a drift the owner was asked about,
-        with the status and set_to that were asked about, and a later run reports the same cause."""
-        return dict({"ticket": self.ticket, "cause": self.cause, "status": self.status, "set_to": self.set_to},
+        with the status and set_to that were asked about, and a later run reports the same cause and writes on the
+        answer only when the status did not change since."""
+        return dict({"ticket": self.ticket, "cause": self.cause, "status": self.status, "set_to": self.set_to,
+                     "since": self.since},
                     **({"cause_detail": self.detail} if self.detail else {}), **({"asked": True} if self.asked else {}))
 
 
@@ -88,14 +93,16 @@ class History:
         return self.answers[since]
 
 
-def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, history):
+def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, history, read_by):
     """{drift key: Fix} for each fixable drift with a set_to, and for each one with no set_to whose cause is an ignored
     setter. A drift seen.json does not hold has its cause decided now from the status the last run saw; one it holds
     keeps the cause seen.json recorded, also when it was there under actions ignore and is reported now, since the last
     run's status already shows it. A drift of a kind actions ignore, and an ignored setter's, has a Fix of mode ignore:
     it never writes and tells no one, on this run and later ones, and has no open ask.
     A drift written once (observed writes) is never written again. An answer whose status or set_to no longer holds
-    is not acted on: the drift's event asks again, once per answer (observed outdated), with the status as it is now."""
+    is not acted on: the drift's event asks again, once per answer (observed outdated), with the status as it is now.
+    A Fix's `since` is `read_by`, a time after this run read the tickets, for a drift found now, but the time of the
+    status record when GitHub moved on: that cause says no one changed the status from there on."""
     statuses = observed.get("statuses") or {}
     written = observed.get("writes") or {}
     told = observed.get("outdated") or {}
@@ -121,14 +128,16 @@ def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, hi
         if d.key not in seen_drifts:
             cause, why = model.fix_cause(ticket, statuses.get(d.ticket), owner, history, ignored)
             status, asked = ticket.status, False
+            since = statuses[d.ticket].get("at") if cause == harvest.GITHUB_MOVED else read_by
         else:
             seen = seen_drifts[d.key].get("fix") or {}
             cause, why = seen.get("cause", harvest.UNKNOWN_CAUSE), seen.get("cause_detail", "")
             status, asked = seen.get("status", ticket.status), bool(seen.get("asked")) and reported
+            since = seen.get("since", "")
         if not set_to and cause != harvest.IGNORED_SETTER:
             continue
         mode = model.fix_mode(cfg, cause) if reported else harvest.IGNORE
-        fix = Fix(d.ticket, status, set_to, cause, why, mode, write=False, asked=asked)
+        fix = Fix(d.ticket, status, set_to, cause, why, mode, write=False, since=since, asked=asked)
         if fix.mode == harvest.IGNORE:
             fixes[d.key] = fix
             continue
@@ -139,9 +148,11 @@ def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, hi
         if d.key in written:
             fix.done = not written[d.key].get("not_fixed")
         elif answer.get("answer") == "fix":
-            if (answer.get("status"), answer.get("set_to")) == (ticket.status, set_to):
+            if told.get(d.key) == answer.get("at"):
+                pass  # the ask that said so replaced the one it answers, whatever the status is now
+            elif (answer.get("status"), answer.get("set_to")) == (ticket.status, set_to):
                 fix.status, fix.write = ticket.status, True
-            elif told.get(d.key) != answer.get("at"):
+            else:
                 fix.status, fix.outdated = ticket.status, outdated(answer, ticket.status, set_to)
         elif d.key in new_keys and fix.mode == harvest.AUTO:
             fix.write = True
@@ -165,34 +176,44 @@ def told_outdated(fixes, observed, decisions):
 
 
 def apply_fixes(reader, fixes, now, journal):
-    """Writes set_to for each Fix marked write, one write per ticket. The adapter reads the ticket again and writes
-    only while its status is still fix.status; otherwise the Fix is deferred and nothing is recorded, so the next
-    run decides again. Returns {drift key: record}: a write or a failed write, each reported once. Before each write,
-    journal saves each write as pending at `now` before it is sent, and drops it once the adapter says it wrote nothing:
-    deferred, or failed with a kind in harvest.NOTHING_WRITTEN. Any other failure, such as a timeout, may have landed,
-    so its write stays pending and a run that dies before saving leaves it to the ticket to tell (settle).
-    The records of writes that landed are at the time the last write returned, so the next run reads the version
-    history from after harvest's own edits, with one call for all of them."""
-    done, records = {}, {}
+    """Writes set_to for each Fix marked write, one write per ticket. This is harvest's only way to a status write, and
+    the adapter's set_status makes none without fix.since: it reads the ticket and its version history again and writes
+    only while the status is still fix.status, and has been since then. When the status is another, the Fix is deferred
+    and nothing is recorded, so the next run decides again. When someone may have changed it and set it back, the Fix
+    asks. When two drifts of one ticket are marked write, each is reason enough, so the later since counts. Returns
+    {drift key: record}: a write or a failed write, each reported once. Before each write, journal saves each write as
+    pending at `now` before it is sent, and drops it once the adapter says it wrote nothing: deferred, or failed with a
+    kind in harvest.NOTHING_WRITTEN. Any other failure, such as a timeout, may have landed, so its write stays pending
+    and a run that dies before saving leaves it to the ticket to tell (settle). The records of writes that landed are
+    at the time the last write returned, so the next run reads the version history from after harvest's own edits, with
+    one call for all of them."""
+    sent_to, records = {}, {}  # sent_to: {ticket: (why its write failed, set_status's answer)}
     for key, fix in sorted(fixes.items()):
         if fix.write:
-            if fix.ticket not in done:
+            if fix.ticket not in sent_to:
+                same = {k: f for k, f in fixes.items() if f.write and f.ticket == fix.ticket}
                 sent = {k: {"ticket": f.ticket, "status": f.set_to, "from": f.status, "at": now}
-                        for k, f in fixes.items() if f.write and f.ticket == fix.ticket}
+                        for k, f in same.items()}
                 journal(sent)
                 try:
-                    result = reader.adapter("set_status", {"id": fix.ticket, "status": fix.set_to, "from": fix.status})
-                    done[fix.ticket] = ("", None) if result.get("ok") else ("", result.get("status", ""))
+                    result = reader.adapter("set_status", {"id": fix.ticket, "status": fix.set_to, "from": fix.status,
+                                                           "since": max(f.since for f in same.values())})
+                    sent_to[fix.ticket] = "", result
                     unwritten = not result.get("ok")
                 except reading.Stop as e:
-                    done[fix.ticket] = (e.message, None)
+                    sent_to[fix.ticket] = e.message, {}
                     unwritten = e.adapter_kind in harvest.NOTHING_WRITTEN
                 if unwritten:
                     journal({}, drop=sent)
-            fix.not_fixed, moved = done[fix.ticket]
-            if moved is not None:
+            fix.not_fixed, result = sent_to[fix.ticket]
+            if result.get("changed"):
+                fix.write, fix.cause, fix.detail, fix.mode = False, harvest.UNKNOWN_CAUSE, result["changed"], harvest.ASK
+                fix.reasked = True
+                continue
+            if not fix.not_fixed and not result.get("ok"):
                 fix.deferred = True
-                reader.note(f"{key}: the status is {moved!r} now, not {fix.status!r}; not written, the next run decides again")
+                reader.note(f"{key}: the status is {result.get('status', '')!r} now, not {fix.status!r}; not written, "
+                            "the next run decides again")
                 continue
         else:
             continue
@@ -226,13 +247,14 @@ def own_write(rec, row, me):
     return True if editors == {me} and not row["by_hand"] and row["status"] == rec["status"] else None
 
 
-def settle(observed, found, owner, history):
+def settle(observed, found, owner, history, read_by):
     """(observed, uncertain keys): each pending write a dead run left, settled by the ticket as this run reads it.
     Each one may have landed or not: a write the adapter said it never made is here too when the run ended before
     apply_fixes dropped it.
-    - The status it was to set: written when own_write says so. When a person set it, the write was never made, and the
-      ticket's status record is the status before it, so fix_cause names that person. When nothing tells, the status
-      record makes fix_cause say so, and the owner is asked.
+    - The status it was to set: written when own_write says so. The ticket's status record is then at `read_by`, a time
+      after this run read the tickets, so that the write itself is no change after it. When a person set it, the write
+      was never made, and the ticket's status record is the status before it, so fix_cause names that person. When
+      nothing tells, the status record makes fix_cause say so, and the owner is asked.
     - A third status: someone changed it, before or after the write; taken as written, so undone makes the drift new
       again and its cause is decided anew.
     - The status before it, with no edit to the ticket in the version history since the run began: never made.
@@ -258,7 +280,8 @@ def settle(observed, found, owner, history):
             own = own_write(rec, row, owner())
             if own is not False:
                 writes[key] = landed
-            statuses[rec["ticket"]] = {"status": rec["status"] if own else rec["from"], "at": rec["at"]}
+            statuses[rec["ticket"]] = ({"status": rec["status"], "at": read_by} if own
+                                       else {"status": rec["from"], "at": rec["at"]})
             if own is None:
                 statuses[rec["ticket"]]["uncertain"] = why or "either harvest's write or a person set this status"
             continue
