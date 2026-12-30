@@ -370,6 +370,9 @@ def changes_since(history, ticket_id, since):
     return (history.get("tickets") or {}).get(ticket_id) or {"status": None, "editors": [], "by_hand": []}, ""
 
 
+NO_CHANGE_SHOWN = "the version history shows no change to this status since the last run"
+
+
 def fix_cause(ticket, previous, owner, history, ignored=frozenset()):
     """(cause, detail): why a ticket's status drifted, from `previous`, the status the last run saw and when
     ({"status", "at"}), `owner`, a function that returns the owner's user_id or "", `history`, a function that
@@ -391,7 +394,7 @@ def fix_cause(ticket, previous, owner, history, ignored=frozenset()):
     if row is None:
         return harvest.UNKNOWN_CAUSE, why
     if row["status"] != ticket.status or not row["editors"]:
-        return harvest.UNKNOWN_CAUSE, "the version history shows no change to this status since the last run"
+        return harvest.UNKNOWN_CAUSE, NO_CHANGE_SHOWN
     editors = {harvest.user_id(u) for u in row["editors"]}
     if ignored and editors <= ignored:
         return harvest.IGNORED_SETTER, ""
