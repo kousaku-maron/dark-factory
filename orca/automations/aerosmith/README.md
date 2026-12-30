@@ -4,14 +4,14 @@
 
 > **English (`README.md`)** | [日本語 (`README.ja.md`)](./README.ja.md)
 
-An Automation in which an Orca Bot takes the work on the tickets assigned to you on a Notion kanban board and does it.
+An Automation in which an Orca Bot takes the work on the tickets assigned to you on a Notion kanban board and does it. Another bot can take the open issues of a GitHub repository instead ([Take issues from GitHub](#take-issues-from-github)); the rest of this page is about tickets.
 
 Like the stand Aerosmith, whose carbon dioxide radar finds its targets, it finds the tickets that are yours.
 
 - A precheck (no LLM) reads the whole list of your tickets on a schedule, with each ticket's last edit time. It reads the body only of a ticket that is new or was edited since, and turns each GitHub issue of the configured repository that the body or a URL property names into a task. A new ticket also gets a task for its body. A task added to an existing ticket, such as an issue linked when its PR merged, is found the same way.
 - The Automation's agent wakes only when there is work to do. It follows `skills/aerosmith/SKILL.md`: it gives each task one label ([Labels](#labels)) and a goal, the PR that caused it ([Goals](#goals)), puts the open tasks of one goal in a bundle, and has a worker settle the bundle in one PR, reproducing, fixing, and recording before and after as each task's label says.
 - At most `max_parallel_workers` bundle workers (default 2) run at once. Each worker's `/capture` starts a browser, so the limit keeps the machine responsive. Bundles over the limit wait as queued and start oldest first when a worker frees up. A bundle also waits until [there is memory for one more worker](../../README.md#is-there-memory-for-one-more-worker).
-- A worker opens one draft PR for each bundle. When it adds to an open PR, it puts commits on that PR's branch and adds to its description. It never merges or force-pushes, and it never changes a ticket's status.
+- A worker opens one draft PR for each bundle, or one that is ready for review for a [`repair`](#labels) task. When it adds to an open PR, it puts commits on that PR's branch and adds to its description. It never merges or force-pushes, and it never changes a ticket's status.
 - The PR's description closes (`Closes #N`) every issue the PR fixes completely, so the issue closes when the PR lands on the default branch. When a worker reports, `state.py done` checks this on GitHub, and the agent adds a line that is missing.
 - An Orca item is created only for a ticket whose bundle starts, for a ticket with a question for you, and for a precheck stop. It asks, for example, when it cannot tell a task's goal, when the goal PR closed without merging, and before it adds to an open PR that someone else wrote or that the config says to ask about. The agent never asks the owner how to classify a task.
 - For each bundle a worker settles, except one of a [`repair`](#labels) task, the agent adds one heading at the end of the body of each of its tickets that names the bundle's tasks, with before-and-after images or videos and the PR link. It never changes the original body.
@@ -103,7 +103,7 @@ Each task gets one of the `labels` in the config, and that label's `action` deci
 
 You can change the label names, descriptions, and `action`s in the config. The comments in `config.example.yaml` show how.
 
-No default label has the `action` `repair`. Give it to a label of your own for work that no screen shows, such as a failing test. A `repair` task differs from the others in these ways:
+No default label has the `action` `repair`, except with `source: github`. Give it to a label of your own for work that no screen shows, such as a failing test. A `repair` task differs from the others in these ways:
 
 - It is its own goal, so it gets a bundle and a new PR on the default branch. The agent looks for no PR that caused it, and asks you neither for one nor before it adds to the task's own open PR. It records no PRs that the fix must merge before; the worker writes a deadline that the issue names in the PR.
 - The worker records how the command the issue names fails, fixes the cause, and runs the same command until it passes. Both outputs go in the PR. It records nothing on screen, and the agent appends nothing to the ticket.
@@ -220,6 +220,50 @@ After a restart, Orca may say that a worker ended which still works. So only an 
 A worker that stopped without a report may leave its terminal open, and Orca then says that it is alive. When you or the agent see this, run `state.py done <bundle> --run <run> --dispatch <dispatch>` with that worker's dispatch, and the next precheck gives the run up. To stop the bundle and its tasks for good, run `state.py stop <bundle> '<reason>'`.
 
 A report that comes after its run was given up changes nothing. The agent puts it on the item.
+
+## Take issues from GitHub
+
+With `source: github` in its config, a bot takes the open issues of `repository` itself and opens a PR for each. It uses no Notion and no Codex. Use a new bot for this: a bot cannot change its source later, and only one bot of a computer may take the issues of a repository.
+
+1. Create the bot in Orca, and write this as `<bot home>/config/automations/aerosmith.yaml`:
+
+   ```yaml
+   source: github
+   repository: "example-org/example-app"
+   issues:
+     authors:
+       - "@me"
+       - "github-actions[bot]"
+   max_parallel_workers: 1
+   ```
+
+2. Install the Automation, see which issues the bot will take, and which it will not and why, run the precheck once by hand, and enable the Automation with the id that the install printed:
+
+   ```bash
+   orca/automations/aerosmith/install.sh ~/.orca/bots/<bot> --bot "<bot name>" --name "Work GitHub issues" --set timezone=Asia/Tokyo
+   cd ~/.orca/bots/<bot>
+   python3 scripts/aerosmith/issues.py list --home .
+   python3 scripts/aerosmith/precheck.py --home .
+   orca automations edit <id> --enabled
+   ```
+
+There is no baseline: every open issue that the list shows as one to take is worked on, one at a time with `max_parallel_workers: 1`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `source` | `notion` | `github` takes the issues of `repository`. `codex`, `notion`, `jev`, and `adapter` are then config errors |
+| `issues.authors` | `"@me"` alone | Whose issues are taken: `"@me"` (the `gh` user), a GitHub login, or a bot's login with `[bot]` |
+| `merge.*` | `auto` | When a worker fixed only a part, the next one goes on in the same PR without a question |
+| `labels` | the four of [Labels](#labels) and `maintenance` | `maintenance` has the `action` `repair`: a defect that no screen shows |
+
+The other settings are as above. An issue is taken when it is open, its author is listed, nobody is assigned, and no open PR of anybody else closes it or says `Part of #N`. While one of these does not hold, the bot leaves the issue alone, also when it already waits for a worker; a worker at work is told. To keep an issue for yourself, assign it to yourself.
+
+- **Whose text is followed.** Only the text of listed authors that nobody else changed reaches the agent and the workers. When somebody else changed an issue's text, the bot does not take it and asks you once. A listed bot must not copy text of other people into its issues.
+- **An issue of a bot**, such as one CI opens when a test fails, is always a `repair`. Its PR says `Part of #N`, and the bot that opened the issue closes it when it sees the fix. The PR for an issue of a person closes it (`Closes #N`).
+- **The PR is ready for review, not a draft**, so the repository's own auto-merge may merge it with nobody reading it.
+- **When the fix did not hold**, the issue gets one more PR: once its bot comments on it after the merge, or once somebody opens it again.
+- **The bot stops and asks you** on an Orca item when an issue came back twice, two workers did not finish it, three workers did no work on it, three starts got no worker, or two PRs in seven days were for a bot's issues with the same title. `state.py reopen-task` tries again. It writes nothing on the issue.
+- **An issue that an Automation opened** (its first line is a hidden mark) is never taken.
 
 ## Worker models
 

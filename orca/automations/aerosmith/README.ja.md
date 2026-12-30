@@ -4,14 +4,14 @@
 
 > [English (`README.md`)](./README.md) | **日本語 (`README.ja.md`)**
 
-Notion のカンバンで自分に割り当てられたチケットの作業を、Orca Bot が受け取って進める Automation。
+Notion のカンバンで自分に割り当てられたチケットの作業を、Orca Bot が受け取って進める Automation。別の bot に、GitHub のリポジトリの開いている issue を拾わせることもできる（[GitHub の issue を拾う](#github-の-issue-を拾う)）。それ以外の節は、チケットの話である。
 
 スタンドのエアロスミスが二酸化炭素レーダーで相手を見つけるように、自分のチケットを見つける。
 
 - precheck（LLM を使わない）が定期的に、自分のチケットの一覧を最終更新日時つきで全部読む。本文を読むのは、新しいチケットと、前回から編集されたチケットだけ。本文か URL プロパティに書かれた、設定のリポジトリの GitHub issue を1つずつタスクにする。新しいチケットには、本文のタスクも1つ作る。既存のチケットにあとから足された作業（PR のマージ時に紐づけた issue など）も、同じように見つける。
 - やることがあるときだけ Automation のエージェントが起き、`skills/aerosmith/SKILL.md` に従う。タスクごとにラベルを1つと、目的（その原因になった PR。[目的](#目的)）を付け、同じ目的の開いたタスクを作業束にまとめ、作業束ごとに worker が1つの PR で片付ける。再現、修正、前後の記録は、タスクのラベルどおりに進める。
 - 作業束の worker は同時に `max_parallel_workers` 個（既定 2）まで動かす。worker ごとに `/capture` がブラウザを立ち上げるので、マシンが重くならないように抑える。あふれた作業束は待ちになり、worker が空いたら古い順に始める。[worker をもう1人始めるメモリがない](../../README.ja.md#worker-をもう1人始めるメモリがあるか)ときも待つ。
-- worker は作業束ごとに draft PR を1つ開く。開いている PR に足すときは、そのブランチに commit を積み、PR の説明に足す。マージも force-push もせず、チケットのステータスも変えない。
+- worker は作業束ごとに draft PR を1つ開く。[`repair`](#ラベル) のタスクの PR は、draft ではなくレビューできる状態で開く。開いている PR に足すときは、そのブランチに commit を積み、PR の説明に足す。マージも force-push もせず、チケットのステータスも変えない。
 - PR の説明には、その PR で全部直した issue ごとに `Closes #N` を書く。PR が既定の枝に入ると、その issue が閉じる。worker が報告すると `state.py done` が GitHub で紐づきを確かめ、足りない行はエージェントが足す。
 - Orca の item は、作業束を始めるチケット、オーナーに聞くことがあるチケット、precheck の停止にだけ作る。たとえば、タスクの目的を決められないとき、目的の PR がマージされずに閉じたとき、ほかの人の PR か、設定が聞くように言う PR に足す前に聞く。オーナーにはタスクの分類を聞かない。
 - worker が片付けた作業束ごとに（[`repair`](#ラベル) のタスクの作業束を除く）、その作業束のタスクを持つチケットそれぞれの本文の最後に見出しを1つ足し、その作業束のタスク、前後の画像や動画、PR のリンクを書く。元の本文は変えない。
@@ -103,7 +103,7 @@ migration のように危険の種類が違う直しも同じ PR に入れ、別
 
 ラベルの名前、説明、`action` は設定で変えられる。書き方は `config.example.yaml` のコメントにある。
 
-`action` が `repair` のラベルは、既定にはない。テストの失敗のように画面に出ない作業には、自分のラベルを作って付ける。`repair` のタスクは、ほかのタスクと次の点が違う。
+`action` が `repair` のラベルは、`source: github` のとき以外、既定にはない。テストの失敗のように画面に出ない作業には、自分のラベルを作って付ける。`repair` のタスクは、ほかのタスクと次の点が違う。
 
 - タスク自身が目的になり、作業束を1つと、既定の枝を base にした新しい PR を1つ持つ。エージェントは原因の PR を探さず、オーナーにも聞かない。そのタスク自身の開いた PR に足すときも聞かない。先にマージすべき相手の PR は記録せず、issue にある期限は worker が PR に書く。
 - worker は、issue に書かれたコマンドの失敗を記録し、原因を直し、同じコマンドが通るまで流す。両方の出力を PR に書く。画面は撮らず、エージェントもチケットに追記しない。
@@ -220,6 +220,50 @@ precheck は、動いている作業束の worker のことを Orca に聞く。
 報告しないまま止まった worker は、端末が開いたまま残ることがあり、その間 Orca は「生きている」と答える。あなたかエージェントがこれに気づいたら、その worker の dispatch を付けて `state.py done <bundle> --run <run> --dispatch <dispatch>` を実行する。次の precheck がその回を取りやめる。作業束とそのタスクをもう動かさないときは、`state.py stop <bundle> '<理由>'` で止める。
 
 取りやめた後に届いた報告は、何も変えない。エージェントが item に載せる。
+
+## GitHub の issue を拾う
+
+設定に `source: github` と書いた bot は、`repository` の開いている issue を直接拾い、1件ごとに PR を開く。Notion と Codex は使わない。新しい bot を使う。後から `source` を変えることはできず、1つのリポジトリの issue を拾えるのは、1台の PC で1つの bot だけである。
+
+1. Orca で bot を作り、次の内容を `<bot home>/config/automations/aerosmith.yaml` に書く。
+
+   ```yaml
+   source: github
+   repository: "example-org/example-app"
+   issues:
+     authors:
+       - "@me"
+       - "github-actions[bot]"
+   max_parallel_workers: 1
+   ```
+
+2. Automation を入れる。どの issue を拾い、どれをなぜ拾わないかを一覧で見て、precheck を1回手で動かす。そのあと、install が表示した ID で Automation を有効にする。
+
+   ```bash
+   orca/automations/aerosmith/install.sh ~/.orca/bots/<bot> --bot "<bot name>" --name "Work GitHub issues" --set timezone=Asia/Tokyo
+   cd ~/.orca/bots/<bot>
+   python3 scripts/aerosmith/issues.py list --home .
+   python3 scripts/aerosmith/precheck.py --home .
+   orca automations edit <id> --enabled
+   ```
+
+baseline は取らない。一覧で `拾う` と出た開いている issue は、全部直す対象になる。`max_parallel_workers: 1` なら1件ずつ進める。
+
+| 設定 | 既定 | 意味 |
+|---|---|---|
+| `source` | `notion` | `github` にすると、`repository` の issue を拾う。このとき `codex`、`notion`、`jev`、`adapter` を書くと設定エラーになる |
+| `issues.authors` | `"@me"` だけ | だれの issue を拾うか。`"@me"`（`gh` の利用者）、GitHub の login、`[bot]` を付けた bot の login を書く |
+| `merge.*` | `auto` | 一部だけ直した PR の続きを、聞かずに同じ PR で進める |
+| `labels` | [ラベル](#ラベル) の4つと `maintenance` | `maintenance` の `action` は `repair`。画面に出ない不具合に使う |
+
+ほかの設定は上と同じ。拾うのは、開いていて、作者が一覧にあり、担当者がなく、ほかの人の開いた PR が閉じようとしていない（`Part of #N` とも書いていない）issue。どれかが当てはまらない間は、worker を待っている issue にも触らない。worker が作業中なら、その worker に伝える。自分で直したい issue は、自分を担当者にする。
+
+- **従う文章**: エージェントと worker が読むのは、一覧にある作者が書き、ほかの人が変えていない文章だけ。ほかの人が本文か題名を変えた issue は拾わず、オーナーに1回聞く。一覧に入れた bot には、ほかの人の文章を issue に写させない。
+- **bot が立てた issue**（テストが落ちたときに CI が立てるものなど）は、いつも `repair` として直す。PR には `Part of #N` と書き、issue は、直ったことを確かめた bot が閉じる。人の issue は PR が閉じる（`Closes #N`）。
+- **PR は draft ではなく、レビューできる状態で開く**。リポジトリに自動マージがあれば、だれも読まないままマージされることがある。
+- **直っていなかったとき**は、もう1本 PR を作る。マージの後に、立てた bot がコメントしたとき、または、だれかが issue を開き直したとき。
+- **止まってオーナーに聞くとき**: 同じ issue が2回戻ってきた。worker が2人終えられなかった。worker が3人手を付けなかった。始めても worker が3回付かなかった。同じ題名の bot の issue の PR が7日で2本になった。聞く場所は Orca の item で、`state.py reopen-task` でもう一度試せる。issue には何も書かない。
+- **Automation が立てた issue**（1行目に見えない印がある）は拾わない。
 
 ## worker のモデル設定
 

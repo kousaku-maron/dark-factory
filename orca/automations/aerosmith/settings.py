@@ -24,7 +24,7 @@ SETTINGS = AutomationSettingsSpec(
                 label=MERGE_LABELS[state],
                 group="merge",
                 field_type="enum",
-                default=aerosmith.DEFAULT_MERGE[state],
+                default=aerosmith.DEFAULT_MERGE[aerosmith.NOTION][state],
                 options=(aerosmith.AUTO, aerosmith.ASK),
                 option_labels={aerosmith.AUTO: "自動 (auto)", aerosmith.ASK: "確認 (ask)"},
             )

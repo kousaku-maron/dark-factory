@@ -25,17 +25,23 @@ from worker_model import (  # noqa: E402
     resolve_worker_model,
     validate_fallback_fields,
 )
+from pr_authors import DEFAULT_AUTHORS, parse_authors  # noqa: E402
 from yaml_subset import YamlError, parse_yaml  # noqa: E402
 
 CONFIG_REL = os.path.join("config", "automations", "aerosmith.yaml")
 DEFAULT_STATE_DIR = os.path.join("state", "aerosmith")
+
+# Where the work comes from: the owner's tickets on Notion, or the open issues of `repository` itself.
+SOURCES = (NOTION, GITHUB) = ("notion", "github")
+NOTION_ONLY = ("codex", "notion", "jev", "adapter")  # the top-level keys that source: github does not use
 
 DEFAULT_MAX_PARALLEL_WORKERS = 2
 # How a task added to a ticket joins the ticket's bundle whose PR is open or whose worker runs, by the PR's state
 # (a running bundle with no PR yet counts as draft): auto joins it, ask asks the owner on the ticket's item.
 AUTO, ASK = "auto", "ask"
 MERGE_STATES = ("draft", "review", "approved")
-DEFAULT_MERGE = {"draft": AUTO, "review": ASK, "approved": ASK}
+# With source: github a bundle's PR is never a draft, so its state does not tell that the owner has begun to review it.
+DEFAULT_MERGE = {NOTION: {"draft": AUTO, "review": ASK, "approved": ASK}, GITHUB: dict.fromkeys(MERGE_STATES, AUTO)}
 
 # What a label makes the bot do: fix reproduces twice and fixes, improve records before and after and
 # changes, skip only records the ticket (no item, nothing written to Notion), repair fixes what a command
@@ -50,6 +56,8 @@ DEFAULT_LABELS = (
     ("verification", "コードを変えることが目的でないもの: 検証、計測、調査、手作業や運用の作業、設定や構成の変更、"
                      "データの修正、調整・連絡", SKIP),
 )
+# Only source: github has it by default, because each label is one more choice for the agent and Jev.
+MAINTENANCE_LABEL = ("maintenance", "画面に出ない不具合を直す: テストや CI の失敗、スクリプト、ビルド、形式モデルとコードのずれ", REPAIR)
 JEV_URL = "https://api.typesafe.ai/v1/systemone"
 JEV_MODEL = "jev-1.14.0"
 JEV_KEY_FILE = "~/.config/typesafe/api-key"
@@ -80,6 +88,8 @@ class Jev:
 
 @dataclasses.dataclass(frozen=True)
 class Config:
+    source: str  # one of SOURCES. With GITHUB, the fields of codex, notion, jev, and adapter are empty
+    issue_authors: tuple  # source: github only: whose issues are taken, as orca/lib/pr_authors.py parses them
     codex_home: str
     link_name: str
     workspace_name: str
@@ -107,8 +117,9 @@ class Config:
 
 
 _KNOWN = {
-    "": {"codex", "notion", "repository", "state_dir", "max_parallel_workers", "labels", "jev", "adapter", "merge",
+    "": {"source", "issues", "codex", "notion", "repository", "state_dir", "max_parallel_workers", "labels", "jev", "adapter", "merge",
          "post_fix_comments", "worker_models"},
+    "issues": {"authors"},
     "codex": {"home", "link_name", "workspace_name"},
     "notion": {"data_source_id", "title_property", "status_property", "assignee_property",
                "assignee_user_id", "exclude_statuses", "include", "exclude", "url_properties"},
@@ -213,7 +224,7 @@ def parse_config(data, home):
             return {}
         return value
 
-    sections = {"": data, "codex": section("codex"), "notion": section("notion"), "jev": section("jev"),
+    sections = {"": data, "issues": section("issues"), "codex": section("codex"), "notion": section("notion"), "jev": section("jev"),
                 "merge": section("merge")}
     for name, keys in _KNOWN.items():
         for key in sections[name]:
@@ -232,6 +243,19 @@ def parse_config(data, home):
             return default
         return value
 
+    source = text("", "source", required=False, default=NOTION)
+    if source not in SOURCES:
+        problems.append(f"source: must be {' or '.join(SOURCES)}, not {source}")
+    for key in NOTION_ONLY if source == GITHUB else ("issues",):
+        if key in data:
+            problems.append(f"{key}: not used with source: {source}; remove it")
+    if source == GITHUB and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", str(data.get("repository"))):
+        problems.append("repository: must be OWNER/REPO")
+    author_problems = []
+    issue_authors = parse_authors(sections["issues"].get("authors"), author_problems)
+    problems.extend(f"issues.{p}" for p in author_problems)
+    on_notion = source != GITHUB
+
     def flag(name, key):
         value = text(name, key, required=False, default="false").lower()
         if value not in ("true", "false"):
@@ -239,7 +263,7 @@ def parse_config(data, home):
         return value == "true"
 
     def uuid(name, key):
-        value = text(name, key)
+        value = text(name, key, required=on_notion)
         if value and not re.fullmatch(r"[0-9a-f]{32}", value.replace("-", "").lower()):
             problems.append(f"{name}.{key}: not a UUID: {value}")
         return value.lower()
@@ -274,7 +298,7 @@ def parse_config(data, home):
     labels = []
     raw_labels = data.get("labels")
     if raw_labels is None:
-        labels = [Label(*entry) for entry in DEFAULT_LABELS]
+        labels = [Label(*entry) for entry in DEFAULT_LABELS + (() if on_notion else (MAINTENANCE_LABEL,))]
     elif not isinstance(raw_labels, dict) or not raw_labels:
         problems.append("labels: must be a mapping of label name to its description and action")
     else:
@@ -308,19 +332,21 @@ def parse_config(data, home):
 
     merge = {}
     for state in MERGE_STATES:
-        value = text("merge", state, required=False, default=DEFAULT_MERGE[state])
+        value = text("merge", state, required=False, default=DEFAULT_MERGE[NOTION if on_notion else GITHUB][state])
         if value not in (AUTO, ASK):
             problems.append(f"merge.{state}: must be {AUTO} or {ASK}, not {value}")
         merge[state] = value
 
     cfg = Config(
+        source=source,
+        issue_authors=issue_authors,
         codex_home=text("codex", "home", required=False),
-        link_name=text("codex", "link_name"),
+        link_name=text("codex", "link_name", required=on_notion),
         workspace_name=text("codex", "workspace_name", required=False),
         data_source_id=uuid("notion", "data_source_id"),
-        title_property=text("notion", "title_property"),
-        status_property=text("notion", "status_property"),
-        assignee_property=text("notion", "assignee_property"),
+        title_property=text("notion", "title_property", required=on_notion),
+        status_property=text("notion", "status_property", required=on_notion),
+        assignee_property=text("notion", "assignee_property", required=on_notion),
         assignee_user_id=uuid("notion", "assignee_user_id"),
         exclude_statuses=tuple(str(s) for s in excluded),
         include=property_values("include"),

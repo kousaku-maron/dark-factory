@@ -1,5 +1,7 @@
 # aerosmith config. install.sh copies it to <bot home>/config/automations/aerosmith.yaml.
 # Every value is an example. Replace each with your own.
+# This is a config for tickets on Notion (source: notion, the default). For a bot that takes the issues of a GitHub
+# repository instead, write the config in "Take issues from GitHub" of README.md in place of all of this.
 
 codex:
   home: ""                      # CODEX_HOME this bot uses. Empty means Codex's default
