@@ -136,7 +136,6 @@ class BotConfigApiFixtureTest(unittest.TestCase):
     ) -> subprocess.CompletedProcess[str]:
         env = {k: v for k, v in os.environ.items() if k not in ("ORCA_BOTS_ROOT", "ORCA_CLI_COMMAND", "AGY_CLI_COMMAND")}
         env["HOME"] = self.fake_home
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
         if env_extra:
             env.update(env_extra)
         return subprocess.run(

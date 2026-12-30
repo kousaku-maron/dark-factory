@@ -68,7 +68,6 @@ class WorkerModelFixtureTest(unittest.TestCase):
             if k not in ("ORCA_BOTS_ROOT", AGY_CLI_ENV)
         }
         env["HOME"] = self.fake_home
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
         if env_extra:
             env.update(env_extra)
         return subprocess.run(
@@ -417,7 +416,6 @@ class CliTest(WorkerModelFixtureTest):
 
         env = {k: v for k, v in os.environ.items() if k != "ORCA_BOTS_ROOT"}
         env["HOME"] = self.fake_home
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
         res = subprocess.run(
             [
                 sys.executable,
@@ -814,7 +812,7 @@ class QuotaFallbackCliTest(WorkerModelFixtureTest):
              "--home", self.bot_home],
             capture_output=True,
             text=True,
-            env=dict(os.environ, HOME=self.fake_home, PYTHONPATH=LIB_DIR, PYTHONDONTWRITEBYTECODE="1",
+            env=dict(os.environ, HOME=self.fake_home, PYTHONPATH=LIB_DIR,
                      ORCA_BOTS_ROOT=self.bots_root, **{AGY_CLI_ENV: hanging_agy}),
             timeout=20,
         )
