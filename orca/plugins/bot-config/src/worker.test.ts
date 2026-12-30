@@ -5,7 +5,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { gzipSync } from 'node:zlib'
 import * as worker from './worker'
-import { FRAME_BEGIN, FRAME_END } from './core.ts'
+import { FRAME_BEGIN, FRAME_END } from './framed-command.ts'
 
 function framed(payload: unknown): string[] {
   const b64 = gzipSync(Buffer.from(JSON.stringify(payload), 'utf8')).toString('base64')
