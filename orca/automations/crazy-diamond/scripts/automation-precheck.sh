@@ -5,19 +5,22 @@ set -uo pipefail
 # other exit skips this run. A stop wakes the agent once, to tell the owner,
 # until state.py ack-stop marks it reported. Wrong columns in Notion do the
 # same until state.py ack-columns.
+# A crash of its Python wakes it too (orca/lib/crash-notice.sh).
 #
 #   automation-precheck.sh [<bot home>]   (default: the current directory)
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 BOT_HOME="${1:-$PWD}"
+STATE="$BOT_HOME/state/crazy-diamond"
+. "$(CDPATH='' cd -P -- "$SCRIPT_DIR/../../../lib" && pwd)/crash-notice.sh"
 
-python3 "$SCRIPT_DIR/precheck.py" --home "$BOT_HOME"
+run_python "$STATE" "$SCRIPT_DIR/precheck.py" --home "$BOT_HOME"
 rc=$?
 if [[ "$rc" -eq 0 ]]; then
   exit 0
 fi
 if [[ "$rc" -ge 10 ]]; then
-  python3 "$SCRIPT_DIR/state.py" --home "$BOT_HOME" unreported-stop && exit 0
-  python3 "$SCRIPT_DIR/state.py" --home "$BOT_HOME" unreported-columns && exit 0
+  run_python "$STATE" "$SCRIPT_DIR/state.py" --home "$BOT_HOME" unreported-stop && exit 0
+  run_python "$STATE" "$SCRIPT_DIR/state.py" --home "$BOT_HOME" unreported-columns && exit 0
 fi
 exit 1

@@ -16,6 +16,13 @@ The Automation runs with `--results-to none`, so your final message reaches no o
 
 ## 0. Check why you woke
 
+First run `ls state/hierophant-green/crashes/*.txt`, whether there is something else to do or not. Each file it lists is about a crash of this Automation's Python that the owner has not heard of: a script that did not load, an exception nobody caught, or a process that was killed. For each one:
+
+1. Find or add the Orca item that links `$PWD/state/hierophant-green/crashes`: `orca bot item list --link <link>` prints an open one, and `orca bot item add --title '<title>' --done-means '<what closes it>' --link <link>` adds one. Set it to Needs you. Say when it crashed, what the last line of the traceback says and in which file and line, and that hierophant-green may do nothing until this is fixed. Ask whether the cause is fixed. Leave out what the open item already says.
+2. Only then run `mv state/hierophant-green/crashes/<id>.txt state/hierophant-green/crashes/<id>.told`. Until then, the precheck wakes another run for it.
+
+Then go on. When a `python3` command of this skill prints a traceback instead of its answer, its exit code means nothing: put the traceback on that same item, unless it is there already, and finish. Close the item with `orca bot item done <n>` when the owner answers that the cause is fixed.
+
 Run `python3 S/state.py show`. If `pending` is null (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .`. Exit 0: run `show` again. Exit 1 with `nothing new` means nothing to do: finish. `busy:` means that another process is at work, and says nothing about what there is to do, so wait a minute and run the precheck again, up to five times. When it is still busy, or prints another problem, finish: the scheduled precheck goes on looking.
 
 `pending` has `created_at`, which names this run in "5. Finish", `threads` (each with its `id`, its `registration`, the new messages as `new`, and `reply_to_owner`), `expired` (registrations whose deadline passed, with nothing left to answer), `stopped` (registrations whose thread could not be read, or not be answered after the deadline, each with its `id`, `registration`, `at`, and `reason`), and `lost_follow_ups` (answers posted with `--follow-up` that are not in the thread, whose run may have died before it said so, each with its `id`, `registration`, `up_to`, `at`, and `text`). Next to `pending`, `unanswered.<id>` holds the messages of a registration in `expired` or `stopped` that were posted before that end and that no run answered or marked handled; an `<id>` with none is not there. It knows only what was read from Slack so far, so step 1 reads the thread first.

@@ -31,6 +31,7 @@ cost_of() {
     orca/automations/tests/test-new-automation.sh) echo 60 1 ;;
     orca/lib/tests/test-orca-lib.sh) echo 55 1 ;;
     orca/automations/tests/test-stack-order-of-both-bots.sh) echo 25 1 ;;
+    orca/automations/tests/test-precheck-crashes.sh) echo 20 1 ;;
     dev/test-scan-secrets.sh) echo 30 1 ;;
     dev/check-repo.sh | dev/test-auto-merge.sh | dev/test-select-tests.sh) echo 20 1 ;;
     dev/test-remote-run.sh | dev/test-run-all.sh | dev/test-selection-size.sh) echo 12 1 ;;

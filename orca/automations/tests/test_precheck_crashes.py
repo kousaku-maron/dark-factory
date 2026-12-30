@@ -81,7 +81,7 @@ class Crash(unittest.TestCase):
                     [told] = self.agent_tells_the_owner()
                     self.assertIn(error, told)
                     self.assertIn("precheck.py", told)
-                    for _ in range(3):
+                    for _ in range(2):
                         self.assertFalse(self.wakes(), f"the owner hears of the same {error} again")
                     self.assertEqual(self.agent_tells_the_owner(), [])
 

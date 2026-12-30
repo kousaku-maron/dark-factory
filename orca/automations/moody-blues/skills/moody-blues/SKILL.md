@@ -30,6 +30,13 @@ The Automation runs with `--results-to none`, so the final message of a run it s
 
 ## 0. Check why you woke
 
+First run `ls state/moody-blues/crashes/*.txt`, whether there is something else to do or not. Each file it lists is about a crash of this Automation's Python that the owner has not heard of: a script that did not load, an exception nobody caught, or a process that was killed. For each one:
+
+1. Find or add the Orca item that links `$PWD/state/moody-blues/crashes`, as in "Telling the owner". Set it to Needs you. Say when it crashed, what the last line of the traceback says and in which file and line, and that moody-blues may do nothing until this is fixed. Ask whether the cause is fixed. Leave out what the open item already says.
+2. Only then run `mv state/moody-blues/crashes/<id>.txt state/moody-blues/crashes/<id>.told`. Until then, the precheck wakes another run for it.
+
+Then go on. When a `python3` command of this skill prints a traceback instead of its answer, its exit code means nothing: put the traceback on that same item, unless it is there already, and finish. Close the item with `orca bot item done <n>` when the owner answers that the cause is fixed.
+
 1. If `state/moody-blues/pending.json` does not exist, handle each of these files that is there and unreported. When you handled one, finish.
    - `stop.json` has `reported` set to `false`: put the stop reason (`message`) on the stop's item with Needs you, asking whether the cause is fixed. When its `kind` is `status`, say that only the commit status cannot be written and that verification goes on. Run `python3 S/state.py ack-stop <since>` with the `since` that you read together with that `message`. When it exits 1 and says `stop.json is about another stop`, a precheck stopped again meanwhile: read `stop.json` again, put that reason on the item too, and run `ack-stop` with its `since`.
    - `columns.json` has `reported` set to `false`: the columns of the owner's Notion database are not as the reports need them, and only the reports wait. Put its `message` as it is, in Japanese, on the item that links `columns.json`, with Needs you, and ask whether the columns are fixed (`--option 'Fixed' --option 'Stop the reports in Notion (report_to: none)'`). Run `python3 S/state.py ack-columns <since>` with the `since` that you read together with that `message`. When it exits 1 and says `columns.json is about other problems`, read `columns.json` again, put that `message` on the item too, and run `ack-columns` with its `since`.

@@ -17,7 +17,7 @@ Each one starts with a precheck that uses no LLM. The agent wakes only when ther
 The other folders:
 
 - [`plugins/bot-config/`](./plugins/bot-config/README.md) is a plugin that changes the models of workers, and the settings of Automations, inside Orca.
-- [`lib/`](./lib/) holds the Python that the Automations share, and the installer, `install.py`. The top of each file says how to use it.
+- [`lib/`](./lib/) holds the code that the Automations share, and the installer, `install.py`. The top of each file says how to use it.
 
 ## Install an automation
 
@@ -58,6 +58,8 @@ It never replaces a file you wrote. It stops before it changes anything when an 
 A run of an Automation writes what it has to tell you only on an Orca item. Nothing arrives in the chat. When it needs a decision, the item becomes Needs you, and you answer on the item.
 
 `aerosmith`, `moody-blues`, `crazy-diamond`, and `harvest` also tell you once, on an item, when the precheck stops on a wrong setting or a failed connection. The precheck exits with `0` to wake the agent, `1` when there is nothing to do, and `10` or above when something is wrong.
+
+When the Python of a precheck crashes, because a script does not load, an exception was not caught, or something killed it, every Automation tells you once too. The item links `state/<name>/crashes/`, with one file per crash. A crash counts as the same one while the error has the same type and comes from the same lines, and you hear of it again only after a day without it. A precheck that runs out of its time limit does not reach you this way: `orca automations runs --id <id>` lists it as skipped.
 
 ## How the Automations work
 
