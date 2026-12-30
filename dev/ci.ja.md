@@ -74,7 +74,7 @@ spec = importlib.util.spec_from_file_location("settings", path)
 
 `main` のテストのジョブが、Ubuntu か macOS で落ちるか、終わらなかったときは、`main-alert` のジョブが issue「Tests fail on main」を開きます（`.github/scripts/main-alert.sh`）。issue には、そのジョブの名前と実行へのリンクを書きます。落ち続ける間はコメントし、すべてのジョブが通ったら閉じます。`main` の先頭でなくなったコミットの実行は、何も知らせません。
 
-runner に一度も割り当たらなかった macOS のシャードは、失敗とはみなしません。GitHub の macOS の runner が空いていないことがよくあるためです。実行の問題がそれだけなら、`main-alert` は issue を開かず、閉じもしません。issue を開くのは、macOS の全シャードが最後まで流れた（成功か失敗かは問わない）最後の実行から 3 日を過ぎたときと、`main` の新しい 100 回の実行にそのような実行がないときだけです。その issue には、最後に流れた日時と実行へのリンクを書きます。`main-alert` はこれを実行のジョブから読みます。割り当たらなかったシャードは `runner_id` が 0 です。読み取れなかったときは、`main-alert` のジョブが失敗します。
+runner に一度も割り当たらなかった macOS のシャードは、失敗とはみなしません。GitHub の macOS の runner が空いていないことがよくあるためです。実行の問題がそれだけなら、`main-alert` は issue「Tests fail on main」を開かず、閉じもしません。別の issue「No macOS runner for the tests on main」を開くのは、macOS の全シャードが最後まで流れた（成功か失敗かは問わない）最後の実行から 3 日を過ぎたときと、`main` の新しい 100 回の実行にそのような実行がないときだけです。その issue には、最後に流れた日時と実行へのリンクを書きます。直すものはありません。開いている間にテストが落ちると、「Tests fail on main」が別に開きます。すべてのジョブが通ると、どちらも閉じます。`main-alert` はこれを実行のジョブから読みます。割り当たらなかったシャードは `runner_id` が 0 です。読み取れなかったときは、`main-alert` のジョブが失敗します。
 
 ## シャード
 

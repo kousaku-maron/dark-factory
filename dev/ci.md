@@ -74,7 +74,7 @@ The Bash 3.2 jobs also run when the pull request changes a shell script outside 
 
 When a test job on `main` fails or does not finish, on Ubuntu or macOS, the `main-alert` job opens the issue "Tests fail on main" (`.github/scripts/main-alert.sh`), which names the jobs and links the run. It comments on the issue while they keep failing, and closes it when every job passes. A run of a commit that is no longer the head of `main` reports nothing.
 
-A macOS shard that never got a runner did not fail: GitHub often has no macOS runner free. When that is all that is wrong with a run, `main-alert` neither opens nor closes the issue. It opens the issue only when every macOS shard last ran, passed or failed, more than 3 days ago, or when none of the newest 100 runs on `main` ran them all. The issue then says when they last ran and links that run. `main-alert` reads this from the jobs of the runs, where such a shard has the `runner_id` 0. Its own job fails when it cannot read them.
+A macOS shard that never got a runner did not fail: GitHub often has no macOS runner free. When that is all that is wrong with a run, `main-alert` neither opens nor closes the issue "Tests fail on main". It opens another one, "No macOS runner for the tests on main", only when every macOS shard last ran, passed or failed, more than 3 days ago, or when none of the newest 100 runs on `main` ran them all. That issue says when they last ran and links that run, and there is nothing to fix for it. When a test fails while it is open, "Tests fail on main" opens beside it. Both close when every job passes. `main-alert` reads this from the jobs of the runs, where such a shard has the `runner_id` 0. Its own job fails when it cannot read them.
 
 ## Shards
 
