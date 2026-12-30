@@ -34,30 +34,34 @@ set -euo pipefail
 #   python3 orca/lib/machine_gate.py report
 
 # cost_of <entry point>: prints the CPU seconds the entry point takes, measured
-# with /usr/bin/time on a six-CPU Linux machine, and the number of parts it
-# splits into. Only an entry point that reads TEST_PART splits. Name an entry
-# point here when it costs more than the default; shards are balanced by
-# these numbers.
+# with /usr/bin/time on a six-CPU Linux machine that also did other work, and
+# the number of parts it splits into. Only an entry point that reads TEST_PART
+# splits. Name an entry point here when it costs more than the default: shards
+# are balanced by these numbers.
 cost_of() {
   case "$1" in
-    orca/automations/harvest/tests/test-harvest.sh) echo 400 16 ;;
-    dev/test-check-repo.sh) echo 180 4 ;;
-    # Each part of these two also builds the wrapper: about 2s.
-    apps/pstack-out-of-tree/tests/test-pre-tool-use.sh) echo 115 8 ;;
-    apps/pstack-out-of-tree/tests/test-guardrail-runner.sh) echo 20 3 ;;
-    orca/automations/aerosmith/tests/test-aerosmith.sh) echo 96 2 ;;
-    orca/automations/crazy-diamond/tests/test-crazy-diamond.sh) echo 270 5 ;;
-    orca/automations/moody-blues/tests/test-moody-blues.sh) echo 86 2 ;;
-    orca/automations/hierophant-green/tests/test-hierophant-green.sh) echo 26 1 ;;
+    orca/automations/crazy-diamond/tests/test-crazy-diamond.sh) echo 1500 5 ;;
+    orca/automations/aerosmith/tests/test-aerosmith.sh) echo 720 2 ;;
+    dev/test-check-repo.sh) echo 580 4 ;;
+    orca/automations/harvest/tests/test-harvest.sh) echo 460 16 ;;
+    orca/automations/moody-blues/tests/test-moody-blues.sh) echo 320 2 ;;
     # Without npm ci. It moves the relay's clock through whole days.
-    apps/bot-network/tests/test-bot-network.sh) echo 130 1 ;;
+    apps/bot-network/tests/test-bot-network.sh) echo 180 1 ;;
+    # Each part of these two also builds the wrapper: about 2s.
+    apps/pstack-out-of-tree/tests/test-pre-tool-use.sh) echo 100 8 ;;
+    apps/pstack-out-of-tree/tests/test-guardrail-runner.sh) echo 20 3 ;;
+    orca/automations/hierophant-green/tests/test-hierophant-green.sh) echo 90 1 ;;
+    orca/automations/tests/test-new-automation.sh) echo 60 1 ;;
+    orca/lib/tests/test-orca-lib.sh) echo 60 1 ;;
+    orca/automations/tests/test-stack-order-of-both-bots.sh) echo 30 1 ;;
+    dev/test-scan-secrets.sh) echo 30 1 ;;
+    dev/check-repo.sh | dev/test-auto-merge.sh | dev/test-select-tests.sh) echo 20 1 ;;
+    dev/test-remote-run.sh | dev/test-run-all.sh | dev/test-selection-size.sh) echo 12 1 ;;
+    apps/pstack-out-of-tree/tests/test-install-wrapper.sh) echo 12 1 ;;
     # These wait more than they compute, so the cost is the time they take.
+    dev/test-run-queue.sh) echo 80 1 ;;
     plugins/mstack/tests/test-image-skills.sh) echo 18 1 ;;
     apps/pstack-out-of-tree/tests/test-opencode-plugin.sh) echo 12 1 ;;
-    dev/test-scan-secrets.sh) echo 18 1 ;;
-    dev/test-run-queue.sh) echo 40 1 ;;
-    dev/check-repo.sh) echo 12 1 ;;
-    orca/automations/tests/test-new-automation.sh) echo 25 1 ;;
     plugins/mstack/tests/test-add-pr-supplements.sh) echo 10 1 ;;
     *) echo 5 1 ;;
   esac
