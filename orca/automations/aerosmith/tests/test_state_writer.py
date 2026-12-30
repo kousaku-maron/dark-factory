@@ -17,6 +17,7 @@ from test_aerosmith import HERE, SCRIPTS, A, D, E, BotHome, base_config, body, i
 
 sys.path.insert(0, SCRIPTS)
 import notion_codex_adapter  # noqa: E402
+import notion_source  # noqa: E402
 import precheck  # noqa: E402
 import state as state_command  # noqa: E402
 import state_files  # noqa: E402
@@ -63,12 +64,12 @@ class Race(BotHome):
 
     def precheck_while(self, act, *args):
         """main(precheck), where act runs after the precheck read state.json, while it reads Notion and GitHub."""
-        read_changed = precheck.read_changed
+        read_changed = notion_source.read_changed
 
         def slowly(*a):
             act()
             return read_changed(*a)
-        with mock.patch.object(precheck, "read_changed", slowly):
+        with mock.patch.object(notion_source, "read_changed", slowly):
             return self.main(precheck, *args)
 
     def assert_busy(self, ended):
