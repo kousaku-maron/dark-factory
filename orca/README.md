@@ -59,7 +59,7 @@ A run of an Automation writes what it has to tell you only on an Orca item. Noth
 
 `aerosmith`, `moody-blues`, `crazy-diamond`, and `harvest` also tell you once, on an item, when the precheck stops on a wrong setting or a failed connection. The precheck exits with `0` to wake the agent, `1` when there is nothing to do, and `10` or above when something is wrong.
 
-When the Python of a precheck crashes, because a script does not load, an exception was not caught, or something killed it, every Automation tells you once too. The item links `state/<name>/crashes/`, with one file per crash. A crash counts as the same one while the error has the same type and comes from the same lines, and you hear of it again only after a day without it. A precheck that runs out of its time limit does not reach you this way: `orca automations runs --id <id>` lists it as skipped.
+When the Python of a precheck crashes, because a script does not load, an exception was not caught, or something killed it, every Automation tells you once too. The item links `state/<name>/crashes/`, with one file per crash. A crash counts as the same one while the error has the same type and comes from the same lines, and you hear of it again after a week without it, or when it comes back after you answered that the cause is fixed. A precheck that runs out of its time limit does not reach you this way: `orca automations runs --id <id>` lists it as skipped.
 
 ## How the Automations work
 

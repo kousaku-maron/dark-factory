@@ -16,19 +16,21 @@
 # from run to run:
 #
 #   <id>.txt    what happened. The owner has not heard of it yet.
-#   <id>.told   the owner has. The agent renames it.
+#   <id>.told   the owner has. The agent renames it, and removes it once the
+#               owner says that the cause is fixed.
 #
 # The same crash wakes an agent again when the last one did not rename the note
 # within AGENT_MINUTES, and after a time of FORGET_MINUTES without that crash.
 
 CRASH_LIB="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 AGENT_MINUTES=15
-FORGET_MINUTES=1440
+FORGET_MINUTES=10080
 
 run_python() {
   local crashes="$1/crashes" code
   shift
   local trace="$crashes/.trace.$$"
+  rm -f "$trace" # of a run with the same process id that was stopped
   python3 "$CRASH_LIB/run_script.py" "$trace" "$@"
   code=$?
   case "$code" in
@@ -49,7 +51,7 @@ note_crash() {
   shift 3
   note="$crashes/$({
     printf '%s %s\n' "$1" "$code"
-    [[ ! -f "$trace" ]] || sed -n -e 1p -e '/^ *File "/p' "$trace"
+    [[ ! -f "$trace" ]] || sed -n 1p "$trace"
   } | cksum | cut -d ' ' -f 1)"
   if younger "$note.told" "$FORGET_MINUTES"; then
     touch "$note.told"

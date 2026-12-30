@@ -18,10 +18,10 @@ class CrashNotice(unittest.TestCase):
         self.home = tmp.name
         self.folder = os.path.join(self.home, "state", "crashes")
 
-    def run_script(self, text, **env):
+    def run_script(self, text, caller=CALLER, **env):
         with open(os.path.join(self.home, "script.py"), "w", encoding="utf-8") as f:
             f.write(text)
-        return subprocess.run([shutil.which("bash"), "-c", CALLER, "caller", self.home], capture_output=True, text=True,
+        return subprocess.run([shutil.which("bash"), "-c", caller, "caller", self.home], capture_output=True, text=True,
                               env={**os.environ, **env})
 
     def assert_crashes(self, text, *, wakes, **env):
@@ -78,14 +78,30 @@ class CrashNotice(unittest.TestCase):
         self.assert_crashes(crash, wakes=False)
         self.assert_crashes("import time\n\nraise RuntimeError(time.time_ns())\n", wakes=True)
 
-    def test_a_crash_that_comes_and_goes_is_told_once_a_day_at_most(self):
+    def test_code_in_the_message_of_a_crash_is_no_part_of_it(self):
+        crash = "import time\nraise RuntimeError(f'x\\n  File \"/tmp/{time.time_ns()}\"')\n"
+        self.assert_crashes(crash, wakes=True)
+        self.told()
+        self.assert_crashes(crash, wakes=False)
+
+    def test_a_syntax_error_on_another_line_is_news(self):
+        self.assert_crashes("def f(:\n", wakes=True)
+        self.told()
+        self.assert_crashes("\ndef f(:\n", wakes=True)
+
+    def test_a_trace_that_a_stopped_run_left_is_not_taken_for_this_one(self):
+        left = 'mkdir -p "$1/state/crashes"; echo "KeyError of before" > "$1/state/crashes/.trace.$$"\n'
+        self.assert_crashes("import os\nos.kill(os.getpid(), 9)\n", wakes=True, caller=left + CALLER)
+        self.assertIn("It left no traceback", self.note())
+
+    def test_a_crash_that_comes_and_goes_is_told_once_a_week_at_most(self):
         self.assert_crashes("raise ValueError\n", wakes=True)
         self.told()
-        for minutes in (600, 1200, 1400):  # each time it is seen the day starts again
+        for minutes in (1440, 5000, 10000):  # each time it is seen the week starts again
             self.assertEqual(self.run_script("exit(1)\n").stdout, "returned 1\n")
             self.age(minutes)
             self.assert_crashes("raise ValueError\n", wakes=False)
-        self.age(1500)
+        self.age(10100)
         self.assert_crashes("raise ValueError\n", wakes=True)
         self.assertTrue(self.note())  # one note, and it is a new one
         self.assertTrue(self.notes()[0].endswith(".txt"))

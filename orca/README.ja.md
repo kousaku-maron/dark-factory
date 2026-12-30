@@ -59,7 +59,7 @@ Automation の実行は、伝えることを Orca の item にだけ書く。チ
 
 `aerosmith`、`moody-blues`、`crazy-diamond`、`harvest` は、precheck が設定や接続の誤りで止まったときも、item で1回知らせる。precheck の終了コードは、`0` ならエージェントを起こす、`1` ならすることがない、`10` 以上なら問題がある、という意味。
 
-precheck の Python が落ちたときも、どの Automation も item で1回知らせる。スクリプトを読み込めない、例外が受け止められなかった、何かに kill された、のどれか。item は `state/<name>/crashes/` を指し、そこに1件ごとのファイルがある。誤りの種類と通った行が同じなら、同じ落ち方とみなす。もう一度知らせるのは、その落ち方が1日なかったあとだけ。時間切れになった precheck は、この方法では届かない。`orca automations runs --id <id>` に、飛ばした実行として出る。
+precheck の Python が落ちたときも、どの Automation も item で1回知らせる。スクリプトを読み込めない、例外が受け止められなかった、何かに kill された、のどれか。item は `state/<name>/crashes/` を指し、そこに1件ごとのファイルがある。誤りの種類と通った行が同じなら、同じ落ち方とみなす。もう一度知らせるのは、その落ち方が1週間なかったあとか、直したと答えたあとにまた起きたときだけ。時間切れになった precheck は、この方法では届かない。`orca automations runs --id <id>` に、飛ばした実行として出る。
 
 ## Automation の動き方
 
