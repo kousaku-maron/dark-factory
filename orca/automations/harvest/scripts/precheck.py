@@ -148,14 +148,14 @@ def run(home, cfg, state, mode):
                            for d in drifts if not (d.key in fixes and fixes[d.key].deferred)}}
     if not found["complete"]:  # an unread ticket hides findings this run cannot judge; keep them so none wakes again
         new_seen["drifts"] = dict(previous, **new_seen["drifts"])
-    # a write is kept while its drift is, including one an incomplete run could not read, and so is a dead run's
-    # pending write that settle could not read the ticket of
+    # a write is kept while its drift is, including one an incomplete run could not read
     kept = set(new_seen["drifts"]) | {d.key for d in drifts}
     new_observed["writes"] = {k: v for k, v in sorted(dict(observed.get("writes") or {}, **records).items())
                               if k in kept}
-    pending = {k: v for k, v in sorted(observed["pending"].items()) if k in kept}
-    if pending:
-        new_observed["pending"] = pending
+    # settle left the pending writes whose ticket this run did not read: a later run may, unless the whole view was
+    # read and the ticket is not in it
+    if observed["pending"] and not found["complete"]:
+        new_observed["pending"] = observed["pending"]
     if seen is not None and mode != SHADOW:
         tracker_reads.get_tickets(reader, found["tickets"], hook_runs.written_tickets(decisions, observed))
         occurrences = {k: v["occurrence"] for k, v in new_seen["drifts"].items()}
