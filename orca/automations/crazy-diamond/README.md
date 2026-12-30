@@ -450,7 +450,7 @@ Two separate questions decide when a queued PR gets its worker. `state.py show` 
 
 | State of the lower PR | The upper PR |
 |---|---|
-| It is queued for a worker, also when it waits for a free slot, or for the next precheck after someone else pushed | Waits, for 6 hours at most |
+| It is queued for a worker, also when it waits for a free slot or for memory, or for the next precheck after someone else pushed | Waits, for 6 hours at most |
 | A worker runs on it | Waits, for 6 hours at most |
 | It has a change or verifier findings that no agent has taken up yet | Waits |
 | One of its checks failed, and others still run | Waits, for 6 hours at most |
@@ -467,7 +467,7 @@ A lower PR also waits, for 6 hours at most, while a worker runs on a PR above it
 
 Single PRs, separate stacks, and PRs on the same base branch never wait for each other. Neither do PRs stacked on each other in a circle, and a PR from a fork counts as below nothing.
 
-**Is there a free slot?** `max_parallel_workers` is only a safety valve for the computer and the usage quota, never a way to put PRs in order. The PRs that may start and find no free slot stay queued. They start oldest first when a worker ends, and a change that arrives later never moves ahead of them.
+**Is there a free slot?** `max_parallel_workers` is only a safety valve for the computer and the usage quota, never a way to put PRs in order. The PRs that may start and find no free slot stay queued. They start oldest first when a worker ends, and a change that arrives later never moves ahead of them. A PR with a free slot also waits until [there is memory for one more worker](../../README.md#is-there-memory-for-one-more-worker).
 
 ## A worker that ends without a report
 
@@ -533,7 +533,7 @@ Once the precheck runs by hand as [Configuration](#configuration) shows, enable 
 orca automations edit <id> --enabled
 ```
 
-`automation-precheck.sh` wakes the agent only when there is a change, when a worker slot frees up for a waiting PR, when a hold ran out, when a reply was left, when the precheck has newly stopped, or when something new is wrong with the columns in Notion. The agent puts the stop reason once on an item linked to `state/crazy-diamond/stop.json`. While it stays stopped for the same reason, it does not wake the agent. What is wrong with the columns goes once on an item linked to `state/crazy-diamond/columns.json`.
+`automation-precheck.sh` wakes the agent only when there is a change, when a waiting PR has a free worker slot and memory, when a hold ran out, when a reply was left, when the precheck has newly stopped, or when something new is wrong with the columns in Notion. The agent puts the stop reason once on an item linked to `state/crazy-diamond/stop.json`. While it stays stopped for the same reason, it does not wake the agent. What is wrong with the columns goes once on an item linked to `state/crazy-diamond/columns.json`.
 
 `--results-to none` keeps run results out of the bot's home and chat, so the agent's final message reaches no one and it ends every run with `NO_REPLY`. It writes to you only on Orca items, one per PR. It finds a case's item again with `orca bot item list --link <PR URL>` before it adds one, so a new run on the same case writes to the same item. A worker's result is a comment on the PR's item, which stays open as Waiting while the PR is open. When you have something to check or decide (drafted replies to send, a merge that needs a design call, a `notify` change, a stop), the item turns Needs you with a question and options. A run with nothing for you writes nothing.
 

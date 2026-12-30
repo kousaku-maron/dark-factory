@@ -102,6 +102,7 @@ StackMoved	WayUpIsFree	holds
 StackNewestFirst	QueuedStarts	breaks
 StackNoCircleRule	QueuedStarts	breaks
 StackNoHoldAbove	OneWorkerOnABranch	breaks
+StackNoIdleStart	QueuedStarts	breaks
 StackNoKeepLost	FixGoesUp	breaks
 StackNoLowerFirst	BottomFirst	breaks
 StackNoReconcile	QueuedStarts	breaks

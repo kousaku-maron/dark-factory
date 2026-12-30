@@ -34,6 +34,9 @@ It asks Orca about the workers that workers.json says run (worker_runs.py). The 
 report handled is queued again, and after too many of them it goes to the owner as a worker_lost event. The PR of a
 worker that stopped because someone else pushed is queued again too, with the changes that are still there.
 
+A queued PR that may start wakes an agent only when the memory of this machine has room for one more worker
+(machine_gate.py, which writes in a folder of its own under /tmp).
+
 It writes outlook.json for moody-blues once all its other files are written (outlook.py).
 
 With `publish_commit_status`, the last thing it does is to write a commit status on the head of each PR where GitHub has
@@ -56,6 +59,7 @@ import time
 import cli_args
 import crazy_diamond
 import github
+import machine_gate
 import model
 import outlook
 import pr_events
@@ -349,6 +353,11 @@ def run(cfg, state, home, agent=None):
     judged = pr_statuses.Judged(board, read, prev_heads)
     running, ready = board.running(), [key for key, blocker in board.queue() if blocker is None]
     startable = min(len(ready), max(0, cfg.max_parallel_workers - running))
+    if startable:
+        gate = machine_gate.ask_for_worker(machine_gate.RESERVE, cfg.state_dir, idle=not running)
+        if not gate.start:
+            print(f"{len(ready)} queued PRs stay in the queue: {gate}")
+            startable = 0
     seen = dict(seen, prs=new_seen)
     if not events and not startable:
         with state_writer.locked(state) as writer:

@@ -38,7 +38,7 @@ To see how long runs waited, how many ran at once, and what went wrong:
 python3 orca/lib/machine_gate.py report
 ```
 
-The locks and the log are in `/tmp/dark-factory-gate-<uid>/` and may be gone after a restart. The numbers above are in `Limits` at the top of `machine_gate.py`. Every checkout of one user shares the queue, but a checkout from before it existed runs without it.
+The locks and the log are in `/tmp/dark-factory-gate-<uid>/` and may be gone after a restart. The report also counts the AI workers that [asked for memory](./orca/README.md#is-there-memory-for-one-more-worker). The numbers above are in `Limits` at the top of `machine_gate.py`. Every checkout of one user shares the queue, but a checkout from before it existed runs without it.
 
 ## What may read what in `orca/`
 

@@ -1,7 +1,11 @@
 """Lets heavy work start on this machine only when there is room for it, one start at a time.
 
     python3 orca/lib/machine_gate.py run <command>...   # waits for its turn, then runs the command (dev/lib/take-turn.sh)
-    python3 orca/lib/machine_gate.py report             # sums up the log: waits, runs at once, what went wrong
+    python3 orca/lib/machine_gate.py worker [--look]    # may one more AI worker start now? Exits 0 for yes, 1 for wait
+    python3 orca/lib/machine_gate.py report             # sums up the logs: waits, runs at once, what went wrong
+
+An AI worker mostly waits for its model, so ask_for_worker() looks only at the memory, and never at the CPU or at the
+queue of the runs. The heavy tests of a worker wait in that queue themselves.
 
 Everything is in one folder per machine and user (Place), which may vanish at any time nothing runs:
 
@@ -11,13 +15,16 @@ Everything is in one folder per machine and user (Place), which may vanish at an
     running/     one file per run that started, locked for as long as it runs
     last-start   its modification time is when the last run started
     log.jsonl    one line per event; log.1.jsonl holds the older ones
+    worker-turn  who may start the next AI worker and until when (Turn), locked while somebody asks
+    workers.jsonl, workers.1.jsonl  the same as the logs above, for the AI workers
 
 A file in waiting/ or running/ that nobody locks is left over, and whoever sees it deletes it.
 
 There is no process that manages this. flock frees the lock of a process that dies, however it dies, and Python opens
 files so that no child gets them, so a program that a test leaves behind holds nothing.
 
-A failure of the gate never stops the work: run() then says so, logs it, and runs the command without a turn.
+A failure of the gate never stops the work: run() then says so, logs it, and runs the command without a turn, and
+ask_for_worker() says so, logs it, and answers yes.
 
 It does not see work that starts without it, other than by the load it makes. Python standard library only, and one
 file, so that `python3 -I` runs it.
@@ -44,6 +51,7 @@ import uuid
 # Any value skips the gate. A run sets "<pid of the gate>.<run>" for its command, so a run inside it never waits.
 SKIP = "DARK_FACTORY_GATE"
 FOLDER = "DARK_FACTORY_GATE_DIR"  # another folder, for tests
+PROC = os.environ.get("DARK_FACTORY_GATE_PROC", "/proc")  # another meminfo and pressure/, for tests
 
 
 @dataclasses.dataclass(frozen=True)
@@ -58,6 +66,9 @@ class Limits:
     log_bytes: int = 1_000_000  # of log.jsonl, about 1000 runs
     # There is room when the CPU and the memory are both below these percentages of their Load.
     room: dict = dataclasses.field(default_factory=lambda: {"psi": (40, 5), "loadavg": (80, 85)})
+    worker_memory: float = 3 * 2 ** 30  # bytes that must be free for one more worker and one run of the tests
+    worker_turn: float = 120  # for the agent a precheck wakes: 9 of 10 ask for their first worker within 56 seconds
+    worker_longest_wait: float = 30 * 60  # of short memory, for an Automation none of whose workers run
 
 
 LIMITS = Limits()
@@ -88,22 +99,32 @@ def read_load():
 
 
 def _pressure(what):
-    with open(f"/proc/pressure/{what}", encoding="ascii") as f:
+    with open(f"{PROC}/pressure/{what}", encoding="ascii") as f:
         return _number(r"^some avg10=([\d.]+)", f.read())
 
 
 def _memory_used():
-    if os.path.exists("/proc/meminfo"):
-        with open("/proc/meminfo", encoding="ascii") as f:
-            text = f.read()
-        return 100 - 100 * _number(r"^MemAvailable:\s+(\d+)", text) / _number(r"^MemTotal:\s+(\d+)", text)
-    return memory_used_on_macos(_output("vm_stat"), int(_output("sysctl", "-n", "hw.memsize")))
+    total = _meminfo("MemTotal") if _has_meminfo() else int(_output("sysctl", "-n", "hw.memsize"))
+    return 100 - 100 * _memory_free() / total
 
 
-def memory_used_on_macos(vm_stat, total):
+def _memory_free():
+    """The bytes a program can still get."""
+    return _meminfo("MemAvailable") if _has_meminfo() else memory_free_on_macos(_output("vm_stat"))
+
+
+def _has_meminfo():
+    return os.path.exists(f"{PROC}/meminfo")
+
+
+def _meminfo(what):
+    with open(f"{PROC}/meminfo", encoding="ascii") as f:
+        return _number(rf"^{what}:\s+(\d+) kB", f.read()) * 1024
+
+
+def memory_free_on_macos(vm_stat):
     size = _number(r"page size of (\d+) bytes", vm_stat)
-    pages = sum(_number(rf"^Pages {kind}:\s+(\d+)", vm_stat) for kind in ("free", "inactive", "speculative"))
-    return 100 - 100 * pages * size / total
+    return size * sum(_number(rf"^Pages {kind}:\s+(\d+)", vm_stat) for kind in ("free", "inactive", "speculative"))
 
 
 def _number(pattern, text):
@@ -155,9 +176,11 @@ WAITS_FOR = {
 class Place:
     def __init__(self, path=None):
         self.path = path or os.environ.get(FOLDER) or f"/tmp/dark-factory-gate-{os.getuid()}"
-        self.gate, self.waiting_dir, self.running_dir, self.last_start, self.log, self.old_log = (
+        self.gate, self.waiting_dir, self.running_dir, self.last_start, self.worker_turn = (
+            os.path.join(self.path, name) for name in ("gate.lock", "waiting", "running", "last-start", "worker-turn"))
+        self.log, self.old_log, self.worker_log, self.old_worker_log = (
             os.path.join(self.path, name)
-            for name in ("gate.lock", "waiting", "running", "last-start", "log.jsonl", "log.1.jsonl"))
+            for name in ("log.jsonl", "log.1.jsonl", "workers.jsonl", "workers.1.jsonl"))
 
     def create(self):
         try:
@@ -272,16 +295,17 @@ def _alive(pid):
 
 class Log:
     """The events of one run: "wait", "start", and "end" once each, and "trouble" for each kind of thing that went
-    wrong. A line that cannot be written is only said."""
+    wrong. A line that cannot be written is only said. files: the log and the older one, when not those of the runs."""
 
-    def __init__(self, place, run, wall, say):
-        self.place, self.run, self.wall, self.say = place, run, wall, say
+    def __init__(self, place, run, wall, say, files=None):
+        self.run, self.wall, self.say = run, wall, say
+        self.path, self.old_path = files or (place.log, place.old_log)
         self.troubles = set()
 
     def add(self, event, **more):
         line = json.dumps({"event": event, "run": self.run, "at": round(self.wall(), 1), **more}) + "\n"
         try:
-            fd = os.open(self.place.log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
             try:
                 os.write(fd, line.encode())  # one write, so lines of two runs never mix
             finally:
@@ -297,10 +321,10 @@ class Log:
             self.add("trouble", kind=kind, detail=str(detail)[:300], about=about)
 
     def rotate(self, most):
-        """Only the first in the queue does this, or two could each push the other's lines out."""
+        """Only the one that holds the lock does this, or two could each push the other's lines out."""
         try:
-            if os.path.getsize(self.place.log) > most:
-                os.replace(self.place.log, self.place.old_log)
+            if os.path.getsize(self.path) > most:
+                os.replace(self.path, self.old_path)
         except FileNotFoundError:
             pass
 
@@ -323,21 +347,6 @@ def look(place, now, read=read_load, limits=LIMITS):
     except (OSError, ValueError) as e:
         problem = str(e)
     return View(decide(len(running), place.since_start(now), load, limits), running, load, problem)
-
-
-def ask(place=None, read=read_load, limits=LIMITS, wall=time.time):
-    """Whether work may start now, for a caller that comes again later instead of waiting. It takes no turn and leaves no
-    trace: the next one that asks gets the same answer. No when somebody waits for a turn already, and yes when the gate
-    fails."""
-    place = place or Place()
-    try:
-        place.create()
-        with open(place.gate, "a", encoding="utf-8") as gate:
-            if place.waiting() or not _try_lock(gate):
-                return Answer(False, "not-first")
-            return look(place, wall(), read, limits).answer
-    except Exception as e:  # pylint: disable=broad-except # whatever it is, the work goes on
-        return Answer(True, f"gate-failed: {e}")
 
 
 class Interrupted(Exception):
@@ -432,6 +441,118 @@ def _duration(seconds):
         return f"{seconds}s"
     minutes = seconds // 60
     return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60:02}m"
+
+
+# --- one more AI worker ---
+
+# What ask_for_worker() leaves behind when the answer is yes. LOOK: nothing. RESERVE: the turn is kept for the one that
+# asks, which comes back with START. START: a worker starts right now, and the next one waits until its memory shows.
+LOOK, RESERVE, START = "look", "reserve", "start"
+
+
+@dataclasses.dataclass(frozen=True)
+class Memory:
+    free: float  # bytes
+    pressure: float | None = None  # as in Load, None where nothing tells it
+
+
+@dataclasses.dataclass(frozen=True)
+class WorkerAnswer(Answer):
+    memory: Memory | None = None
+    soon: bool = False  # there is room, and only the turn of another one is in the way, for minutes at most
+
+    def __str__(self):
+        free = f" ({self.memory.free / 2 ** 30:.1f} GB free)" if self.memory else ""
+        return f"a worker {'may start' if self.start else 'has to wait'}: {self.why}{free}"
+
+
+@dataclasses.dataclass(frozen=True)
+class Turn:
+    """What the last one that asked left. Until `until`, only `who` may start a worker, or nobody when who is None,
+    because one has just started. short_since: since when each Automation with no worker has found the memory short."""
+    who: str | None = None
+    until: float = 0
+    short_since: dict = dataclasses.field(default_factory=dict)
+
+
+def read_memory():
+    try:
+        return Memory(_memory_free(), _pressure("memory"))
+    except (OSError, ValueError):
+        return Memory(_memory_free())
+
+
+def decide_worker(step, turn, who, idle, memory, now, limits=LIMITS):
+    """(WorkerAnswer, the Turn it leaves). memory: None when it cannot be read. Then a turn is of no use, because it
+    only waits until the memory of a new worker shows."""
+    if memory is None:
+        return WorkerAnswer(True, "the free memory cannot be read"), turn
+    need = limits.worker_memory
+    short = (f"less than {need / 2 ** 30:.0f} GB of memory is free" if memory.free < need else
+             "programs wait for memory" if (memory.pressure or 0) >= limits.room["psi"][1] else None)
+    since, others = min(now, turn.short_since.get(who, now)), {k: v for k, v in turn.short_since.items() if k != who}
+    turn = dataclasses.replace(turn, short_since={**others, who: since} if short and idle else others)
+    # A turn that starts in the future is of before the clock went back, and counts no more.
+    kept = turn.until - max(limits.worker_turn, limits.start_gap) <= now < turn.until
+    mine = who is not None and turn.who == who
+    if kept and not mine:
+        why = "another Automation is about to start one" if turn.who else "another one has only just started"
+        return WorkerAnswer(False, why, memory, soon=not short), turn
+    if step == RESERVE and mine and turn.until <= now < turn.until + limits.worker_turn:
+        return WorkerAnswer(False, "its last turn ran out unused, so others come first", memory), turn
+    # Its own turn is a promise: the agent it woke takes memory too, and would be refused for that again and again.
+    if short and not (kept or idle and now - since >= limits.worker_longest_wait):
+        return WorkerAnswer(False, short, memory), turn
+    if step == START:
+        turn = Turn(None, now + limits.start_gap, others)
+    elif step == RESERVE and not kept:  # asking again makes its own turn no longer
+        turn = dataclasses.replace(turn, who=who, until=now + limits.worker_turn)
+    why = "it is its turn" if kept else "memory was short for too long" if short else "there is room"
+    return WorkerAnswer(True, why, memory), turn
+
+
+def ask_for_worker(step, who=None, idle=False, place=None, read=read_memory, limits=LIMITS, wall=time.time):
+    """The WorkerAnswer to whether one more AI worker may start now. who: the folder an Automation keeps its state in,
+    which RESERVE needs. idle: it has work, and none of its workers run. Then short memory keeps it waiting for
+    worker_longest_wait, and no longer, or it would never start on a machine that has no more memory to give. Never
+    waits longer than a moment, and never raises."""
+    if os.environ.get(SKIP):
+        return WorkerAnswer(True, f"{SKIP} is set")
+    place, who = place or Place(), who and os.path.realpath(who)
+    log = Log(place, who, wall, say, (place.worker_log, place.old_worker_log))
+    memory = None
+    try:
+        place.create()
+        try:
+            memory = read()
+        except (OSError, ValueError) as e:
+            log.trouble("memory-unreadable", e)
+        with open(place.worker_turn, "a+", encoding="utf-8") as f:
+            _lock_soon(f)
+            f.seek(0)
+            saved = _parse(f.read())
+            answer, turn = decide_worker(step, Turn(saved.get("who"), saved.get("until", 0), saved.get("short_since", {})),
+                                         who, idle, memory, wall(), limits)
+            if step != LOOK:
+                f.truncate(0)
+                f.write(json.dumps(dataclasses.asdict(turn)))
+                f.flush()
+                log.rotate(limits.log_bytes)
+                log.add("worker", step=step, start=answer.start, why=answer.why,
+                        memory=memory and dataclasses.asdict(memory))
+        return answer
+    except Exception as e:  # pylint: disable=broad-except # whatever it is, the work goes on
+        log.trouble("gate-failed", f"{type(e).__name__}: {e}. The worker starts without a turn")
+        return WorkerAnswer(True, "the gate failed", memory)
+
+
+def _lock_soon(f):
+    """The others hold this lock for milliseconds, so one that keeps it hangs."""
+    for _ in range(20):
+        if _try_lock(f):
+            return
+        time.sleep(0.1)
+    raise TimeoutError(f"{f.name} stays locked")
 
 
 # --- running the command ---
@@ -562,13 +683,41 @@ def _send(pid, number):
 # --- the report ---
 
 def report(place):
+    return "\n".join([_report_runs(place), *_report_workers(place)])
+
+
+def _lines(*paths):
     lines = []
-    for path in (place.old_log, place.log):
+    for path in paths:
         try:
             with open(path, encoding="utf-8") as f:
                 lines += [_parse(line) for line in f]
         except FileNotFoundError:
             pass
+    return lines
+
+
+def _times(lines):
+    times = [time.strftime("%Y-%m-%d %H:%M", time.localtime(line["at"])) for line in lines if "at" in line]
+    return f"from {times[0]} to {times[-1]}"
+
+
+def _report_workers(place):
+    lines = _lines(place.old_worker_log, place.worker_log)
+    if not lines:
+        return ["No AI worker asked for a start."]
+    asked = [line for line in lines if line.get("event") == "worker"]
+    starts = collections.Counter(line["why"] for line in asked if line["start"] and line["step"] == START)
+    waits = collections.Counter(line["why"] for line in asked if not line["start"])
+    troubles = collections.Counter(line["kind"] for line in lines if line.get("event") == "trouble")
+    return [f"{sum(starts.values())} AI workers started {_times(lines)}",
+            f"  why they started: {_counts(starts) or 'none'}",
+            f"  told to wait {sum(waits.values())} times: {_counts(waits) or 'never'}",
+            f"  exceptions: {_counts(troubles) or 'none'}"]
+
+
+def _report_runs(place):
+    lines = _lines(place.old_log, place.log)
     runs, troubles = {}, collections.Counter()
     left = set()
     for line in lines:
@@ -590,8 +739,7 @@ def report(place):
     at_once = collections.Counter(start["others"] + 1 for start in starts)
     waits = [start["waited"] for start in starts]
     whys = collections.Counter(start["why"] for start in starts)
-    times = [time.strftime("%Y-%m-%d %H:%M", time.localtime(line["at"])) for line in lines if "at" in line]
-    out = [f"{len(runs)} runs from {times[0]} to {times[-1]} ({place.path})",
+    out = [f"{len(runs)} runs {_times(lines)} ({place.path})",
            f"  how they ended: {_counts(ends)}",
            f"  why they started: {_counts(whys)}"]
     if waits:
@@ -626,7 +774,9 @@ def main(limits=LIMITS):
     parser = argparse.ArgumentParser(description="One start of heavy work at a time on this machine.")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("check", help="exits 0: this Python can run the gate")
-    actions.add_parser("report", help="sums up the log")
+    actions.add_parser("report", help="sums up the logs")
+    actions.add_parser("worker", help="exits 0 when one more AI worker may start now, and 1 when it has to wait; the "
+                       "next one then waits a minute").add_argument("--look", action="store_true", help="only ask")
     actions.add_parser("run", help="waits for a turn and runs the command").add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.action == "run":
@@ -635,6 +785,10 @@ def main(limits=LIMITS):
             signal.signal(-code, signal.SIG_DFL)
             os.kill(os.getpid(), -code)
         return code
+    if args.action == "worker":
+        answer = ask_for_worker(LOOK if args.look else START, limits=limits)
+        print(answer)
+        return 0 if answer.start else 1
     if args.action == "report":
         print(report(Place()))
     return 0

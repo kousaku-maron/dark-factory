@@ -10,7 +10,8 @@ PRs are filtered by baseline recorded head_sha (<state>/seen.json), exclude rule
 path_globs (fetching paginated PR files only when a PR has more than 100 changed files), and whether
 an immutable artifact already exists for the PR's current head_sha. turns.py then decides which of them may be
 verified now: a stack goes from the bottom up. A PR whose own diff is the verified one gets its artifact here,
-without a worker (carry_over.py). The others go to pending.json when a worker slot is free.
+without a worker (carry_over.py). The others go to pending.json when a worker slot is free and the memory of this machine
+has room for one more worker (machine_gate.py, which writes in a folder of its own under /tmp).
 
 What crazy-diamond will still do on the PRs is in the file `crazy_diamond_outlook` names. While that cannot be read, the
 PRs it matters for wait. <state>/outlook_unreadable.json says since when, and after 30 minutes pending.json has
@@ -61,6 +62,7 @@ import carry_over
 import cli_args
 import github
 import installed_skills
+import machine_gate
 import model
 import moody_blues
 import pr_authors
@@ -435,10 +437,16 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
     board, unreadable = judged.board, judged.unreadable
     ready = [board.prs[key] for key in board.ready() if dry_run or board.heads[key]["needs_worker"]]
     pruned_seen = prune_seen(seen_prs, board.prs.values(), complete=judged.complete)
-    free_slots = cfg.max_parallel_workers - sum(r["state"] == state_files.RUNNING for r in board.records.values())
-    starting = ready if free_slots > 0 else []
+    running = sum(r["state"] == state_files.RUNNING for r in board.records.values())
+    free_slots = max(0, cfg.max_parallel_workers - running)
+    memory_waits = None
+    if ready and free_slots:
+        gate = machine_gate.ask_for_worker(machine_gate.LOOK if dry_run else machine_gate.RESERVE, cfg.state_dir,
+                                           idle=not running)
+        memory_waits = None if gate.start else str(gate)
+    starting = ready if free_slots and not memory_waits else []
     idle = not starting and not unreadable
-    said = board.waiting(free_slots)
+    said = board.waiting(free_slots, memory_waits)
     with state_writer.locked(state, dry_run=dry_run) as writer:
         writer.write_heads({"checked_at": board.now.isoformat(), "prs": {
             key: dict(head, waiting=said[key]) for key, head in board.heads.items()}})
@@ -447,7 +455,8 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
         if idle:
             writer.write_pending(None)
     if idle:
-        print(f"nothing to do: {len(ready)} PRs may be verified, {max(0, free_slots)} worker slots are free")
+        print(f"nothing to do: {len(ready)} PRs may be verified, {free_slots} worker slots are free"
+              + (f", but {memory_waits}" if memory_waits else ""))
         return Outcome(1, board)
 
     prs_payload = []

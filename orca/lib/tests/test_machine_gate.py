@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import machine_gate  # noqa: E402
-from machine_gate import Answer, Load, decide  # noqa: E402
+from machine_gate import LOOK, RESERVE, START, Answer, Load, Memory, decide  # noqa: E402
 
 CALM = Load("psi", 39.9, 4.9)
 BUSY = Load("psi", 98, 4)
@@ -259,31 +259,179 @@ class StopAll(unittest.TestCase):
         self.assertEqual(sent, [(1, signal.SIGTERM), (8, signal.SIGTERM)])
 
 
-class Ask(Case):
-    def ask(self, load=CALM):
-        return machine_gate.ask(self.place, read=lambda: load, wall=lambda: NOW)
+class AskForWorker(Case):
+    """a and b are two Automations. The clock is self.now."""
+    ROOM = Memory(3 * 2 ** 30, 4.9)
+    SHORT = Memory(3 * 2 ** 30 - 1, 0)
+    WAITS_FOR_MEMORY = Answer(False, "less than 3 GB of memory is free")
+    JUST_STARTED = Answer(False, "another one has only just started")
+    OTHER_TURN = Answer(False, "another Automation is about to start one")
 
-    def test_answers_as_the_first_in_the_queue_would_and_leaves_no_trace(self):
-        self.assertEqual(self.ask(), Answer(True, "idle"))
+    def setUp(self):
+        super().setUp()
+        self.now = NOW
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop(machine_gate.SKIP, None)
+
+    def ask(self, step, who=None, memory=ROOM, after=0, idle=False, limits=machine_gate.LIMITS):
+        def read():
+            if isinstance(memory, Exception):
+                raise memory
+            return memory
+
+        self.now += after
+        found = machine_gate.ask_for_worker(step, who, idle, self.place, read, limits, lambda: self.now)
+        return Answer(found.start, found.why)
+
+    def assert_starts(self, answer, why="there is room"):
+        self.assertEqual(answer, Answer(True, why))
+
+    def test_one_starts_when_memory_is_free_and_the_next_one_a_minute_later(self):
+        self.assert_starts(self.ask(START, "a"))
+        self.assertEqual(self.ask(START, "a", after=59), self.JUST_STARTED)
+        self.assertEqual(self.ask(RESERVE, "b"), self.JUST_STARTED)
+        self.assert_starts(self.ask(START, "b", after=1))
+
+    def test_waits_while_memory_is_short_or_waited_for(self):
+        self.assertEqual(self.ask(START, "a", self.SHORT), self.WAITS_FOR_MEMORY)
+        self.assertEqual(self.ask(START, "a", Memory(2 ** 40, 5)), Answer(False, "programs wait for memory"))
+        self.assert_starts(self.ask(START, "a", Memory(2 ** 40, None)))
+
+    def test_a_busy_cpu_and_the_queue_of_the_runs_do_not_count(self):
         self.other_run()
-        self.assertEqual(self.ask(), Answer(True, "room"))
-        self.assertEqual(self.ask(), Answer(True, "room"))
-        self.assertEqual(self.ask(BUSY), Answer(False, "busy"))
-
-    def test_no_while_another_one_waits(self):
-        with open(self.place.gate, "a", encoding="utf-8") as first:
-            machine_gate._try_lock(first)
-            self.assertEqual(self.ask(), Answer(False, "not-first"))
         waiting = self.place.join_queue(NOW)
-        self.assertEqual(self.ask(), Answer(False, "not-first"))
-        waiting.close()
-        self.assertEqual(self.ask(), Answer(True, "idle"))
+        self.addCleanup(waiting.close)
+        self.assert_starts(self.ask(START, "a"))
 
-    def test_yes_when_the_gate_fails(self):
+    def test_a_reserved_turn_is_for_the_one_that_asked(self):
+        self.assert_starts(self.ask(RESERVE, "a"))
+        self.assertEqual(self.ask(RESERVE, "b"), self.OTHER_TURN)
+        self.assertEqual(self.ask(START), self.OTHER_TURN)
+        self.assert_starts(self.ask(START, "a", after=119), "it is its turn")
+        self.assertEqual(self.ask(START, "a"), self.JUST_STARTED)
+
+    def test_the_agent_that_a_precheck_wakes_gets_its_worker_although_it_takes_memory_itself(self):
+        self.ask(RESERVE, "a", idle=True)
+        self.assert_starts(self.ask(START, "a", self.SHORT, after=30, idle=True), "it is its turn")
+
+    def test_after_its_turn_it_needs_memory_as_the_others_do(self):
+        self.ask(RESERVE, "a")
+        self.assertEqual(self.ask(START, "a", self.SHORT, after=120), self.WAITS_FOR_MEMORY)
+
+    def test_soon_says_that_only_the_turn_of_another_is_in_the_way(self):
+        def soon(memory=self.ROOM):
+            return machine_gate.ask_for_worker(LOOK, "b", False, self.place, lambda: memory, wall=lambda: self.now).soon
+
+        self.assertFalse(soon())
+        for step in (RESERVE, START):
+            self.ask(step, "a")
+            self.assertEqual((soon(), soon(self.SHORT)), (True, False))
+
+    def test_a_turn_that_is_not_used_ends_and_then_goes_to_another(self):
+        self.assert_starts(self.ask(RESERVE, "a"))
+        self.assert_starts(self.ask(RESERVE, "a", after=119), "it is its turn")
+        self.assertEqual(self.ask(RESERVE, "a", after=1),
+                         Answer(False, "its last turn ran out unused, so others come first"))
+        self.assert_starts(self.ask(RESERVE, "b"))
+
+    def test_an_agent_that_comes_after_its_turn_can_still_start(self):
+        self.ask(RESERVE, "a")
+        self.assert_starts(self.ask(START, "a", after=120))
+
+    def test_a_look_leaves_nothing(self):
+        self.assert_starts(self.ask(LOOK))
+        self.assert_starts(self.ask(LOOK))
+        self.assert_starts(self.ask(START))
+        self.assertEqual(self.ask(LOOK), self.JUST_STARTED)
+        self.assertIn("1 AI workers started", machine_gate.report(self.place))
+
+    def test_with_no_worker_of_its_own_it_waits_for_memory_half_an_hour_and_no_longer(self):
+        self.ask(RESERVE, "a", self.SHORT, idle=True)
+        self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=1799, idle=True), self.WAITS_FOR_MEMORY)
+        self.assert_starts(self.ask(RESERVE, "a", self.SHORT, after=1, idle=True), "memory was short for too long")
+        self.assert_starts(self.ask(START, "a", self.SHORT, after=30, idle=True), "it is its turn")
+        self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=1800, idle=True), self.WAITS_FOR_MEMORY)
+
+    def test_each_automation_has_a_half_hour_of_its_own(self):
+        for who in "ab":
+            self.assertEqual(self.ask(RESERVE, who, self.SHORT, idle=True), self.WAITS_FOR_MEMORY)
+        self.assert_starts(self.ask(START, "a", self.SHORT, after=1800, idle=True), "memory was short for too long")
+        self.assertEqual(self.ask(START, "b", self.SHORT, idle=True), self.JUST_STARTED)
+        self.assert_starts(self.ask(START, "b", self.SHORT, after=60, idle=True), "memory was short for too long")
+
+    def test_the_half_hour_begins_again_when_there_was_room_or_a_worker_ran(self):
+        for memory, idle in ((self.ROOM, True), (self.SHORT, False)):
+            with self.subTest(memory=memory, idle=idle):
+                self.ask(START, "a", self.SHORT, after=60, idle=True)
+                self.ask(START, "a", memory, after=1700, idle=idle)
+                self.assertEqual(self.ask(START, "a", self.SHORT, after=100, idle=True), self.WAITS_FOR_MEMORY)
+
+    def test_a_clock_that_goes_back_stops_nobody(self):
+        self.ask(START, "a", self.SHORT)
+        self.ask(START, "a", after=60)
+        self.assert_starts(self.ask(START, "b", after=-7200))
+
+    def test_starts_as_before_when_memory_cannot_be_read(self):
+        for _ in range(2):
+            self.assert_starts(self.ask(START, "a", ValueError("no MemAvailable")), "the free memory cannot be read")
+        text = machine_gate.report(self.place)
+        self.assertIn("2 AI workers started", text)
+        self.assertIn("exceptions: memory-unreadable 2", text)
+
+    def test_starts_as_before_when_the_gate_fails(self):
+        os.mkdir(self.place.worker_turn)
+        for _ in range(2):
+            self.assert_starts(self.ask(START, "a", self.SHORT), "the gate failed")
+        self.assertIn("exceptions: gate-failed 2", machine_gate.report(self.place))
         shutil.rmtree(self.place.path)
         with open(self.place.path, "w", encoding="utf-8"):
             pass
-        self.assertTrue(self.ask(BUSY).start)
+        self.assert_starts(self.ask(START, "a", self.SHORT), "the gate failed")
+
+    def test_starts_as_before_when_another_one_hangs_with_the_lock(self):
+        with open(self.place.worker_turn, "a", encoding="utf-8") as f:
+            machine_gate._try_lock(f)
+            self.assert_starts(self.ask(START, "a", self.SHORT), "the gate failed")
+
+    def test_a_file_that_was_cut_off_counts_as_none(self):
+        self.ask(START, "a")
+        with open(self.place.worker_turn, "w", encoding="utf-8") as f:
+            f.write('{"who": nu')
+        self.assert_starts(self.ask(START, "a"))
+        self.assertEqual(self.ask(START, "a"), self.JUST_STARTED)
+
+    def test_of_many_that_ask_at_once_one_gets_the_turn(self):
+        ask = [sys.executable, machine_gate.__file__, "worker"]
+        proc = os.path.join(os.path.dirname(self.place.path), "proc")
+        os.makedirs(proc)
+        with open(os.path.join(proc, "meminfo"), "w", encoding="utf-8") as f:
+            f.write("MemTotal: 16000000 kB\nMemAvailable: 8388608 kB\n")
+        env = {**os.environ, machine_gate.FOLDER: self.place.path, "DARK_FACTORY_GATE_PROC": proc}
+        asking = [subprocess.Popen(ask, env=env, stdout=subprocess.PIPE, text=True) for _ in range(8)]
+        said = [one.communicate(timeout=60)[0] for one in asking]
+        self.assertEqual(sorted(one.returncode for one in asking), [0] + [1] * 7)
+        self.assertEqual(sorted(said), ["a worker has to wait: another one has only just started (8.0 GB free)\n"] * 7
+                         + ["a worker may start: there is room (8.0 GB free)\n"])
+
+    def test_a_long_log_moves_aside_and_still_counts(self):
+        limits = dataclasses.replace(machine_gate.LIMITS, log_bytes=100)
+        for _ in range(2):
+            self.ask(START, after=60, limits=limits)
+        self.assertTrue(os.path.exists(self.place.old_worker_log))
+        self.assertIn("2 AI workers started", machine_gate.report(self.place))
+
+    def test_the_report_counts_the_waits_by_reason(self):
+        self.ask(START, "a")
+        for _ in range(3):
+            self.ask(RESERVE, "a")
+        for _ in range(2):
+            self.ask(RESERVE, "b", self.SHORT, after=60)
+        self.ask(RESERVE, "b")  # a yes that starts nobody
+        text = machine_gate.report(self.place)
+        self.assertIn("1 AI workers started", text)
+        self.assertIn("told to wait 5 times: another one has only just started 3, less than 3 GB of memory is free 2", text)
 
 
 class Report(Case):
@@ -344,7 +492,10 @@ class ReadLoad(unittest.TestCase):
                    "Pages active:                            300000.\n"
                    "Pages inactive:                          200000.\n"
                    "Pages speculative:                         2144.\n")
-        self.assertAlmostEqual(machine_gate.memory_used_on_macos(vm_stat, 16 * 2 ** 30), 79.8, places=1)
+        self.assertEqual(machine_gate.memory_free_on_macos(vm_stat), (10000 + 200000 + 2144) * 16384)
+
+    def test_this_machine_tells_its_memory(self):
+        self.assertGreater(machine_gate.read_memory().free, 0)
 
 
 if __name__ == "__main__":

@@ -232,9 +232,10 @@ class Turns:
         return sorted((key for key, s in self.standings.items() if s == READY and self.blocker(key) is None),
                       key=waited_since)
 
-    def waiting(self, free_slots):
-        """{key: what the PR waits for, or that it waits for nothing}, for state.py show."""
-        said, starting = {}, self.ready()[:max(0, free_slots)]
+    def waiting(self, free_slots, memory_waits):
+        """{key: what the PR waits for, or that it waits for nothing}, for state.py show. memory_waits: why no worker
+        may start on this machine, or None."""
+        said, starting = {}, self.ready()[:free_slots]
         for key, s in self.standings.items():
             if s != READY:
                 said[key] = STOPS.get(s) or MOVES[s]
@@ -243,5 +244,6 @@ class Turns:
             elif not self.heads[key]["needs_worker"]:
                 said[key] = "ready: not yet compared with its verified head"
             else:
-                said[key] = "ready: starts next" if key in starting else "ready: waits for a free slot"
+                said[key] = ("ready: waits for a free slot" if key not in starting else
+                             f"ready: {memory_waits}" if memory_waits else "ready: starts next")
         return said

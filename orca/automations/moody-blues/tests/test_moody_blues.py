@@ -11,6 +11,9 @@ import tempfile
 import time
 import unittest
 
+# No worker of a test waits for the memory of this machine. orca/lib/tests/fake_machine.py makes one up.
+os.environ.setdefault("DARK_FACTORY_GATE", "off")
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 AUTOMATION = os.path.dirname(HERE)
 SCRIPTS = os.path.join(AUTOMATION, "scripts")
