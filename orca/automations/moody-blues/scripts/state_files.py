@@ -26,6 +26,8 @@ class State:
     columns: str
     lock: str
     reports_lock: str
+    blood_counts: str  # these two are not in FILES, because the agent does not need them
+    blood_cases: str
 
     @classmethod
     def from_dir(cls, state_dir):
@@ -42,6 +44,8 @@ class State:
             columns=os.path.join(state_dir, "columns.json"),
             lock=os.path.join(state_dir, "state.lock"),
             reports_lock=os.path.join(state_dir, "reports.lock"),
+            blood_counts=os.path.join(state_dir, "blood_counts.json"),
+            blood_cases=os.path.join(state_dir, "blood_cases.json"),
         )
 
 
