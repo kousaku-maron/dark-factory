@@ -258,9 +258,9 @@ def settle(observed, found, owner, history):
             own = own_write(rec, row, owner())
             if own is not False:
                 writes[key] = landed
-            statuses[rec["ticket"]] = dict({"status": rec["status"] if own else rec["from"], "at": rec["at"]},
-                                           **({"uncertain": why or "either harvest's write or a person set this status"}
-                                              if own is None else {}))
+            statuses[rec["ticket"]] = {"status": rec["status"] if own else rec["from"], "at": rec["at"]}
+            if own is None:
+                statuses[rec["ticket"]]["uncertain"] = why or "either harvest's write or a person set this status"
             continue
         if row is None or row["editors"]:
             statuses[rec["ticket"]] = {"status": rec["from"], "at": rec["at"],
