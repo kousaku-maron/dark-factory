@@ -281,6 +281,52 @@ def undone(observed, found):
     return out
 
 
+def mark_gone(previous, found, fixes, read_at):
+    """`previous`, the drifts in seen.json, with `gone` ({"at", "moved"}) on each status drift that a run which read the
+    view in part saw go away: one whose write found another status (deferred), or one not found although this run read
+    its ticket, in the view or with `get`, and it is not `there` with that ticket (findings.plan). `moved` says the ticket's status is not
+    the one the drift is about, so the drift did go away; without it, an unread ticket may only hide the drift, by the
+    items it shares with this one. `at` is when a run last saw it so. The mark stays until a run finds the drift
+    (came_back) or reads the whole view."""
+    now = {d.key for d in found["drifts"]}
+    out = dict(previous)
+    for key, drift in previous.items():
+        fix = drift.get("fix") or {}
+        t = found["tickets"].get(fix.get("ticket"))
+        if key in now:
+            if key in fixes and fixes[key].deferred:  # moved after this run read the view
+                out[key] = dict(drift, gone={"at": stamp(), "moved": True})
+        elif t and key not in found["there"]:
+            moved = key.startswith("status_mismatch:") and t.status != fix["status"]
+            if moved or not (drift.get("gone") or {}).get("moved"):
+                out[key] = dict(drift, gone={"at": read_at, "moved": moved})
+    return out
+
+
+def came_back(seen_drifts, observed, decisions, found):
+    """(observed, keys): the drifts mark_gone marked that this run finds and takes for new ones: each whose status moved,
+    and each with an answer of fix that plan_fixes would write now, which may be to the drift that went away. Any other
+    goes on as it was: it may never have gone, and nothing would be written for it. When the ticket's status record shows its status,
+    that status may be one a person set back while no run could judge it, so the record makes fix_cause say it cannot
+    tell, instead of GitHub moved. Only a write of harvest's after the mark explains such a record."""
+    answers, writes = decisions.get("fixes") or {}, observed.get("writes") or {}
+    statuses, back = dict(observed.get("statuses") or {}), set()
+    for d in found["drifts"]:
+        drift = seen_drifts.get(d.key) or {}
+        gone, answer = drift.get("gone"), answers.get(d.key) or {}
+        waits = (answer.get("answer") == "fix" and answer.get("occurrence") == drift.get("occurrence")
+                 and answer["status"] == found["tickets"][d.ticket].status and d.key not in writes)
+        if not gone or not (gone["moved"] or waits):
+            continue
+        back.add(d.key)
+        record = statuses.get(d.ticket) or {}
+        own = any(w["ticket"] == d.ticket and w["status"] == record.get("status") and not w.get("not_fixed")
+                  and w["at"] > gone["at"] for w in writes.values())
+        if record.get("status") == found["tickets"][d.ticket].status and not own:
+            statuses[d.ticket] = dict(record, uncertain=model.NO_CHANGE_SHOWN)
+    return dict(observed, statuses=statuses), back
+
+
 def next_statuses(found, previous, records, now):
     """The status of each ticket as this run leaves it, for the next run's fix_cause, with the time the next run reads
     the version history from: what it read, at `now`, the time the run began reading; or set_to where it wrote, at

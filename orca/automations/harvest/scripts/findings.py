@@ -69,7 +69,11 @@ def plan(reader, cfg, decisions, observed, today):
 
     appends, appended = url_appends.append_plan(decisions, observed, items, tickets, unwritten)
     drifts = model.detect(cfg, items, pr_states, tickets, links, conflicts)
+    there = {d.key for d in drifts}
     if not complete:  # an unread ticket may link these items
+        # got by id: the view may hold them past the part read, so their drifts are not told, but mark_gone needs them
+        there |= {d.key for d in model.detect(cfg, items, pr_states, {
+            tid: dataclasses.replace(t, listed=True) for tid, t in tickets.items()}, links, conflicts)}
         drifts = [d for d in drifts if d.kind not in tracker_reads.UNREAD_SCOPE_KINDS]
     kept = {k: it for k, it in items.items() if it.in_scope or (links.get(k) and links[k].ticket)}
     new_observed = {
@@ -83,4 +87,5 @@ def plan(reader, cfg, decisions, observed, today):
         "appended": appended,
     }
     return {"items": items, "bodies": bodies, "pr_states": pr_states, "tickets": tickets, "links": links,
-            "drifts": drifts, "observed": new_observed, "complete": complete, "appends": appends}
+            "drifts": drifts, "observed": new_observed, "complete": complete, "appends": appends,
+            "there": there}

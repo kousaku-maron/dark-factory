@@ -106,7 +106,8 @@ def run(home, cfg, state, mode):
     history = status_fixes.History(reader, read_at)
     owner = status_fixes.Owner(reader)
     observed, uncertain = status_fixes.settle(observed, found, owner, history)
-    reverted = status_fixes.undone(observed, found) | uncertain
+    observed, back = status_fixes.came_back((seen or {}).get("drifts") or {}, observed, decisions, found)
+    reverted = status_fixes.undone(observed, found) | uncertain | back
     observed = dict(observed, writes={k: v for k, v in (observed.get("writes") or {}).items() if k not in reverted})
     previous = {k: v for k, v in ((seen or {}).get("drifts") or {}).items() if k not in reverted}
     previous = hook_runs.adopt_told_detects(cfg, previous, (seen or {}).get("saved_at", ""), told, decisions)
@@ -147,6 +148,7 @@ def run(home, cfg, state, mode):
                                          **({"fix": fixes[d.key].context()} if d.key in fixes else {}))
                            for d in drifts if not (d.key in fixes and fixes[d.key].deferred)}}
     if not found["complete"]:  # an unread ticket hides findings this run cannot judge; keep them so none wakes again
+        previous = status_fixes.mark_gone(previous, found, fixes, read_at)
         new_seen["drifts"] = dict(previous, **new_seen["drifts"])
     # a write is kept while its drift is, including one an incomplete run could not read
     kept = set(new_seen["drifts"]) | {d.key for d in drifts}
@@ -219,10 +221,11 @@ def run(home, cfg, state, mode):
         if events:
             # before pending.json, seen.json drops the drifts this run found gone and still leaves out the new ones: a
             # run that dies after pending.json then tells a drift that comes back, and one that dies before it tells
-            # the new ones again. Its saved_at is this run's, since it holds this run's view of the drifts gone
-            # (adopt_told_detects)
+            # the new ones again. One that came back stays with its mark, so the next run takes it for new too. Its
+            # saved_at is this run's, since it holds this run's view of the drifts gone (adopt_told_detects)
             writer.write_seen(dict(seen, saved_at=read_at,
-                                   drifts={k: v for k, v in previous.items() if k in new_seen["drifts"]}))
+                                   drifts=dict({k: v for k, v in previous.items() if k in new_seen["drifts"]},
+                                               **{k: seen["drifts"][k] for k in back})))
             writer.write_pending({"generated_at": now, "events": events, "stats": stats})
         # after pending.json: a crash in between repeats events, never loses them
         save(writer, new_seen, new_observed)
