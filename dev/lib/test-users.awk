@@ -12,7 +12,9 @@
 # every unit that uses it, directly or through others. A file uses:
 #
 # - the units it names as a word, in code, a path, or a shell call (add_names,
-#   may_name).
+#   may_name). A bot's name alone may be a message or a label, so it counts only
+#   in a unit that also has a path to other bots than its own (goes_to_bots). The
+#   name or the path may be in what the unit uses (use_mentioned).
 # - in a test in dev/, only what "$ROOT/<path>" and "$SCRIPT_DIR/<path>" name.
 # - every unit of orca/, when it is there and builds a module name at run time
 #   (COMPUTED), or is a test of orca/lib/tests/ or orca/automations/tests/ and
@@ -151,7 +153,10 @@ function add_read(path, pattern,    i, unit, found) {
 }
 
 function add_use(unit, used, reason) {
-  if (unit != used && !((unit, used) in uses)) uses[unit, used] = reason
+  if (unit == used || (unit, used) in uses) return
+  uses[unit, used] = reason
+  use_unit[++use_count] = unit
+  use_used[use_count] = used
 }
 
 # noted <path> <text>: records the test-reads: and test-skips: comments of a file
@@ -212,6 +217,48 @@ function computed(text) {
   return text ~ COMPUTED
 }
 
+# goes_to_bots <path> <text>: whether the file has a path to another bot than its
+# own. Every test in orca/automations/tests/ does. config/automations/ in the
+# home of a bot holds settings, not bots.
+function goes_to_bots(path, text,    others, i) {
+  if (path ~ /^orca\/automations\/tests\//) return 1
+  gsub("config" SEP "automations", ".", text)
+  others = "\001" # in no file; mawk refuses an empty group
+  for (i = 1; i <= bots; i++) {
+    if (index(path, bot[i] "/") == 1) gsub("automations" SEP base(bot[i]) NOT_NAME, ".", text)
+    else others = others "|" base(bot[i])
+  }
+  others = "(" others ")"
+  return text ~ TO_BOTS || text ~ ("[.][.]" SEP others NOT_NAME) || text ~ (NOT_NAME others SEP "(scripts|tests|skills)")
+}
+
+# use_mentioned: a unit uses the bots it mentions when it opens their folder. What
+# it uses counts for both, so one file may have the name and another the path.
+function use_mentioned(    i, b, user, used, again) {
+  do {
+    again = 0
+    for (i = 1; i <= use_count; i++) {
+      user = use_unit[i]
+      used = use_used[i]
+      if (used in opens && !(user in opens)) again = opens[user] = 1
+      for (b = 1; b <= bots; b++) {
+        if (user == bot[b] || !((used, bot[b]) in mentions) || (user, bot[b]) in mentions) continue
+        mentions[user, bot[b]] = uses[user, used] "; " mentions[used, bot[b]]
+        again = 1
+      }
+    }
+    for (i = 1; i <= unit_count; i++) {
+      user = units[i]
+      if (!(user in opens)) continue
+      for (b = 1; b <= bots; b++) {
+        if (!((user, bot[b]) in mentions) || (user, bot[b]) in uses) continue
+        add_use(user, bot[b], mentions[user, bot[b]])
+        again = 1
+      }
+    }
+  } while (again)
+}
+
 # scan <path>: records the units the file uses.
 function scan(path,    unit, text, got, i) {
   unit = unit_of(path)
@@ -221,9 +268,12 @@ function scan(path,    unit, text, got, i) {
     if (path ~ /^dev\/test-/) scan_root(path, text)
     if (path ~ /^orca\// && !(unit in computes) && computed(text)) computes[unit] = path " computes a module name"
     if (path ~ /^orca\/(lib|automations)\/tests\// && !(unit in computes) && text ~ LISTS) computes[unit] = path " lists the bots"
+    if (path ~ /^orca\// && !(unit in opens) && goes_to_bots(path, text)) opens[unit] = 1
     for (i = 1; i <= names; i++) {
-      if (name_unit[i] == unit || (unit, name_unit[i]) in uses || !may_name(path, name_unit[i])) continue
-      if (has_word(text, name_text[i])) add_use(unit, name_unit[i], path " names " name_text[i])
+      if (name_unit[i] == unit || (unit, name_unit[i]) in uses || (unit, name_unit[i]) in mentions || !may_name(path, name_unit[i])) continue
+      if (!has_word(text, name_text[i])) continue
+      if (name_unit[i] ~ BOT) mentions[unit, name_unit[i]] = path " names " name_text[i]
+      else add_use(unit, name_unit[i], path " names " name_text[i])
     }
   }
   if (got < 0) {
@@ -278,6 +328,19 @@ BEGIN {
     "|([}\"'$*]|%s|[$][A-Za-z_][A-Za-z0-9_]*)[.]py([^A-Za-z0-9_]|$)" \
     "|lib/[\"']?[${*]"
   LISTS = "(listdir|scandir|iterdir|readdirSync|walk|glob)[^\n]*AUTOMATIONS|\"/[*]"
+  BOT = "^orca/automations/[^/]+$"
+
+  QUOTE = "[\"'`]"
+  SEP = "(/|" QUOTE "[ \t\n]*[,/][ \t\n]*" QUOTE ")"
+  NOT_NAME = "[^A-Za-z0-9_-]"
+  # In turn: join(dir, "automations"), but not a key; "orca/automations", but no
+  # sentence; automations/$name; ../$name; {dir}/../{name}; join(dir, "..", name).
+  TO_BOTS = "[,/][ \t\n]*" QUOTE "automations/?" QUOTE "[ \t]*([^: \t]|$)" \
+    "|" QUOTE "[^ \t\n\"'`]*/automations/?" QUOTE \
+    "|automations/([A-Za-z0-9_${*%]|" QUOTE "[ \t]*[+$])" \
+    "|[.][.]/" QUOTE "?[$*]" \
+    "|[/}][.][.]/[{]" \
+    "|(join|resolve)[(][^\n]*" QUOTE "[.][.]" QUOTE ",[ \t]*[A-Za-z_]"
 }
 
 !listing && $0 == "" { listing = 1; next }
@@ -290,6 +353,7 @@ BEGIN {
   if (!(unit in known)) {
     known[unit] = 1
     units[++unit_count] = unit
+    if (unit ~ BOT) bot[++bots] = unit
   }
   add_names($0, unit)
 }
@@ -310,6 +374,7 @@ END {
     if (is_settings(files[i])) add_use(files[i], substr(files[i], 1, length(files[i]) - 12), files[i] " imports its bot")
     scan(files[i])
   }
+  use_mentioned()
 
   # First, so that this is the reason given for a test that a change needs twice.
   for (c = 1; c <= changes; c++) {
