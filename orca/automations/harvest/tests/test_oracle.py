@@ -415,7 +415,7 @@ MUTANTS = [
     ("a drift reported again after ignore has its cause decided anew", "status_fixes.py",
      "        if d.key not in seen_drifts:", "        if d.key in new_keys:", 5),
     ("a write that needs the status unchanged only since now", "status_fixes.py",
-     '"since": fix.since})', '"since": stamp()})', 1),
+     '"since": max(f.since for f in same.values())})', '"since": stamp()})', 1),
 ]
 
 
