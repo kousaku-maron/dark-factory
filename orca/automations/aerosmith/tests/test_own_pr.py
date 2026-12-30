@@ -108,8 +108,8 @@ class ThePrOfALostWorker(GitHubHome):
         self.lose("w1")
         self.begin("w2")
         self.open_pr(pr(5), FIRST)
-        [event] = self.lose("w2")["events"]
-        self.assertEqual((event["kind"], event["pr"], event["tasks"]), ("worker_lost", pr(5), [ONE]))
+        [stop] = self.lose("w2")["idle"]
+        self.assertEqual((stop["pr"], stop["tasks"]), (pr(5), [ONE]))
         self.ok("reopen-task", ONE)
         self.tick()
         self.assertEqual(self.ok("next")["pr"]["url"], pr(5))
