@@ -18,6 +18,7 @@ import state_writer
 import triage_report
 import verifier_questions
 import verifier_triage
+from report_page_text import TRIAGE
 from report_to import NOTION
 
 
@@ -55,7 +56,13 @@ def send(cfg, state):
         with state_writer.locked(state) as writer:
             writer.write_reports(fn(state_files.read_json(state.reports, {})))
 
-    report_sender.send_waiting(cfg.report_to, "crazy-diamond", read, render, change)
+    def change_columns(fn):
+        with state_writer.locked(state) as writer:
+            writer.write_columns(fn(state_files.read_json(state.columns)))
+
+    bot = report_sender.Bot("crazy-diamond", TRIAGE, read, render, change, lambda: state_files.read_json(state.columns),
+                            change_columns)
+    report_sender.send_waiting(cfg.report_to, bot)
 
 
 def main(argv):

@@ -68,6 +68,10 @@ class _Writer(Writer):
         """What report_queue.py says about each report."""
         self._put(self._state.reports, data)
 
+    def write_columns(self, data):
+        """The record of report_columns.py, while the columns in Notion are wrong."""
+        self._put(self._state.columns, data)
+
     def write_artifact(self, path, artifact):
         """An artifact never changes once it is saved: raises ArtifactExistsError when the file is there."""
         if os.path.lexists(path):

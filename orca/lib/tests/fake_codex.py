@@ -6,9 +6,11 @@
     notion.trouble("notion.notion-create-pages", "die")
     notion.pages, notion.calls, notion.starts
 
-It answers the three tools that write a report, and any other call, unknown argument, column, or value of a wrong type is
-a tool error, as Notion would answer. A query gives only the rows that its filter lets through, and none of the pages
-whose ids are in notion.change(unlisted=[...]), as for a page that is very new or in the trash.
+It answers the fetch of the data source and the three tools that write a report. Any other call, and an unknown argument,
+column, or option, or a value of a wrong type is a tool error, as Notion would answer. Its columns are {name: type} in
+notion.change(columns={...}), and the options of its selects {name: [option]} in notion.change(options={...}). A query
+gives only the rows that its filter lets through, and none of the pages whose ids are in notion.change(unlisted=[...]), as
+for a page that is very new or in the trash.
 
 trouble(on, how, text="") makes what is on, a tool or a JSON-RPC method, go wrong. With text, only a call that has that
 text in its arguments. how is one of
@@ -28,12 +30,14 @@ import sys
 import time
 import uuid
 
-QUERY, CREATE, UPDATE = "notion.query-data-sources", "notion.notion-create-pages", "notion.notion-update-page"
-TOOLS = (QUERY, CREATE, UPDATE)
+FETCH, QUERY = "notion.fetch", "notion.query-data-sources"
+CREATE, UPDATE = "notion.notion-create-pages", "notion.notion-update-page"
+TOOLS = (FETCH, QUERY, CREATE, UPDATE)
 LINK = {"link_id": "link-1", "link_name": "Work", "profile_workspace_name": "Example"}
 DATA_SOURCE_ID = "1234abcd-0000-4000-8000-00000000000f"
 COLUMNS = {"タイトル": "title", "リポジトリ": "text", "PR の URL": "url", "コミット": "text", "種類": "select", "結果": "select",
            "マージを止める指摘": "number"}
+OPTIONS = {"種類": ["検証", "判断"], "結果": ["合格", "不合格", "判断待ち", "未対応あり", "対応ずみ"]}
 PAGE_SIZE = 2
 
 
@@ -44,7 +48,7 @@ class FakeNotion:
         self.path = os.path.join(directory, "notion.json")
         self.env = {"CODEX_BIN": os.path.abspath(__file__), "FAKE_NOTION": self.path}
         if not os.path.exists(self.path):
-            self._save({"links": [LINK], "columns": COLUMNS, "pages": [], "unlisted": [], "troubles": []})
+            self._save({"links": [LINK], "columns": COLUMNS, "options": OPTIONS, "pages": [], "unlisted": [], "troubles": []})
 
     def _load(self):
         with open(self.path, encoding="utf-8") as f:
@@ -103,6 +107,7 @@ def check_properties(state, properties):
         check(name in state["columns"], f"no property named {name}")
         wanted = int if state["columns"][name] == "number" else str
         check(type(value) is wanted, f"{name} is a {state['columns'][name]}, not {value!r}")
+        check(state["columns"][name] != "select" or value in state["options"][name], f"{name} has no option {value!r}")
 
 
 def lets_through(state, item, page):
@@ -121,6 +126,15 @@ def lets_through(state, item, page):
 
 def page_url(page):
     return f"https://app.notion.com/p/{page['id']}"
+
+
+def fetch(state, args):
+    check_keys(args, ("id",))
+    check(args["id"] == f"collection://{DATA_SOURCE_ID}", "no such data source")
+    schema = {name: {"name": name, "type": kind, **({"options": [{"name": option, "color": "blue"} for option in
+                                                                 state["options"][name]]} if kind == "select" else {})}
+              for name, kind in state["columns"].items()}
+    return {"text": f"<data-source-state>{json.dumps({'schema': schema}, ensure_ascii=False)}</data-source-state>"}
 
 
 def query(state, args):
@@ -172,7 +186,7 @@ def answer_call(notion, state, tool, args, how):
     check(tool in TOOLS, f"{tool} is not for reports")
     args = dict(args)
     check(args.pop("link_id", None) in [link["link_id"] for link in state["links"]], "unknown link_id")
-    answer = {QUERY: query, CREATE: create, UPDATE: update}[tool](state, args)
+    answer = {FETCH: fetch, QUERY: query, CREATE: create, UPDATE: update}[tool](state, args)
     notion.change(pages=state["pages"])
     return {"async": {"async_task": {"id": "task-1", "status": "running"}}, "vague": {"pages": []}, "empty": {}}.get(how, answer)
 

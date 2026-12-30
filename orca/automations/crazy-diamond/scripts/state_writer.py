@@ -99,6 +99,9 @@ class _Writer(Writer):
     def write_reports(self, data):
         self._put(self._state.reports, data)
 
+    def write_columns(self, data):
+        self._put(self._state.columns, data)
+
     def write_outlook(self, data):
         self._put(self._state.outlook, data)
 

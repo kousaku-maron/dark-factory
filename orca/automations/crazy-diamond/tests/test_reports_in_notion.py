@@ -345,7 +345,7 @@ class Pages(ReportHome):
         for _ in range(3):
             self.tick()
         self.assertEqual([page[0] for page in self.pages()], [SHA1, SHA2])
-        writes = [tool for tool, _ in self.notion.calls if tool != fake_codex.QUERY]
+        writes = [tool for tool, _ in self.notion.calls if tool in (fake_codex.CREATE, fake_codex.UPDATE)]
         self.assertEqual(writes, [fake_codex.CREATE] * 2)
 
     def test_publish_triage_writes_the_page_without_the_automation(self):

@@ -8,7 +8,7 @@ import datetime
 import json
 import os
 
-FILES = ("seen", "heads", "workers", "pending", "stop", "missing_skills", "outlook_unreadable", "reports")
+FILES = ("seen", "heads", "workers", "pending", "stop", "missing_skills", "outlook_unreadable", "reports", "columns")
 RUNNING, FAILED = "running", "failed"  # the state of a workers.json record
 
 
@@ -23,6 +23,7 @@ class State:
     missing_skills: str
     outlook_unreadable: str
     reports: str
+    columns: str
     lock: str
     reports_lock: str
 
@@ -38,6 +39,7 @@ class State:
             missing_skills=os.path.join(state_dir, "missing_skills.json"),
             outlook_unreadable=os.path.join(state_dir, "outlook_unreadable.json"),
             reports=os.path.join(state_dir, "reports.json"),
+            columns=os.path.join(state_dir, "columns.json"),
             lock=os.path.join(state_dir, "state.lock"),
             reports_lock=os.path.join(state_dir, "reports.lock"),
         )
