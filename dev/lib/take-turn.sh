@@ -17,11 +17,11 @@
 # that is missing here does not wait for a turn.
 cost_of() {
   case "$1" in
-    orca/automations/crazy-diamond/tests/test-crazy-diamond.sh) echo 970 5 ;;
-    orca/automations/aerosmith/tests/test-aerosmith.sh) echo 700 2 ;;
+    orca/automations/crazy-diamond/tests/test-crazy-diamond.sh) echo 1200 5 ;;
+    orca/automations/aerosmith/tests/test-aerosmith.sh) echo 900 2 ;;
     dev/test-check-repo.sh) echo 580 4 ;;
-    orca/automations/harvest/tests/test-harvest.sh) echo 450 16 ;;
-    orca/automations/moody-blues/tests/test-moody-blues.sh) echo 300 2 ;;
+    orca/automations/harvest/tests/test-harvest.sh) echo 400 16 ;;
+    orca/automations/moody-blues/tests/test-moody-blues.sh) echo 250 2 ;;
     # Without npm ci. It moves the relay's clock through whole days.
     apps/bot-network/tests/test-bot-network.sh) echo 180 1 ;;
     # Each part of these two also builds the wrapper: about 2s.

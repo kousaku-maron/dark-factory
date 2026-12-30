@@ -29,7 +29,6 @@ import json
 import os
 import sys
 import time
-import traceback
 import uuid
 
 import drift_events
@@ -306,6 +305,7 @@ def run_and_record(home, config, mode, run_lock):
         except (reading.Stop, state_writer.LockBusy):
             raise
         except Exception as e:  # a corrupt state file or a malformed adapter answer: tell the owner
+            import traceback  # slow to load, and only an error needs it
             traceback.print_exc()
             raise reading.Stop("internal", f"{type(e).__name__}: {e}") from None
     except reading.Stop as e:
