@@ -20,7 +20,7 @@ nobody. Python standard library only.
 from __future__ import annotations
 
 import datetime
-from typing import Literal, TypedDict
+from typing import Literal, TypedDict, Union
 
 import pr_stack
 
@@ -188,7 +188,7 @@ class Finish(TypedDict):
     wake: bool  # there is something to do for an agent
 
 
-Answer = Look | Compare | AskMemory | Finish
+Answer = Union[Look, Compare, AskMemory, Finish]
 
 
 def decide(facts: Facts) -> Answer:

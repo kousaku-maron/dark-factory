@@ -24,7 +24,7 @@ import turns  # noqa: E402
 PURE_MODULES = {
     "__future__": {"annotations"},
     "datetime": {"datetime", "datetime.fromisoformat", "timedelta"},
-    "typing": {"Literal", "TypedDict"},
+    "typing": {"Literal", "TypedDict", "Union"},
     "pr_stack": {"below", "WAIT_LIMIT"},
 }
 PURE_BUILTINS = {"bool", "dict", "frozenset", "int", "len", "list", "max", "min", "next", "set", "sorted", "str", "sum"}
