@@ -15,10 +15,11 @@ one of these (paths are under --bots-root):
     automation_worker_models  <botDir>/config/automations/<automation>.yaml   workerModels
     automation_settings       <botDir>/config/automations/<automation>.yaml   patch, keyed by dotted setting
 
-Every payload also carries `expectedSha256`, null for a file that should not exist. When the file on disk differs,
-the answer is `ok: false` with `code: "conflict"`. A payload or a resulting YAML that fails a check gives
-`code: "validation_error"`. Neither writes anything. The two
-automation_* kinds keep the comments and the keys an edit does not name. The two others rewrite the whole file
+Every payload also carries `expectedSha256`, null for a file that should not exist. When the file on disk differs, the
+answer is `ok: false` with `code: "conflict"`. A save that changes the file compares it again under a lock, so of two
+such saves that start from the same content only one is written. `code: "busy"` means that another save kept that
+lock. A payload or a resulting YAML that fails a check gives `code: "validation_error"`. None of them writes anything.
+The two automation_* kinds keep the comments and the keys an edit does not name. The two others rewrite the whole file
 from `agents`, so comments, and agents left out, are lost.
 
 --framed prints the JSON gzipped, as Base64 in lines of 76 characters between FRAME_BEGIN and FRAME_END, so it
@@ -44,7 +45,7 @@ if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
 from bot_config_edit import prepare_edit  # noqa: E402
-from bot_config_errors import ApiError  # noqa: E402
+from bot_config_errors import BROKEN_TEXT, ApiError  # noqa: E402
 from bot_config_files import delete_file, write_file  # noqa: E402
 from bot_config_snapshot import build_snapshot  # noqa: E402
 
@@ -93,6 +94,10 @@ def _load_payload(args: argparse.Namespace) -> dict[str, Any]:
         payload = json.loads(raw_text)
     except ValueError as e:
         raise ApiError("validation_error", f"invalid JSON payload: {e}") from None
+    try:
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:  # half of a surrogate pair, which JSON can carry and no file can
+        raise ApiError("validation_error", BROKEN_TEXT) from None
     if not isinstance(payload, dict):
         raise ApiError("validation_error", "payload must be a JSON object")
     return payload
@@ -158,9 +163,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         if action == "write":
             assert new_text is not None
-            write_file(bots_root, target_path, new_text, norm_target["kind"])
+            write_file(bots_root, target_path, new_text, norm_target["kind"], prev_sha)
         elif action == "delete":
-            delete_file(target_path)
+            delete_file(bots_root, target_path, prev_sha)
 
         snapshot = build_snapshot(bots_root, orca_cmd=orca_cmd, skip_catalog=args.skip_catalog)
         _emit({
