@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import gate_report  # noqa: E402
 import machine_gate  # noqa: E402
 from machine_gate import LOOK, RESERVE, START, Answer, Load, Memory, decide  # noqa: E402
 
@@ -253,36 +254,43 @@ class StopAll(unittest.TestCase):
             sent.append((pid, number))
             living.discard(pid)
 
-        with mock.patch.multiple(machine_gate, _send=send, _alive=living.__contains__,
+        with mock.patch.multiple(machine_gate, _send=send, alive=living.__contains__,
                                  _processes_of=lambda known, mark: set(living)):
             machine_gate._stop_all(mock.Mock(), "mark", Machine(CALM), machine_gate.LIMITS, told=False)
         self.assertEqual(sent, [(1, signal.SIGTERM), (8, signal.SIGTERM)])
 
 
 class AskForWorker(Case):
-    """a and b are two Automations. The clock is self.now."""
+    """a, b, and c each ask under a name. The clock is self.now, and the load of the CPU is self.cpu."""
     ROOM = Memory(3 * 2 ** 30, 4.9)
     SHORT = Memory(3 * 2 ** 30 - 1, 0)
     WAITS_FOR_MEMORY = Answer(False, "less than 3 GB of memory is free")
     JUST_STARTED = Answer(False, "another one has only just started")
     OTHER_TURN = Answer(False, "another Automation is about to start one")
+    BEHIND = Answer(False, "another one has waited longer")
+    WAITS_FOR_CPU = Answer(False, "the CPU has been too busy for the last 5 minutes")
+    JAM = 400
 
     def setUp(self):
         super().setUp()
-        self.now = NOW
+        self.now, self.cpu = NOW, 399
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop(machine_gate.SKIP, None)
 
-    def ask(self, step, who=None, memory=ROOM, after=0, idle=False, limits=machine_gate.LIMITS):
-        def read():
-            if isinstance(memory, Exception):
-                raise memory
-            return memory
+    def ask(self, step, who=None, memory=ROOM, after=0, idle=False, **more):
+        def tells(value):
+            def read():
+                if isinstance(value, Exception):
+                    raise value
+                return value
+            return read
 
         self.now += after
-        found = machine_gate.ask_for_worker(step, who, idle, self.place, read, limits, lambda: self.now)
+        found = machine_gate.ask_for_worker(step, who, idle, place=self.place, read=tells(memory),
+                                            read_busy=tells(self.cpu), wall=lambda: self.now, **more)
+        self.soon = found.soon
         return Answer(found.start, found.why)
 
     def assert_starts(self, answer, why="there is room"):
@@ -292,14 +300,134 @@ class AskForWorker(Case):
         self.assert_starts(self.ask(START, "a"))
         self.assertEqual(self.ask(START, "a", after=59), self.JUST_STARTED)
         self.assertEqual(self.ask(RESERVE, "b"), self.JUST_STARTED)
-        self.assert_starts(self.ask(START, "b", after=1))
+        self.assert_starts(self.ask(START, "a", after=1))
 
     def test_waits_while_memory_is_short_or_waited_for(self):
         self.assertEqual(self.ask(START, "a", self.SHORT), self.WAITS_FOR_MEMORY)
         self.assertEqual(self.ask(START, "a", Memory(2 ** 40, 5)), Answer(False, "programs wait for memory"))
         self.assert_starts(self.ask(START, "a", Memory(2 ** 40, None)))
 
-    def test_a_busy_cpu_and_the_queue_of_the_runs_do_not_count(self):
+    def test_waits_while_the_cpu_is_busy_and_logs_why_and_how_busy(self):
+        self.cpu = self.JAM
+        for _ in range(2):
+            self.assertEqual(self.ask(START, "a"), self.WAITS_FOR_CPU)
+        self.cpu = 399
+        self.assert_starts(self.ask(START, "a"))
+        with open(self.place.worker_log, encoding="utf-8") as f:
+            line = json.loads(f.readline())
+        self.assertEqual((line["why"], line["cpu"]), (self.WAITS_FOR_CPU.why, self.JAM))
+        self.assertIn("told to wait 2 times: the CPU has been too busy", gate_report.report(self.place))
+
+    def test_with_no_worker_of_its_own_it_waits_for_the_cpu_half_an_hour_and_no_longer(self):
+        self.cpu = self.JAM
+        for who in "ab":
+            self.assertEqual(self.ask(RESERVE, who, idle=who == "b"), self.WAITS_FOR_CPU)
+        self.assertEqual(self.ask(RESERVE, "a", after=1800), self.WAITS_FOR_CPU)
+        self.assert_starts(self.ask(RESERVE, "b", idle=True), "there was no room for too long")
+
+    def test_a_cpu_that_cannot_be_read_keeps_nobody_waiting(self):
+        self.cpu = OSError("no load average")
+        self.assertEqual(self.ask(START, "a", self.SHORT), self.WAITS_FOR_MEMORY)
+        self.assert_starts(self.ask(START, "a"))
+        self.assertIn("exceptions: cpu-unreadable 2", gate_report.report(self.place))
+
+    def test_the_one_that_has_waited_longest_starts_first(self):
+        for who, idle in (("a", False), ("b", True), ("c", False)):
+            self.assertEqual(self.ask(RESERVE, who, self.SHORT, after=1, idle=idle), self.WAITS_FOR_MEMORY)
+        for who in "cb":
+            self.assertEqual(self.ask(RESERVE, who, after=60), self.BEHIND)
+        self.assert_starts(self.ask(RESERVE, "a", after=60))
+        self.assert_starts(self.ask(START, "a", after=20), "it is its turn")
+        self.assertEqual(self.ask(RESERVE, "a", after=60), self.BEHIND)
+        self.assertEqual(self.ask(RESERVE, "c"), self.BEHIND)
+        for who in "bca":
+            self.assert_starts(self.ask(START, who, after=60))
+
+    def test_one_that_waits_holds_the_others_up_for_5_minutes_after_it_asked(self):
+        self.ask(RESERVE, "a", self.SHORT)
+        self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=600), self.WAITS_FOR_MEMORY)
+        self.assertEqual(self.ask(RESERVE, "b", after=299), self.BEHIND)
+        self.assert_starts(self.ask(RESERVE, "b", after=1))
+
+    def test_one_that_asks_each_half_hour_still_comes_before_those_that_began_to_wait_later(self):
+        self.ask(RESERVE, "a", self.SHORT)
+        self.assertEqual(self.ask(RESERVE, "b", self.SHORT, after=60), self.WAITS_FOR_MEMORY)
+        self.assert_starts(self.ask(START, "b", after=300))
+        for who in "bc":
+            self.assertEqual(self.ask(RESERVE, who, self.SHORT, after=720), self.WAITS_FOR_MEMORY)
+        self.assert_starts(self.ask(RESERVE, "a"))
+
+    def test_one_that_has_not_asked_for_2_hours_comes_back_as_a_new_one(self):
+        self.ask(RESERVE, "a", self.SHORT)
+        self.ask(RESERVE, "b", self.SHORT, after=7199)
+        self.assertEqual(self.ask(LOOK, "a"), Answer(True, "there is room"))
+        self.assertEqual(self.ask(RESERVE, "a", after=1), self.BEHIND)
+
+    def test_the_limit_without_room_does_not_wait_for_the_place_in_line(self):
+        self.ask(RESERVE, "a", self.SHORT)
+        self.ask(RESERVE, "b", self.SHORT, idle=True)
+        self.assert_starts(self.ask(RESERVE, "b", self.SHORT, after=1800, idle=True), "there was no room for too long")
+
+    def test_those_without_a_name_share_a_place_in_line(self):
+        self.ask(START, memory=self.SHORT)
+        self.assertEqual(self.ask(RESERVE, "b", after=60), self.BEHIND)
+        self.assert_starts(self.ask(START))
+
+    def command(self, *arguments, free=8, cpu=0):
+        """Runs the command `worker` on a machine with this much memory (GB) and load of the CPU (percent)."""
+        proc = os.path.join(os.path.dirname(self.place.path), "proc")
+        os.makedirs(proc, exist_ok=True)
+        with open(os.path.join(proc, "meminfo"), "w", encoding="utf-8") as f:
+            f.write(f"MemTotal: 16000000 kB\nMemAvailable: {free * 2 ** 20} kB\n")
+        with open(os.path.join(proc, "loadavg"), "w", encoding="utf-8") as f:
+            f.write(f"0.00 {cpu / 100 * os.cpu_count():.2f} 0.00 1/500 12345\n")
+        env = {**os.environ, machine_gate.FOLDER: self.place.path, "DARK_FACTORY_GATE_PROC": proc}
+        return subprocess.Popen([sys.executable, machine_gate.__file__, "worker", *arguments], env=env,
+                                stdout=subprocess.PIPE, text=True)
+
+    def said_by(self, *arguments, **machine):
+        with self.command(*arguments, **machine) as asking:
+            said = asking.communicate(timeout=60)[0]
+        return asking.returncode, said.split(": ")[1].split(" (")[0]
+
+    def later(self, seconds):
+        """The command has the real clock, so what the gate wrote gets older instead."""
+        with open(self.place.worker_turn, encoding="utf-8") as f:
+            turn = json.load(f)
+        turn["until"] -= seconds
+        turn["short_since"] = {who: at - seconds for who, at in turn["short_since"].items()}
+        for place in turn["waiting"].values():
+            place.update(since=place["since"] - seconds, asked=place["asked"] - seconds)
+        with open(self.place.worker_turn, "w", encoding="utf-8") as f:
+            json.dump(turn, f)
+
+    def test_the_command_waits_in_the_same_line_under_its_name(self):
+        self.assertEqual(self.said_by("--who", "chat", cpu=self.JAM), (1, self.WAITS_FOR_CPU.why))
+        self.now = time.time()
+        self.assertEqual(self.ask(RESERVE, "a"), self.BEHIND)
+        self.assertEqual(self.said_by("--who", "another chat"), (1, self.BEHIND.why))
+        self.assertEqual(self.said_by("--who", "chat", "--look"), (0, "there is room"))
+        self.assertEqual(self.said_by("--who", "chat"), (0, "there is room"))
+        self.later(60)
+        self.assertEqual(self.said_by("--who", "another chat"), (1, self.BEHIND.why))
+        self.assert_starts(self.ask(START, "a", after=30))
+
+    def test_the_command_that_does_not_ask_again_holds_the_others_up_for_5_minutes(self):
+        self.said_by("--who", "chat", free=1)
+        self.now = time.time()
+        self.assertEqual(self.ask(RESERVE, "a", after=290), self.BEHIND)
+        self.assert_starts(self.ask(RESERVE, "a", after=11))
+
+    def test_the_command_under_a_name_starts_after_half_an_hour_without_room_unless_a_worker_of_it_runs(self):
+        for more, answer in (((), (0, "there was no room for too long")),
+                             (("--running",), (1, self.WAITS_FOR_CPU.why))):
+            who = ("--who", f"chat {more}", *more)
+            self.assertEqual(self.said_by(*who, cpu=self.JAM), (1, self.WAITS_FOR_CPU.why))
+            self.later(1800)
+            self.assertEqual(self.said_by(*who, cpu=self.JAM), answer)
+            self.later(60)
+
+    def test_the_queue_of_the_runs_does_not_count(self):
         self.other_run()
         waiting = self.place.join_queue(NOW)
         self.addCleanup(waiting.close)
@@ -322,18 +450,21 @@ class AskForWorker(Case):
 
     def test_soon_says_that_only_the_turn_of_another_is_in_the_way(self):
         def soon(memory=self.ROOM):
-            return machine_gate.ask_for_worker(LOOK, "b", False, self.place, lambda: memory, wall=lambda: self.now).soon
+            self.ask(LOOK, "b", memory)
+            return self.soon
 
         self.assertFalse(soon())
         for step in (RESERVE, START):
             self.ask(step, "a")
             self.assertEqual((soon(), soon(self.SHORT)), (True, False))
+        self.ask(RESERVE, "c")
+        self.assertFalse(soon())
 
     def test_a_turn_that_is_not_used_ends_and_then_goes_to_another(self):
         self.assert_starts(self.ask(RESERVE, "a"))
         self.assert_starts(self.ask(RESERVE, "a", after=119), "it is its turn")
-        self.assertEqual(self.ask(RESERVE, "a", after=1),
-                         Answer(False, "its last turn ran out unused, so others come first"))
+        self.assertEqual(self.ask(RESERVE, "b"), self.OTHER_TURN)
+        self.assertEqual(self.ask(RESERVE, "a", after=1), self.BEHIND)
         self.assert_starts(self.ask(RESERVE, "b"))
 
     def test_an_agent_that_comes_after_its_turn_can_still_start(self):
@@ -345,21 +476,21 @@ class AskForWorker(Case):
         self.assert_starts(self.ask(LOOK))
         self.assert_starts(self.ask(START))
         self.assertEqual(self.ask(LOOK), self.JUST_STARTED)
-        self.assertIn("1 AI workers started", machine_gate.report(self.place))
+        self.assertIn("1 AI workers started", gate_report.report(self.place))
 
     def test_with_no_worker_of_its_own_it_waits_for_memory_half_an_hour_and_no_longer(self):
         self.ask(RESERVE, "a", self.SHORT, idle=True)
         self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=1799, idle=True), self.WAITS_FOR_MEMORY)
-        self.assert_starts(self.ask(RESERVE, "a", self.SHORT, after=1, idle=True), "memory was short for too long")
+        self.assert_starts(self.ask(RESERVE, "a", self.SHORT, after=1, idle=True), "there was no room for too long")
         self.assert_starts(self.ask(START, "a", self.SHORT, after=30, idle=True), "it is its turn")
         self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=1800, idle=True), self.WAITS_FOR_MEMORY)
 
     def test_each_automation_has_a_half_hour_of_its_own(self):
         for who in "ab":
             self.assertEqual(self.ask(RESERVE, who, self.SHORT, idle=True), self.WAITS_FOR_MEMORY)
-        self.assert_starts(self.ask(START, "a", self.SHORT, after=1800, idle=True), "memory was short for too long")
+        self.assert_starts(self.ask(START, "a", self.SHORT, after=1800, idle=True), "there was no room for too long")
         self.assertEqual(self.ask(START, "b", self.SHORT, idle=True), self.JUST_STARTED)
-        self.assert_starts(self.ask(START, "b", self.SHORT, after=60, idle=True), "memory was short for too long")
+        self.assert_starts(self.ask(START, "b", self.SHORT, after=60, idle=True), "there was no room for too long")
 
     def test_the_half_hour_begins_again_when_there_was_room_or_a_worker_ran(self):
         for memory, idle in ((self.ROOM, True), (self.SHORT, False)):
@@ -376,7 +507,7 @@ class AskForWorker(Case):
     def test_starts_as_before_when_memory_cannot_be_read(self):
         for _ in range(2):
             self.assert_starts(self.ask(START, "a", ValueError("no MemAvailable")), "the free memory cannot be read")
-        text = machine_gate.report(self.place)
+        text = gate_report.report(self.place)
         self.assertIn("2 AI workers started", text)
         self.assertIn("exceptions: memory-unreadable 2", text)
 
@@ -384,7 +515,7 @@ class AskForWorker(Case):
         os.mkdir(self.place.worker_turn)
         for _ in range(2):
             self.assert_starts(self.ask(START, "a", self.SHORT), "the gate failed")
-        self.assertIn("exceptions: gate-failed 2", machine_gate.report(self.place))
+        self.assertIn("exceptions: gate-failed 2", gate_report.report(self.place))
         shutil.rmtree(self.place.path)
         with open(self.place.path, "w", encoding="utf-8"):
             pass
@@ -403,13 +534,7 @@ class AskForWorker(Case):
         self.assertEqual(self.ask(START, "a"), self.JUST_STARTED)
 
     def test_of_many_that_ask_at_once_one_gets_the_turn(self):
-        ask = [sys.executable, machine_gate.__file__, "worker"]
-        proc = os.path.join(os.path.dirname(self.place.path), "proc")
-        os.makedirs(proc)
-        with open(os.path.join(proc, "meminfo"), "w", encoding="utf-8") as f:
-            f.write("MemTotal: 16000000 kB\nMemAvailable: 8388608 kB\n")
-        env = {**os.environ, machine_gate.FOLDER: self.place.path, "DARK_FACTORY_GATE_PROC": proc}
-        asking = [subprocess.Popen(ask, env=env, stdout=subprocess.PIPE, text=True) for _ in range(8)]
+        asking = [self.command("--who", str(number)) for number in range(8)]
         said = [one.communicate(timeout=60)[0] for one in asking]
         self.assertEqual(sorted(one.returncode for one in asking), [0] + [1] * 7)
         self.assertEqual(sorted(said), ["a worker has to wait: another one has only just started (8.0 GB free)\n"] * 7
@@ -420,7 +545,7 @@ class AskForWorker(Case):
         for _ in range(2):
             self.ask(START, after=60, limits=limits)
         self.assertTrue(os.path.exists(self.place.old_worker_log))
-        self.assertIn("2 AI workers started", machine_gate.report(self.place))
+        self.assertIn("2 AI workers started", gate_report.report(self.place))
 
     def test_the_report_counts_the_waits_by_reason(self):
         self.ask(START, "a")
@@ -428,8 +553,8 @@ class AskForWorker(Case):
             self.ask(RESERVE, "a")
         for _ in range(2):
             self.ask(RESERVE, "b", self.SHORT, after=60)
-        self.ask(RESERVE, "b")  # a yes that starts nobody
-        text = machine_gate.report(self.place)
+        self.ask(RESERVE, "a")  # a yes that starts nobody
+        text = gate_report.report(self.place)
         self.assertIn("1 AI workers started", text)
         self.assertIn("told to wait 5 times: another one has only just started 3, less than 3 GB of memory is free 2", text)
 
@@ -461,7 +586,7 @@ class Report(Case):
             self.log(reader, wait(), ("end", {"outcome": "interrupted"})).trouble("lock-left", "x", "b")
         with open(self.place.log, "a", encoding="utf-8") as f:
             f.write('{"event": "wai')
-        text = machine_gate.report(self.place)
+        text = gate_report.report(self.place)
         for part in ("7 runs", "interrupted 2, passed 1, failed 1, timeout 1, no end in the log 1, waiting now 1",
                      "median 1m, longest 45m, 3 of 4 at all", "most 3; 1 at once 2 times, 2 at once 1 times",
                      "exceptions: interrupted 2, waited-too-long 1, timeout 1, no end in the log 1",
@@ -469,7 +594,7 @@ class Report(Case):
             self.assertIn(part, text)
 
     def test_an_empty_log(self):
-        self.assertIn("No runs", machine_gate.report(self.place))
+        self.assertIn("No runs", gate_report.report(self.place))
 
     def test_a_long_log_moves_aside_and_still_counts(self):
         limits = dataclasses.replace(machine_gate.LIMITS, log_bytes=100)
@@ -477,7 +602,7 @@ class Report(Case):
             log = self.log(run, ("wait", {"pid": os.getpid(), "where": "/", "command": "x" * 100}))
             log.rotate(limits.log_bytes)
         self.assertFalse(os.path.exists(self.place.log))
-        self.assertIn("1 runs", machine_gate.report(self.place))
+        self.assertIn("1 runs", gate_report.report(self.place))
 
 
 class ReadLoad(unittest.TestCase):
@@ -496,6 +621,11 @@ class ReadLoad(unittest.TestCase):
 
     def test_this_machine_tells_its_memory(self):
         self.assertGreater(machine_gate.read_memory().free, 0)
+
+    def test_this_machine_tells_how_busy_its_cpu_was(self):
+        self.assertGreaterEqual(machine_gate.read_cpu(), 0)
+        with mock.patch.object(machine_gate, "PROC", "/nowhere"):  # as on a Mac
+            self.assertGreaterEqual(machine_gate.read_cpu(), 0)
 
 
 if __name__ == "__main__":

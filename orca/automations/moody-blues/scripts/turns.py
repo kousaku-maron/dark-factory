@@ -6,7 +6,7 @@ the facts, and calls again with all of them, until the answer is "finish":
 
     look        see which of these artifacts are saved and when, read these file lists  -> facts["looked"]
     compare     carry this PR over to its new head, or say why a worker must look       -> facts["compared"]
-    ask_memory  ask whether this machine has the memory for one more worker             -> facts["memory"]
+    ask_memory  ask whether this machine has room for one more worker                   -> facts["memory"]
     finish      save this, and start these
 
 Every key is always there, and null is the only sign of a value that is missing. Where an order means something there is a

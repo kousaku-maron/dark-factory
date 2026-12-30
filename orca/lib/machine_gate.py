@@ -1,11 +1,14 @@
 """Lets heavy work start on this machine only when there is room for it, one start at a time.
 
     python3 orca/lib/machine_gate.py run <command>...   # waits for its turn, then runs the command (dev/lib/take-turn.sh)
-    python3 orca/lib/machine_gate.py worker [--look]    # may one more AI worker start now? Exits 0 for yes, 1 for wait
+    python3 orca/lib/machine_gate.py worker --who NAME  # may one more AI worker start now? Exits 0 for yes, 1 for wait
     python3 orca/lib/machine_gate.py report             # sums up the logs: waits, runs at once, what went wrong
 
-An AI worker mostly waits for its model, so ask_for_worker() looks only at the memory, and never at the CPU or at the
-queue of the runs. The heavy tests of a worker wait in that queue themselves.
+An AI worker mostly waits for its model, but on a machine whose CPU is short for minutes, one more slows them all down.
+So ask_for_worker() looks at the memory now and at the CPU over the last 5 minutes. It never looks at the queue of the
+runs, because the heavy tests of a worker wait in that queue themselves. Whoever has waited longest comes first
+(next_in_line), but the others wait for it only while it keeps asking (Waiting). This file does not know who asks: an
+Automation and a chat are both only a name.
 
 Everything is in one folder per machine and user (Place), which may vanish at any time nothing runs:
 
@@ -15,7 +18,7 @@ Everything is in one folder per machine and user (Place), which may vanish at an
     running/     one file per run that started, locked for as long as it runs
     last-start   its modification time is when the last run started
     log.jsonl    one line per event; log.1.jsonl holds the older ones
-    worker-turn  who may start the next AI worker and until when (Turn), locked while somebody asks
+    worker-turn  who may start the next AI worker and until when, and who waits (Turn), locked while somebody asks
     workers.jsonl, workers.1.jsonl  the same as the logs above, for the AI workers
 
 A file in waiting/ or running/ that nobody locks is left over, and whoever sees it deletes it.
@@ -26,13 +29,12 @@ files so that no child gets them, so a program that a test leaves behind holds n
 A failure of the gate never stops the work: run() then says so, logs it, and runs the command without a turn, and
 ask_for_worker() says so, logs it, and answers yes.
 
-It does not see work that starts without it, other than by the load it makes. Python standard library only, and one
-file, so that `python3 -I` runs it.
+It does not see work that starts without it, other than by the load it makes. Python standard library only, and all but
+the report is in this one file, so that `python3 -I` runs it.
 """
 from __future__ import annotations
 
 import argparse
-import collections
 import contextlib
 import dataclasses
 import fcntl
@@ -42,7 +44,6 @@ import re
 import select
 import signal
 import stat
-import statistics
 import subprocess
 import sys
 import time
@@ -67,8 +68,13 @@ class Limits:
     # There is room when the CPU and the memory are both below these percentages of their Load.
     room: dict = dataclasses.field(default_factory=lambda: {"psi": (40, 5), "loadavg": (80, 85)})
     worker_memory: float = 3 * 2 ** 30  # bytes that must be free for one more worker and one run of the tests
+    # Percent, as read_cpu() tells it. On 6 CPUs, one run of the tests makes up to 270, and several at once made 1300.
+    # The pressure of the CPU cannot tell the two apart: one run already brings it to 95 of 100.
+    worker_cpu: float = 400
     worker_turn: float = 120  # for the agent a precheck wakes: 9 of 10 ask for their first worker within 56 seconds
-    worker_longest_wait: float = 30 * 60  # of short memory, for an Automation none of whose workers run
+    worker_longest_wait: float = 30 * 60  # of short memory or CPU, for one none of whose workers run
+    worker_holds_up: float = 5 * 60  # after its last ask, one that waits lets the others go first
+    worker_place: float = 2 * 3600  # after its last ask, one that waits has gone, and comes back as a new one
 
 
 LIMITS = Limits()
@@ -230,7 +236,7 @@ def _locked_files(folder):
                 if _try_lock(f, fcntl.LOCK_SH):
                     os.unlink(path)
                 else:
-                    found[name] = _parse(f.read())
+                    found[name] = parse(f.read())
         except FileNotFoundError:
             pass
     return found
@@ -274,7 +280,7 @@ def _try_lock(f, kind=fcntl.LOCK_EX):
         return False
 
 
-def _parse(text):
+def parse(text):
     """The JSON object in the text, or {}: a line or a file can be cut off."""
     try:
         found = json.loads(text)
@@ -283,7 +289,7 @@ def _parse(text):
     return found if isinstance(found, dict) else {}
 
 
-def _alive(pid):
+def alive(pid):
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -401,7 +407,7 @@ def wait_for_turn(place, about, machine, limits, log, say):
             first = first or not place.waiting(before=ticket) and _try_lock(gate)
             view = look(place, machine.wall(), machine.load, limits)
             for run in view.running:
-                if "pid" in run and not _alive(run["pid"]):
+                if "pid" in run and not alive(run["pid"]):
                     log.trouble("lock-left", f"process {run['pid']} is gone, but something holds its lock", run["run"])
             if view.problem:
                 log.trouble("load-unreadable", view.problem)
@@ -410,7 +416,7 @@ def wait_for_turn(place, about, machine, limits, log, say):
             answer = view.answer if first else Answer(False, "not-first")
             # Not all at once: those that wait since the same jam also reach the limit together.
             if left <= 0 and not answer.start and view.answer.why != "just-started":
-                log.trouble("waited-too-long", f"starts after {_duration(waited)} without a turn")
+                log.trouble("waited-too-long", f"starts after {duration(waited)} without a turn")
                 answer = Answer(True, "waited-too-long")
             if answer.start:
                 slot = place.take_slot({**about, "at": machine.wall()})
@@ -420,7 +426,7 @@ def wait_for_turn(place, about, machine, limits, log, say):
                 log.add("start", why=answer.why, waited=round(waited, 1), others=len(view.running),
                         load=view.load and dataclasses.asdict(view.load))
                 if said is not None:
-                    say(f"starts after {_duration(waited)}")
+                    say(f"starts after {duration(waited)}")
                 return slot
             if said is None or waited - said >= limits.say_every:
                 said = waited
@@ -429,13 +435,13 @@ def wait_for_turn(place, about, machine, limits, log, say):
 
 
 def _waiting_line(waited, answer, view, now):
-    runs = ", ".join(f"{os.path.basename(run.get('where', '?'))} for {_duration(now - run.get('at', now))}"
+    runs = ", ".join(f"{os.path.basename(run.get('where', '?'))} for {duration(now - run.get('at', now))}"
                      for run in view.running)
-    return (f"waited {_duration(waited)}: {WAITS_FOR[answer.why]}. Running: {runs or 'nothing'}. "
+    return (f"waited {duration(waited)}: {WAITS_FOR[answer.why]}. Running: {runs or 'nothing'}. "
             f"{view.load or 'load unknown'}. {SKIP}=off starts without waiting.")
 
 
-def _duration(seconds):
+def duration(seconds):
     seconds = max(0, int(seconds))
     if seconds < 60:
         return f"{seconds}s"
@@ -459,7 +465,7 @@ class Memory:
 @dataclasses.dataclass(frozen=True)
 class WorkerAnswer(Answer):
     memory: Memory | None = None
-    soon: bool = False  # there is room, and only the turn of another one is in the way, for minutes at most
+    soon: bool = False  # there is room, it is next in line, and only a turn is in the way, for minutes at most
 
     def __str__(self):
         free = f" ({self.memory.free / 2 ** 30:.1f} GB free)" if self.memory else ""
@@ -467,12 +473,34 @@ class WorkerAnswer(Answer):
 
 
 @dataclasses.dataclass(frozen=True)
+class Waiting:
+    """The place in line of one that was told to wait. It holds the others up only for minutes after it asked, so that a
+    machine with room does not stand still. It keeps the place for longer, so that one that asks each half hour finds
+    it."""
+    since: float
+    asked: float  # the last time
+
+    def asked_within(self, seconds, now):
+        return 0 <= now - self.asked < seconds
+
+
+NO_NAME = ""  # in line, all that ask without a name are one
+
+
+@dataclasses.dataclass(frozen=True)
 class Turn:
     """What the last one that asked left. Until `until`, only `who` may start a worker, or nobody when who is None,
-    because one has just started. short_since: since when each Automation with no worker has found the memory short."""
+    because one has just started. short_since: since when each one with no worker has found the memory or the CPU
+    short. waiting: the Waiting of each one that was told to wait and has got no yes since."""
     who: str | None = None
     until: float = 0
     short_since: dict = dataclasses.field(default_factory=dict)
+    waiting: dict = dataclasses.field(default_factory=dict)
+
+    @classmethod
+    def of(cls, saved):
+        return cls(saved.get("who"), saved.get("until", 0), saved.get("short_since", {}),
+                   {who: Waiting(**place) for who, place in saved.get("waiting", {}).items()})
 
 
 def read_memory():
@@ -482,64 +510,98 @@ def read_memory():
         return Memory(_memory_free())
 
 
-def decide_worker(step, turn, who, idle, memory, now, limits=LIMITS):
+def read_cpu():
+    """The load average per CPU in percent, over the last 5 minutes, so that a short peak keeps no worker waiting."""
+    try:
+        with open(f"{PROC}/loadavg", encoding="ascii") as f:
+            load = _number(r"^\S+ ([\d.]+) ", f.read())
+    except FileNotFoundError:
+        load = os.getloadavg()[1]
+    return load / (os.cpu_count() or 1) * 100
+
+
+def next_in_line(waiting):
+    """Which of those in waiting, {who: Waiting}, starts the next worker: the one that has waited longest. Nothing else
+    puts them in an order."""
+    return min(waiting, key=lambda who: waiting[who].since)
+
+
+def _short_of(memory, cpu, limits):
+    """Why there is no room for one more worker, or None."""
+    if memory.free < limits.worker_memory:
+        return f"less than {limits.worker_memory / 2 ** 30:.0f} GB of memory is free"
+    if (memory.pressure or 0) >= limits.room["psi"][1]:
+        return "programs wait for memory"
+    if cpu is not None and cpu >= limits.worker_cpu:
+        return "the CPU has been too busy for the last 5 minutes"
+    return None
+
+
+def decide_worker(step, turn, who, idle, memory, cpu, now, limits=LIMITS):
     """(WorkerAnswer, the Turn it leaves). memory: None when it cannot be read. Then a turn is of no use, because it
-    only waits until the memory of a new worker shows."""
+    only waits until the memory of a new worker shows. cpu: None when it cannot be read. Then only the memory counts."""
     if memory is None:
         return WorkerAnswer(True, "the free memory cannot be read"), turn
-    need = limits.worker_memory
-    short = (f"less than {need / 2 ** 30:.0f} GB of memory is free" if memory.free < need else
-             "programs wait for memory" if (memory.pressure or 0) >= limits.room["psi"][1] else None)
+    short = _short_of(memory, cpu, limits)
     since, others = min(now, turn.short_since.get(who, now)), {k: v for k, v in turn.short_since.items() if k != who}
-    turn = dataclasses.replace(turn, short_since={**others, who: since} if short and idle else others)
+    me = who or NO_NAME
+    waiting = {one: place for one, place in turn.waiting.items() if place.asked_within(limits.worker_place, now)}
+    waiting[me] = Waiting(waiting[me].since if me in waiting else now, now)
+    first = me == next_in_line({one: place for one, place in waiting.items()
+                                if place.asked_within(limits.worker_holds_up, now)})
+    turn = dataclasses.replace(turn, short_since={**others, who: since} if short and idle else others, waiting=waiting)
     # A turn that starts in the future is of before the clock went back, and counts no more.
     kept = turn.until - max(limits.worker_turn, limits.start_gap) <= now < turn.until
-    mine = who is not None and turn.who == who
-    if kept and not mine:
+    if kept and (who is None or turn.who != who):
         why = "another Automation is about to start one" if turn.who else "another one has only just started"
-        return WorkerAnswer(False, why, memory, soon=not short), turn
-    if step == RESERVE and mine and turn.until <= now < turn.until + limits.worker_turn:
-        return WorkerAnswer(False, "its last turn ran out unused, so others come first", memory), turn
+        return WorkerAnswer(False, why, memory, soon=first and not short), turn
     # Its own turn is a promise: the agent it woke takes memory too, and would be refused for that again and again.
-    if short and not (kept or idle and now - since >= limits.worker_longest_wait):
-        return WorkerAnswer(False, short, memory), turn
+    if not kept:
+        if short and not (idle and now - since >= limits.worker_longest_wait):
+            return WorkerAnswer(False, short, memory), turn
+        if not short and not first:
+            return WorkerAnswer(False, "another one has waited longer", memory), turn
+    del waiting[me]
     if step == START:
-        turn = Turn(None, now + limits.start_gap, others)
+        turn = Turn(None, now + limits.start_gap, others, waiting)
     elif step == RESERVE and not kept:  # asking again makes its own turn no longer
         turn = dataclasses.replace(turn, who=who, until=now + limits.worker_turn)
-    why = "it is its turn" if kept else "memory was short for too long" if short else "there is room"
+    why = "it is its turn" if kept else "there was no room for too long" if short else "there is room"
     return WorkerAnswer(True, why, memory), turn
 
 
-def ask_for_worker(step, who=None, idle=False, place=None, read=read_memory, limits=LIMITS, wall=time.time):
-    """The WorkerAnswer to whether one more AI worker may start now. who: the folder an Automation keeps its state in,
-    which RESERVE needs. idle: it has work, and none of its workers run. Then short memory keeps it waiting for
-    worker_longest_wait, and no longer, or it would never start on a machine that has no more memory to give. Never
-    waits longer than a moment, and never raises."""
+def ask_for_worker(step, who=None, idle=False, place=None, read=read_memory, read_busy=read_cpu, limits=LIMITS,
+                   wall=time.time):
+    """The WorkerAnswer to whether one more AI worker may start now. who: a name of the one that asks, or the folder an
+    Automation keeps its state in. RESERVE needs it. idle: it has work, and none of its workers run. Then short memory
+    or CPU keeps it waiting for worker_longest_wait, and no longer, or it would never start on a machine that has no
+    more to give. Never waits longer than a moment, and never raises."""
     if os.environ.get(SKIP):
         return WorkerAnswer(True, f"{SKIP} is set")
-    place, who = place or Place(), who and os.path.realpath(who)
+    place, who = place or Place(), os.path.realpath(who) if who and os.path.isabs(who) else who
     log = Log(place, who, wall, say, (place.worker_log, place.old_worker_log))
-    memory = None
+    memory = cpu = None
     try:
         place.create()
         try:
             memory = read()
         except (OSError, ValueError) as e:
             log.trouble("memory-unreadable", e)
+        try:
+            cpu = read_busy()
+        except (OSError, ValueError) as e:
+            log.trouble("cpu-unreadable", e)
         with open(place.worker_turn, "a+", encoding="utf-8") as f:
             _lock_soon(f)
             f.seek(0)
-            saved = _parse(f.read())
-            answer, turn = decide_worker(step, Turn(saved.get("who"), saved.get("until", 0), saved.get("short_since", {})),
-                                         who, idle, memory, wall(), limits)
+            answer, turn = decide_worker(step, Turn.of(parse(f.read())), who, idle, memory, cpu, wall(), limits)
             if step != LOOK:
                 f.truncate(0)
                 f.write(json.dumps(dataclasses.asdict(turn)))
                 f.flush()
                 log.rotate(limits.log_bytes)
                 log.add("worker", step=step, start=answer.start, why=answer.why,
-                        memory=memory and dataclasses.asdict(memory))
+                        memory=memory and dataclasses.asdict(memory), cpu=cpu)
         return answer
     except Exception as e:  # pylint: disable=broad-except # whatever it is, the work goes on
         log.trouble("gate-failed", f"{type(e).__name__}: {e}. The worker starts without a turn")
@@ -588,7 +650,7 @@ def run(command, place, machine, limits=LIMITS):
         if slot:
             slot.close()
     if outcome == "timeout":
-        say(f"stopped the command and what it started, because it took over {_duration(limits.longest_run)}")
+        say(f"stopped the command and what it started, because it took over {duration(limits.longest_run)}")
     log.add("end", outcome=outcome, code=code)
     return code
 
@@ -634,7 +696,7 @@ def _stop_all(child, mark, machine, limits, told):
         stop_at = machine.steady() + limits.stop_grace
         while machine.steady() < stop_at:
             child.poll()  # or it stays as a zombie
-            known = _processes_of({pid for pid in known if _alive(pid)}, mark)
+            known = _processes_of({pid for pid in known if alive(pid)}, mark)
             if not known:
                 return
             if number == signal.SIGKILL:
@@ -680,103 +742,17 @@ def _send(pid, number):
         pass
 
 
-# --- the report ---
-
-def report(place):
-    return "\n".join([_report_runs(place), *_report_workers(place)])
-
-
-def _lines(*paths):
-    lines = []
-    for path in paths:
-        try:
-            with open(path, encoding="utf-8") as f:
-                lines += [_parse(line) for line in f]
-        except FileNotFoundError:
-            pass
-    return lines
-
-
-def _times(lines):
-    times = [time.strftime("%Y-%m-%d %H:%M", time.localtime(line["at"])) for line in lines if "at" in line]
-    return f"from {times[0]} to {times[-1]}"
-
-
-def _report_workers(place):
-    lines = _lines(place.old_worker_log, place.worker_log)
-    if not lines:
-        return ["No AI worker asked for a start."]
-    asked = [line for line in lines if line.get("event") == "worker"]
-    starts = collections.Counter(line["why"] for line in asked if line["start"] and line["step"] == START)
-    waits = collections.Counter(line["why"] for line in asked if not line["start"])
-    troubles = collections.Counter(line["kind"] for line in lines if line.get("event") == "trouble")
-    return [f"{sum(starts.values())} AI workers started {_times(lines)}",
-            f"  why they started: {_counts(starts) or 'none'}",
-            f"  told to wait {sum(waits.values())} times: {_counts(waits) or 'never'}",
-            f"  exceptions: {_counts(troubles) or 'none'}"]
-
-
-def _report_runs(place):
-    lines = _lines(place.old_log, place.log)
-    runs, troubles = {}, collections.Counter()
-    left = set()
-    for line in lines:
-        event = line.get("event")
-        if event == "wait":
-            runs[line["run"]] = {event: line}
-        elif event == "trouble":
-            if line["kind"] == "lock-left":
-                left.add(line["about"])
-            else:
-                troubles[line["kind"]] += 1
-        elif line.get("run") in runs:
-            runs[line["run"]][event] = line
-    if not lines:
-        return f"No runs in {place.path}."
-
-    ends = collections.Counter(_state(events) for events in runs.values())
-    starts = [events["start"] for events in runs.values() if "start" in events]
-    at_once = collections.Counter(start["others"] + 1 for start in starts)
-    waits = [start["waited"] for start in starts]
-    whys = collections.Counter(start["why"] for start in starts)
-    out = [f"{len(runs)} runs {_times(lines)} ({place.path})",
-           f"  how they ended: {_counts(ends)}",
-           f"  why they started: {_counts(whys)}"]
-    if waits:
-        out.append(f"  waited: median {_duration(statistics.median(waits))}, longest {_duration(max(waits))}, "
-                   f"{sum(wait >= 1 for wait in waits)} of {len(waits)} at all")
-        out.append(f"  running at once, counted at each start: most {max(at_once)}; "
-                   + ", ".join(f"{n} at once {count} times" for n, count in sorted(at_once.items())))
-    for name in ("timeout", "interrupted", NO_END):
-        if ends[name]:
-            troubles[name] = ends[name]
-    out.append(f"  exceptions: {_counts(troubles) or 'none'}")
-    out.append(f"  locks that something may have kept after its run: {len(left)}")
-    return "\n".join(out)
-
-
-NO_END = "no end in the log"
-
-
-def _state(events):
-    if "end" in events:
-        return events["end"]["outcome"]
-    if _alive(events["wait"]["pid"]):
-        return "running now" if "start" in events else "waiting now"
-    return NO_END
-
-
-def _counts(counter):
-    return ", ".join(f"{name} {count}" for name, count in counter.most_common())
-
-
 def main(limits=LIMITS):
     parser = argparse.ArgumentParser(description="One start of heavy work at a time on this machine.")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("check", help="exits 0: this Python can run the gate")
     actions.add_parser("report", help="sums up the logs")
-    actions.add_parser("worker", help="exits 0 when one more AI worker may start now, and 1 when it has to wait; the "
-                       "next one then waits a minute").add_argument("--look", action="store_true", help="only ask")
+    worker = actions.add_parser("worker", help="exits 0 when one more AI worker may start now, and the next one then "
+                                "waits a minute; exits 1 when it has to wait, and holds the others up for 5 minutes")
+    worker.add_argument("--who", help="a name of your own, the same each time you ask: your place in line")
+    worker.add_argument("--running", action="store_true", help="a worker of yours runs already, so no start after "
+                        "half an hour without room")
+    worker.add_argument("--look", action="store_true", help="only ask")
     actions.add_parser("run", help="waits for a turn and runs the command").add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.action == "run":
@@ -786,11 +762,13 @@ def main(limits=LIMITS):
             os.kill(os.getpid(), -code)
         return code
     if args.action == "worker":
-        answer = ask_for_worker(LOOK if args.look else START, limits=limits)
+        answer = ask_for_worker(LOOK if args.look else START, args.who, idle=bool(args.who) and not args.running,
+                                limits=limits)
         print(answer)
         return 0 if answer.start else 1
     if args.action == "report":
-        print(report(Place()))
+        import gate_report  # pylint: disable=import-outside-toplevel # `python3 -I` runs the rest without other files
+        print(gate_report.report(Place()))
     return 0
 
 

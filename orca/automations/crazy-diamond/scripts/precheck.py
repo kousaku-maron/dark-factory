@@ -34,7 +34,7 @@ It asks Orca about the workers that workers.json says run (worker_runs.py). The 
 report handled is queued again, and after too many of them it goes to the owner as a worker_lost event. The PR of a
 worker that stopped because someone else pushed is queued again too, with the changes that are still there.
 
-A queued PR that may start wakes an agent only when the memory of this machine has room for one more worker
+A queued PR that may start wakes an agent only when this machine has room for one more worker
 (machine_gate.py, which writes in a folder of its own under /tmp).
 
 It writes outlook.json for moody-blues once all its other files are written (outlook.py).

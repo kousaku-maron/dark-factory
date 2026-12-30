@@ -38,7 +38,7 @@ DARK_FACTORY_GATE=off ./dev/run-all.sh --changed
 python3 orca/lib/machine_gate.py report
 ```
 
-鍵と記録は `/tmp/dark-factory-gate-<uid>/` にあり、再起動すると消えることがあります。report は、[メモリの空きを聞いた AI の worker](./orca/README.ja.md#worker-をもう1人始めるメモリがあるか) も数えます。上の数値は、`machine_gate.py` の先頭にある `Limits` にまとまっています。同じ利用者のすべての作業フォルダが、1 つの順番待ちを共有します。ただし、この仕組みが入る前の作業フォルダは、待たずに流します。
+鍵と記録は `/tmp/dark-factory-gate-<uid>/` にあり、再起動すると消えることがあります。report は、[空きを聞いた AI の worker](./orca/README.ja.md#worker-をもう1人始める空きがあるか) も数えます。上の数値は、`machine_gate.py` の先頭にある `Limits` にまとまっています。同じ利用者のすべての作業フォルダが、1 つの順番待ちを共有します。ただし、この仕組みが入る前の作業フォルダは、待たずに流します。
 
 ## `orca/` の中で読んでよいもの
 

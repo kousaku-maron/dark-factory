@@ -189,7 +189,7 @@ PR に worker が付く時期は、2 つの別々の判断で決まる。`state.
 
 crazy-diamond の状態は、`crazy_diamond_outlook` に書いたファイルから読む。crazy-diamond のプログラムは何も動かさない。設定がなければ、crazy-diamond のために待つ PR はない。単独の PR、別々のスタック、同じベースブランチから分かれた PR は、互いに待たない。輪になって積まれた PR も互いに待たない。fork からの PR は、どの PR の下にもないものとして扱う。
 
-**枠が空いているか。** `max_parallel_workers` は、PC の負荷と利用枠を守る安全弁で、順番を決めるものではない。始めてよいのに枠がない PR は、列に残る。worker が 1 つ終われば、ほかの worker を待たずに、次の precheck がいちばん長く待った PR を始める。1 つの PR に worker が 2 つ付くことはない。枠があっても、[worker をもう1人始めるメモリがない](../../README.ja.md#worker-をもう1人始めるメモリがあるか)間は待つ。
+**枠が空いているか。** `max_parallel_workers` は、PC の負荷と利用枠を守る安全弁で、順番を決めるものではない。始めてよいのに枠がない PR は、列に残る。worker が 1 つ終われば、ほかの worker を待たずに、次の precheck がいちばん長く待った PR を始める。1 つの PR に worker が 2 つ付くことはない。枠があっても、[worker をもう1人始める空きがない](../../README.ja.md#worker-をもう1人始める空きがあるか)間は待つ。
 
 ### crazy-diamond の状態が読めないとき
 
@@ -436,8 +436,8 @@ python3 scripts/moody-blues/precheck.py --home . [--agent ID] [--skills-home DIR
 
 | 終了コード | 意味 |
 |---|---|
-| 0 | 検証する PR、空き枠、worker を始めるメモリがそろっているか、足りないスキルや読めない `outlook.json` を知らせる必要があり、`state/moody-blues/pending.json` を書いた（`--dry-run` 時は、書くはずだった） |
-| 1 | 対象なし、空き枠なし、worker を始めるメモリなし、実行中（`pending.json` ができてから 15 分以内、またはほかのコマンドが 10 秒を超えて `state.lock` を持っている）、または初回 baseline を記録した |
+| 0 | 検証する PR、空き枠、worker を始める空きがそろっているか、足りないスキルや読めない `outlook.json` を知らせる必要があり、`state/moody-blues/pending.json` を書いた（`--dry-run` 時は、書くはずだった） |
+| 1 | 対象なし、空き枠なし、worker を始める空きなし、実行中（`pending.json` ができてから 15 分以内、またはほかのコマンドが 10 秒を超えて `state.lock` を持っている）、または初回 baseline を記録した |
 | 2 | 使い方の誤り |
 | 10 | 設定エラー（`report_to: github` で public のリポジトリがあるときも）、`seen.json` の形式不正、またはリポジトリが見つからない／読めない |
 | 11 | `gh` がログインしていない |
@@ -471,7 +471,7 @@ python3 scripts/moody-blues/state.py --home . earlier-findings <OWNER/REPO> <PR_
 python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUMBER> <SHA>
 ```
 
-`next` は、`pending.json` の先頭の PR を `workers.json` で実行中にし、worker に渡す内容を出力する。PR が残っていないか、枠がないか、メモリの空きを待つときは `1` で終わる。`pending.json` に `outlook_unreadable` があれば、`ack-outlook-unreadable` で伝えたことを記録するまで、それだけを出力する。`started` は worker の dispatch を記録し、`done` は記録を消す。`<run>` がもうその PR の worker でなければ、どちらも何も変えずに `1` で終わる。
+`next` は、`pending.json` の先頭の PR を `workers.json` で実行中にし、worker に渡す内容を出力する。PR が残っていないか、枠がないか、マシンの空きを待つときは `1` で終わる。`pending.json` に `outlook_unreadable` があれば、`ack-outlook-unreadable` で伝えたことを記録するまで、それだけを出力する。`started` は worker の dispatch を記録し、`done` は記録を消す。`<run>` がもうその PR の worker でなければ、どちらも何も変えずに `1` で終わる。
 
 `write-original` は `--input-file` または stdin から [原本](#原本) を保存し、そのパスを出力する。成功は `0`、その原本がすでにあれば `3`、入力が JSON でないとき、レビューのフォルダがないとき、`<run>` がもうその PR の worker でないときは `1`、使い方エラーは `2`。
 
