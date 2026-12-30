@@ -7,7 +7,7 @@ Writes <state>/state.json and <state>/pending.json.
     precheck.py [--home DIR] --baseline     record every ticket there now, with its issues, as never to be worked
                                             (source: notion only; one that reads GitHub starts with every open issue)
 
-A queued bundle with a free slot wakes an agent only when the memory of this machine has room for one more worker
+A queued bundle with a free slot wakes an agent only when this machine has room for one more worker
 (machine_gate.py, which writes in a folder of its own under /tmp). When only the turn of another worker is in the way,
 it wakes one too, and `state.py next` waits for that turn.
 

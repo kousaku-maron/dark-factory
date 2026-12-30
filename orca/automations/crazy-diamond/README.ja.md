@@ -450,7 +450,7 @@ authors:
 
 | 下の PR の状態 | 上の PR |
 |---|---|
-| worker を待っている（空き枠やメモリの空きを待つ間と、ほかの人の push のあとで次の precheck を待つ間も含む） | 待つ。最長 6 時間 |
+| worker を待っている（空き枠やマシンの空きを待つ間と、ほかの人の push のあとで次の precheck を待つ間も含む） | 待つ。最長 6 時間 |
 | worker が動いている | 待つ。最長 6 時間 |
 | まだどのエージェントも受け取っていない変化か verifier の指摘がある | 待つ |
 | チェックの1つが失敗し、ほかのチェックがまだ実行中 | 待つ。最長 6 時間 |
@@ -467,7 +467,7 @@ authors:
 
 単独の PR、別々のスタック、同じベースブランチから分かれた PR は、互いに待たない。輪になって積まれた PR も互いに待たない。fork からの PR は、どの PR の下にもないものとして扱う。
 
-**枠が空いているか。** `max_parallel_workers` は、PC の負荷と利用枠を守る安全弁で、順番を決めるものではない。始めてよいのに枠がない PR は、待ち行列に残る。worker が終わると古い順に始め、あとから来た変化が追い越すことはない。枠があっても、[worker をもう1人始めるメモリがない](../../README.ja.md#worker-をもう1人始めるメモリがあるか)間は待つ。
+**枠が空いているか。** `max_parallel_workers` は、PC の負荷と利用枠を守る安全弁で、順番を決めるものではない。始めてよいのに枠がない PR は、待ち行列に残る。worker が終わると古い順に始め、あとから来た変化が追い越すことはない。枠があっても、[worker をもう1人始める空きがない](../../README.ja.md#worker-をもう1人始める空きがあるか)間は待つ。
 
 ## 報告なしで終わった worker
 
@@ -533,7 +533,7 @@ python3 scripts/crazy-diamond/state.py --home . release example-org/example-app 
 orca automations edit <id> --enabled
 ```
 
-`automation-precheck.sh` がエージェントを起こすのは、変化があるとき、待っている PR に worker の枠とメモリの空きがあるとき、hold の期限が切れたとき、返信が残っていたとき、precheck が新しく止まったとき、Notion の列に新しく違うところが見つかったときだけ。エージェントは止まった理由を一度だけ、`state/crazy-diamond/stop.json` にリンクした item に書く。同じ理由で止まっている間は起こさない。列の違うところは一度だけ、`state/crazy-diamond/columns.json` にリンクした item に書く。
+`automation-precheck.sh` がエージェントを起こすのは、変化があるとき、待っている PR に worker の枠とマシンの空きがあるとき、hold の期限が切れたとき、返信が残っていたとき、precheck が新しく止まったとき、Notion の列に新しく違うところが見つかったときだけ。エージェントは止まった理由を一度だけ、`state/crazy-diamond/stop.json` にリンクした item に書く。同じ理由で止まっている間は起こさない。列の違うところは一度だけ、`state/crazy-diamond/columns.json` にリンクした item に書く。
 
 `--results-to none` で実行結果を bot の home にもチャットにも残さないので、エージェントの最後のメッセージは誰にも届かない。エージェントはどの実行も `NO_REPLY` で終える。オーナーに伝えることは Orca の item にだけ書き、item はPRごとに1つにする。item を足す前に `orca bot item list --link <PR の URL>` で同じものの item を探すので、同じPRについての次の実行も同じ item に書く。worker の結果は PR の item へのコメントにし、PR が open の間 item は Waiting のまま残す。オーナーの確認や判断が要るとき（下書きした返信を送る、設計の判断が要るマージ、`notify` の変化、precheck の停止）は、item を質問と選択肢つきの Needs you にする。オーナーにすることがない実行は何も書かない。
 

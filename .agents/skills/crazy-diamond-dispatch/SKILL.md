@@ -59,7 +59,7 @@ Read every result with the `/statechart` skill, and pass it `view.mjs` as the vi
 | `FixGoesUp` | A fix reaches every PR above, or the owner is told that it did not, unless a person holds a PR under it | An upper PR lacks a fix, and nobody knows |
 | `OneAtATime` | Breaks on purpose: at most one worker runs | While it held, PRs that are not in one stack would wait for each other |
 
-`QueuedStarts` and `FixGoesUp` assume weak fairness for `next`, for each worker that neither died nor hangs, for the precheck that gives up a dead worker, and for the 6 hours of `WAIT_LIMIT`. For `next`, that means that the memory and the CPU of the machine are no longer short once enough workers have ended, or that `worker_longest_wait` lets one start while none of its own runs. It also means that whoever has waited longer starts, or loses its place when it no longer asks. A worker that never ends, on a machine whose memory or CPU stays short for ever, does keep a queued PR waiting, so `StackHang` has no short memory.
+`QueuedStarts` and `FixGoesUp` assume weak fairness for `next`, for each worker that neither died nor hangs, for the precheck that gives up a dead worker, and for the 6 hours of `WAIT_LIMIT`. For `next`, that means that the memory and the CPU of the machine are no longer short once enough workers have ended, or that `worker_longest_wait` lets one start while none of its own runs. It also means that whoever has waited longer starts, or has not asked for 5 minutes. A worker that never ends, on a machine whose memory or CPU stays short for ever, does keep a queued PR waiting, so `StackHang` has no short memory.
 
 ## Configs and bounds of one PR
 

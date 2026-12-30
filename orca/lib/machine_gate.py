@@ -7,7 +7,7 @@
 An AI worker mostly waits for its model, but on a machine whose CPU is short for minutes, one more slows them all down.
 So ask_for_worker() looks at the memory now and at the CPU over the last 5 minutes. It never looks at the queue of the
 runs, because the heavy tests of a worker wait in that queue themselves. Whoever has waited longest comes first
-(next_in_line), and one that does not come back loses its place (Waiting). This file does not know who asks: an
+(next_in_line), but the others wait for it only while it keeps asking (Waiting). This file does not know who asks: an
 Automation and a chat are both only a name.
 
 Everything is in one folder per machine and user (Place), which may vanish at any time nothing runs:
@@ -73,8 +73,8 @@ class Limits:
     worker_cpu: float = 400
     worker_turn: float = 120  # for the agent a precheck wakes: 9 of 10 ask for their first worker within 56 seconds
     worker_longest_wait: float = 30 * 60  # of short memory or CPU, for one none of whose workers run
-    worker_asks_every: float = 30 * 60  # the longest time between two asks of one that keeps its place in line
-    worker_late: float = 5 * 60  # by how much an ask may come later than that
+    worker_holds_up: float = 5 * 60  # after its last ask, one that waits lets the others go first
+    worker_place: float = 2 * 3600  # after its last ask, one that waits has gone, and comes back as a new one
 
 
 LIMITS = Limits()
@@ -474,20 +474,14 @@ class WorkerAnswer(Answer):
 
 @dataclasses.dataclass(frozen=True)
 class Waiting:
-    """The place in line of one that was told to wait. It keeps the place for as long as it usually takes to ask again,
-    and a little longer. So one that asks each minute and has no more work holds the others up for minutes, and one that
-    asks each half hour still finds its place."""
+    """The place in line of one that was told to wait. It holds the others up only for minutes after it asked, so that a
+    machine with room does not stand still. It keeps the place for longer, so that one that asks each half hour finds
+    it."""
     since: float
     asked: float  # the last time
-    every: float  # seconds between its asks
 
-    def here(self, now, limits):
-        return 0 <= now - self.asked < self.every + limits.worker_late
-
-    def ask_again(self, step, now, limits):
-        # Only a precheck comes on a schedule. The agent it wakes asks soon after it.
-        every = min(now - self.asked, limits.worker_asks_every) if step == RESERVE else self.every
-        return Waiting(self.since, now, every)
+    def asked_within(self, seconds, now):
+        return 0 <= now - self.asked < seconds
 
 
 NO_NAME = ""  # in line, all that ask without a name are one
@@ -543,7 +537,7 @@ def _short_of(memory, cpu, limits):
     return None
 
 
-def decide_worker(step, turn, who, idle, every, memory, cpu, now, limits=LIMITS):
+def decide_worker(step, turn, who, idle, memory, cpu, now, limits=LIMITS):
     """(WorkerAnswer, the Turn it leaves). memory: None when it cannot be read. Then a turn is of no use, because it
     only waits until the memory of a new worker shows. cpu: None when it cannot be read. Then only the memory counts."""
     if memory is None:
@@ -551,9 +545,10 @@ def decide_worker(step, turn, who, idle, every, memory, cpu, now, limits=LIMITS)
     short = _short_of(memory, cpu, limits)
     since, others = min(now, turn.short_since.get(who, now)), {k: v for k, v in turn.short_since.items() if k != who}
     me = who or NO_NAME
-    waiting = {one: place for one, place in turn.waiting.items() if place.here(now, limits)}
-    waiting[me] = waiting[me].ask_again(step, now, limits) if me in waiting else Waiting(now, now, every)
-    first = next_in_line(waiting) == me
+    waiting = {one: place for one, place in turn.waiting.items() if place.asked_within(limits.worker_place, now)}
+    waiting[me] = Waiting(waiting[me].since if me in waiting else now, now)
+    first = me == next_in_line({one: place for one, place in waiting.items()
+                                if place.asked_within(limits.worker_holds_up, now)})
     turn = dataclasses.replace(turn, short_since={**others, who: since} if short and idle else others, waiting=waiting)
     # A turn that starts in the future is of before the clock went back, and counts no more.
     kept = turn.until - max(limits.worker_turn, limits.start_gap) <= now < turn.until
@@ -575,13 +570,12 @@ def decide_worker(step, turn, who, idle, every, memory, cpu, now, limits=LIMITS)
     return WorkerAnswer(True, why, memory), turn
 
 
-def ask_for_worker(step, who=None, idle=False, every=LIMITS.worker_asks_every, place=None, read=read_memory,
-                   read_busy=read_cpu, limits=LIMITS, wall=time.time):
+def ask_for_worker(step, who=None, idle=False, place=None, read=read_memory, read_busy=read_cpu, limits=LIMITS,
+                   wall=time.time):
     """The WorkerAnswer to whether one more AI worker may start now. who: a name of the one that asks, or the folder an
     Automation keeps its state in. RESERVE needs it. idle: it has work, and none of its workers run. Then short memory
     or CPU keeps it waiting for worker_longest_wait, and no longer, or it would never start on a machine that has no
-    more to give. every: after how many seconds it asks again, until its RESERVEs show it. Never waits longer than a
-    moment, and never raises."""
+    more to give. Never waits longer than a moment, and never raises."""
     if os.environ.get(SKIP):
         return WorkerAnswer(True, f"{SKIP} is set")
     place, who = place or Place(), os.path.realpath(who) if who and os.path.isabs(who) else who
@@ -600,8 +594,7 @@ def ask_for_worker(step, who=None, idle=False, every=LIMITS.worker_asks_every, p
         with open(place.worker_turn, "a+", encoding="utf-8") as f:
             _lock_soon(f)
             f.seek(0)
-            answer, turn = decide_worker(step, Turn.of(parse(f.read())), who, idle, every, memory, cpu, wall(),
-                                         limits)
+            answer, turn = decide_worker(step, Turn.of(parse(f.read())), who, idle, memory, cpu, wall(), limits)
             if step != LOOK:
                 f.truncate(0)
                 f.write(json.dumps(dataclasses.asdict(turn)))
@@ -755,7 +748,7 @@ def main(limits=LIMITS):
     actions.add_parser("check", help="exits 0: this Python can run the gate")
     actions.add_parser("report", help="sums up the logs")
     worker = actions.add_parser("worker", help="exits 0 when one more AI worker may start now, and the next one then "
-                                "waits a minute; exits 1 when it has to wait, and keeps its place for 5 minutes")
+                                "waits a minute; exits 1 when it has to wait, and holds the others up for 5 minutes")
     worker.add_argument("--who", help="a name of your own, the same each time you ask: your place in line")
     worker.add_argument("--running", action="store_true", help="a worker of yours runs already, so no start after "
                         "half an hour without room")
@@ -770,7 +763,7 @@ def main(limits=LIMITS):
         return code
     if args.action == "worker":
         answer = ask_for_worker(LOOK if args.look else START, args.who, idle=bool(args.who) and not args.running,
-                                every=0, limits=limits)
+                                limits=limits)
         print(answer)
         return 0 if answer.start else 1
     if args.action == "report":

@@ -430,7 +430,7 @@ def own_work_on_first(cfg, ledger):
 
 
 def wait_for_turn(cfg, state):
-    """While a worker that another Automation or this one started keeps the turn, and there is memory. The next precheck
+    """While a worker that another Automation or this one started keeps the turn, and there is room. The next precheck
     comes only after half an hour, so that a bundle that waited for it would hardly ever run beside another one."""
     ledger = work_ledger.read_ledger(state)
     running = len(work_ledger.bundles(ledger, (work_ledger.RUNNING,)))

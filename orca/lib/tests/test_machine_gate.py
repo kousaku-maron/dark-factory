@@ -343,30 +343,25 @@ class AskForWorker(Case):
         for who in "bca":
             self.assert_starts(self.ask(START, who, after=60))
 
-    def test_one_that_asks_each_half_hour_keeps_its_place(self):
+    def test_one_that_waits_holds_the_others_up_for_5_minutes_after_it_asked(self):
         self.ask(RESERVE, "a", self.SHORT)
-        for _ in range(29):
-            self.assertEqual(self.ask(RESERVE, "b", after=60), self.BEHIND)
-        self.assert_starts(self.ask(RESERVE, "a", after=180))
-
-    def test_one_that_asked_each_minute_and_no_longer_does_holds_the_others_up_for_6_minutes(self):
-        for _ in range(3):
-            self.ask(RESERVE, "a", self.SHORT, after=60)
-        self.assertEqual(self.ask(RESERVE, "b", after=359), self.BEHIND)
+        self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=600), self.WAITS_FOR_MEMORY)
+        self.assertEqual(self.ask(RESERVE, "b", after=299), self.BEHIND)
         self.assert_starts(self.ask(RESERVE, "b", after=1))
-        self.assertEqual(self.ask(RESERVE, "a"), self.OTHER_TURN)
 
-    def test_one_that_asked_once_and_never_again_holds_the_others_up_for_35_minutes(self):
+    def test_one_that_asks_each_half_hour_still_comes_before_those_that_began_to_wait_later(self):
         self.ask(RESERVE, "a", self.SHORT)
-        for _ in range(34):
-            self.assertEqual(self.ask(RESERVE, "b", after=60), self.BEHIND)
-        self.assert_starts(self.ask(RESERVE, "b", after=60))
-
-    def test_an_ask_of_the_agent_does_not_shorten_how_long_its_precheck_keeps_the_place(self):
-        self.ask(RESERVE, "a", self.SHORT)
-        self.ask(START, "a", self.SHORT, after=30)
-        self.assertEqual(self.ask(RESERVE, "b", after=1800), self.BEHIND)
+        self.assertEqual(self.ask(RESERVE, "b", self.SHORT, after=60), self.WAITS_FOR_MEMORY)
+        self.assert_starts(self.ask(START, "b", after=300))
+        for who in "bc":
+            self.assertEqual(self.ask(RESERVE, who, self.SHORT, after=720), self.WAITS_FOR_MEMORY)
         self.assert_starts(self.ask(RESERVE, "a"))
+
+    def test_one_that_has_not_asked_for_2_hours_comes_back_as_a_new_one(self):
+        self.ask(RESERVE, "a", self.SHORT)
+        self.ask(RESERVE, "b", self.SHORT, after=7199)
+        self.assertEqual(self.ask(LOOK, "a"), Answer(True, "there is room"))
+        self.assertEqual(self.ask(RESERVE, "a", after=1), self.BEHIND)
 
     def test_the_limit_without_room_does_not_wait_for_the_place_in_line(self):
         self.ask(RESERVE, "a", self.SHORT)
@@ -374,9 +369,9 @@ class AskForWorker(Case):
         self.assert_starts(self.ask(RESERVE, "b", self.SHORT, after=1800, idle=True), "there was no room for too long")
 
     def test_those_without_a_name_share_a_place_in_line(self):
-        self.ask(START, memory=self.SHORT, every=0)
+        self.ask(START, memory=self.SHORT)
         self.assertEqual(self.ask(RESERVE, "b", after=60), self.BEHIND)
-        self.assert_starts(self.ask(START, every=0))
+        self.assert_starts(self.ask(START))
 
     def command(self, *arguments, free=8, cpu=0):
         """Runs the command `worker` on a machine with this much memory (GB) and load of the CPU (percent)."""
@@ -417,7 +412,7 @@ class AskForWorker(Case):
         self.assertEqual(self.said_by("--who", "another chat"), (1, self.BEHIND.why))
         self.assert_starts(self.ask(START, "a", after=30))
 
-    def test_the_command_that_does_not_ask_again_loses_its_place_after_5_minutes(self):
+    def test_the_command_that_does_not_ask_again_holds_the_others_up_for_5_minutes(self):
         self.said_by("--who", "chat", free=1)
         self.now = time.time()
         self.assertEqual(self.ask(RESERVE, "a", after=290), self.BEHIND)

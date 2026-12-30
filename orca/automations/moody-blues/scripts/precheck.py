@@ -11,7 +11,7 @@ path_globs (fetching paginated PR files only when a PR has more than 100 changed
 an immutable artifact already exists for the PR's current head_sha. turns.decide says which of them may be verified now: a
 stack goes from the bottom up. It has no I/O: facts.py reads what it needs to know, and this file does what it answers.
 A PR whose own diff is the verified one gets its artifact here, without a worker (carry_over.py). The others go to
-pending.json when a worker slot is free and the memory of this machine has room for one more worker (machine_gate.py,
+pending.json when a worker slot is free and this machine has room for one more worker (machine_gate.py,
 which writes in a folder of its own under /tmp).
 
 What crazy-diamond will still do on the PRs is in the file `crazy_diamond_outlook` names. While that cannot be read, the
@@ -194,7 +194,7 @@ def try_carry_over(cfg, pr, decided, stop_at) -> turns.Compared:
 
 
 def look_and_carry_over(cfg, prs, known, decided) -> tuple[turns.Facts, turns.AskMemory | turns.Finish]:
-    """Does what turns.decide answers, until only the memory of this machine is open. Returns the facts it knows by then,
+    """Does what turns.decide answers, until only the room on this machine is open. Returns the facts it knows by then,
     and the answer to them. prs is {key: model.PR}, and decided comes from facts.read_outlook."""
     while True:
         answer = turns.decide(known)
