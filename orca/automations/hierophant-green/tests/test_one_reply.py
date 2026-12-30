@@ -83,6 +83,36 @@ sys.exit(code)
         with open(config, "w", encoding="utf-8") as f:
             f.write(before)
 
+    def asked(self, minutes_ago, text, user=ALICE):
+        return dict(msg(0, user, text), ts=f"{time.time() - minutes_ago * 60:.6f}")
+
+    def registered_hours_ago(self, *messages, hours=5):
+        """A run that these messages woke, in a thread registered hours ago, so that the deadline can come after them."""
+        threads = self.state("threads.json")
+        threads["threads"][0]["created_at"] = hierophant.iso(hierophant.now() - datetime.timedelta(hours=hours))
+        self.save("threads.json", threads)
+        self.wake(*messages)
+
+    def unanswered(self):
+        return {k: [m["text"] for m in v]
+                for k, v in json.loads(self.ok("state.py", "show").stdout)["unanswered"].items()}
+
+    def lost(self, message=FIRST, *, posted):
+        """A run whose adapter fails with no word on whether the reply to the message is in the thread."""
+        run_adapter = hierophant.run_adapter
+
+        def lose(*args):
+            if posted:
+                run_adapter(*args)
+            raise hierophant.AdapterError("adapter", "cannot run it: timed out after 120 seconds")
+        if self.state("pending.json") is None:
+            self.wake(message)
+        with mock.patch.object(hierophant, "run_adapter", lose):
+            code, _, err = self.main(slack, *self.command(message)[1:])
+        self.assertEqual(code, 1)
+        self.assertIn("nobody knows whether the reply is in the thread", err)
+        self.end_run()
+
 
 class TwoRuns(OneReply):
     def test_only_one_of_two_that_post_at_the_same_time_does(self):
@@ -163,22 +193,6 @@ class Dies(OneReply):
         self.threads({ID: [PARENT, FIRST, msg(9, ALICE, "one more?")]})
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual(self.new_texts(), ["one more?"])
-
-    def lost(self, message=FIRST, *, posted):
-        """A run whose adapter fails with no word on whether the reply to the message is in the thread."""
-        run_adapter = hierophant.run_adapter
-
-        def lose(*args):
-            if posted:
-                run_adapter(*args)
-            raise hierophant.AdapterError("adapter", "cannot run it: timed out after 120 seconds")
-        if self.state("pending.json") is None:
-            self.wake(message)
-        with mock.patch.object(hierophant, "run_adapter", lose):
-            code, _, err = self.main(slack, *self.command(message)[1:])
-        self.assertEqual(code, 1)
-        self.assertIn("nobody knows whether the reply is in the thread", err)
-        self.end_run()
 
     def answer_through(self, script):
         """main(slack post) with an adapter that only runs this shell script."""
@@ -344,10 +358,6 @@ class Dies(OneReply):
                 read = json.loads(self.ok("slack.py", "read", ID).stdout)
                 self.assertEqual([m["text"] for m in read["messages"]], ["parent", "question?"] + ["answer"] * posted)
 
-    def unanswered(self):
-        return {k: [m["text"] for m in v]
-                for k, v in json.loads(self.ok("state.py", "show").stdout)["unanswered"].items()}
-
     def test_the_run_that_reports_an_expiry_is_told_what_a_run_was_too_late_to_answer(self):
         self.lost(posted=False)
         self.later(minutes=11)
@@ -389,16 +399,6 @@ class Dies(OneReply):
                 self.assertEqual(self.precheck().returncode, 0)
                 mine = ["mine?"] if reply_to_owner == "true" else []
                 self.assertEqual(self.unanswered(), {ID: mine + ["another question?"]})
-
-    def asked(self, minutes_ago, text, user=ALICE):
-        return dict(msg(0, user, text), ts=f"{time.time() - minutes_ago * 60:.6f}")
-
-    def registered_hours_ago(self, *messages):
-        """A run that these messages woke, in a thread registered 5 hours ago, so that the deadline can come after them."""
-        threads = self.state("threads.json")
-        threads["threads"][0]["created_at"] = hierophant.iso(hierophant.now() - datetime.timedelta(hours=5))
-        self.save("threads.json", threads)
-        self.wake(*messages)
 
     def read_and_told(self):
         """What the run that reports the end is told once it has read the thread, as SKILL.md says."""
