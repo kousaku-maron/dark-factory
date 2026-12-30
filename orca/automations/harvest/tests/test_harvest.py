@@ -3,6 +3,7 @@
 Every test runs the real scripts as subprocesses in a temporary bot home with the fakes, and asserts exit
 codes, state files, and output. Run: python3 -m unittest discover -s tests (tests/test-harvest.sh).
 """
+import contextlib
 import datetime
 import fcntl
 import json
@@ -1381,6 +1382,60 @@ class FixStatusTest(FixStatusHome):
         del self.tracker["kill_after_write"]
         self.landed("Done")
         self.tracker["tickets"][0]["in_view"] = False  # a view that leaves Done out
+        self.events()
+        self.assertNotIn("pending", self.read("observed"))
+
+    @contextlib.contextmanager
+    def view_read_in_part(self):
+        """Every run in the block runs out of its time budget before it reads T1."""
+        before = [ticket(f"{i:032x}", "Done") for i in range(4, 104)]
+        self.tracker["tickets"] = before + self.tracker["tickets"]
+        self.tracker["budget_pages"] = 1
+        try:
+            yield
+        finally:
+            self.tracker["tickets"] = self.tracker["tickets"][len(before):]
+            del self.tracker["budget_pages"]
+
+    def write_done_and_die(self):
+        """The PR lands, and a run writes Done and dies before it saves anything more."""
+        self.gh["items"] = [pr(2, state="MERGED", merged_at="2026-12-12T00:00:00Z")]
+        self.tracker["kill_after_write"] = True
+        self.precheck()
+        del self.tracker["kill_after_write"]
+        self.landed("Done")
+        self.assertEqual(self.written(), [{"id": T1, "status": "Done"}])
+
+    def test_a_status_set_back_after_a_dead_runs_write_is_asked_about_though_a_run_between_did_not_read_it(self):
+        for person in (OWNER, OTHER):
+            with self.subTest(person=person):
+                self.setUp()
+                self.write_done_and_die()
+                self.edit("In progress", person)
+                with self.view_read_in_part():
+                    self.assertEqual(self.events(), {})
+                events = self.events()
+                self.assertEqual(len(self.writes()), 1)
+                self.assertEqual({k: (e["action"], e["cause"]) for k, e in events.items()},
+                                 {f"status_mismatch:{T1}:landed:In progress": ("ask", "unknown")})
+
+    def test_a_dead_runs_write_is_harvests_though_a_run_between_did_not_read_its_ticket(self):
+        self.write_done_and_die()
+        with self.view_read_in_part():
+            self.assertEqual(self.events(), {})
+        self.gh["items"] = [pr(2, draft=True)]
+        self.assertEqual(self.events(), {})  # GitHub moved on from harvest's own Done: nobody to ask
+        self.assertEqual([w["status"] for w in self.writes()], ["Done", "In progress"])
+
+    def test_pending_writes_do_not_pile_up_while_the_view_is_read_in_part_and_go_with_their_ticket(self):
+        self.write_done_and_die()
+        pending = self.read("observed")["pending"]
+        self.assertEqual(list(pending), [f"status_mismatch:{T1}:landed:In progress"])
+        with self.view_read_in_part():
+            for _ in range(3):
+                self.events()
+                self.assertEqual(self.read("observed")["pending"], pending)
+        self.tracker["tickets"] = []  # the ticket is deleted
         self.events()
         self.assertNotIn("pending", self.read("observed"))
 
