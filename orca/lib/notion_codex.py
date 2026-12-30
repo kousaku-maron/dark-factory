@@ -8,7 +8,6 @@ import mimetypes
 import os
 import re
 import urllib.parse
-import urllib.request
 import uuid
 
 from codex_connector import ToolError, resolve_link
@@ -246,6 +245,7 @@ class NotionSession:
 
     def upload(self, path):
         """Uploads a local file to Notion; returns the Markdown that places it on a page."""
+        import urllib.request  # slow to load, and few runs upload
         name = os.path.basename(path)
         args = {"filename": name}
         if media_type(name):

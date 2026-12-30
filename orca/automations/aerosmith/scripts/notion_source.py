@@ -13,7 +13,6 @@ task as skipped. When Jev fails or times out, that task and the rest of the run'
 import adapter_runner
 import aerosmith  # noqa: F401  (puts orca/lib on sys.path)
 import github
-import jev
 import notion_tickets
 import state_files
 import work_ledger
@@ -205,6 +204,7 @@ def read_jev_key(cfg):
     """Jev's API key, or None when Jev is not enabled. Raises Stop when there is no key."""
     if not cfg.jev.enabled:
         return None
+    import jev  # slow to load, and only a bot with jev.enabled uses it
     try:
         return jev.read_key(cfg.jev.api_key_file)
     except jev.MissingKey as e:
@@ -216,6 +216,7 @@ def label_body_tasks(home, cfg, key, ledger, added, bodies):
     unlabeled, so one outage costs one timeout per run."""
     if not cfg.jev.enabled:
         return
+    import jev
     for tid in [t for t in added if ledger["tasks"][t]["kind"] == work_ledger.BODY]:
         task = ledger["tasks"][tid]
         try:
