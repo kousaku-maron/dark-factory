@@ -61,6 +61,13 @@ Never run one before. A run that told something and died before it acknowledged 
 
 ## 0. Check why you woke
 
+First run `ls state/aerosmith/crashes/*.txt`, whether there is something else to do or not. Each file it lists is about a crash of this Automation's Python that the owner has not heard of: a script that did not load, an exception nobody caught, or a process that was killed. For each one:
+
+1. Find or add the Orca item that links `$PWD/state/aerosmith/crashes`, as in "Telling the owner". Set it to Needs you. Say when it crashed, what the last line of the traceback says and in which file and line, and that aerosmith may do nothing until this is fixed. Ask whether the cause is fixed. Leave out what the open item already says.
+2. Only then run `mv state/aerosmith/crashes/<id>.txt state/aerosmith/crashes/<id>.told`. Until then, the precheck wakes another run for it.
+
+Then go on. When a `python3` command of this skill prints a traceback instead of its answer, its exit code means nothing: put the traceback on that same item, unless it is there already, and finish. When the owner answers that the cause is fixed, run `rm -f state/aerosmith/crashes/*.told`, so that a crash that is still there comes up again, and close the item with `orca bot item done <n>`.
+
 1. If `state/aerosmith/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put it once on the stop's item with Needs you, then run `python3 S/state.py ack-stop <since>` with the `since` that you read together with that `message`, and finish. When it exits 1 and says `stop.json is about another stop`, a precheck stopped again meanwhile: read `stop.json` again, put that one on its item too, and run `ack-stop` with its `since`. By `code`:
    - `14` (no baseline yet) or `16` (the data source has no last edited time property): see "Stops" in [notion.md](notion.md).
    - Any other: put the reason (`message`) and ask whether the owner fixed the cause.

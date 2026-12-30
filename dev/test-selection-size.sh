@@ -44,14 +44,15 @@ picks() {
 }
 
 A=orca/automations
-# What loads the settings of every bot, and so the code of each.
-SETTINGS="$A/tests/test-bot-config-forms.sh orca/lib/tests/test-orca-lib.sh orca/plugins/bot-config/tests/test-bot-config-plugin.sh"
+# What loads the settings of every bot, and so the code of each, and what runs
+# the precheck of each.
+SETTINGS="$A/tests/test-bot-config-forms.sh $A/tests/test-precheck-crashes.sh orca/lib/tests/test-orca-lib.sh orca/plugins/bot-config/tests/test-bot-config-plugin.sh"
 # shellcheck disable=SC2086 # entry points hold no spaces
 {
   picks $A/harvest/scripts/harvest.py $A/harvest/tests/test-harvest.sh $SETTINGS
   picks $A/hierophant-green/scripts/hierophant.py $A/hierophant-green/tests/test-hierophant-green.sh $SETTINGS
-  picks $A/crazy-diamond/scripts/round_counts.py $A/crazy-diamond/tests/test-crazy-diamond.sh ${SETTINGS/ / $A/tests/test-stack-order-of-both-bots.sh }
-  picks $A/moody-blues/scripts/reviews.py $A/moody-blues/tests/test-moody-blues.sh ${SETTINGS/ / $A/tests/test-stack-order-of-both-bots.sh }
+  picks $A/crazy-diamond/scripts/round_counts.py $A/crazy-diamond/tests/test-crazy-diamond.sh ${SETTINGS/ orca\/lib/ $A/tests/test-stack-order-of-both-bots.sh orca/lib}
+  picks $A/moody-blues/scripts/reviews.py $A/moody-blues/tests/test-moody-blues.sh ${SETTINGS/ orca\/lib/ $A/tests/test-stack-order-of-both-bots.sh orca/lib}
 }
 picks $A/harvest/skills/harvest/SKILL.md $A/harvest/tests/test-harvest.sh $A/tests/test-owner-contact.sh orca/lib/tests/test-orca-lib.sh
 picks $A/harvest/README.md $A/tests/test-owner-contact.sh

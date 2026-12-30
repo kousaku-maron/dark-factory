@@ -28,6 +28,13 @@ The Automation runs with `--results-to none`, so your final message reaches no o
 
 ## 0. Check why you woke
 
+First run `ls state/harvest/crashes/*.txt`, whether there is something else to do or not. Each file it lists is about a crash of this Automation's Python that the owner has not heard of: a script that did not load, an exception nobody caught, or a process that was killed. For each one:
+
+1. Find or add the Orca item that links `$PWD/state/harvest/crashes`, as in "Telling the owner". Set it to Needs you. Say when it crashed, what the last line of the traceback says and in which file and line, and that harvest may do nothing until this is fixed. Ask whether the cause is fixed. Leave out what the open item already says.
+2. Only then run `mv state/harvest/crashes/<id>.txt state/harvest/crashes/<id>.told`. Until then, the precheck wakes another run for it.
+
+Then go on. When a `python3` command of this skill prints a traceback instead of its answer, its exit code means nothing: put the traceback on that same item, unless it is there already, and finish. When the owner answers that the cause is fixed, run `rm -f state/harvest/crashes/*.told`, so that a crash that is still there comes up again, and close the item with `orca bot item done <n>`.
+
 1. If `state/harvest/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put the stop reason (`message`) on the stop's Orca item with Needs you, asking whether the owner fixed the cause. Run `python3 S/state.py ack-stop <since>` with the `since` that you read together with that `message`. When it exits 1 and says `stop.json is about another stop`, a precheck stopped again meanwhile: read `stop.json` again, put that reason on the Orca item too, and run `ack-stop` with its `since`. Then finish.
 2. If `pending.json` does not exist (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .` yourself and act on its exit code.
    - `0`: go to "1. Claim".
