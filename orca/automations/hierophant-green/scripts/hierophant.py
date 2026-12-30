@@ -34,6 +34,7 @@ BUNDLED_ADAPTERS = {"codex": "slack_codex.py"}
 
 DEFAULT_FOR = datetime.timedelta(hours=5)
 MAX_FOR = datetime.timedelta(days=14)
+LAST_ANSWER = datetime.timedelta(days=1)  # how long after its deadline a registration still answers what came before it
 DEFAULT_MAX_ACTIVE = 5
 DEFAULT_QUIET_AFTER = datetime.timedelta(minutes=5)  # no new message seen for this long: the thread is quiet
 DEFAULT_QUIET_EVERY = datetime.timedelta(minutes=5)  # a quiet thread is read this often; a busy one every run
@@ -288,14 +289,32 @@ def is_active(reg, at):
     return parse_iso(reg["expires_at"]) > at
 
 
+def end_told(reg, p):
+    """Whether the owner was told that the registration stopped or, when it did not stop, that it expired."""
+    stopped = p.get("stopped")
+    return p.get("stop_reported") == stopped["at"] if stopped else p.get("expiry_reported") == reg["expires_at"]
+
+
+def answers(reg, p, at):
+    """Whether messages of the registration get an answer at that time. After the deadline only those from before it do
+    (by_deadline), for LAST_ANSWER at most, and none once the owner was told that it expired."""
+    if p.get("stopped"):
+        return False
+    return is_active(reg, at) or (parse_iso(reg["expires_at"]) + LAST_ANSWER > at and not end_told(reg, p))
+
+
+def by_deadline(reg, ts):
+    return float(ts) <= parse_iso(reg["expires_at"]).timestamp()
+
+
 def find(threads, reg_id):
     return next((r for r in threads if r["id"] == reg_id), None)
 
 
 def post_refusal(home, channel, thread_ts, at=None):
-    """Why a post to (channel, thread_ts) is refused, or None when it is a reply in a registered thread whose
-    deadline has not passed and whose reading has not stopped. Every adapter's post_reply calls this right before it sends; a bot's own connector
-    guard can call it too."""
+    """Why a post to (channel, thread_ts) is refused, or None when it is a reply in a registered thread whose reading has
+    not stopped, before its deadline or as refusal tells. Every adapter's post_reply calls this right before it sends; a
+    bot's own connector guard can call it too."""
     if not channel or not thread_ts:
         return "hierophant-green posts only replies in a registered thread (channel and thread_ts)"
     try:
@@ -305,14 +324,24 @@ def post_refusal(home, channel, thread_ts, at=None):
     reg = find(threads, thread_id(str(channel), str(thread_ts)))
     if reg is None:
         return f"thread {channel} {thread_ts} is not registered with /emerald-splash"
-    if not is_active(reg, at or now()):
-        return f"thread {channel} {thread_ts}: the registration expired at {reg['expires_at']}"
     try:
-        stopped = load_progress(home).get(reg["id"], {}).get("stopped")
+        p = load_progress(home).get(reg["id"], {})
     except Problem as e:
         return f"cannot read the progress: {e}"
-    if stopped:
-        return f"thread {channel} {thread_ts}: stopped at {stopped['at']}: {stopped['reason']}"
+    return refusal(reg, p, at or now())
+
+
+def refusal(reg, p, at):
+    """Why a post to the registration's thread is refused, or None. After the deadline only the reply that holds the
+    claim (state.claim_post) is posted, and only when its messages are from before the deadline and wait for an answer."""
+    where = f"thread {reg['channel']} {reg['thread_ts']}"
+    claim = p.get("posting")
+    if not is_active(reg, at) and not (
+            answers(reg, p, at) and claim and not claim.get("follow_up") and by_deadline(reg, claim["up_to"])
+            and float(claim["up_to"]) > settled_until(reg, p)):
+        return f"{where}: the registration expired at {reg['expires_at']}"
+    if p.get("stopped"):
+        return f"{where}: stopped at {p['stopped']['at']}: {p['stopped']['reason']}"
     return None
 
 

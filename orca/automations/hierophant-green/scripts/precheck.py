@@ -9,6 +9,7 @@ newer, and only when the thread is due:
 - A thread with a new message (from anyone) seen in the last poll.quiet_after is read on every run.
 - A quieter thread is read once every poll.quiet_every; on other runs it is not read, and Codex never starts.
 - A thread waiting on a consult answer, or backing off after Slack's rate limit, is not read.
+- After its deadline a thread is read until one read shows all that came before it.
 - A thread with a post nobody knows the end of (progress `posting`) is read on every run, and wakes nobody until a read
   shows the reply, which settles the messages it answers, or SETTLE_SECONDS passed without it, which drops the claim.
 
@@ -25,9 +26,11 @@ registered and after the last message the agent handled, from anyone, the owner 
 posted (its ts is in progress `posted`), one from config ignore_users, or, unless reply_to_owner holds for the
 registration, one from the owner. The owner is the user its Slack link's adapter names with own_user, asked the
 first time a thread is read through that link and kept in owners.json; a link that cannot name it fails the read
-as above. An expired or stopped registration whose end the agent has not reported wakes it too, and so does a follow-up
-(slack.py post --follow-up) that is not in the thread SETTLE_SECONDS after its post began, until the agent has told the
-owner (progress `lost_follow_ups`). Writes
+as above. After the deadline only a message from before it wakes the agent, for hierophant.LAST_ANSWER at most.
+
+An expired registration with no such message left, and a stopped one, wake the agent until it has reported the end,
+and so does a follow-up (slack.py post --follow-up) that is not in the thread SETTLE_SECONDS after its post began, until
+the agent has told the owner (progress `lost_follow_ups`). Writes
 state/hierophant-green/pending.json and exits 0 when there is anything; exits 1 when there is nothing, when
 another precheck holds the lock, when a run is still working on pending.json, or on a problem (printed on stderr).
 """
@@ -110,7 +113,13 @@ def after(p, key, at):
     return bool(p.get(key)) and hierophant.parse_iso(p[key]) > at
 
 
-def due(cfg, p, at):
+def read_to_deadline(reg, p):
+    """Whether the mirror holds all that was posted before the deadline: a read that began after it reached the end."""
+    return bool(p.get("complete") and p.get("read_at")) and \
+        hierophant.parse_iso(p["read_at"]) >= hierophant.parse_iso(reg["expires_at"])
+
+
+def due(cfg, reg, p, at):
     """Whether a thread is read on this run."""
     if after(p, "backoff_until", at):
         return False
@@ -118,6 +127,8 @@ def due(cfg, p, at):
         return True
     if after(p, "consult_until", at):
         return False
+    if not hierophant.is_active(reg, at):
+        return not read_to_deadline(reg, p)
     if not p.get("complete") or not p.get("changed_at") or not p.get("read_at"):
         return True
     if at - hierophant.parse_iso(p["changed_at"]) < cfg.quiet_after:
@@ -146,7 +157,8 @@ def learn_owner(home, cfg, reg):
 def read_due(home, cfg, threads, progress, at):
     """Reads the due threads, least recently read first, until Slack's rate limit stops the run. Returns {id:
     (registration, the progress fields its read sets)} for save()."""
-    regs = [r for r in threads if live(r, progress, at) and due(cfg, progress.get(r["id"], {}), at)]
+    regs = [r for r in threads if hierophant.answers(r, progress.get(r["id"], {}), at)
+            and due(cfg, r, progress.get(r["id"], {}), at)]
     regs.sort(key=lambda r: progress.get(r["id"], {}).get("read_at", ""))
     reads = {}
     for reg in regs:
@@ -178,10 +190,6 @@ def read_due(home, cfg, threads, progress, at):
                 print(f"{reg['url']}: read failed: {error}", file=sys.stderr)
         reads[reg["id"]] = reg, fields
     return reads
-
-
-def live(reg, progress, at):
-    return hierophant.is_active(reg, at) and not progress.get(reg["id"], {}).get("stopped")
 
 
 def busy(home):
@@ -219,30 +227,31 @@ def save(writer, home, cfg, reads, at):
         writer.write_progress(progress)
         print("busy: the run answering pending.json went on while this one read")
         return 1
-    expired = [r for r in threads if not hierophant.is_active(r, at) and not progress.get(r["id"], {}).get("stopped")
-               and progress.get(r["id"], {}).get("expiry_reported") != r["expires_at"]]
     stopped = [{"id": r["id"], "registration": r, **progress[r["id"]]["stopped"]} for r in threads
-               if progress.get(r["id"], {}).get("stopped")
-               and progress[r["id"]].get("stop_reported") != progress[r["id"]]["stopped"]["at"]]
-    woke, lost = [], []
+               if progress.get(r["id"], {}).get("stopped") and not hierophant.end_told(r, progress[r["id"]])]
+    woke, expired, lost = [], [], []
     for reg in threads:
         p = progress.get(reg["id"], {})
         owner = hierophant.known_owner(home, cfg, reg)
-        if not live(reg, progress, at):  # it is not read any more, so only the time tells that nothing arrives
+        if not hierophant.answers(reg, p, at):
+            if not p.get("stopped") and not hierophant.end_told(reg, p):
+                expired.append(reg)
+            # it is not read any more, so only the time tells that nothing arrives
             lost += [{"id": reg["id"], "registration": reg, **f} for f in p.get("lost_follow_ups") or ()
                      if float(f["at"]) + SETTLE_SECONDS <= at.timestamp()]
             continue
-        if not p.get("complete") or not owner:
+        over = not hierophant.is_active(reg, at)
+        if not p.get("complete") or not owner or (over and not read_to_deadline(reg, p)):
             continue
         messages = hierophant.mirrored(home, reg["id"])
         p = settle_lost(settle_claim(p, owner, messages), owner, messages)
         p = progress[reg["id"]] = settle_unmatched(p, owner, messages)
         lost += [{"id": reg["id"], "registration": reg, **f} for f in p.get("lost_follow_ups") or ()
                  if not can_arrive(p, float(f["at"]))]
-        if p.get("posting") or after(p, "consult_until", at):
-            continue
-        new = hierophant.new_messages(cfg, reg, owner, messages, p)
-        if new:
+        new = [m for m in hierophant.new_messages(cfg, reg, owner, messages, p) if hierophant.by_deadline(reg, m["ts"])]
+        if not new:
+            expired += [reg] if over else []
+        elif not p.get("posting") and not after(p, "consult_until", at):
             woke.append({"id": reg["id"], "registration": reg, "new": new,
                          "reply_to_owner": hierophant.reply_to_owner(cfg, reg)})
             p["woke_ts"] = new[-1]["ts"]
