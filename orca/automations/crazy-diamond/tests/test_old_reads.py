@@ -3,10 +3,14 @@ is recorded already: the rounds stay, the PR starts on no old commit, and a push
 
 Runs the real scripts against tests/fake_gh.py and tests/fake_orca.py, as test_stack_order.py does.
 """
+import os
+import subprocess
+import sys
 import unittest
 from unittest import mock
 
-from test_crazy_diamond import check, comment, minutes_ago, pr_node
+from die_before import KILLED
+from test_crazy_diamond import HERE, check, comment, minutes_ago, pr_node
 from test_stack_order import StackCase, key
 from test_state_writer import Race
 
@@ -35,20 +39,28 @@ class OldReads(StackCase, Race):
     def assert_rounds(self, total, last):
         self.assertEqual((self.entry()["rounds"]["total"], self.entry()["last_worker_head_sha"]), (total, last))
 
+    def lose_the_worker(self):
+        r = self.run_script("state.py", "done", key(1), "--run", self.workers()[key(1)]["run"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.age(1, "ended_at", 1)
+
     def done_while_the_precheck_reads(self, *flags):
         self.precheck_while(lambda: self.done(1, "sha2", *flags), after=True)
 
 
 class TheRoundsStay(OldReads):
     def test_the_worker_ends_right_after_the_precheck_read_the_head(self):
-        for read in ("sha1", "a commit the worker pushed before sha2"):
-            with self.subTest(read):
-                self.set_prs(*self.prs(read, **FAILS))
-                self.done_while_the_precheck_reads()
-                self.assert_rounds(1, "sha2")
-                self.tick(*self.prs("sha2"))
-                self.assert_rounds(1, "sha2")
-                self.setUp()
+        self.done_while_the_precheck_reads()
+        self.assert_rounds(1, "sha2")
+        self.tick(*self.prs("sha2"))
+        self.assert_rounds(1, "sha2")
+
+    def test_the_precheck_read_a_commit_that_the_worker_pushed_before_its_last_one(self):
+        self.set_prs(*self.prs("sha1b", **FAILS))
+        self.done_while_the_precheck_reads()
+        self.assert_rounds(1, "sha2")
+        self.tick(*self.prs("sha2"))
+        self.assert_rounds(1, "sha2")
 
     def test_the_limit_still_stops_the_next_failure(self):
         self.config(round_limits={"ci_failed": 1})
@@ -61,6 +73,16 @@ class TheRoundsStay(OldReads):
         self.tick(*self.prs("sha2"))
         self.assert_rounds(1, "sha2")
 
+    def test_the_next_worker_builds_on_the_push_of_one_that_ended_without_a_head(self):
+        self.edit_state("rounds.json", lambda r: r["prs"].update({key(1): {
+            "rounds": {"total": 4, "conflict": 4}, "last_worker_head_sha": "sha1", "limit_notified": {}}}))
+        self.set_prs(*self.prs("sha2", **REMARK))
+        self.precheck_while(lambda: self.run_script("state.py", "done", key(1)), after=True)
+        self.route_all()
+        self.assertEqual([r["head_sha"] for r in self.start_all()], ["sha2"])
+        self.done(1, "sha3")
+        self.assert_rounds(6, "sha3")
+
     def test_the_next_worker_starts_on_the_old_head_and_stops(self):
         self.set_prs(*self.prs("sha1", **FAILS, **REMARK))
         self.done_while_the_precheck_reads()
@@ -70,6 +92,26 @@ class TheRoundsStay(OldReads):
         self.done(1, "sha1", "--moved")
         self.tick(*self.prs("sha2", **REMARK))
         self.assert_rounds(1, "sha2")
+
+    def test_the_next_worker_starts_on_the_old_head_and_is_lost(self):
+        self.set_prs(*self.prs("sha1", **FAILS, **REMARK))
+        self.done_while_the_precheck_reads()
+        self.route_all()
+        self.assertEqual([r["head_sha"] for r in self.start_all()], ["sha1"])
+        self.lose_the_worker()
+        self.tick(*self.prs("sha2", **REMARK))
+        self.assert_rounds(1, "sha2")
+
+    def test_done_runs_again_after_it_died_between_its_two_files(self):
+        self.edit_state("rounds.json", lambda r: r["prs"].update({key(1): {
+            "rounds": {"total": 3, "conflict": 3}, "last_worker_head_sha": "sha1", "limit_notified": {}}}))
+        run = self.workers()[key(1)]["run"]
+        died = subprocess.run([sys.executable, os.path.join(HERE, "die_before.py"), "3", "state.py", "--home", self.home,
+                               "done", key(1), "--run", run, "--head-sha", "sha2"], env=self.script_env(), timeout=60)
+        self.assertEqual((died.returncode, self.state_of(1)), (KILLED, "running"))
+        self.assert_rounds(4, "sha2")
+        self.done(1, "sha2")
+        self.assert_rounds(4, "sha2")
 
     def test_github_shows_the_old_head_for_a_while(self):
         self.done(1, "sha2")
@@ -102,6 +144,25 @@ class APersonStillResetsThem(OldReads):
         self.tick(*self.prs("sha4", **REMARK))
         self.assert_rounds(1, "sha4")
         self.assertEqual(self.entry()["rounds"]["ci_failed"], 0)
+
+    def test_a_push_on_which_the_next_worker_was_lost_before_a_precheck_could_tell(self):
+        for pushed, total in (("sha3", 0), ("sha4", 1)):
+            with self.subTest(pushed):
+                self.set_prs(*self.prs("sha3", **REMARK))
+                self.done_while_the_precheck_reads()
+                self.route_all()
+                self.assertEqual([r["head_sha"] for r in self.start_all()], ["sha3"])
+                self.lose_the_worker()
+                self.tick(*self.prs(pushed, **REMARK))
+                self.assertEqual((self.entry()["rounds"]["total"], self.entry()["rounds"]["ci_failed"]), (total, 0))
+            self.setUp()
+
+    def test_a_push_at_the_limit_does_not_tell_the_owner_of_the_limit(self):
+        self.config(round_limits={"ci_failed": 1})
+        self.set_prs(*self.prs("sha3", **FAILS))
+        self.done_while_the_precheck_reads()
+        self.assertIsNone(self.state_file("pending.json"))
+        self.assertEqual(self.tick(), ([key(1)], []))
 
     def test_the_push_of_the_worker_is_taken_back(self):
         self.done(1, "sha2")

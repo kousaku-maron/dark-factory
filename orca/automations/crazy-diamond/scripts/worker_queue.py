@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import model
 import round_counts
-import state_files
 import worker_runs
 
 # workers.json record["state"]. MOVED: the worker stopped because someone else pushed to the PR, and no precheck has
@@ -38,13 +37,14 @@ def still_stands(ev, pr):
     return ev["kind"] == "comment" or ev["detail"]["sha"] == pr.head_sha
 
 
-def queue_moved(cfg, workers, prs, read_at):
+def queue_moved(cfg, workers, prs, before):
     """Queues the PR of each worker that stopped because someone else pushed, in workers, with the changes that still
-    stand. read_at is from before prs were read: a worker that stopped later may have seen a newer head than prs has."""
+    stand. before is workers.json from before prs were read: a worker that stopped later may have seen a newer head than
+    prs has."""
     for pr in prs:
         record = workers.get(pr.key)
         if (not record or record["state"] != MOVED
-                or read_at < state_files.parse_iso(record["moved"][-1]["at"])):
+                or (before.get(pr.key) or {}).get("moved") != record["moved"]):
             continue
         events = [ev for ev in record["events"] if still_stands(ev, pr)]
         if not events and record.get("lost"):

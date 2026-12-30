@@ -3,10 +3,14 @@ No I/O. Python standard library only.
 """
 from __future__ import annotations
 
+import datetime
 import re
 
 from crazy_diamond import LOGIN_RE, MACHINE, OVERRIDE_BUCKET_PREFIX, norm_login
-from state_files import now_iso
+from state_files import now_iso, parse_iso
+
+# How long GitHub may still give the head from before a push.
+GITHUB_LAG = datetime.timedelta(minutes=5)
 
 FIXED_BUCKETS = ("conflict", "ci_failed", "comment.machine", "comment.human", "verifier", "total")
 
@@ -53,6 +57,8 @@ def _copy_round_entry(entry):
             "buckets": list(pending.get("buckets") or []),
             "finished_at": pending.get("finished_at"),
         }
+    if entry.get("worker_push"):
+        out["worker_push"] = dict(entry["worker_push"])
     return out
 
 
@@ -165,11 +171,16 @@ def reset_round_entry(entry, bucket=None):
 
 def record_worker_completion(entry, start_head_sha, end_head_sha, buckets):
     updated = _copy_round_entry(entry)
-    if end_head_sha:
-        updated.pop("pending_round", None)
-        if start_head_sha and end_head_sha != start_head_sha:
-            increment_rounds(updated, buckets)
-        updated["last_worker_head_sha"] = end_head_sha
+    if end_head_sha and end_head_sha == updated["last_worker_head_sha"]:
+        return updated  # nothing new was pushed, or this push is counted and `state.py done` died before it was through
+    if end_head_sha and start_head_sha and end_head_sha != start_head_sha:
+        updated, _ = _settle(updated, start_head_sha)  # it pushed onto this head, so the PR was there
+        increment_rounds(updated, buckets)
+        updated.update(last_worker_head_sha=end_head_sha, worker_push={"from": start_head_sha, "at": now_iso()})
+    elif end_head_sha:
+        # A worker that pushed nothing may have started on a head from before the last push.
+        if not updated["last_worker_head_sha"] and "pending_round" not in updated:
+            updated["last_worker_head_sha"] = end_head_sha
     elif start_head_sha:
         updated["pending_round"] = {
             "start_head_sha": start_head_sha,
@@ -179,23 +190,36 @@ def record_worker_completion(entry, start_head_sha, end_head_sha, buckets):
     return updated
 
 
-def reconcile_rounds_for_pr(entry, head_sha, is_running):
+def ended_since(before, entries):
+    """The keys of the PRs whose entry is another one than in before, which was read before GitHub was: a worker ended in
+    between, so the head that GitHub gave may be from before its push."""
+    return {key for key, entry in entries.items() if entry != before.get(key)}
+
+
+def reconcile_rounds_for_pr(entry, head_sha, was_running, now):
+    """(the entry after this precheck, what it did). was_running: a worker was on the PR when its head was read."""
     current = _copy_round_entry(entry)
-    if is_running:
+    if was_running:
         return current, "running"
-    pending = current.get("pending_round")
+    push = current.get("worker_push")
+    if push and head_sha == push["from"] and now < parse_iso(push["at"]) + GITHUB_LAG:
+        return current, "github_lags"
+    return _settle(current, head_sha)
+
+
+def _settle(current, head_sha):
+    """(the entry, what changed) once it is certain that the PR is on this head and no worker is on the PR."""
+    current.pop("worker_push", None)
+    pending = current.pop("pending_round", None)
+    last_sha = current["last_worker_head_sha"]
+    if head_sha == last_sha:
+        return current, "none"
+    start_sha = pending["start_head_sha"] if pending else head_sha
+    action = "none"
+    if last_sha and start_sha != last_sha:
+        current, action = empty_round_entry(), "auto_reset"
     if pending:
-        start_sha = pending.get("start_head_sha")
-        buckets = pending.get("buckets") or []
-        current.pop("pending_round", None)
-        if start_sha and head_sha != start_sha:
-            increment_rounds(current, buckets)
-            action = "resolved_pending_push"
-        else:
-            action = "resolved_pending_no_push"
+        if head_sha != start_sha:
+            increment_rounds(current, pending["buckets"])
         current["last_worker_head_sha"] = head_sha
-        return current, action
-    last_sha = current.get("last_worker_head_sha")
-    if last_sha and head_sha != last_sha:
-        return empty_round_entry(), "auto_reset"
-    return current, "none"
+    return current, action
