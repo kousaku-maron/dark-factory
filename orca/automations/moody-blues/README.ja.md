@@ -464,6 +464,7 @@ python3 scripts/moody-blues/state.py --home . recheck-columns
 python3 scripts/moody-blues/state.py --home . ack-missing-skills
 python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
 python3 scripts/moody-blues/state.py --home . show
+python3 scripts/moody-blues/state.py --home . blood-trial
 python3 scripts/moody-blues/state.py --home . write-original <OWNER/REPO> <PR_NUMBER> <SHA> <review> [--run R] [--input-file PATH]
 python3 scripts/moody-blues/state.py --home . write-artifact [--run R] [--input-file PATH] [--review-mode MODE] [--previous-sha SHA]
 python3 scripts/moody-blues/state.py --home . list-artifacts [--repo OWNER/REPO] [--pr NUMBER]
@@ -513,14 +514,25 @@ moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item
 
 ### Blood で書いた同じ判断
 
-`blood/` には、同じ関数を [Blood](https://github.com/anomalyco/blood) で書いたものがある。この言語が本物の判断に使えるかを試すためのもので、**どこからも使っていない**。`install.sh` は入れず、起動前の確認は `scripts/turns.py` に聞く。`turns.decide` を変えたら、`blood/src/` も変える。試し終わって要らなければ、`blood/` を消す。
+`blood/` には、同じ関数を [Blood](https://github.com/anomalyco/blood) で書いたものがある。この言語が本物の判断に使えるかを試すためのもので、**起動前の確認は `scripts/turns.py` の答えだけで動く**。`install.sh` は何もビルドしない。`turns.decide` を変えたら、`blood/src/` も変える。
 
-`blood/package.blood` に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、C コンパイラが要る。`blood/build.sh` は、ソースが変わったときだけ `~/.local/share/moody-blues/` にビルドし、コマンドのパスを表示する。コマンドは標準入力で facts を受け取り、答えを表示する。
+`blood/package.blood` に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、C コンパイラが要る。`blood/build.sh` は、そのソースか、判断をする Python が変わったときだけ `~/.local/share/moody-blues/` にビルドし、コマンドのパスを表示する。コマンドは標準入力で facts を受け取り、答えを表示する。
 
 ```bash
 "$(./orca/automations/moody-blues/blood/build.sh)" <facts.json
 ```
 
 終了コードは、0 なら答えがある。20 は facts の形が `turns.Facts` と違う、23 は読み書きの失敗、それ以外はコマンドが壊れたことを表す。
+
+**`blood/build.sh` を実行した PC では、起動前の確認が、本物の判断のたびに両方の答えを比べる。** 設定は要らない。ほかの仕事が全部終わってから、その回の判断ごとに、同じ facts を Blood のコマンドに渡す。かける時間は合わせて 2 秒までで、答えが違っても、落ちても、終わらなくても、結果と終了コードは変わらない。`--dry-run` では比べない。比べた期間と件数、違った答えの数、失敗の数、2 秒を使い切って比べなかった数は、次のコマンドが表示する。
+
+```bash
+python3 scripts/moody-blues/state.py --home . blood-trial
+```
+
+- `state/moody-blues/blood_cases.json` に、答えが違ったときと失敗したときの facts と両方の答えが残る。ビルドごとに、種類ごとの最初の 10 件までで、同じ間違い方は 2 件まで。
+- `state/moody-blues/blood_counts.json` に、件数がビルドごとに残る。
+- `turns.decide`、`orca/lib/pr_stack.py`、`blood/src/` のどれかを変えると、前にビルドしたコマンドにはもう聞かない。`blood/build.sh` をもう一度実行するまで、何も比べない。上のコマンドがそのことを表示し、前のビルドの間違いは、いまのビルドの分と分けて表示する。
+- 試すのをやめるときは、`~/.local/share/moody-blues/` を消す。
 
 Blood がある PC では、`test-moody-blues.sh` が、流した間のすべての判断を Blood 版にも渡し、答えが1つでも違えば失敗する。残りのテストは `tests/test-blood.sh` にある。Blood がなければ、どちらも `SKIPPED` と表示して通る。

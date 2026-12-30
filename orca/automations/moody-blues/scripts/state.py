@@ -20,6 +20,9 @@
     state.py [--home DIR] ack-missing-skills
     state.py [--home DIR] ack-outlook-unreadable                   the owner has been told about outlook_unreadable.json;
                                                                    the PRs of pending.json are next
+    state.py [--home DIR] blood-trial                              how often the Blood program decided as turns.decide,
+                                                                   for each build of it, and where the cases are in
+                                                                   which it did not
     state.py [--home DIR] show
     state.py [--home DIR] write-original <OWNER/REPO> <PR_NUMBER> <SHA> <review> [--run R] [--input-file PATH]
                                                                    saves the JSON a review ended with, byte for byte;
@@ -38,6 +41,7 @@ import sys
 import artifact_fields
 import artifact_input
 import artifact_store
+import blood_trial
 import cli_args
 import machine_gate
 import moody_blues
@@ -183,6 +187,15 @@ def ack_outlook_unreadable(state, writer):
     if pending.pop("outlook_unreadable", None):
         writer.write_pending(pending)
     print("acknowledged: outlook_unreadable.json" if record else "crazy-diamond's outlook.json can be read again")
+    return 0
+
+
+def tell_blood_trial(state):
+    try:
+        print(*blood_trial.report(state), sep="\n")
+    except blood_trial.Unreadable as e:
+        print(str(e), file=sys.stderr)
+        return 1
     return 0
 
 
@@ -453,6 +466,8 @@ def run_command(argv):
     if cmd == "ack-outlook-unreadable" and not args:
         with state_writer.locked(state) as writer:
             return ack_outlook_unreadable(state, writer)
+    if cmd == "blood-trial" and not args:
+        return tell_blood_trial(state)
     if cmd == "show" and not args:
         return emit(
             {

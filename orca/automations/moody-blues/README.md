@@ -464,6 +464,7 @@ python3 scripts/moody-blues/state.py --home . recheck-columns
 python3 scripts/moody-blues/state.py --home . ack-missing-skills
 python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
 python3 scripts/moody-blues/state.py --home . show
+python3 scripts/moody-blues/state.py --home . blood-trial
 python3 scripts/moody-blues/state.py --home . write-original <OWNER/REPO> <PR_NUMBER> <SHA> <review> [--run R] [--input-file PATH]
 python3 scripts/moody-blues/state.py --home . write-artifact [--run R] [--input-file PATH] [--review-mode MODE] [--previous-sha SHA]
 python3 scripts/moody-blues/state.py --home . list-artifacts [--repo OWNER/REPO] [--pr NUMBER]
@@ -513,14 +514,25 @@ What the precheck does is decided by `turns.decide` in `scripts/turns.py`, a fun
 
 ### The same decision in Blood
 
-`blood/` holds the same function written in [Blood](https://github.com/anomalyco/blood), to try the language on a real decision. **Nothing uses it**: `install.sh` does not install it, and the precheck asks `scripts/turns.py`. When you change `turns.decide`, change `blood/src/` too, or delete `blood/` when the trial is over.
+`blood/` holds the same function written in [Blood](https://github.com/anomalyco/blood), to try the language on real decisions. **The precheck acts only on the answers of `scripts/turns.py`**, and `install.sh` builds nothing. When you change `turns.decide`, change `blood/src/` too.
 
-It needs the version of Blood that `blood/package.blood` names, in `~/.blood/toolchains/v<version>/`, and a C compiler. `blood/build.sh` builds it in `~/.local/share/moody-blues/` when its source has changed, and prints the path of the command. The command takes the facts on stdin and prints the answer:
+It needs the version of Blood that `blood/package.blood` names, in `~/.blood/toolchains/v<version>/`, and a C compiler. `blood/build.sh` builds it in `~/.local/share/moody-blues/` when its source or the Python that decides has changed, and prints the path of the command. The command takes the facts on stdin and prints the answer:
 
 ```bash
 "$(./orca/automations/moody-blues/blood/build.sh)" <facts.json
 ```
 
 Exit code 0 means that there is an answer, 20 that the facts have another shape than `turns.Facts`, 23 that reading or writing failed, and any other one that it broke.
+
+**On a computer where you have run `blood/build.sh`, the precheck compares the two on every real decision.** There is nothing to set. Once everything else is done, it gives the program the facts of each decision of the run. That takes at most 2 seconds together, and a program that is wrong, crashes, or hangs changes neither the result nor the exit code. With `--dry-run` it compares nothing. This prints for how long and how many decisions were compared, how many answers differed, how often the program failed, and how many decisions were left out because the 2 seconds were over:
+
+```bash
+python3 scripts/moody-blues/state.py --home . blood-trial
+```
+
+- `state/moody-blues/blood_cases.json` keeps the facts and both answers of what differed or failed. It keeps the first 10 of each kind for each built program, and at most 2 that went wrong in the same way.
+- `state/moody-blues/blood_counts.json` has the numbers, for each built program of its own.
+- After a change of `turns.decide`, `orca/lib/pr_stack.py`, or `blood/src/`, the program built before is not asked any more, and nothing is compared until you run `blood/build.sh` again. The command says so, and lists what an earlier program got wrong apart from the current one.
+- To end the trial, delete `~/.local/share/moody-blues/`.
 
 Where Blood is installed, `test-moody-blues.sh` also gives it every decision of the run and fails on any other answer. `tests/test-blood.sh` runs the rest of its tests. Without Blood, both say `SKIPPED` and pass.

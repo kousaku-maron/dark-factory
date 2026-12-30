@@ -17,14 +17,14 @@ from locked_files import LOCK_SECONDS, LockBusy, Writer, holding  # noqa: F401  
 
 
 @contextlib.contextmanager
-def locked(state, *, dry_run=False):
+def locked(state, *, dry_run=False, seconds=None):
     """Holds <state>/state.lock exclusively and gives the writer. With dry_run there is no lock, and the writer writes
-    nothing. Do nothing in the block that waits for a network or another process, and do not take the lock a second time
-    in it: that waits for itself."""
+    nothing. seconds is how long to wait for the lock, LOCK_SECONDS by default. Do nothing in the block that waits for a
+    network or another process, and do not take the lock a second time in it: that waits for itself."""
     if dry_run:
         yield _Writer(state, dry_run=True)
         return
-    with holding(state.lock, _Writer(state), LOCK_SECONDS) as writer:
+    with holding(state.lock, _Writer(state), LOCK_SECONDS if seconds is None else seconds) as writer:
         yield writer
 
 
@@ -71,6 +71,14 @@ class _Writer(Writer):
     def write_columns(self, data):
         """The record of report_columns.py, while the columns in Notion are wrong."""
         self._put(self._state.columns, data)
+
+    def write_blood_counts(self, data):
+        """What blood_trial.py counted for each of the last builds of the Blood program."""
+        self._put(self._state.blood_counts, data)
+
+    def write_blood_cases(self, data):
+        """The first decisions in which the Blood program gave blood_trial.py another answer, or none."""
+        self._put(self._state.blood_cases, data)
 
     def write_artifact(self, path, artifact):
         """An artifact never changes once it is saved: raises ArtifactExistsError when the file is there."""

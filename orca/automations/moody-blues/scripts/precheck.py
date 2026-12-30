@@ -37,8 +37,11 @@ removing state files.
 With report_to: notion, each run first starts send_reports.py when a report is due, or while the columns in Notion are
 wrong, and does not wait for it.
 
-With publish_commit_status, the run ends with the commit statuses of the PRs' heads (pr_statuses.py), also when no worker
-can start. --dry-run prints them on stderr.
+With publish_commit_status, the run writes the commit statuses of the PRs' heads (pr_statuses.py) once the rest is done,
+also when no worker can start. --dry-run prints them on stderr.
+
+Last of all, the Blood program, when one is built from the current source, decides on the same facts, and what differs is
+saved (blood_trial.py). The run acts on the answers of turns.decide only. --dry-run compares nothing.
 
 Exit codes: 0 wrote pending.json (with --dry-run: it would be written); 1 nothing to do, busy, or
 baseline recorded; 2 usage; 10 config; 11 gh auth; 12 GitHub API or gh failure; 13 a commit status that
@@ -58,6 +61,7 @@ import time
 
 import artifact_fields
 import artifact_store
+import blood_trial
 import carry_over
 import cli_args
 import facts
@@ -193,11 +197,12 @@ def try_carry_over(cfg, pr, decided, stop_at) -> turns.Compared:
     return {"key": pr.key, "needs_worker": why, "maybe_decided": None}
 
 
-def look_and_carry_over(cfg, prs, known, decided) -> tuple[turns.Facts, turns.AskMemory | turns.Finish]:
+def look_and_carry_over(cfg, prs, known, decided, decide) -> tuple[turns.Facts, turns.AskMemory | turns.Finish]:
     """Does what turns.decide answers, until only the room on this machine is open. Returns the facts it knows by then,
-    and the answer to them. prs is {key: model.PR}, and decided comes from facts.read_outlook."""
+    and the answer to them. prs is {key: model.PR}, decided comes from facts.read_outlook, and decide is
+    turns.decide or one that does the same."""
     while True:
-        answer = turns.decide(known)
+        answer = decide(known)
         if answer["do"] == "look":
             known = {**known, "looked": facts.look(cfg, prs, answer)}
             stop_at = time.monotonic() + CARRY_OVER_SECONDS
@@ -332,7 +337,7 @@ class Judged:
 
 
 @github_stops()
-def judge(cfg, state, seen_prs, *, dry_run):
+def judge(cfg, state, seen_prs, decide, *, dry_run):
     """The Judged of now. A PR that can do without a worker got its artifact, and workers.json and outlook_unreadable.json
     are up to date. With dry_run nothing is saved or compared."""
     now = state_files.utcnow()
@@ -350,7 +355,7 @@ def judge(cfg, state, seen_prs, *, dry_run):
     outlook = track_unreadable(state, outlook, cfg.crazy_diamond_outlook, now, dry_run=dry_run)
     known, answer = look_and_carry_over(cfg, by_key, facts.gather(
         cfg, by_key, complete=complete, seen=seen_prs, heads=heads, workers=workers, outlook=outlook,
-        now=now, compare=not dry_run), decided)
+        now=now, compare=not dry_run), decided, decide)
     return Judged(by_key, workers, heads, known, answer)
 
 
@@ -407,7 +412,7 @@ class Outcome:
     busy: bool = False
 
 
-def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
+def run(cfg, state, home, decide, agent=None, skills_home=None, dry_run=False):
     """Returns the Outcome, or raises Stop."""
     if busy(state):
         print("busy: a run is about to start workers")
@@ -426,13 +431,13 @@ def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
         return Outcome(1)
     baseline_at, seen_prs = seen
 
-    judged = judge(cfg, state, seen_prs, dry_run=dry_run)
+    judged = judge(cfg, state, seen_prs, decide, dry_run=dry_run)
     answer, memory_waits = judged.answer, None
     if answer["do"] == "ask_memory":
         gate = machine_gate.ask_for_worker(machine_gate.LOOK if dry_run else machine_gate.RESERVE, cfg.state_dir,
                                            idle=answer["idle"])
         memory_waits = None if gate.start else str(gate)
-        answer = turns.decide({**judged.facts, "memory": {"waits": memory_waits}})
+        answer = decide({**judged.facts, "memory": {"waits": memory_waits}})
     with state_writer.locked(state, dry_run=dry_run) as writer:
         writer.write_heads({"checked_at": judged.facts["now"], "prs": heads_to_save(judged, answer["heads"])})
         if answer["forget_seen"]:
@@ -519,7 +524,7 @@ def say_cannot_start(cfg, state, started, *, dry_run):
         seen = read_seen(state)
         if seen is None:
             return
-        board = judge(cfg, state, seen[1], dry_run=True)
+        board = judge(cfg, state, seen[1], turns.decide, dry_run=True)
     except Stop as e:
         problems = [e.message]
     else:
@@ -538,14 +543,18 @@ def main(argv):
         return cli_args.usage_exit(
             "usage: precheck.py [--home DIR] [--agent ID] [--skills-home DIR] [--dry-run]"
         )
+    trial = blood_trial.Trial(started)
     try:
-        return run_and_record(home, started, agent=agent, skills_home=skills_home, dry_run=dry_run)
+        code = run_and_record(home, started, turns.decide if dry_run else trial.decide, agent=agent,
+                              skills_home=skills_home, dry_run=dry_run)
     except state_writer.LockBusy as e:
         print(f"busy: {e}")
-        return 1
+        code = 1
+    trial.compare(home)
+    return code
 
 
-def run_and_record(home, started, *, agent, skills_home, dry_run):
+def run_and_record(home, started, decide, *, agent, skills_home, dry_run):
     """The exit code of the run. A Stop is in stop.json, which goes away with the next run that has none. The commit
     statuses come last, so that nothing waits for them."""
     state = state_files.State.from_dir(os.path.join(home, moody_blues.DEFAULT_STATE_DIR))
@@ -557,7 +566,7 @@ def run_and_record(home, started, *, agent, skills_home, dry_run):
         state = state_files.State.from_dir(cfg.state_dir)
         if not dry_run:
             start_sender(cfg, state, home)
-        outcome = run(cfg, state, home, agent=agent, skills_home=skills_home, dry_run=dry_run)
+        outcome = run(cfg, state, home, decide, agent=agent, skills_home=skills_home, dry_run=dry_run)
     except Stop as e:
         code = report_stop(state, e, dry_run=dry_run)
         if e.cannot_start and cfg.publish_commit_status:
