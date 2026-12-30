@@ -31,11 +31,11 @@ run_python() {
   shift
   local trace="$crashes/.trace.$$"
   rm -f "$trace" # of a run with the same process id that was stopped
-  python3 "$CRASH_LIB/run_script.py" "$trace" "$@"
+  python3 "$CRASH_LIB/crash_exit.py" "$trace" "$@"
   code=$?
   case "$code" in
     0 | [1-9][0-9]) return "$code" ;;
-    100) return 1 ;; # ENDED_WITH_1 of run_script.py
+    100) return 1 ;; # ENDED_WITH_1 of crash_exit.py
     129 | 130 | 143) exit 1 ;; # somebody stopped the run: HUP, INT, or TERM
   esac
   if note_crash "$crashes" "$trace" "$code" "$@"; then

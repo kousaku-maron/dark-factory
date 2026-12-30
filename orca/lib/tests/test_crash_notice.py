@@ -1,4 +1,4 @@
-"""crash-notice.sh and run_script.py, with a small script in place of an Automation's: which ends are crashes, and when the
+"""crash-notice.sh and crash_exit.py, with a small script in place of an Automation's: which ends are crashes, and when the
 agent wakes to tell the owner of one."""
 import os
 import shutil

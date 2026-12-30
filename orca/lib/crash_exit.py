@@ -1,6 +1,6 @@
 """Runs a Python script so that its exit code tells a crash from an exit 1 of its own. For crash-notice.sh.
 
-    run_script.py <trace file> <script> [<argument>...]
+    crash_exit.py <trace file> <script> [<argument>...]
 
 It ends as the script does, with two changes. Where the script itself ends with 1, it exits with ENDED_WITH_1. An exception
 that nobody caught goes to the trace file too. The first line there is its type and the lines of code it went through, which
@@ -21,7 +21,7 @@ def main(trace, script, *args):
     sys.argv = [script, *args]
     sys.path.insert(0, os.path.dirname(os.path.abspath(script)))
     try:
-        runpy.run_path(script, run_name="__main__")
+        runpy.run_path(script, run_name="__main__")  # test-reads: nothing
     except SystemExit as e:
         if e.code is None or isinstance(e.code, int):
             sys.exit(ENDED_WITH_1 if e.code == 1 else e.code)

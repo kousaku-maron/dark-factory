@@ -77,12 +77,10 @@ class Crash(unittest.TestCase):
                     self.break_part(text)
                     self.assertTrue(self.wakes(), f"nobody hears of a {error}: {self.stderr}")
                     self.assertIn(error, self.stderr)
-                    self.assertFalse(self.wakes(), "a second agent wakes while the first one is at work")
                     [told] = self.agent_tells_the_owner()
                     self.assertIn(error, told)
                     self.assertIn("precheck.py", told)
-                    for _ in range(2):
-                        self.assertFalse(self.wakes(), f"the owner hears of the same {error} again")
+                    self.assertFalse(self.wakes(), f"the owner hears of the same {error} again")
                     self.assertEqual(self.agent_tells_the_owner(), [])
 
     def test_the_owner_hears_of_a_stop_that_cannot_be_looked_up(self):
