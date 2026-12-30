@@ -58,7 +58,7 @@ Read every result with the `/statechart` skill, and pass it `view.mjs` as the vi
 | `FixGoesUp` | A fix reaches every PR above, or the owner is told that it did not, unless a person holds a PR under it | An upper PR lacks a fix, and nobody knows |
 | `OneAtATime` | Breaks on purpose: at most one worker runs | While it held, PRs that are not in one stack would wait for each other |
 
-`QueuedStarts` and `FixGoesUp` assume weak fairness for `next`, for each worker that neither died nor hangs, for the precheck that gives up a dead worker, and for the 6 hours of `WAIT_LIMIT`.
+`QueuedStarts` and `FixGoesUp` assume weak fairness for `next`, for each worker that neither died nor hangs, for the precheck that gives up a dead worker, and for the 6 hours of `WAIT_LIMIT`. For `next`, that means that the memory of the machine is no longer short once enough workers have ended, or that `worker_longest_wait` lets one start while none of its own runs. A worker that never ends, on a machine whose memory stays short for ever, does keep a queued PR waiting, so `StackHang` has no short memory.
 
 ## Configs and bounds of one PR
 
@@ -99,7 +99,7 @@ The other configs each take one guard out of the code, and the rule the guard ke
 
 ## Configs and bounds of a stack
 
-Every PR gets work once, or twice in `StackChain` and `StackLimit`. At most one worker dies and one PR is held, except as the table says.
+Every PR gets work once, or twice in `StackChain` and `StackLimit`. At most one worker dies and one PR is held, except as the table says. In the configs of the first table, the memory may be too short for one more worker at any time and for ever (`ShortMemory`), but not in `StackHang`.
 
 | Config | PRs | Checks |
 |---|---|---|
@@ -120,6 +120,7 @@ Each of these takes one guard out.
 | `StackNoWaitLimit` | `WAIT_LIMIT`, with a worker that never ends | `QueuedStarts` |
 | `StackNoCircleRule` | The rule that PRs in a circle are not under each other | `QueuedStarts` |
 | `StackNewestFirst` | Oldest first in `next` | `QueuedStarts` |
+| `StackNoIdleStart` | `worker_longest_wait`, after which short memory no longer stops a worker while none runs | `QueuedStarts` |
 | `StackNoReconcile` | The precheck's way to queue the PR of a dead worker again | `QueuedStarts` |
 | `StackNoRetryUp` | The rule that a worker after a lost one goes up even when it pushed nothing | `FixGoesUp` |
 | `StackNoKeepLost` | The rule that a record with `lost` stays when its worker stopped at a moved head and none of its events still stands | `FixGoesUp` |
@@ -147,7 +148,7 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `scripts/state_writer.py`: `locked`
 - `scripts/state.py`: `claim`, `route` and `send` (the queue and `hold_expired`), `next_worker`, `started`, `done`, `hold`, `release`, `finish`, and `main` (which commands take the lock)
 - `skills/crazy-diamond/SKILL.md`: step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
-- `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.ask_orca`, `check`, and `without_report`
+- `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.ask_orca`, `check`, and `without_report`. The stack model also has `machine_gate.ask_for_worker`, as one bit that keeps `next` and the precheck from starting a worker. `CrazyDiamond.tla` leaves that wait out: there it is only a later `next`, which each of its steps may already be
 
 Sync commit: `fbf48ba`. The models describe the covered code at this commit, and every config ran there. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
 

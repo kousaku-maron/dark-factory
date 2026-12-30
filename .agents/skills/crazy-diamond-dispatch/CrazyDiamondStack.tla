@@ -11,7 +11,12 @@
 (*   MayStart        outlook.Outlook.start_blocker                         *)
 (*   Arrive          precheck.run, then state.py route: the PR is queued   *)
 (*   Start           state.py next: the oldest queued PR that may start,   *)
-(*                   if a slot is free                                     *)
+(*                   if a slot is free and machine_gate.py lets a worker   *)
+(*                   start                                                 *)
+(*   short, Memory   machine_gate.ask_for_worker: whether the memory of    *)
+(*                   the machine has room for one more worker. The turn    *)
+(*                   of another worker, for 2 minutes at most, looks the   *)
+(*                   same to a PR that waits                               *)
 (*   Push, Skip      SKILL.md step 4: the worker on its own PR             *)
 (*   GoUp, Merge     SKILL.md "Propagating to stacked PRs": hold the PR    *)
 (*                   above (state.py hold exits 3 when a worker runs on    *)
@@ -45,6 +50,8 @@ CONSTANTS
     Reconcile,      \* the precheck queues the PR of a lost worker again
     RetryGoesUp,    \* a worker after a lost one goes up even when it pushed nothing
     HoldAbove,      \* the worker holds the PR above, and stops when a worker runs on it
+    IdleStarts,     \* with none of its workers running, short memory keeps nobody waiting for ever (worker_longest_wait)
+    ShortMemory,    \* the memory may be too short for one more worker, at any time and for ever
     KeepLost        \* a PR whose worker stopped at a moved head stays queued after a lost worker, also with no work left
 
 Chain    == [p \in PRs |-> p - 1]
@@ -64,10 +71,11 @@ VARIABLES
     told,      \* the owner knows that a fix did not go up to this PR
     left,      \* changes still to come
     deaths, hangs, holds, stops,
+    short,     \* too little memory is free for one more worker
     badStart,  \* ghost: a worker started on a PR while a PR under it still had work coming
     metWorker  \* ghost: a fix could not go up because a worker ran on the PR above
 
-vars == <<rec, queue, wk, held, old, lost, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker>>
+vars == <<rec, queue, wk, held, old, lost, behind, told, left, deaths, hangs, holds, stops, short, badStart, metWorker>>
 
 Off == [st |-> "off", at |-> 0]
 
@@ -83,7 +91,7 @@ Init ==
     /\ held = [p \in PRs |-> "no"] /\ old = [p \in PRs |-> FALSE] /\ lost = [p \in PRs |-> FALSE]
     /\ behind = [p \in PRs |-> FALSE] /\ told = [p \in PRs |-> FALSE]
     /\ left = [p \in PRs |-> Changes]
-    /\ deaths = 0 /\ hangs = 0 /\ holds = 0 /\ stops = 0 /\ badStart = FALSE /\ metWorker = FALSE
+    /\ deaths = 0 /\ hangs = 0 /\ holds = 0 /\ stops = 0 /\ short = FALSE /\ badStart = FALSE /\ metWorker = FALSE
 
 ----------------------------------------------------------------------------
 
@@ -103,16 +111,18 @@ Arrive(p) ==
     /\ rec[p] = "none" /\ (left[p] > 0 \/ p \in Endless)
     /\ rec' = [rec EXCEPT ![p] = "queued"] /\ queue' = Append(queue, p)
     /\ left' = IF p \in Endless THEN left ELSE [left EXCEPT ![p] = @ - 1]
-    /\ UNCHANGED <<wk, held, old, lost, behind, told, deaths, hangs, holds, stops, badStart, metWorker>>
+    /\ UNCHANGED <<wk, held, old, lost, behind, told, deaths, hangs, holds, stops, badStart, metWorker, short>>
+
+Running == Cardinality({p \in PRs : rec[p] = "running"})
 
 Start ==
-    /\ Ready # <<>> /\ Cardinality({p \in PRs : rec[p] = "running"}) < Slots
+    /\ Ready # <<>> /\ Running < Slots /\ (short => IdleStarts /\ Running = 0)
     /\ LET p == IF OldestFirst THEN Ready[1] ELSE Ready[Len(Ready)]
        IN /\ rec' = [rec EXCEPT ![p] = "running"] /\ old' = [old EXCEPT ![p] = FALSE]
           /\ queue' = SelectSeq(queue, LAMBDA q : q # p)
           /\ wk' = [wk EXCEPT ![p] = [st |-> "own", at |-> p]]
           /\ badStart' = (badStart \/ \E q \in Under(p) \ Circle(p) : WorkOf(q, TRUE))
-    /\ UNCHANGED <<held, lost, behind, told, left, deaths, hangs, holds, stops, metWorker>>
+    /\ UNCHANGED <<held, lost, behind, told, left, deaths, hangs, holds, stops, metWorker, short>>
 
 \* A new commit on p, which has merged what was under it: the PRs right above lack it until it goes up.
 NewFix(p) == /\ behind' = [q \in PRs |-> q \in Above(p) \/ (q # p /\ behind[q])]
@@ -121,11 +131,11 @@ NewFix(p) == /\ behind' = [q \in PRs |-> q \in Above(p) \/ (q # p /\ behind[q])]
 Push(p) ==
     /\ wk[p].st = "own" /\ wk' = [wk EXCEPT ![p].st = "up"]
     /\ behind' = [q \in PRs |-> q \in Above(p) \/ behind[q]] /\ told' = [q \in PRs |-> q \notin Above(p) /\ told[q]]
-    /\ UNCHANGED <<rec, queue, held, old, lost, left, deaths, hangs, holds, stops, badStart, metWorker>>
+    /\ UNCHANGED <<rec, queue, held, old, lost, left, deaths, hangs, holds, stops, badStart, metWorker, short>>
 
 Skip(p) ==
     /\ wk[p].st = "own" /\ wk' = [wk EXCEPT ![p].st = IF RetryGoesUp /\ lost[p] THEN "up" ELSE "end"]
-    /\ UNCHANGED <<rec, queue, held, old, lost, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker>>
+    /\ UNCHANGED <<rec, queue, held, old, lost, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker, short>>
 
 \* The worker of p goes from the branch it is on to the PR above, or stops there and reports.
 GoUp(p) ==
@@ -142,31 +152,31 @@ GoUp(p) ==
                /\ told' = [q \in PRs |-> told[q] \/ wk[p].at \in Under(q)]  \* the report names the whole stack
                /\ metWorker' = (metWorker \/ (Cardinality(next) = 1 /\ one # p /\ busy))
                /\ UNCHANGED held
-    /\ UNCHANGED <<rec, queue, old, lost, behind, left, deaths, hangs, holds, stops, badStart>>
+    /\ UNCHANGED <<rec, queue, old, lost, behind, left, deaths, hangs, holds, stops, badStart, short>>
 
 Merge(p) ==
     /\ wk[p].st = "merge" /\ wk' = [wk EXCEPT ![p].st = "up"]
     /\ IF behind[wk[p].at] THEN NewFix(wk[p].at) ELSE UNCHANGED <<behind, told>>
     /\ held' = IF HoldAbove THEN [held EXCEPT ![wk[p].at] = "no"] ELSE held
-    /\ UNCHANGED <<rec, queue, old, lost, left, deaths, hangs, holds, stops, badStart, metWorker>>
+    /\ UNCHANGED <<rec, queue, old, lost, left, deaths, hangs, holds, stops, badStart, metWorker, short>>
 
 Done(p) ==
     /\ wk[p].st = "end" /\ wk' = [wk EXCEPT ![p] = Off] /\ rec' = [rec EXCEPT ![p] = "none"]
     /\ old' = [old EXCEPT ![p] = FALSE] /\ lost' = [lost EXCEPT ![p] = FALSE]
-    /\ UNCHANGED <<queue, held, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker>>
+    /\ UNCHANGED <<queue, held, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker, short>>
 
 Dies(p) ==
     /\ deaths < MaxDeaths /\ wk[p].st \in {"own", "up", "merge", "end"} /\ deaths' = deaths + 1
     /\ wk' = [wk EXCEPT ![p] = Off]
     /\ held' = [q \in PRs |-> IF wk[p].st = "merge" /\ q = wk[p].at /\ HoldAbove THEN "no" ELSE held[q]]  \* its hold runs out
-    /\ UNCHANGED <<rec, queue, old, lost, behind, told, left, hangs, holds, stops, badStart, metWorker>>
+    /\ UNCHANGED <<rec, queue, old, lost, behind, told, left, hangs, holds, stops, badStart, metWorker, short>>
 
 \* seq stays, so the PR comes before every PR that was queued after it.
 GiveUp(p) ==
     /\ Reconcile /\ rec[p] = "running" /\ wk[p] = Off
     /\ rec' = [rec EXCEPT ![p] = "queued"] /\ queue' = <<p>> \o queue
     /\ old' = [old EXCEPT ![p] = FALSE] /\ lost' = [lost EXCEPT ![p] = TRUE]
-    /\ UNCHANGED <<wk, held, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker>>
+    /\ UNCHANGED <<wk, held, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker, short>>
 
 \* A comment or a conflict still stands on the new head. A CI failure of the old one does not.
 HeadMoves(p) ==
@@ -176,33 +186,38 @@ HeadMoves(p) ==
          THEN rec' = [rec EXCEPT ![p] = "queued"] /\ queue' = <<p>> \o queue /\ UNCHANGED lost
          ELSE rec' = [rec EXCEPT ![p] = "none"] /\ lost' = [lost EXCEPT ![p] = FALSE] /\ UNCHANGED queue
     /\ old' = [old EXCEPT ![p] = FALSE]
-    /\ UNCHANGED <<held, behind, told, left, deaths, hangs, holds, badStart, metWorker>>
+    /\ UNCHANGED <<held, behind, told, left, deaths, hangs, holds, badStart, metWorker, short>>
 
 Hangs(p) ==
     /\ hangs < MaxHangs /\ wk[p].st = "own" /\ hangs' = hangs + 1 /\ wk' = [wk EXCEPT ![p].st = "hung"]
-    /\ UNCHANGED <<rec, queue, held, old, lost, behind, told, left, deaths, holds, stops, badStart, metWorker>>
+    /\ UNCHANGED <<rec, queue, held, old, lost, behind, told, left, deaths, holds, stops, badStart, metWorker, short>>
 
 \* Six hours are longer than any run that ends by itself, so only a hung worker, or what waits for one, gets old.
 Expires(p) ==
     /\ rec[p] # "none" /\ ~old[p] /\ \E q \in PRs : wk[q].st = "hung"
     /\ wk[p].st \in {"off", "hung"} /\ old' = [old EXCEPT ![p] = TRUE]
-    /\ UNCHANGED <<rec, queue, wk, held, lost, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker>>
+    /\ UNCHANGED <<rec, queue, wk, held, lost, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker, short>>
 
 Hold(p) ==
     /\ holds < MaxHolds /\ held[p] = "no" /\ rec[p] # "running"  \* or hold exits 3, and the person waits
     /\ holds' = holds + 1 /\ held' = [held EXCEPT ![p] = "person"]
-    /\ UNCHANGED <<rec, queue, wk, old, lost, behind, told, left, deaths, hangs, stops, badStart, metWorker>>
+    /\ UNCHANGED <<rec, queue, wk, old, lost, behind, told, left, deaths, hangs, stops, badStart, metWorker, short>>
 
 Release(p) ==
     /\ held[p] = "person" /\ held' = [held EXCEPT ![p] = "no"]
-    /\ UNCHANGED <<rec, queue, wk, old, lost, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker>>
+    /\ UNCHANGED <<rec, queue, wk, old, lost, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker, short>>
+
+\* Other programs, and the workers of other Automations, take memory and give it back.
+Memory ==
+    /\ ShortMemory /\ short' = ~short
+    /\ UNCHANGED <<rec, queue, wk, held, old, lost, behind, told, left, deaths, hangs, holds, stops, badStart, metWorker>>
 
 ----------------------------------------------------------------------------
 
 Works(p) == Push(p) \/ Skip(p) \/ GoUp(p) \/ Merge(p) \/ Done(p)
 
-NextStep == Start \/ \E p \in PRs : \/ Arrive(p) \/ Works(p) \/ Dies(p) \/ GiveUp(p) \/ HeadMoves(p) \/ Hangs(p)
-                                    \/ Expires(p) \/ Hold(p) \/ Release(p)
+NextStep == Start \/ Memory \/ \E p \in PRs : \/ Arrive(p) \/ Works(p) \/ Dies(p) \/ GiveUp(p) \/ HeadMoves(p) \/ Hangs(p)
+                                              \/ Expires(p) \/ Hold(p) \/ Release(p)
 
 \* A person's hold may last, a change may not come, and nobody has to die.
 Spec == Init /\ [][NextStep]_vars /\ WF_vars(Start)
@@ -216,7 +231,7 @@ TypeOK ==
     /\ {queue[i] : i \in 1..Len(queue)} = {p \in PRs : rec[p] = "queued"}
     /\ Len(queue) = Cardinality({p \in PRs : rec[p] = "queued"})
 
-InLimit == Cardinality({p \in PRs : rec[p] = "running"}) <= Slots
+InLimit == Running <= Slots
 
 \* No two workers are on one branch, also while a fix goes up.
 OnABranch(p) == wk[p].st \in {"own", "merge", "hung"}
