@@ -945,6 +945,26 @@ class FixStatusHome(BotHome):
         """harvest's write shows on the ticket; the fake's version history already has it as the owner's edit."""
         self.tracker["tickets"][0]["status"] = status
 
+    @contextlib.contextmanager
+    def view_read_in_part(self, reads_t1=False):
+        """Every run in the block runs out of its time budget before it reads the whole view: before T1, or after it."""
+        others = [ticket(f"{i:032x}", "Done") for i in range(4, 104)]
+        mine = self.tracker["tickets"]
+        self.tracker["tickets"] = mine[:1] + others + mine[1:] if reads_t1 else others + mine
+        self.tracker["budget_pages"] = 1
+        try:
+            yield
+        finally:
+            self.tracker["tickets"] = mine
+            del self.tracker["budget_pages"]
+
+    def pr_3_on_another_ticket_too(self):
+        other = ticket("0" * 32, "In review", urls=[gh_url(3)])  # PR 3 is on both tickets, and counts for this one
+        self.tracker["tickets"][0]["urls"].append(gh_url(3))
+        self.tracker["tickets"].append(other)
+        self.gh["items"] = [pr(2, draft=True), pr(3)]
+        self.events()
+
 
 
 class FixStatusTest(FixStatusHome):
@@ -1385,19 +1405,6 @@ class FixStatusTest(FixStatusHome):
         self.events()
         self.assertNotIn("pending", self.read("observed"))
 
-    @contextlib.contextmanager
-    def view_read_in_part(self, reads_t1=False):
-        """Every run in the block runs out of its time budget before it reads the whole view: before T1, or after it."""
-        others = [ticket(f"{i:032x}", "Done") for i in range(4, 104)]
-        mine = self.tracker["tickets"]
-        self.tracker["tickets"] = mine[:1] + others + mine[1:] if reads_t1 else others + mine
-        self.tracker["budget_pages"] = 1
-        try:
-            yield
-        finally:
-            self.tracker["tickets"] = mine
-            del self.tracker["budget_pages"]
-
     def write_done_and_die(self):
         """The PR lands, and a run writes Done and dies before it saves anything more."""
         self.gh["items"] = [pr(2, state="MERGED", merged_at="2026-12-12T00:00:00Z")]
@@ -1548,13 +1555,6 @@ class FixStatusTest(FixStatusHome):
         with self.view_read_in_part(reads_t1=True):
             self.assertEqual(self.events(), {})
         self.assertEqual(self.written(), [{"id": T1, "status": "In progress"}])
-
-    def pr_3_on_another_ticket_too(self):
-        other = ticket("0" * 32, "In review", urls=[gh_url(3)])  # PR 3 is on both tickets, and counts for this one
-        self.tracker["tickets"][0]["urls"].append(gh_url(3))
-        self.tracker["tickets"].append(other)
-        self.gh["items"] = [pr(2, draft=True), pr(3)]
-        self.events()
 
     def test_a_drift_hidden_by_an_unread_ticket_with_the_same_pr_is_asked_about_once(self):
         self.pr_3_on_another_ticket_too()
