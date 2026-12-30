@@ -88,7 +88,7 @@ class History:
         return self.answers[since]
 
 
-def plan_fixes(reader, cfg, found, new_keys, observed, decisions, seen_drifts, history):
+def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, history):
     """{drift key: Fix} for each fixable drift with a set_to, and for each one with no set_to whose cause is an ignored
     setter. A drift seen.json does not hold has its cause decided now from the status the last run saw; one it holds
     keeps the cause seen.json recorded, also when it was there under actions ignore and is reported now, since the last
@@ -106,7 +106,6 @@ def plan_fixes(reader, cfg, found, new_keys, observed, decisions, seen_drifts, h
         asked = (seen_drifts.get(key) or {}).get("fix") or {}
         if answer.get("answer") == "fix" and asked.get("ticket") and key not in current and key not in written:
             gone[asked["ticket"]] = answer
-    owner = Owner(reader)
     fixes = {}
     for d in found["drifts"]:
         if d.kind not in harvest.FIXABLE:
@@ -214,12 +213,28 @@ def journal_to(state):
     return journal
 
 
-def settle(observed, found, history):
+def own_write(rec, row, me):
+    """Whether the status a pending write was to set, which its ticket shows now, is that write: True, False when a
+    person set it, or None when nothing tells. `row` is what the version history says about the ticket since the run
+    began (model.changes_since), and `me` the owner's user_id. harvest writes as the owner and not by hand, so the write
+    never landed when the owner edited nothing, and it did when no one else did and nothing was edited by hand."""
+    if row is None or not me:
+        return None
+    editors = {harvest.user_id(u) for u in row["editors"]}
+    if me not in editors:
+        return False
+    return True if editors == {me} and not row["by_hand"] and row["status"] == rec["status"] else None
+
+
+def settle(observed, found, owner, history):
     """(observed, uncertain keys): each pending write a dead run left, settled by the ticket as this run reads it.
-    A write the adapter said it never made is not pending, so each one may have landed or not.
-    - The status it wrote: written.
-    - Another status than the one before it: someone changed it, before or after the write; taken as written, so
-      undone makes the drift new again and its cause is decided anew.
+    Each one may have landed or not: a write the adapter said it never made is here too when the run ended before
+    apply_fixes dropped it.
+    - The status it was to set: written when own_write says so. When a person set it, the write was never made, and the
+      ticket's status record is the status before it, so fix_cause names that person. When nothing tells, the status
+      record makes fix_cause say so, and the owner is asked.
+    - A third status: someone changed it, before or after the write; taken as written, so undone makes the drift new
+      again and its cause is decided anew.
     - The status before it, with no edit to the ticket in the version history since the run began: never made.
       The drift's write record and the ticket's status record stay as the last run saved them, so a drift the dead
       run found new is decided anew from the status before it, not from one that already shows it.
@@ -234,13 +249,22 @@ def settle(observed, found, history):
         if not t or not t.listed:
             pending[key] = rec
             continue
-        if t.status != rec["from"]:
-            writes[key] = {"ticket": rec["ticket"], "status": rec["status"], "at": rec["at"]}
-            statuses[rec["ticket"]] = {"status": rec["status"], "at": rec["at"]}
+        landed = {"ticket": rec["ticket"], "status": rec["status"], "at": rec["at"]}
+        if t.status not in (rec["from"], rec["status"]):
+            writes[key], statuses[rec["ticket"]] = landed, {"status": rec["status"], "at": rec["at"]}
             continue
-        row, _ = model.changes_since(history(rec["at"]), t.id, rec["at"])
+        row, why = model.changes_since(history(rec["at"]), t.id, rec["at"])
+        if t.status == rec["status"]:
+            own = own_write(rec, row, owner())
+            if own is not False:
+                writes[key] = landed
+            statuses[rec["ticket"]] = dict({"status": rec["status"] if own else rec["from"], "at": rec["at"]},
+                                           **({"uncertain": why or "either harvest's write or a person set this status"}
+                                              if own is None else {}))
+            continue
         if row is None or row["editors"]:
-            statuses[rec["ticket"]] = {"status": rec["from"], "at": rec["at"], "uncertain": True}
+            statuses[rec["ticket"]] = {"status": rec["from"], "at": rec["at"],
+                                       "uncertain": "the write may not have landed, or someone set it back"}
             uncertain.add(key)
     return dict(observed, writes=writes, statuses=statuses, pending=pending), uncertain
 

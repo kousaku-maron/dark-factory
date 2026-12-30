@@ -104,7 +104,8 @@ def run(home, cfg, state, mode):
     drifts = found["drifts"]
     new_observed = found["observed"]
     history = status_fixes.History(reader, read_at)
-    observed, uncertain = status_fixes.settle(observed, found, history)
+    owner = status_fixes.Owner(reader)
+    observed, uncertain = status_fixes.settle(observed, found, owner, history)
     reverted = status_fixes.undone(observed, found) | uncertain
     observed = dict(observed, writes={k: v for k, v in (observed.get("writes") or {}).items() if k not in reverted})
     previous = {k: v for k, v in ((seen or {}).get("drifts") or {}).items() if k not in reverted}
@@ -113,7 +114,7 @@ def run(home, cfg, state, mode):
     new = [d for d in drifts if d.key not in previous
            or (previous[d.key].get("action") == harvest.IGNORE and cfg.actions[d.kind] != harvest.IGNORE)]
     new_keys = {d.key for d in new}
-    fixes = status_fixes.plan_fixes(reader, cfg, found, new_keys, observed, decisions, previous, history) \
+    fixes = status_fixes.plan_fixes(cfg, found, new_keys, observed, decisions, previous, owner, history) \
         if seen is not None and mode != SHADOW else {}
     records = status_fixes.apply_fixes(reader, fixes, read_at, status_fixes.journal_to(state)) \
         if mode == LIVE else {}

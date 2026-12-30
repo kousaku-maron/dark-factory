@@ -239,8 +239,8 @@ class AdapterTest(unittest.TestCase):
     def test_history_reads_the_data_source_once_and_gives_each_rows_status_and_editors(self):
         got = notion_adapter.dispatch(self.n, "history", {"since": "2026-12-15T08:48:22.000+00:00"})
         self.assertEqual(got, {"since": "2026-12-15T08:48:22.000Z", "tickets": {
-            P1: {"status": "Done", "editors": sorted([OWNER_USER, OTHER_USER])},
-            P2: {"status": None, "editors": [OWNER_USER]}}})  # edited, with the status as it began
+            P1: {"status": "Done", "editors": sorted([OWNER_USER, OTHER_USER]), "by_hand": [OTHER_USER]},
+            P2: {"status": None, "editors": [OWNER_USER], "by_hand": [OWNER_USER]}}})  # edited, with the status as it began
         calls = [a for t, a in self.server.calls if t == notion_adapter.HISTORY]
         self.assertEqual(calls, [{"page": f"collection://{SOURCE}", "start_time": "2026-12-15T08:48:22.000+00:00",
                                   "link_id": "L1"}])
