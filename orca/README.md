@@ -79,20 +79,21 @@ Every Automation starts with its precheck, on a schedule. The precheck is a prog
 
 ### Is there memory for one more worker
 
-aerosmith, moody-blues, and crazy-diamond start a worker only when the memory of the machine has room for it, however many workers other Automations, other bots, or you have started. `max_parallel_workers` stays the most that one Automation runs at once.
+aerosmith, moody-blues, and crazy-diamond start a worker only when the memory and the CPU of the machine have room for it, however many workers other Automations, other bots, or you have started. `max_parallel_workers` stays the most that one Automation runs at once.
 
-- **There is room** when at least 3 GB are free: enough for one worker and one run of the tests. On Linux, programs must also wait for memory less than 5% of the time. The load of the CPU does not count.
+- **There is room** when at least 3 GB are free: enough for one worker and one run of the tests. On Linux, programs must also wait for memory less than 5% of the time. The CPU must have room as well: a load average below 4 per CPU over the last 5 minutes. A short peak keeps nobody waiting, and neither does one run of the tests.
 - **One at a time.** After a start, the next worker on the machine waits 60 seconds, because the memory of a new one shows only after a while. A precheck that wakes an agent to start a worker keeps the turn for it, for 2 minutes at most, and that worker starts even when the memory got short in the meantime. The agent of aerosmith, whose precheck runs only every half hour, waits up to 90 seconds for its turn.
+- **Whoever has waited longest comes first**, whether an Automation or a chat. One that was told to wait gets its place at its first ask. It keeps the place until it is allowed to start, or until it no longer asks. Then the others wait for it for 5 minutes longer than it usually takes to ask again: 6 minutes for a precheck that runs every minute, and 35 for one that runs every half hour, or that has asked only once. A precheck that runs less often than that loses its place between two runs.
 - **Without room, the work stays in the queue** and wakes no agent. The first precheck that finds room starts it. No worker that runs is stopped.
-- **An Automation none of whose workers run** waits for memory for 30 minutes at most, or it would never start on a machine that is always short of it. Then it starts one worker all the same. Each Automation has its own 30 minutes, which count only while none of its workers run.
-- **When the memory cannot be read, or this check itself fails**, workers start as if there were room, up to `max_parallel_workers`. The precheck says so.
+- **An Automation none of whose workers run** waits for room for 30 minutes at most, or it would never start on a machine that never has any. Then it starts one worker all the same, whoever else waits. Each Automation has its own 30 minutes, which count only while none of its workers run.
+- **When the memory cannot be read, or this check itself fails**, workers start as if there were room, up to `max_parallel_workers`. The precheck says so. When only the load of the CPU cannot be read, the memory alone decides.
 
-Before you start a worker by hand, ask in the same way. The command prints one line with the reason, and exits 0 when a worker may start and 1 when it has to wait. After a 0, the next worker waits 60 seconds. With `--look` it only answers.
+Before you start a worker by hand or from a chat, ask in the same way. The command prints one line with the reason, and exits 0 when a worker may start and 1 when it has to wait. After a 0, the next worker waits 60 seconds. `--who` takes any name of your own, the same each time, and gives you a place in the line of the Automations. After a 1, ask again within 5 minutes, or you lose the place. Under a name, you also wait for room for 30 minutes at most, and `--running` turns that off when one of your workers already runs. All that ask without a name share one place. With `--look` it only answers.
 
 ```bash
-python3 orca/lib/machine_gate.py worker          # in this repository
-python3 orca/lib/machine_gate.py worker --look
-python3 orca/lib/machine_gate.py report          # how many started, how often one had to wait, and why
+python3 orca/lib/machine_gate.py worker --who my-chat          # in this repository
+python3 orca/lib/machine_gate.py worker --who my-chat --look
+python3 orca/lib/machine_gate.py report                        # how many started, how often one had to wait, and why
 ```
 
 `DARK_FACTORY_GATE=off` in the environment turns the check off. The numbers are in `Limits` at the top of [`machine_gate.py`](./lib/machine_gate.py).

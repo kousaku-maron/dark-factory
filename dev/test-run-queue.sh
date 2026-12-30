@@ -56,6 +56,7 @@ cp "$SCRIPT_DIR/lib/repo-files.sh" "$SCRIPT_DIR/lib/take-turn.sh" "$SCRIPT_DIR/l
 cp "$SCRIPT_DIR/bin/bash" "$REPO/dev/bin/"
 GATE="$REPO/orca/lib/machine_gate.py"
 cp "$SCRIPT_DIR/../orca/lib/machine_gate.py" "$GATE" # test-reads: orca/lib/machine_gate.py
+cp "$SCRIPT_DIR/../orca/lib/gate_report.py" "$REPO/orca/lib/" # test-reads: orca/lib/gate_report.py
 printf '#!/bin/sh\n' > "$REPO/dev/check-repo.sh"
 cat > "$REPO/$HEAVY" <<'TEST'
 #!/usr/bin/env bash

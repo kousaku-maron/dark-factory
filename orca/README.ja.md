@@ -79,20 +79,21 @@ precheck の Python が落ちたときも、どの Automation も item で1回�
 
 ### worker をもう1人始めるメモリがあるか
 
-aerosmith、moody-blues、crazy-diamond は、マシンのメモリに空きがあるときだけ worker を始める。ほかの Automation、ほかのボット、人が手で始めた worker が何人いても、見るのは空きだけ。`max_parallel_workers` は、1つの Automation が同時に動かす数の上限のまま。
+aerosmith、moody-blues、crazy-diamond は、マシンのメモリと CPU に空きがあるときだけ worker を始める。ほかの Automation、ほかのボット、人が手で始めた worker が何人いても、見るのは空きだけ。`max_parallel_workers` は、1つの Automation が同時に動かす数の上限のまま。
 
-- **空きがある**とは、3 GB 以上空いていること。worker 1人と、テスト1回分にあたる。Linux では、プログラムがメモリを待っている時間が 5% 未満であることも要る。CPU の混み具合は見ない。
+- **空きがある**とは、3 GB 以上空いていること。worker 1人と、テスト1回分にあたる。Linux では、プログラムがメモリを待っている時間が 5% 未満であることも要る。CPU にも空きが要る。直近 5 分のロードアベレージが、CPU 1つあたり 4 未満であること。短い山や、テスト1回分の負荷では待たせない。
 - **一度に1人ずつ。** 1人始めたら、そのマシンの次の worker は 60 秒待つ。始めたばかりの worker のメモリは、少したたないと数字に出ないため。worker を始めるためにエージェントを起こした precheck は、そのエージェントのために順番を取っておく。長くて 2 分。その間にメモリが足りなくなっても、その worker は始まる。precheck が 30 分ごとにしか動かない aerosmith では、エージェントが自分の順番を 90 秒まで待つ。
+- **先に待ち始めたほうから始める。** Automation でも、チャットでも同じ。待つように言われた側は、初めて聞いたときの順番を持つ。順番は、始めてよいと言われるか、聞きに来なくなるまで続く。来なくなった側をほかが待つのは、いつもの間隔より 5 分長い時間まで。1 分ごとに聞く precheck なら 6 分、30 分ごとに聞くものと、まだ1回しか聞いていないものは 35 分。これより間隔の長い precheck は、次に来るまでに順番を失う。
 - **空きがなければ、仕事は待ち行列に残り**、エージェントは起きない。空きを見つけた最初の precheck が始める。動いている worker は止めない。
-- **自分の worker が1人も動いていない Automation** がメモリを待つのは、長くて 30 分。いつもメモリが足りないマシンで、永久に始まらなくなるのを防ぐため。30 分たつと、空きがなくても1人始める。30 分は Automation ごとに、自分の worker が1人も動いていない間だけ数える。
-- **メモリを読めないときや、この確認そのものが壊れたとき**は、空きがあるときと同じように、`max_parallel_workers` まで始める。precheck がそのことを出力する。
+- **自分の worker が1人も動いていない Automation** が空きを待つのは、長くて 30 分。いつも空きがないマシンで、永久に始まらなくなるのを防ぐため。30 分たつと、空きがなくても、ほかに誰が待っていても、1人始める。30 分は Automation ごとに、自分の worker が1人も動いていない間だけ数える。
+- **メモリを読めないときや、この確認そのものが壊れたとき**は、空きがあるときと同じように、`max_parallel_workers` まで始める。precheck がそのことを出力する。CPU の混み具合だけが読めないときは、メモリだけで決める。
 
-手で worker を始める前にも、同じように聞ける。コマンドは理由を1行で出し、始めてよければ 0、待つなら 1 で終わる。0 のあと、次の worker は 60 秒待つ。`--look` を付けると、答えるだけで何も残さない。
+手やチャットから worker を始める前にも、同じように聞く。コマンドは理由を1行で出し、始めてよければ 0、待つなら 1 で終わる。0 のあと、次の worker は 60 秒待つ。`--who` には好きな名前を付け、毎回同じ名前で聞く。Automation と同じ列に並べる。1 のあとは、5 分以内にまた聞かないと順番を失う。名前があれば、空きを待つのは長くて 30 分になる。自分の worker がもう動いているときは `--running` を付けると、この 30 分の扱いを受けない。名前なしで聞く人は、全員で1つの順番を共有する。`--look` を付けると、答えるだけで何も残さない。
 
 ```bash
-python3 orca/lib/machine_gate.py worker          # このリポジトリで動かす
-python3 orca/lib/machine_gate.py worker --look
-python3 orca/lib/machine_gate.py report          # 始めた数、待った回数とその理由
+python3 orca/lib/machine_gate.py worker --who my-chat          # このリポジトリで動かす
+python3 orca/lib/machine_gate.py worker --who my-chat --look
+python3 orca/lib/machine_gate.py report                        # 始めた数、待った回数とその理由
 ```
 
 環境変数 `DARK_FACTORY_GATE=off` で、この確認を切れる。数値は [`machine_gate.py`](./lib/machine_gate.py) の先頭の `Limits` にある。
