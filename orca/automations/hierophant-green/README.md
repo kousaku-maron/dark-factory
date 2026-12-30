@@ -55,7 +55,7 @@ The agent follows `skills/hierophant-green/SKILL.md`. A registration's note over
 
 The agent can be down while the deadline passes, such as when its usage limit is reached. The precheck therefore reads the thread once more after the deadline, and wakes the agent for the messages from before it that have no answer. The agent answers them in one reply, and the next run reports the expiry. A message posted after the deadline gets no answer. A wait for a consult bot, and a wait to find out whether a reply is in the thread, go on past the deadline.
 
-This lasts one day after the deadline (`LAST_ANSWER` in `scripts/hierophant.py`). That is enough for a night, or for a usage limit that resets within hours, and it keeps an old question from getting a sudden answer days later. What has no answer by then goes to you with the expiry. `/emerald-splash stop` ends it at once. When Slack refuses the answer in a way that retrying cannot fix, such as `is_archived`, the registration stops, and you are told with the messages left without an answer.
+This lasts one day after the deadline (`LAST_ANSWER` in `scripts/hierophant.py`). That is enough for a night, or for a usage limit that resets within hours, and it keeps an old question from getting a sudden answer days later. What has no answer by then goes on the thread's Orca item with the expiry. `/emerald-splash stop` ends it at once. When Slack refuses the answer in a way that retrying cannot fix, such as `is_archived`, the registration stops, and the thread's Orca item names the messages left without an answer.
 
 Registering the thread again after the deadline starts anew: what was still to be answered gets no answer, and the command prints the links of those messages, as far as the thread was read.
 
