@@ -12,8 +12,17 @@
     state.py [--home DIR] target <task> <N|none> --source candidates|inferred|owner --evidence TEXT [--before N]...
                                                          the task's goal: the PR #N that caused it, or none (its
                                                          ticket); --before names a PR this one must merge before
-    state.py [--home DIR] ask-target <task> [N]...       records that the owner was asked for the task's goal
-    state.py [--home DIR] route                          puts every goal's open tasks in a bundle; prints where
+    state.py [--home DIR] ask-target <task> [N]...       the owner has been asked for the task's goal; without it, a
+                                                         later run triages the task again
+    state.py [--home DIR] route                          puts every goal's open tasks in a bundle; prints where. Tasks
+                                                         for a running worker, and a question to the owner, come again
+                                                         until ack-handoff or ack-ask
+    state.py [--home DIR] ack-ask <goal> <task>...       the owner has been asked what route's ask for this goal says,
+                                                         about these tasks. Exit 1 when it asks about others by now
+    state.py [--home DIR] ack-handoff <bundle> <dispatch> <task>...
+                                                         the running worker route named has been handed these tasks,
+                                                         which join its bundle. Exit 1 and no change when route would
+                                                         not hand them to it by now: run route again
     state.py [--home DIR] answer <goal> merge|new        the owner's answer to a route's ask (goal: pr#N, or the
                                                          ticket id): join that PR, or make a new bundle and PR
     state.py [--home DIR] next [--agent ID]              starts the oldest queued bundle if a slot is free and
@@ -37,9 +46,15 @@
                                                          run R's worker D ended without a report: the next precheck
                                                          gives the run up, as it does when Orca says that the worker
                                                          ended. Exit 1 and no change when D is not the worker of R
+    state.py [--home DIR] ack-idle <task>...             the owner has been asked about these tasks, which `done` named
+                                                         in `idle`; without it, a later run is told of them
     state.py [--home DIR] stop <bundle> <reason>         stops a bundle and its tasks
     state.py [--home DIR] release <generated_at>         deletes the processing.json that claim printed with this
                                                          generated_at; exit 1 when another claim replaced it
+    state.py [--home DIR] ack-event <generated_at> <id>  the owner or the workers have been told about this event of
+                                                         the claim, or about each change of this ticket in it; without
+                                                         it, those of an agent that died go to the next one. Exit 1
+                                                         when another claim replaced it
     state.py [--home DIR] ack-stop <since>               the owner has been told about the stop.json with this since;
                                                          exit 1 when it is about another stop by now
     state.py [--home DIR] unreported-stop                exit 0 when stop.json is not reported yet
@@ -103,6 +118,22 @@ def release(state, generated_at):
     return 0
 
 
+def ack_event(state, generated_at, told):
+    """Another claim may hold a later change of the same ticket, which this agent did not see."""
+    with state_writer.locked(state) as writer:
+        processing = state_files.read_json(state.processing) or {}
+        if processing.get("generated_at") != generated_at:
+            return fail("processing.json does not hold the events of this claim; nothing was acknowledged")
+        entries = [e for e in processing.get("changed", []) + processing.get("events", []) if e["id"] == told]
+        if not entries:
+            return fail(f"{told} is neither an event nor a changed ticket of processing.json")
+        for e in entries:
+            e["told"] = True
+        writer.write_processing(processing)
+    print(f"acknowledged: {told}")
+    return 0
+
+
 def task_of(ledger, raw):
     """(id, task) or raises SystemExit."""
     for key in (raw, raw.lower()):
@@ -157,7 +188,8 @@ def reopen_task(writer, ledger, args):
     if task["state"] != work_ledger.STOPPED:
         return fail(f"{tid} is {task['state']}; only a stopped task opens again")
     work_ledger.leave_bundle(ledger, tid)
-    task.update(state=work_ledger.OPEN if task.get("label") else work_ledger.UNLABELED, reason=None, untouched=0)
+    task.update(state=work_ledger.OPEN if task.get("label") else work_ledger.UNLABELED, reason=None, untouched=0,
+                idle_told=None)
     writer.write_ledger(ledger)
     return {"id": tid, "state": task["state"]}
 
@@ -253,7 +285,8 @@ def ask_target(writer, ledger, args):
 def route(home, writer, ledger):
     """Puts each goal's open tasks where route_plan says; prints one entry per goal with open tasks, then one per
     ticket whose open tasks wait for a goal. A worker entry carries the running worker's dispatch, to hand it the
-    tasks; an ask entry records the question."""
+    tasks, which stay open until ack_handoff. An ask entry records the question, so that an answer finds it, and
+    ack_ask records that the owner was asked. Until then an agent that dies leaves both to the next route."""
     cfg = aerosmith.load_config(home)
     now = state_files.now_iso()
     out = []
@@ -267,7 +300,7 @@ def route(home, writer, ledger):
             pr = ({"url": plan["pr"], "state": plan["pr_state"]} if plan["mode"] == work_ledger.JOIN_TARGET
                   else None)
             plan["bundle"] = work_ledger.new_bundle(ledger, goal, plan["tasks"], now, plan["mode"], plan["base"], pr)
-        elif to in (routing.QUEUE, routing.WORKER):
+        elif to == routing.QUEUE:
             work_ledger.join_bundle(ledger, plan["bundle"], plan["tasks"])
         elif to == routing.REOPEN:
             b = ledger["bundles"][plan["bundle"]]
@@ -276,26 +309,83 @@ def route(home, writer, ledger):
         elif to == routing.ASK_OWNER:
             ledger["questions"][goal] = {"bundle": plan.get("bundle"), "pr": plan.get("pr"),
                                          "pr_state": plan["pr_state"], "own": plan["own"], "tasks": plan["tasks"],
-                                         "asked_at": now, "answer": None}
-        if to not in routing.QUIET_ROUTES and to != routing.ASK_OWNER:
+                                         "asked_at": None, "answer": None}
+        if to in (routing.NEW, routing.QUEUE, routing.REOPEN):
             ledger["questions"].pop(goal, None)
-        if to == routing.WORKER:
-            plan["dispatch"] = ledger["bundles"][plan["bundle"]]["dispatch"]
         b = ledger["bundles"].get(plan.get("bundle") or "")
         tickets = b["tickets"] if b else sorted({ledger["tasks"][t]["ticket"] for t in plan["tasks"]})
+        if to == routing.WORKER:
+            plan["dispatch"] = b["dispatch"]
+            tickets = list(dict.fromkeys(tickets + [ledger["tasks"][t]["ticket"] for t in plan["tasks"]]))
         plan.update(ticket=tickets[0], tickets=tickets, item=ledger["tickets"][tickets[0]].get("item"))
         out.append(plan)
     writer.write_ledger(ledger)
     return {"routes": out}
 
 
+def question_of(ledger, raw):
+    """(goal, its open question) or raises SystemExit."""
+    goal = goal_arg(raw)
+    q = routing.merge_question(ledger, goal) if goal else None
+    if q is None:
+        raise SystemExit(fail(f"{raw} has no open question; its PR may have merged or closed, and route goes on without "
+                              "one"))
+    return goal, q
+
+
+def ack_ask(writer, ledger, args):
+    if len(args) < 2:
+        return aerosmith.usage_exit(USAGE)
+    goal, q = question_of(ledger, args[0])
+    if {task_of(ledger, raw)[0] for raw in args[1:]} != set(q["tasks"]):
+        return fail(f"the question for {goal} is about {', '.join(q['tasks'])}; nothing was acknowledged, run route again")
+    q["asked_at"] = q["asked_at"] or state_files.now_iso()
+    writer.write_ledger(ledger)
+    return {"goal": goal, "asked_at": q["asked_at"]}
+
+
+def take_handed(ledger, bid, tids):
+    """Puts the tasks that the bundle's worker was handed in the bundle. The owner's answer has done its work once no
+    task of the goal is left for it."""
+    work_ledger.join_bundle(ledger, bid, tids)
+    goal = ledger["bundles"][bid]["goal"]
+    if tids and not routing.open_tasks(ledger, goal):
+        ledger["questions"].pop(goal, None)
+
+
+def ack_handoff(home, writer, ledger, args):
+    if len(args) < 3:
+        return aerosmith.usage_exit(USAGE)
+    bid, dispatch = args[:2]
+    b, tids = bundle_of(ledger, bid), [task_of(ledger, raw)[0] for raw in args[2:]]
+    new = [t for t in tids if (ledger["tasks"][t]["state"], ledger["tasks"][t]["bundle"]) != (work_ledger.BUNDLED, bid)]
+    plan = routing.route_plan(aerosmith.load_config(home), ledger, b["goal"])
+    if b["dispatch"] != dispatch or new and not (
+            (plan["to"], plan.get("bundle")) == (routing.WORKER, bid) and set(new) <= set(plan["tasks"])):
+        return fail(f"{', '.join(new or tids)} would not go to the worker {dispatch} of {bid} by now; nothing was "
+                    "acknowledged, run route again")
+    take_handed(ledger, bid, new)
+    writer.write_ledger(ledger)
+    return {"bundle": bid, "tasks": {t: ledger["tasks"][t]["state"] for t in tids}}
+
+
+def ack_idle(writer, ledger, args):
+    if not args:
+        return aerosmith.usage_exit(USAGE)
+    tids = [task_of(ledger, raw)[0] for raw in args]
+    other = [t for t in tids if not work_ledger.stopped_idle(ledger["tasks"][t])]
+    if other:
+        return fail(f"{', '.join(other)} did not stop because no worker touched it; nothing was acknowledged")
+    for t in tids:
+        ledger["tasks"][t]["idle_told"] = True
+    writer.write_ledger(ledger)
+    return {"tasks": tids}
+
+
 def answer(writer, ledger, args):
     if len(args) != 2 or args[1] not in (routing.MERGE, routing.SEPARATE):
         return aerosmith.usage_exit(USAGE)
-    goal = goal_arg(args[0])
-    q = routing.merge_question(ledger, goal) if goal else None
-    if q is None:
-        return fail(f"{args[0]} has no open question; its PR may have merged or closed, and route goes on without one")
+    goal, q = question_of(ledger, args[0])
     q.update(answer=args[1], answered_at=state_files.now_iso())
     writer.write_ledger(ledger)
     return {"goal": goal, "bundle": q["bundle"], "pr": q["pr"], "answer": args[1]}
@@ -426,7 +516,7 @@ def counts_after(outcome, attempts, untouched):
 
 
 def apply_outcome(task, tid, outcome, bid, counts, report, pr):
-    task.update(counts_after(outcome, *counts), bundle=bid)
+    task.update(counts_after(outcome, *counts), bundle=bid, idle_told=False if outcome == IDLE else None)
     if outcome == work_ledger.IN_PR:
         task.update(state=work_ledger.IN_PR, reason=None)
     elif outcome in (work_ledger.OPEN, LEFT):
@@ -480,6 +570,10 @@ def record_report(ledger, bid, run, report):
         raise SystemExit(fail(f"{bid} is at run {b['run']}, not run {run}; nothing was changed"))
     first = b["state"] == work_ledger.RUNNING
     if first:
+        # The worker has these too: the agent that handed them over died before ack_handoff.
+        take_handed(ledger, bid, [t for t in sorted(report["handled"] | set(report["retarget"]))
+                                  if tasks.get(t, {}).get("state") == work_ledger.OPEN
+                                  and (tasks[t].get("goal") or {}).get("key") == b["goal"]])
         first_report(b, tasks, report)
     elif (b.get("reported") or {}).get("run") != b["run"]:
         raise SystemExit(fail(f"{bid} is {b['state']}, not {work_ledger.RUNNING}"))
@@ -640,6 +734,8 @@ def run_command(argv):
         return claim(state)
     if cmd == "release" and len(args) == 1:
         return release(state, args[0])
+    if cmd == "ack-event" and len(args) == 2:
+        return ack_event(state, *args)
     if cmd == "ack-stop" and len(args) == 1:
         return ack_stop(state, args[0])
     if cmd == "unreported-stop" and not args:
@@ -656,6 +752,9 @@ def run_command(argv):
     commands = {"label": lambda writer, ledger: label(home, writer, ledger, args),
                 "route": lambda writer, ledger: (route(home, writer, ledger) if not args
                                                  else aerosmith.usage_exit(USAGE)),
+                "ack-ask": lambda writer, ledger: ack_ask(writer, ledger, args),
+                "ack-handoff": lambda writer, ledger: ack_handoff(home, writer, ledger, args),
+                "ack-idle": lambda writer, ledger: ack_idle(writer, ledger, args),
                 "answer": lambda writer, ledger: answer(writer, ledger, args),
                 "ask-target": lambda writer, ledger: ask_target(writer, ledger, args),
                 "stop-task": lambda writer, ledger: stop_task(writer, ledger, args),

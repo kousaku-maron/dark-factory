@@ -195,8 +195,8 @@ class BotHome(unittest.TestCase):
 
     def agent_run(self, labels=None, default="bug", targets=None):
         """What the agent does with a batch: claim, label every unlabeled task, name the goal of every issue task
-        that needs one (`targets`: {task: PR number, "none", or "ask"}; default none, the ticket), route, release.
-        Returns the batch and the routes."""
+        that needs one (`targets`: {task: PR number, "none", or "ask"}; default none, the ticket), route, tell the
+        owner and the workers what route says and acknowledge it, release. Returns the batch and the routes."""
         claimed = self.run_script("state.py", "claim")
         self.assertEqual(claimed.returncode, 0, claimed.stderr)
         batch = json.loads(claimed.stdout)
@@ -211,6 +211,11 @@ class BotHome(unittest.TestCase):
                     else:
                         self.ok("target", t["id"], goal, "--source", "inferred", "--evidence", "a test")
         routes = self.ok("route")["routes"]
+        for r in routes:
+            if r["to"] == "ask":
+                self.ok("ack-ask", r["goal"], *r["tasks"])
+            elif r["to"] == "worker":
+                self.ok("ack-handoff", r["bundle"], r["dispatch"], *r["tasks"])
         self.ok("release", batch["generated_at"])
         return batch, routes
 

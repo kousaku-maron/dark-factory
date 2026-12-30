@@ -177,7 +177,13 @@ When it stops with 10 or above, the reason stays in `state/aerosmith/stop.json`.
 
 The precheck does not hold the lock while it reads Notion and GitHub. When the agent changes `state.json` or claims `pending.json` in that time, the precheck writes nothing of what it found, and the next run finds it again.
 
-An agent that works for over an hour counts as dead. The next precheck then gives the changes and events of that agent's `processing.json` to the next agent, before the new ones. It cannot tell which of them the first agent had handled, so you may be told of one twice.
+An agent counts as dead an hour after it claimed or last ran `state.py ack-event`. The questions, handoffs, changes, and events it had not told yet are not lost, because each counts as told only once the agent says so, after it told it:
+
+- The next precheck gives the changes and events of that agent's `processing.json` that have no `ack-event` to the next agent, before the new ones.
+- A question to you comes again in later runs until `state.py ask-target` (which PR caused an issue), `ack-ask` (whether tasks may go into an open PR), or `ack-idle` (tasks that three workers did not touch).
+- The tasks for a running worker stay open until `state.py ack-handoff`. When the worker ends before it got them, they go to the next one.
+
+An agent that dies after it told something and before it said so leaves it to the next one, so you may be told of it twice.
 
 ### Settings
 
