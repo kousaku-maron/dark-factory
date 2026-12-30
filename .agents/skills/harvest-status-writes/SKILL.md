@@ -95,10 +95,10 @@ The header of `HarvestStatus.tla` maps each action to the code. Code that the mo
 - `orca/automations/harvest/scripts/notion_adapter.py`: `Notion.history`, `Notion.set_status`
 - `orca/lib/notion_codex.py`: `NotionSession.version_changes`
 
-Sync commit: `89debff`. The model describes the covered code at this commit. Move it forward in each change to the model, and otherwise only after you confirm that the model still describes the code at the new commit.
+Sync commit: `e813aa9`. The model describes the covered code at this commit. Move it forward in each change to the model, and otherwise only after you confirm that the model still describes the code at the new commit.
 
 ```bash
-git log --oneline 89debff..HEAD -- orca/automations/harvest/scripts/ orca/lib/notion_codex.py orca/lib/locked_files.py
+git log --oneline e813aa9..HEAD -- orca/automations/harvest/scripts/ orca/lib/notion_codex.py orca/lib/locked_files.py
 ```
 
 Every commit this prints may need the model updated.
@@ -107,14 +107,14 @@ Every commit this prints may need the model updated.
 
 When a verdict changes, replay the shortest path against the real code before you trust it. `FixStatusTest` in `orca/automations/harvest/tests/test_harvest.py` runs the real precheck against a fake tracker. In a scratch test, take one step per action:
 
-- `PersonSetsStatus` is `self.edit(status, OWNER or OTHER)`, and `PersonEditsProperty` is `self.edit_title(OWNER or OTHER)`. Each adds an entry to the fake tracker's version history. The person `"ignored"` is a user that the test config's `ignored_setters` names, in an entry with no filters.
+- `PersonSetsStatus` is `self.edit(status, OWNER or OTHER)`, and `PersonEditsProperty` is `self.edit_title(OWNER or OTHER)`, or `self.edit_title(OWNER, by_hand=False)` for `"mcp"`. Each adds an entry to the fake tracker's version history. The person `"ignored"` is a user that the test config's `ignored_setters` names, in an entry with no filters.
 - `GitHubMoves` sets `self.gh["items"]` to a merged PR.
 - A whole run is `self.events()`, and `OwnerAnswers` is `self.ledger("fix", key)`. `OwnerSetsAction` is `self.set_action("ignore")`, and `self.set_action()` sets it back.
 - A Notion write that landed is `self.landed(set_to)`, because the fake tracker never changes a status itself. Its version history already has the write as the owner's edit, unless `self.tracker["write_lost"]` is set.
 - An unreadable version history (`HistoryFails`) is `self.tracker["history_unreadable"] = "<reason>"`.
 - `CrashAfterWrite` is `self.tracker["kill_after_write"] = True`.
 - A crash at `unsent` is a run that cannot get `state.lock` for `journal({}, drop=sent)`. Patch `status_fixes.journal_to` so that the test holds the lock (`HeldLock.held` in `test_state_writer.py`) when `drop` is not empty, and run `self.main(precheck)`.
-- `WriteFails` is `self.tracker["fail"] = {"set_status": {"kind": "write", "message": "<reason>"}}`, and `WriteUnsure` is the same with another kind, such as `"connector"`; a `WriteUnsure` that lands is that, then `self.edit(set_to, OWNER)`. A crash right after it, before `pending.json`, is `self.precheck_dying_after("last-run.json")`.
+- `WriteFails` is `self.tracker["fail"] = {"set_status": {"kind": "write", "message": "<reason>"}}`, and `WriteUnsure` is the same with another kind, such as `"connector"`; a `WriteUnsure` that lands is that, then `self.edit(set_to, OWNER, by_hand=False)`. A crash right after it, before `pending.json`, is `self.precheck_dying_after("last-run.json")`.
 - A crash right after a state file is written is `self.precheck_dying_after("<file>.json")`. A run with events writes `seen.json` twice: `DropGone` first, then `CommitSeen`. `"seen.json"` dies after the first, and `"seen.json:2"` after the second. The first `observed.json` a run writes is the journal, before `set_status`.
 
 If the real code does not do what the path says, the model is wrong until you prove otherwise. Fix the model, not the property.
