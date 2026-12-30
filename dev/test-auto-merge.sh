@@ -148,6 +148,7 @@ FREE="$(f modified README.md; f modified README.ja.md; f modified AGENTS.md; f m
   f modified orca/lib/report_pages.py; f modified orca/lib/report_sender.py; f modified orca/automations/moody-blues/scripts/send_reports.py
   f modified orca/automations/aerosmith/skills/aerosmith/SKILL.md; f added orca/automations/new-bot/skills/new-bot/SKILL.md
   f modified orca/automations/aerosmith/scripts/notion_codex_adapter.py; f modified orca/automations/aerosmith/scripts/pr_links.py
+  f modified orca/automations/aerosmith/scripts/issues.py
   f modified orca/automations/harvest/scripts/notion_adapter.py; f modified orca/automations/harvest/scripts/precheck.py
   f modified orca/automations/harvest/scripts/state_writer.py; f modified orca/automations/harvest/scripts/ledger.py
   f modified orca/automations/hierophant-green/scripts/slack_codex.py; f modified orca/automations/hierophant-green/scripts/hierophant.py
@@ -194,6 +195,7 @@ hold hook "a removed hook" "$(f removed apps/pstack-out-of-tree/scripts/opencode
 hold mark "the code that writes a commit status" "$(f modified orca/lib/commit_status.py)"
 hold mark "the state of each bot's commit status" "$(f modified orca/automations/crazy-diamond/scripts/pr_statuses.py; f modified orca/automations/moody-blues/scripts/pr_statuses.py)"
 hold mark "whose pull requests a worker takes" "$(f modified orca/lib/pr_authors.py)"
+hold mark "whose issues a worker takes" "$(f modified orca/automations/aerosmith/scripts/issue_trust.py)"
 hold mark "a held file renamed out of the list" "$(f renamed orca/lib/status_free.py orca/lib/commit_status.py)" orca/lib/commit_status.py
 hold mark "a free file renamed into the list" "$(f renamed orca/lib/commit_status.py orca/lib/other.py)" orca/lib/commit_status.py
 hold leak "whether a report may reach GitHub" "$(f modified orca/lib/pr_artifact.py; f modified orca/lib/repo_visibility.py; f modified orca/lib/report_to.py)"

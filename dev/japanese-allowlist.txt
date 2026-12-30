@@ -11,6 +11,7 @@ apps/pstack-out-of-tree/recipes/ja-pr/ja-pr-gate.sh | The gate detects Japanese 
 apps/pstack-out-of-tree/recipes/ja-pr/ja-pr.md | The playbook tells agents, in Japanese, how to write Japanese pull requests.
 apps/pstack-out-of-tree/scripts/agent-hooks/pre-tool-use | The guardrail gate matches the Japanese particle and the full-width space.
 orca/automations/aerosmith/scripts/aerosmith.py | The ticket categories are a prompt for classifying Japanese Notion tickets.
+orca/automations/aerosmith/scripts/issues.py | The owner reads in Japanese which issues are taken and why the others are not, all kept in this one file.
 orca/automations/aerosmith/scripts/jev.py | Writes its question into Japanese Notion tickets.
 plugins/mstack/skills/pr-summary/scripts/pr-summary.mjs | Prints the pull request summary that the owner reads in Japanese.
 orca/automations/crazy-diamond/scripts/reply_questions.py | The questions about replies that the owner answers on an Orca item are Japanese, all kept in this one file.

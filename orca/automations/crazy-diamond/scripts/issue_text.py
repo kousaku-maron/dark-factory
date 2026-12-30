@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 
+import issue_marks
 from verification_artifacts import finding_label
 
 MAX_BODY = 60_000  # bytes. GitHub takes 65,536 characters
@@ -14,7 +15,7 @@ MAX_BODY = 60_000  # bytes. GitHub takes 65,536 characters
 
 def mark(repo, number):
     """The hidden first line, which says whose issue this is."""
-    return f"<!-- crazy-diamond suggestions:{repo}#{number} -->"
+    return issue_marks.mark("crazy-diamond", "suggestions", f"{repo}#{number}")
 
 
 def is_marked(body, repo, number):
