@@ -4,7 +4,7 @@ It looks for them in replies.json, so a run with none asks GitHub nothing. Only 
 in the call that asks what became of a PR the search no longer returns. reply-notices.json holds {"<pr key>":
 {"checked": {<note>: whether GitHub still lacks the reply}, "told": [<note>]}}. A note names one reply, its last change,
 and whether the PR was closed, so the owner hears of it once while the PR is open and once after. Only the precheck and
-`state.py route` write the file, under state.lock. Python standard library only.
+`state.py ack-event` write the file, under state.lock. Python standard library only.
 """
 from __future__ import annotations
 
@@ -80,9 +80,16 @@ def events(ledger, notices, open_keys, quiet, now):
     return out
 
 
+def untold(notices, event):
+    """The event with the replies the owner was not told about, or None."""
+    told = (notices.get(event["pr"]["key"]) or {"told": []})["told"]
+    left = [r for r in event["detail"]["replies"] if r["note"] not in told]
+    return dict(event, detail=dict(event["detail"], replies=left)) if left else None
+
+
 def tell(notices, event):
-    """Marks the event's replies as told. Returns the event with those that were not told before, or None."""
-    entry = notices.setdefault(event["pr"]["key"], {"checked": {}, "told": []})
-    new = [r for r in event["detail"]["replies"] if r["note"] not in entry["told"]]
-    entry["told"] += [r["note"] for r in new]
-    return dict(event, detail=dict(event["detail"], replies=new)) if new else None
+    """Marks the event's replies as told."""
+    left = untold(notices, event)
+    if left:
+        entry = notices.setdefault(event["pr"]["key"], {"checked": {}, "told": []})
+        entry["told"] += [r["note"] for r in left["detail"]["replies"]]

@@ -577,11 +577,11 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 |---|---|---|
 | `seen.json` | precheck だけ | open な PR ごとの、最後の mergeable の状態、head コミットで伝えた CI 失敗、見たコメント、処理済みの verifier artifact SHA、`publish_commit_status` を設定したときは終わっていないコメント（`open_comments`） |
 | `heads.json` | precheck だけ | open な PR ごとの head コミット、ベースブランチ、ベースのコミット、head ブランチ、`exclude` に当たるか、その head でチェックが途切れずに実行中になった時刻（`checks_since`）、コンフリクトがあるかを GitHub が答えなくなった時刻（`unknown_since`）、そのコンフリクトで worker を始めるか（`may_conflict`）、worker を始める変化が hold の終わりを待っているか（`held_change`）、`due`。`due` は、チェックが実行中で、失敗すれば worker を始めるときに `ci`、もう失敗があって待っているときに `ci_failed`。precheck は `workers.json` と `pending.json` より先に書く |
-| `holds.json` | `state.py hold` と `release`。期限が切れた hold は `route` が外す | hold と、それぞれの終わりの時刻 |
+| `holds.json` | `state.py hold` と `release`。期限が切れた hold は、オーナーに知らせたあと `ack-event` が外す | hold と、それぞれの終わりの時刻 |
 | `workers.json` | `state.py`。失われた worker と、ほかの人の push で止まった worker の PR は、precheck が待ち行列に戻す | worker のある PR ごとに1件。`queued`、`running`、`moved`（ほかの人が push し、新しい head をまだどの precheck も読んでいない）のどれか、そのイベント、item、`run` と dispatch、`start_head_sha`、Orca に聞いた時刻、失われた worker、`moved` に続けて push で止まった worker |
 | `rounds.json` | `state.py` と precheck | PR ごとのバケット別 push 回数、`total`、`last_worker_head_sha`、`limit_notified`、未確定の `pending_round`、GitHub がまだ示していない push の `worker_push` |
 | `pending.json` | precheck | 1回分のイベント。エージェントを待つ |
-| `processing.json` | `state.py claim`。残っているものは上書きしない。消すのは `state.py finish <generated_at>` で、受け取ったエージェントのものだけを消す | エージェントが扱っているイベント。渡し終えたものには `routed` が付く。落ちた実行の残りは、precheck が次の実行に渡す |
+| `processing.json` | `state.py claim`。残っているものは上書きしない。消すのは `state.py finish <generated_at>` で、受け取ったエージェントのものだけを消す | エージェントが扱っているイベント。PR の待ち行列に入ったもの、または `state.py ack-event` でオーナーか実行中の worker に伝え終えたと記録したものに、`routed` が付く。落ちた実行の残りは、precheck が次の実行に渡す。そのため、伝えた直後に実行が落ちると、同じ知らせが2回届くことがある |
 | `stop.json` | precheck。伝えた印は `state.py ack-stop <since>` が、その `since` の停止だけに付ける | 止まった理由と、エージェントが伝えたかどうか |
 | `verifier-questions.jsonl` | `state.py` の `record-round` と `answer-question` | オーナーへの質問と答え（追記専用） |
 | `verifier-triage.jsonl` | `state.py` の `record-round`・`answer-question`・`record-triage`。`not_triaged` の行は precheck | verifier 指摘の判断結果（追記専用）。`precheck.py` では、オーナー承認済みの `wontfix`、`false_positive`、`follow_up` が該当する `blocking` 指摘を抑制し、`not_triaged` 以外のどの行も該当する `suggestion` 指摘を止める |
@@ -589,7 +589,7 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 | `reports.json` | ページを書く対象にするのは `state.py` と precheck。ページを書くのは `send_reports.py`。ステータスにリンクを付けるのは precheck | `report_to: notion` のとき、PR とコミットごとに、Notion のページ、書いた文のハッシュ、書く必要があるか、最後のエラー、コミットステータスにページへのリンクがまだないかもしれないこと（`unlinked`） |
 | `columns.json` | `send_reports.py`。伝えた印は `state.py ack-columns <since>` が、その `since` のものだけに付ける。消すのは `state.py recheck-columns` と、レポートの出し先が変わったときの precheck | `report_to: notion` で、Notion の列が必要な構成と違う間だけある。違うところ、オーナーに見せる文、いつからか、最後に見た時刻、エージェントが伝えたかどうか |
 | `replies.json` | `replies.py` | PR とコメントごとの、指摘と返信の文面、それについてのオーナーの答えと元の Orca のイベント、GitHub にあるもの |
-| `reply-notices.json` | precheck と `state.py route` | 残っていないかを調べた返信と、オーナーに知らせた返信 |
+| `reply-notices.json` | precheck と `state.py ack-event` | 残っていないかを調べた返信と、オーナーに知らせた返信 |
 | `suggestion-issues.json` | マージされた PR を足すのは precheck。ほかは `suggestion_issues.py` | `only_suggestions: issue` のとき、マージされた PR ごとに、precheck がマージに気づいた時刻、issue を最後に書き始めた時刻、issue の URL、最後のエラー。issue の要らない PR は消す |
 | `outlook.json` | precheck。ほかのファイルを変える `state.py` のコマンドも書き直す | [moody-blues](../moody-blues/README.ja.md) が読む。このファイルのために最後に GitHub を読んだ precheck の開始時刻（`written_at`）、open な PR ごとの head コミットと、crazy-diamond がこのあと自分で行うこと（`work`。なければ `null`）と、実行中のチェックが失敗したら worker を始めるか（`ci`）、今は仕事がなくても後で始まる PR だけ、その時刻（`work_from`）、PR ごとの、見送ったかオーナーに質問した指摘（`decided`） |
 | `state.lock` | `state.py` と precheck | `replies.json` を除く、ここにあるすべてのファイルのロック |

@@ -4,8 +4,13 @@
     state.py [--home DIR] claim                                   pending.json -> processing.json, printed; exit 1
                                                                   while there is a processing.json, which the
                                                                   precheck takes away when its agent is dead
-    state.py [--home DIR] route <event key>                       sends a claimed event to the owner, the PR's
-                                                                  running worker, or the PR's queued record
+    state.py [--home DIR] route <event key>                       says where a claimed event goes: to the owner, the
+                                                                  PR's running worker, or the PR's queued record,
+                                                                  where it is then
+    state.py [--home DIR] ack-event <event key>                   the owner or the running worker that route named has
+                                                                  been told about the event; without it, the event of a
+                                                                  run that died goes to the next one. Exit 1 when the
+                                                                  worker's record is gone by now: route it again
     state.py [--home DIR] next [--agent ID]                        starts the oldest queued PR that may start, if a
                                                                   slot is free and machine_gate.py says that a worker
                                                                   may start; outlook.py says which PR may
@@ -145,38 +150,38 @@ def read_rounds(state):
     return (state_files.read_json(state.rounds) or {}).get("prs") or {}
 
 
-def route(state, writer, key):
+def claimed_event(state, key):
+    """(processing.json, its event with this key), or (None, None), which it prints."""
     processing = state_files.read_json(state.processing) or {}
     ev = next((e for e in processing.get("events", []) if e["key"] == key), None)
     if ev is None:
         print(f"{key} is not an event in processing.json", file=sys.stderr)
+        return None, None
+    return processing, ev
+
+
+def route(state, writer, key):
+    """Prints where one claimed event goes. One that the agent has to tell someone about stays open until ack_event, so
+    that the precheck gives it to the next run when this one dies first."""
+    processing, ev = claimed_event(state, key)
+    if ev is None:
         return 1
-    code = send(state, writer, {k: v for k, v in ev.items() if k != "routed"})
-    # Last, so that the precheck gives an event of a run that died before this to the next run.
-    ev["routed"] = True
-    writer.write_processing(processing)
-    return code
+    answer = destination(state, writer, {k: v for k, v in ev.items() if k != "routed"})
+    if answer["to"] in ("queue", "none"):
+        ev["routed"] = True
+    writer.write_processing(processing)  # in any case: its age says that the agent works
+    return cli_args.emit(answer)
 
 
-def send(state, writer, ev):
-    """Puts one event where it goes, and prints where that is."""
-    key = ev["key"]
+def destination(state, writer, ev):
+    """Where one event goes. One that starts a worker is in the PR's record from here on."""
     if ev["kind"] == "hold_expired":
-        holds = read_holds(state)
-        hid = pr_holds.hold_id(ev["hold"]["repo"], ev["hold"]["target"])
-        if (holds.get(hid) or {}).get("until") != ev["hold"]["until"]:
-            return cli_args.emit({"to": "none", "event": ev})  # released, renewed, or already told
-        del holds[hid]
-        writer.write_holds({"holds": holds})
-        return cli_args.emit({"to": "owner", "event": ev})
+        return {"to": "owner" if expired_hold(state, ev) else "none", "event": ev}  # none: released or renewed, or told
     if ev["kind"] == reply_leftovers.KIND:
-        notices = state_files.read_json(state.reply_notices, {})
-        untold = reply_leftovers.tell(notices, ev)
-        code = cli_args.emit({"to": "owner", "event": untold} if untold else {"to": "none", "event": ev})
-        writer.write_reply_notices(notices)  # last, so that a crash tells the owner twice, not never
-        return code
+        untold = reply_leftovers.untold(state_files.read_json(state.reply_notices, {}), ev)
+        return {"to": "owner", "event": untold} if untold else {"to": "none", "event": ev}
     if ev["action"] == crazy_diamond.NOTIFY:
-        return cli_args.emit({"to": "owner", "event": ev})
+        return {"to": "owner", "event": ev}
     workers = state_files.read_json(state.workers, {}) or {}
     pr = ev["pr"]
     record = workers.get(pr["key"])
@@ -185,14 +190,45 @@ def send(state, writer, ev):
         record = workers[pr["key"]] = {"state": worker_queue.QUEUED, "seq": seq, "url": pr["url"], "title": pr["title"],
                                        "head_ref": pr["head_ref"], "base_ref": pr["base_ref"], "events": [],
                                        "item": None, "dispatch": None, "queued_at": state_files.now_iso()}
-    if all(e["key"] != key for e in record["events"]):
+    if not worker_queue.has_event(record, ev):
         record["events"].append(ev)
         if "lost" in record:
             record["lost"] = record["lost"][-1:]  # new tries, and the next worker still knows that one was lost
     writer.write_workers(workers)
     if record["state"] == worker_queue.RUNNING:
-        return cli_args.emit({"to": "worker", "dispatch": record["dispatch"], "item": record["item"], "event": ev})
-    return cli_args.emit({"to": "queue", "key": pr["key"]})
+        return {"to": "worker", "dispatch": record["dispatch"], "item": record["item"], "event": ev}
+    return {"to": "queue", "key": pr["key"]}
+
+
+def expired_hold(state, ev):
+    """The id of the hold in holds.json that this hold_expired event is about, or None."""
+    hid = pr_holds.hold_id(ev["hold"]["repo"], ev["hold"]["target"])
+    return hid if (read_holds(state).get(hid) or {}).get("until") == ev["hold"]["until"] else None
+
+
+def ack_event(state, writer, key):
+    """Ends one claimed event that the owner or the PR's running worker has been told about."""
+    processing, ev = claimed_event(state, key)
+    if ev is None:
+        return 1
+    if ev["kind"] == "hold_expired":
+        hid = expired_hold(state, ev)
+        if hid:
+            writer.write_holds({"holds": {k: hold for k, hold in read_holds(state).items() if k != hid}})
+    elif ev["kind"] == reply_leftovers.KIND:
+        notices = state_files.read_json(state.reply_notices, {})
+        reply_leftovers.tell(notices, ev)
+        writer.write_reply_notices(notices)
+    elif ev["action"] != crazy_diamond.NOTIFY:
+        record = (state_files.read_json(state.workers, {}) or {}).get(ev["pr"]["key"])
+        if record is None or not worker_queue.has_event(record, ev):
+            print(f"{key} is with no worker of {ev['pr']['key']} any more; nothing was acknowledged, route it again",
+                  file=sys.stderr)
+            return 1
+    ev["routed"] = True
+    writer.write_processing(processing)
+    print(f"acknowledged: {key}")
+    return 0
 
 
 def read_quota_before_lock(cfg, home, agent):
@@ -461,6 +497,9 @@ def run_command(argv):
     if cmd == "route" and len(args) == 1:
         with outlook.recording(home, state) as writer:
             return route(state, writer, args[0])
+    if cmd == "ack-event" and len(args) == 1:
+        with outlook.recording(home, state) as writer:
+            return ack_event(state, writer, args[0])
     if cmd == "started" and args:
         usage = "usage: state.py started <pr key> --run <run> --dispatch <id> [--item <N>]"
         try:

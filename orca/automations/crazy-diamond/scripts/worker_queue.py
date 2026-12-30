@@ -17,6 +17,10 @@ def live_workers(workers, seen_prs):
     return {k: r for k, r in workers.items() if k in seen_prs}
 
 
+def has_event(record, ev):
+    return any(e["key"] == ev["key"] for e in record["events"])
+
+
 def without_run(record, state, now):
     """The record of a worker that ended with its work open: in this state, in its old place in the queue."""
     kept = {k: v for k, v in record.items()
