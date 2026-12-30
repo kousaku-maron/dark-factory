@@ -168,6 +168,9 @@ class Outlook:
                   or self._limited(key))
         if reason:
             return reason
+        head_sha = (self.heads.get(key) or {}).get("head_sha")
+        if round_counts.push_unread(self.rounds.get(key), head_sha, self.now):
+            return "waits for the next precheck to read what the last worker pushed"
         for lower in sorted(self.below.get(key, ())):
             work = self.coming_work(lower)
             if work:

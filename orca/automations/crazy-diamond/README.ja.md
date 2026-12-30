@@ -162,7 +162,7 @@ round_limits:
 - **独立した author 別の上限:** `comment.overrides` に書いた書き手のコメントは `comment.override:<login>` だけに数え、`comment.human` や `comment.machine` には数えない。同じ実行で、上限に達した書き手のコメントと別の書き手のコメント（や CI 失敗）が重なると、上限に達した書き手のコメントだけを保留して `limit_reached` で知らせ、残りのイベントはそのまま worker を起動する。
 - **上限到達時の動き:** 止められたイベントは `seen.json` に記録しないまま残し、リセットされるまでバケットごとに 1 回だけ `limit_reached` イベント（`action: "notify"`、`worker_model` と `worker_start_args` なし）を出す。`total` に達するとその PR の worker を起動する全イベントを止め、`state.py next` でもスキップする。すでに待ち行列に入っていた変化はそのまま残り、同じイベントで知らせる。`notify` と `ignore` のアクションには上限をかけず、除外・hold 中の PR には `limit_reached` を出さない。
 - **verifier の `suggestion` 指摘:** `suggestion` だけを扱った回も、`blocking` を直した回と同じ `verifier` の上限に数える。`verifier` か `total` の上限で待っているのが `suggestion` だけのときは、自分に知らせず、`limit_reached` も出さない。precheck が 1 件につき 1 回だけ `verifier-triage.jsonl` に `not_triaged` と記録する。PR がそのコミットのままなら、手動でリセットすると worker を起こす。コミットが進んだあとは、検証が同じ指摘をもう一度出したときだけ起こす。上限で `blocking` 指摘が出たときは、これまでどおり知らせる。
-- **外部 push による自動リセット:** その PR で worker が実行中でないときに、precheck が `last_worker_head_sha` と違う `head_sha` を見つけたら、全カウント・`limit_notified`・`last_worker_head_sha` を自動でリセットする。コメントだけではリセットしない。worker が終わる途中で precheck が読んだ head では判断せず、次の precheck が決める。GitHub の反映は遅れることがあるので、worker の push から 5 分間は、GitHub がその push を一度示すまで、worker が始めた時点の head でも判断しない。[ほかの人の push](#crazy-diamond-を-pr-から遠ざける)で worker が止まった回数は、ラウンドとは別に数え、push ではリセットしない。
+- **外部 push による自動リセット:** その PR で worker が実行中でないときに、precheck が `last_worker_head_sha` と違う `head_sha` を見つけたら、全カウント・`limit_notified`・`last_worker_head_sha` を自動でリセットする。コメントだけではリセットしない。worker が終わる途中で precheck が読んだ head では判断せず、次の precheck が決める。GitHub の反映は遅れることがあるので、worker の push から 5 分間は、GitHub がその push を一度示すまで、worker が始めた時点の head でも判断しない。そうした head と一緒に読んだコンフリクト、CI の失敗、verifier の指摘も次の precheck に回し、まだ残っているときだけ worker を起こす。また、precheck がその push を読むまで（長くて 5 分）、`state.py next` はその PR で次の worker を始めない。[ほかの人の push](#crazy-diamond-を-pr-から遠ざける)で worker が止まった回数は、ラウンドとは別に数え、push ではリセットしない。
 - **手動リセット:**
 
 ```bash
@@ -563,7 +563,7 @@ precheck は変化ごとに1つのイベントを書く。`workers` は、いま
 
 `<bot home>/bot.json` があるか `--agent` を渡したとき、worker を起こす各イベント（`pr` があり `action` が `notify` 以外のもの）には、`worker_model`（`{"agent", "model", "effort", "source"}`）と `worker_start_args`（`["--agent", "claude", "--model", "...", "--effort", "..."]` のようなリスト）も入る。`hold_expired` と `notify` のイベントには入らない。`state.py next` も同じ2つの項目を出力するが、`workers.json` には保存しない。
 
-`ci_failed` の `failed` は、その head で失敗した全部のチェック。`new` は、そのうちまだどのイベントにも入っていないものの名前。チェックが実行中の間、失敗はほかのチェックを待つので、1つのイベントに全部が入る。その head でチェックの実行を最初に見てから 6 時間たってもまだ実行中のチェックがあれば、それを待たずに失敗を伝え、そのあとの失敗はすぐに伝える。実行中の worker が始めたときとは違う head（worker 自身の push など）の失敗は、その worker が終わるまで待つ。worker が直すのは、自分が始めたときの head だけだから。`ci_failed: notify` のときは、worker を待たない。
+`ci_failed` の `failed` は、その head で失敗した全部のチェック。`new` は、そのうちまだどのイベントにも入っていないものの名前。チェックが実行中の間、失敗はほかのチェックを待つので、1つのイベントに全部が入る。その head でチェックの実行を最初に見てから 6 時間たってもまだ実行中のチェックがあれば、それを待たずに失敗を伝え、そのあとの失敗はすぐに伝える。実行中の worker が始めたときとは違う head（worker 自身の push など）の失敗は、その worker が終わるまで待つ。worker が直すのは、自分が始めたときの head だけだから。`ci_failed: notify` のときは、worker を待たない。待ち行列にある失敗は、precheck が別の head を読み、そこで何も失敗していなければ、待ち行列から外す。除外中の PR では外さない。
 
 Automation が書いたコミットステータス（[moody-blues](../moody-blues/README.ja.md#pr-のコミットステータス) のものなど）は、チェックとして数えない。worker を動かさず、失敗を待たせず、イベントにも入らない。precheck は、リンクの `#automation-status=` で見分ける。worker が CI を待つときに使う `state.py wait-checks` も、同じステータスを除く。
 
@@ -601,7 +601,7 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 
 precheck は、GitHub を読んでいる間に動き始めたエージェントがいないかを、保存の前にもう一度見る。いれば、そのエージェントの `processing.json` には触らず、新しいイベントを `pending.json` に残し、`busy` と出して終了コード 1 で終えるので、2 人目のエージェントは起きない。そのイベントは、後の実行が届ける。
 
-worker が終わったら、`python3 scripts/crazy-diamond/state.py --home . done <OWNER/REPO#N> --run <run> --head-sha <ending head sha>` で結果を記録して枠を空ける。`--head-sha` を省くのは、worker が報告せずに終わったときだけ。その PR は、次の precheck が待ち行列に戻す。手で枠を空けて記録を消すときは、両方を省く。
+worker が終わったら、`python3 scripts/crazy-diamond/state.py --home . done <OWNER/REPO#N> --run <run> --head-sha <ending head sha>` で結果を記録して枠を空ける。短い SHA は、ほかの人の push と見分けられずラウンドが 0 に戻るので、受け付けない。`--head-sha` を省くのは、worker が報告せずに終わったときだけ。その PR は、次の precheck が待ち行列に戻す。手で枠を空けて記録を消すときは、両方を省く。
 
 ほかの人が PR 自身の head ブランチに push したために worker が止まったときは、`--run` と `--head-sha` に `--moved` を足す。次の precheck が PR を待ち行列に戻すときは `"retry": true` を出す。続けて 3 回目のときは `"retry": false` と、`moved` に止まった記録、`kinds` に残っている変化の種類を出し、記録を消す。
 

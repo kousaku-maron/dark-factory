@@ -153,10 +153,10 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `skills/crazy-diamond/SKILL.md`: step 2 (`ack-event` only after the owner or the worker was told), step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.ask_orca`, `check`, and `without_report`. The stack model also has `machine_gate.ask_for_worker`, as one bit that keeps `next` and the precheck from starting a worker. `CrazyDiamond.tla` leaves that wait out: there it is only a later `next`, which each of its steps may already be
 
-Sync commit: `6d5d647`. The models describe the covered code at this commit, and every config ran on `2d0789b`, whose covered code does the same. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
+Sync commit: `ced3db0`. The models describe the covered code at this commit, and every config ran on `d68cfde`, whose covered code does the same. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
 
 ```bash
-git log --oneline 6d5d647..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
+git log --oneline ced3db0..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
   orca/lib/locked_files.py orca/lib/pr_stack.py orca/lib/worker_runs.py
 ```
 
@@ -204,6 +204,7 @@ If the real code does not do what the path says, the model is wrong until you pr
 - Orca items, the agent's messages, `orca orchestration` mail, and GitHub's own `mergeable` delays (`UNKNOWN`) are not in the model. While it is `UNKNOWN`, a record that a worker left at a moved head keeps its conflict, and the next worker looks again.
 - That a worker says in its report that the head moved, and that the agent passes `--moved` for it, are steps of the skill. The model takes both as done.
 - A worker that stops at a moved head takes back its own unpushed commits, so that the next worker in the same worktree does not push them. The model has no worktrees.
+- That `next` starts no worker while a precheck has not read what the last one pushed (`round_counts.push_unread`), for 5 minutes at most. The model lets `next` start one at once, or later, so it has more orders than the code and none less. That the code waits, that what an old read says of the head waits for the next one, and that a CI failure of an earlier commit leaves the queue (`worker_queue.drop_old_failures`), are left to `orca/automations/crazy-diamond/tests/test_old_reads.py`.
 - `rounds.json`, the round limits, and `round_counts.py`. A limit only keeps a worker from starting, so it breaks no rule of `CrazyDiamond.tla`. That the rounds stay when a worker ends while the precheck reads GitHub, and that a push by a person resets them, is left to `orca/automations/crazy-diamond/tests/test_old_reads.py`.
 - `outlook.json`, which crazy-diamond writes for moody-blues and never reads, so it decides no start of a worker. That it never hides work, also when a process is killed before any of its writes, is left to `KilledAtAnyPoint` in `orca/automations/crazy-diamond/tests/test_outlook.py`.
 - `reports.json` and `reports.lock`, for the pages in Notion. They decide no start of a worker. `send_reports.py` takes `state.lock` for one read or write at a time, and no process takes `reports.lock` while it holds `state.lock`.

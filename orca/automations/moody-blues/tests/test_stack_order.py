@@ -24,7 +24,7 @@ def key(number, repo=REPO):
 
 
 def sha(number, version=1):
-    return f"{number:03d}{version:04d}" + "a" * 7
+    return f"{number:03d}{version:04d}" + "a" * 33
 
 
 def stack(*numbers, repo=REPO, **nodes):

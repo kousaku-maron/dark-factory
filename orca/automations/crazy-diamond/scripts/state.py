@@ -518,6 +518,9 @@ def run_command(argv):
             opts = cli_args.parse_flag_values([a for a in args[1:] if a != "--moved"], ("--run", "--head-sha"), usage)
             if not all(value.strip() for value in opts.values()) or (moved and len(opts) < 2):
                 raise ValueError(usage)
+            if re.fullmatch(r"[0-9a-fA-F]{1,39}", opts.get("--head-sha", "").strip()):
+                raise ValueError("--head-sha needs all 40 digits of the commit; nothing was changed. "
+                                 "`gh api repos/<OWNER/REPO>/commits/<short sha> --jq .sha` prints them")
         except ValueError as e:
             return cli_args.usage_exit(str(e))
         cfg = load_config(home)
