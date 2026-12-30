@@ -95,10 +95,10 @@ The header of `HarvestStatus.tla` maps each action to the code. Code that the mo
 - `orca/automations/harvest/scripts/notion_adapter.py`: `Notion.history`, `Notion.set_status`
 - `orca/lib/notion_codex.py`: `NotionSession.version_changes`
 
-Sync commit: `f9ed063`. The model describes the covered code at this commit. Move it forward in each change to the model, and otherwise only after you confirm that the model still describes the code at the new commit.
+Sync commit: `044166b`. The model describes the covered code at this commit. Move it forward in each change to the model, and otherwise only after you confirm that the model still describes the code at the new commit.
 
 ```bash
-git log --oneline f9ed063..HEAD -- orca/automations/harvest/scripts/ orca/lib/notion_codex.py orca/lib/locked_files.py
+git log --oneline 044166b..HEAD -- orca/automations/harvest/scripts/ orca/lib/notion_codex.py orca/lib/locked_files.py
 ```
 
 Every commit this prints may need the model updated.
@@ -151,7 +151,7 @@ If the real code does not do what the path says, the model is wrong until you pr
 - `detect` hooks. They never run for `status_mismatch` or `all_prs_closed`, so they decide no write, and their skill's edit of a ticket is the hook edit above, which `HookEdits` places at every step. Telling a `detect` run once per drift appearance is in `observed.json`, `seen.json`'s `saved_at`, and the ledger, which `DetectTest` covers, a drift that comes back after two runs died after `pending.json` included.
 - Unknown causes other than an unreadable version history: a new ticket, an unknown owner, and a history that does not reach back to the last run (one call reads at most 7 days).
 - The last `state.lock` of a run. The code holds it from `DropGone` to the last state file, so no answer of the owner comes in between; the model lets one, which only adds orders.
-- Incomplete scope reads: every run of the model reads the ticket. A run that does not read it keeps its pending write for a later one, which three tests in `FixStatusTest` cover (`view_read_in_part`).
+- Incomplete scope reads: every run of the model reads the ticket. A run that does not read it keeps its pending write for a later one, and keeps the drift and the owner's answer to it. A run that reads part of the view and sees the drift go marks it (`mark_gone`), and the run that finds it again asks anew (`came_back`). A run that reads the whole view marks nothing. The tests in `FixStatusTest` that use `view_read_in_part` cover both.
 - The baseline run, `--dry-run`, `--shadow`, and `busy` (it only delays a run). `actions` for `status_mismatch` only, read when a run starts; a config edit during a run takes effect on the next.
 - The agent's own steps: claiming `pending.json`, Orca items, and telling an outdated answer once. A committed `ask` event is an open ask. The code keeps the `asked` mark after an answer, so the owner can answer the same drift again and the last answer counts; the model takes one answer per ask.
 - An occurrence is a token, as in the code (`seen.json`'s `occurrence`, a random id for each new drift). An answer counts when its `occurrence` is that of the `seen.json` entry the run read.
