@@ -8,12 +8,14 @@ Supports:
   - `gh api repos/<owner>/<repo>/compare/<a>...<b>?per_page=1`, and the same with the diff media type
   - `gh api --method PUT /repos/<owner>/<repo>/pulls/<number>/artifacts/<identifier> --input -`
   - `gh api --method POST /repos/<owner>/<repo>/statuses/<sha> --input -`, which saves the status in the fixture
+  - the reads of one PR and of the statuses of one commit (orca/lib/tests/fake_pr_reads.py)
 
 The JSON fixture (FAKE_GH_FIXTURE) holds:
   - "viewer": login string
   - "repos": list of existing OWNER/REPO strings
   - "prs": list of GraphQL PullRequest nodes, each with all its checks; an answer has at most 100 of them. The author
     terms of the search count for a node that has an "author"
+  - "closed": the same for closed PRs, which the search does not find
   - "commits": {"<head>": <what the query for its next checks gets instead of the commit>}
   - "pr_files": {"OWNER/REPO#N": ["path1", ...]} for paginated REST file calls
   - "ancestors": {"<commit>": ["<commits it contains>", ...]}
@@ -30,6 +32,9 @@ import os
 import re
 import sys
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "lib", "tests"))
+import fake_pr_reads  # noqa: E402
 
 PAGE_SIZE = 100
 
@@ -54,7 +59,7 @@ def save_status(fx, repo, sha, status):
     """Puts the status on every PR node of that head, instead of the one with its name."""
     context = {"__typename": "StatusContext", "context": status["context"], "state": status["state"].upper(),
                "description": status["description"], "targetUrl": status["target_url"]}
-    for node in fx["prs"]:
+    for node in fake_pr_reads.nodes(fx):
         if node["repository"]["nameWithOwner"] == repo and node["headRefOid"].lower() == sha:
             commit = node["commits"]["nodes"][-1]["commit"]
             contexts = (commit["statusCheckRollup"] or {"contexts": {"nodes": []}})["contexts"]["nodes"]
@@ -134,6 +139,10 @@ def main(argv):
             print("gh: GraphQL error", file=sys.stderr)
             return 1
         return 0
+
+    read = fake_pr_reads.answer(fx, argv)
+    if read is not None:
+        return read
 
     if argv[:1] == ["api"] and len(argv) >= 2:
         method = None

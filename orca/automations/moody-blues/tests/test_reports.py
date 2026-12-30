@@ -21,6 +21,7 @@ import state_files
 
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "lib", "tests"))
 import fake_codex
+import fake_pr_reads
 import races
 
 SECRET = "ZQXSECRET"
@@ -100,12 +101,15 @@ class ReportCase(ScriptCase):
 
     def status(self, number=1):
         """((state, description), link) of the commit status of the PR on GitHub."""
-        with open(self.fixture, encoding="utf-8") as f:
-            node = next(n for n in json.load(f)["prs"] if n["number"] == number)
+        node = next(n for n in fake_pr_reads.nodes(self.on_github()) if n["number"] == number)
         [status] = [c for c in node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"]
                     if c.get("context") == "moody-blues"]
         link, _, _ = status["targetUrl"].partition(commit_status.MARKER)
         return (status["state"].lower(), status["description"]), link
+
+    def on_github(self):
+        with open(self.fixture, encoding="utf-8") as f:
+            return json.load(f)
 
     def page_link(self, index=0):
         return f"https://app.notion.com/p/{self.notion.pages[index]['id']}"
@@ -319,6 +323,63 @@ class TheLinkOfTheStatus(ReportCase):
         self.report_to("report_to: none\n")
         self.precheck()
         self.assertEqual(self.status(), (FAILED, PR_URL))
+
+
+class TheLinkOnceThePullRequestIsClosed(ReportCase):
+    """PR 1 passes, and is merged on its status before the page of its report is there."""
+    PASSED = ("success", "マージを止める指摘はありません")
+
+    def setUp(self):
+        super().setUp()
+        self.github(pr_node(1))
+        self.write()
+        self.precheck()
+        self.settle()
+        self.assertEqual((self.status(), len(self.notion.pages)), ((self.PASSED, PR_URL), 1))
+
+    def merge(self, **more):
+        fx = self.on_github()
+        self.write_fixture({**fx, "prs": [], "closed": fake_pr_reads.nodes(fx), **more})
+        self.before = len(self.calls())
+
+    def asked(self):
+        """The endpoints of the calls about one commit or PR since the merge, a write as POST."""
+        found = [call["argv"] for call in self.calls()[self.before:]]
+        return [("POST " if "POST" in argv else "") + next(a for a in argv if a.startswith("/repos/"))
+                for argv in found if any(a.startswith("/repos/") for a in argv)]
+
+    def test_it_opens_the_page_and_nothing_else_of_it_changes(self):
+        self.merge()
+        self.precheck()
+        self.assertEqual(self.status(), (self.PASSED, self.page_link()))
+        self.assertEqual(self.asked(), [f"/repos/{REPO}/commits/{SHA1}/status?per_page=100", f"/repos/{REPO}/pulls/1",
+                                        f"POST /repos/{REPO}/statuses/{SHA1}"])
+        self.before = len(self.calls())
+        self.precheck()
+        self.assertEqual(self.asked(), [])
+
+    def test_a_failure_is_made_good_by_the_next_run_and_a_refusal_is_not_asked_again(self):
+        for answer, tries in (("gh: Server Error (HTTP 502)", 2), ("gh: Not Found (HTTP 404)", 1)):
+            with self.subTest(answer=answer):
+                self.merge(refuse_statuses={REPO: answer})
+                r = self.precheck()
+                self.assertIn(answer, r.stderr)
+                self.precheck()
+                self.assertEqual((sum("POST" in call for call in self.asked()), self.status()[1]), (tries, PR_URL))
+
+    def test_nothing_is_asked_without_the_status_or_the_pages(self):
+        for text in (TO_NOTION, STATUS + "report_to: none\n"):
+            with self.subTest(text=text):
+                self.merge()
+                self.write_config(CONFIG + text)
+                self.precheck()
+                self.assertEqual((self.asked(), self.status()[1]), ([], PR_URL))
+                self.write_fixture({**self.on_github(), "prs": self.on_github()["closed"], "closed": []})
+
+    def test_a_dry_run_writes_nothing(self):
+        self.merge()
+        self.precheck("--dry-run")
+        self.assertEqual((self.asked(), self.status()[1]), ([], PR_URL))
 
 
 class ThePages(ReportCase):

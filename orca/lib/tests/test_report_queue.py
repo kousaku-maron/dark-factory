@@ -29,7 +29,7 @@ class ReportQueueTest(unittest.TestCase):
         reports = added(KEY1)
         self.assertEqual((queue.waiting(reports), queue.link_of(reports, KEY1)), ([KEY1], None))
         reports = queue.sent(reports, KEY1, reports[KEY1]["due"], PAGE, "digest", "2026-12-28T10:00:00+00:00")
-        self.assertEqual(reports, {KEY1: {"due": None, "page": PAGE, "digest": "digest", "error": None,
+        self.assertEqual(reports, {KEY1: {"due": None, "page": PAGE, "digest": "digest", "error": None, "unlinked": True,
                                           "tried_at": "2026-12-28T10:00:00+00:00"}})
         self.assertEqual((queue.waiting(reports), queue.link_of(reports, KEY1)), ([], f"https://app.notion.com/p/{PAGE}"))
         self.assertIsNone(queue.link_of(reports, KEY2))
@@ -49,7 +49,7 @@ class ReportQueueTest(unittest.TestCase):
         reports = queue.add(queue.sent(reports, KEY1, reports[KEY1]["due"], PAGE, "digest", "2026-12-28T10:00:00+00:00"), KEY1)
         self.assertEqual((reports[KEY1]["page"], reports[KEY1]["digest"]), (PAGE, "digest"))
         failed = queue.failed(reports, KEY1, "boom", "2026-12-28T10:01:00+00:00")
-        self.assertEqual(failed[KEY1], {"due": reports[KEY1]["due"], "page": PAGE, "digest": None, "error": "boom",
+        self.assertEqual(failed[KEY1], {"due": reports[KEY1]["due"], "page": PAGE, "digest": None, "error": "boom", "unlinked": True,
                                         "tried_at": "2026-12-28T10:01:00+00:00"})
 
     def test_never_tried_comes_first_then_the_longest_ago(self):
@@ -82,6 +82,21 @@ class ReportQueueTest(unittest.TestCase):
         for now, page in (("2026-12-28T10:09:59+00:00", PAGE), ("2026-12-28T10:10:00+00:00", None)):
             self.assertEqual((queue.new_page(reports, KEY1, now), queue.new_page(reports, KEY2, now)), (page, None))
 
+    def test_a_page_is_unlinked_until_linked_is_told_of_it_and_another_page_is_so_again(self):
+        def sent(reports, page):
+            return queue.sent(reports, KEY1, None, page, "digest", "2026-12-28T10:00:00+00:00")
+
+        reports = added(KEY1, KEY2)
+        self.assertEqual(queue.unlinked(reports), {})
+        reports = sent(reports, PAGE)
+        self.assertEqual(queue.unlinked(reports), {KEY1: PAGE})
+        self.assertEqual(queue.unlinked(sent(queue.add(reports, KEY1), PAGE)), {KEY1: PAGE})  # a new text on it
+        linked = queue.linked(reports, {KEY1: PAGE, "gone#1@abc": PAGE})
+        self.assertEqual((queue.unlinked(linked), linked.keys()), ({}, reports.keys()))
+        self.assertEqual(queue.unlinked(sent(queue.add(linked, KEY1), PAGE)), {})
+        other = sent(reports, "d" * 32)
+        self.assertEqual(queue.unlinked(queue.linked(other, {KEY1: PAGE})), {KEY1: "d" * 32})  # made while a run linked
+
     def test_the_keys_of_a_pr_are_of_that_number_and_repository_only(self):
         reports = added(KEY1, queue.key_of(REPO, 70, SHA1), KEY2, queue.key_of("example-org/example-lib", 7, SHA1))
         self.assertEqual(queue.of_pr(reports, REPO, 7), [KEY1, KEY2])
@@ -91,7 +106,8 @@ class ReportQueueTest(unittest.TestCase):
         reports = added(KEY1)
         before, due = json.dumps(reports), reports[KEY1]["due"]
         for change in (lambda r, key: queue.add(r, key), lambda r, key: queue.sent(r, key, due, PAGE, "d", "t"),
-                       lambda r, key: queue.failed(r, key, "e", "t"), lambda r, key: queue.tried(r, key, "t"), lambda r, key: queue.dropped(r, key, due)):
+                       lambda r, key: queue.failed(r, key, "e", "t"), lambda r, key: queue.tried(r, key, "t"), lambda r, key: queue.dropped(r, key, due),
+                       lambda r, key: queue.linked(r, {key: None})):
             change(reports, KEY1)
             self.assertEqual(json.dumps(reports), before)
         self.assertEqual(queue.sent({}, KEY1, due, PAGE, "d", "t"), {})

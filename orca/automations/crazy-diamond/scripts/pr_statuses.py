@@ -10,6 +10,7 @@ import dataclasses
 import sys
 import time
 
+import closed_pr_links
 import commit_status
 import crazy_diamond
 import github
@@ -200,7 +201,8 @@ def _link(cfg, facts, pr):
 
 def publish(cfg, facts, board, started, *, can_start=True, only_lower=False):
     """What commit_status.publish returns for the statuses of the PRs. started is the time.monotonic() at which the
-    precheck began. only_lower is for a run that judged nothing: it only takes back a success."""
+    precheck began. only_lower is for a run that judged nothing: it only takes back a success. The statuses of closed PRs get
+    the link to a page that came after the last run (closed_pr_links.py)."""
     heads = []
     for pr in facts.prs:
         wanted = judge(cfg, facts, board, pr, can_start=can_start)
@@ -209,7 +211,18 @@ def publish(cfg, facts, board, started, *, can_start=True, only_lower=False):
         if wanted:
             heads.append(commit_status.Head(pr.repo, pr.number, _link(cfg, facts, pr), pr.head_sha, pr.checks, *wanted))
     stop_at = min(time.monotonic() + WRITE_SECONDS, started + LAST_WRITE_AT)
-    return commit_status.publish(AUTOMATION, cfg.commit_status, heads, stop_at, only_lower=only_lower)
+    result = commit_status.publish(AUTOMATION, cfg.commit_status, heads, stop_at, only_lower=only_lower)
+    if cfg.report_to.to == NOTION:
+        _relink_closed(cfg, facts, stop_at)
+    return result
+
+
+def _relink_closed(cfg, facts, stop_at):
+    done = closed_pr_links.relink(AUTOMATION, cfg.commit_status, facts.reports, facts.prs, stop_at)
+    if done:
+        state = state_files.State(cfg.state_dir)
+        with contextlib.suppress(state_writer.LockBusy), state_writer.locked(state) as writer:
+            writer.write_reports(report_queue.linked(state_files.read_json(state.reports, {}), done))
 
 
 def _find_open_comments(cfg, found, replies, started):

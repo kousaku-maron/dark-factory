@@ -1,7 +1,8 @@
 """Which reports have to be written to Notion, and which page each has. Pure functions on what a bot saves as reports.json:
 
     {"<OWNER/REPO>#<number>@<sha>": {"due": token or null, "page": page id or null, "digest": of what the page has or null,
-                                     "tried_at": ISO time of the last write or null, "error": text or null}}
+                                     "tried_at": ISO time of the last write or null, "error": text or null,
+                                     "unlinked": true, only while it may be that the commit status does not open the page}}
 
 A report is due while "due" is set. add gives it a new token, so what becomes due while the page is on its way stays due
 when that write ends. ready says which of them a run may write now. A closed PR keeps its entries, because its owner can
@@ -86,8 +87,23 @@ def tried(reports, key, now):
 
 def sent(reports, key, due, page, digest, tried_at):
     """The page has what was due with that token, since the write at tried_at."""
-    left = reports.get(key, {}).get("due")
-    return _with(reports, key, due=None if left == due else left, page=page, digest=digest, tried_at=tried_at, error=None)
+    entry = reports.get(key, {})
+    left = entry.get("due")
+    new = {} if entry.get("page") == page else {"unlinked": True}
+    return _with(reports, key, due=None if left == due else left, page=page, digest=digest, tried_at=tried_at, error=None, **new)
+
+
+def unlinked(reports):
+    """{key: page} of the pages that the commit status may not open yet."""
+    return {key: entry["page"] for key, entry in reports.items() if "unlinked" in entry}
+
+
+def linked(reports, done):
+    """What closed_pr_links.relink gave needs no link any more. A page made since then does."""
+    def without(entry):
+        return {field: value for field, value in entry.items() if field != "unlinked"}
+
+    return {key: without(entry) if key in done and done[key] == entry["page"] else entry for key, entry in reports.items()}
 
 
 def failed(reports, key, error, now):

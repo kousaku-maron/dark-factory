@@ -66,7 +66,12 @@ def automation_of(context):
     """The name of the Automation that wrote this context, or None for any other check."""
     if context.get("__typename") != "StatusContext":
         return None
-    _, marker, name = (context.get("targetUrl") or "").partition(MARKER)
+    return automation_in(context.get("targetUrl"))
+
+
+def automation_in(target_url):
+    """The name of the Automation in the target URL of a status, or None."""
+    _, marker, name = (target_url or "").partition(MARKER)
     return name if marker else None
 
 
@@ -103,12 +108,17 @@ def _validate(repo, sha, name, status):
 def write_commit_status(repo, sha, name, status, *, gh_bin="gh", timeout=30):
     """Writes the CommitStatus on that commit under that name. GitHub shows the newest one of each name."""
     _validate(repo, sha, name, status)
-    endpoint = f"/repos/{repo}/statuses/{sha.lower()}"
     payload = {"state": status.state, "description": status.description, "target_url": status.target_url,
                "context": name}
+    gh_api("--method", "POST", f"/repos/{repo}/statuses/{sha.lower()}", "--input", "-", stdin=json.dumps(payload),
+           gh_bin=gh_bin, timeout=timeout)
+
+
+def gh_api(*args, stdin="", gh_bin="gh", timeout=30):
+    """What `gh api` prints. Raises CommitStatusError."""
+    endpoint = next(arg for arg in args if arg.startswith("/"))
     try:
-        proc = subprocess.run([gh_bin, "api", "--method", "POST", endpoint, "--input", "-"], input=json.dumps(payload),
-                              capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run([gh_bin, "api", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise CommitStatusError(f"gh api timed out after {timeout}s for {endpoint}") from None
     except OSError as e:
@@ -118,6 +128,7 @@ def write_commit_status(repo, sha, name, status, *, gh_bin="gh", timeout=30):
         raise CommitStatusError(
             f"gh api exited {proc.returncode} for {endpoint}: {output.splitlines()[-1]}",
             refused=bool(REFUSED_RE.search(output)) and "rate limit" not in output.lower())
+    return proc.stdout
 
 
 def _worst_of_each_sha(heads):
