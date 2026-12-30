@@ -325,7 +325,7 @@ def run(cfg, state, home, agent=None):
             )
         ]
 
-    # Also those of a run that died between its claim and its last route
+    # Also those of a run that died between its claim and its last route or ack-event
     stale = outlook.unrouted_events(state)
     # A new change gives the PR new tries, with the events of the lost workers.
     with_new = {e["pr"]["key"] for e in [*events, *stale] if outlook.starts_worker(e)}

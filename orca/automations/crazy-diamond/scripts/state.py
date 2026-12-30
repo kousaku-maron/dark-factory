@@ -176,7 +176,7 @@ def route(state, writer, key):
 def destination(state, writer, ev):
     """Where one event goes. One that starts a worker is in the PR's record from here on."""
     if ev["kind"] == "hold_expired":
-        return {"to": "owner" if expired_hold(state, ev) else "none", "event": ev}  # none: released or renewed, or told
+        return {"to": "owner" if expired_hold(state, ev) else "none", "event": ev}  # none: released, renewed, or told
     if ev["kind"] == reply_leftovers.KIND:
         untold = reply_leftovers.untold(state_files.read_json(state.reply_notices, {}), ev)
         return {"to": "owner", "event": untold} if untold else {"to": "none", "event": ev}

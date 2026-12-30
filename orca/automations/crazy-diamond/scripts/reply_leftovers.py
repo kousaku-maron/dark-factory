@@ -89,7 +89,5 @@ def untold(notices, event):
 
 def tell(notices, event):
     """Marks the event's replies as told."""
-    left = untold(notices, event)
-    if left:
-        entry = notices.setdefault(event["pr"]["key"], {"checked": {}, "told": []})
-        entry["told"] += [r["note"] for r in left["detail"]["replies"]]
+    entry = notices.setdefault(event["pr"]["key"], {"checked": {}, "told": []})
+    entry["told"] += [r["note"] for r in event["detail"]["replies"] if r["note"] not in entry["told"]]
