@@ -12,21 +12,25 @@ import type {
   Snapshot,
   WorkspaceOption,
 } from './protocol.ts'
+import { formatUnknownError } from './domain.js'
+import {
+  buildApiCommand,
+  createSerialQueue,
+  parseApiResult,
+  runFramedCommand,
+  type FramedCommandDeps,
+} from './framed-command.ts'
+import {
+  discoverPairedEnvironmentHosts,
+  resolveHostTargets,
+} from './host-discovery.ts'
 import {
   CLI_QUERY_TIMEOUT_MS,
   CLI_TERMINAL_TIMEOUT_MS,
-  buildApiCommand,
   createCliEnvTerminalDeps,
-  createSerialQueue,
-  discoverPairedEnvironmentHosts,
-  formatUnknownError,
   getOrcaCliCandidates,
-  parseApiResult,
   parseOrcaCliEnvelope,
-  resolveHostTargets,
-  runFramedCommand,
-  type FramedCommandDeps,
-} from './core.ts'
+} from './orca-cli.ts'
 
 const MAX_LINES = 2000
 const CLI_MAX_BUFFER_BYTES = 10 * 1024 * 1024

@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildSettingModalSavePayload, buildViewSections, openSettingModal } from '../../plugins/bot-config/src/panel-state.js'
+import { buildSettingModalSavePayload, openSettingModal } from '../../plugins/bot-config/src/setting-edit.js'
+import { buildViewSections } from '../../plugins/bot-config/src/view-rows.js'
 
 const AUTOMATIONS_DIR = join(import.meta.dirname, '..')
 const LIB_DIR = join(AUTOMATIONS_DIR, '..', 'lib')

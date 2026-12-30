@@ -74,7 +74,7 @@ Settings → Plugins → Bot Config から設定できる。
 
 ## テスト
 
-Node で純粋ロジックのテスト（`core.ts` / `domain.js` / `panel-state.js`）を実行する。
+Node でロジックのテストを実行する。対象は `src/` のうち、画面の描画と状態を持つ `panel*.js` と、`worker.ts` を除くすべてのファイル。
 
 ```bash
 ./orca/plugins/bot-config/tests/test-bot-config-plugin.sh
