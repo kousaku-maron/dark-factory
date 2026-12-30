@@ -76,10 +76,9 @@ class FakeMachine:
             if not turn:
                 return
             turn["until"] -= seconds
-            turn["short_since"] = {who: at - seconds for who, at in turn["short_since"].items()}
-            for place in turn["waiting"].values():
-                place["since"] -= seconds
-                place["asked"] -= seconds
+            for wait in (*turn["no_room"].values(), *turn["waiting"].values()):
+                wait["since"] -= seconds
+                wait["asked"] -= seconds
             f.seek(0)
             f.truncate()
             json.dump(turn, f)

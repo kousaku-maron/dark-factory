@@ -395,9 +395,8 @@ class AskForWorker(Case):
         with open(self.place.worker_turn, encoding="utf-8") as f:
             turn = json.load(f)
         turn["until"] -= seconds
-        turn["short_since"] = {who: at - seconds for who, at in turn["short_since"].items()}
-        for place in turn["waiting"].values():
-            place.update(since=place["since"] - seconds, asked=place["asked"] - seconds)
+        for wait in (*turn["no_room"].values(), *turn["waiting"].values()):
+            wait.update(since=wait["since"] - seconds, asked=wait["asked"] - seconds)
         with open(self.place.worker_turn, "w", encoding="utf-8") as f:
             json.dump(turn, f)
 
@@ -498,6 +497,29 @@ class AskForWorker(Case):
                 self.ask(START, "a", self.SHORT, after=60, idle=True)
                 self.ask(START, "a", memory, after=1700, idle=idle)
                 self.assertEqual(self.ask(START, "a", self.SHORT, after=100, idle=True), self.WAITS_FOR_MEMORY)
+
+    def test_the_half_hour_begins_again_for_one_that_did_not_ask_for_2_hours(self):
+        self.ask(RESERVE, "a", self.SHORT, idle=True)
+        self.ask(RESERVE, "b", self.SHORT, after=7000, idle=True)  # what others ask does not keep the wait of a
+        self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=200, idle=True), self.WAITS_FOR_MEMORY)
+        self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=1799, idle=True), self.WAITS_FOR_MEMORY)
+        self.assert_starts(self.ask(RESERVE, "a", self.SHORT, after=1, idle=True), "there was no room for too long")
+
+    def test_one_that_keeps_asking_starts_after_half_an_hour_also_when_it_asks_rarely(self):
+        for minutes in (1, 10, 30, 119):
+            with self.subTest(minutes=minutes):
+                who = f"every {minutes}"
+                self.assertEqual(self.ask(RESERVE, who, self.SHORT, after=120, idle=True), self.WAITS_FOR_MEMORY)
+                for _ in range(minutes, 30, minutes):
+                    self.assertEqual(self.ask(RESERVE, who, self.SHORT, after=60 * minutes, idle=True),
+                                     self.WAITS_FOR_MEMORY)
+                self.assert_starts(self.ask(RESERVE, who, self.SHORT, after=60 * minutes, idle=True),
+                                   "there was no room for too long")
+
+    def test_after_half_an_hour_without_room_an_agent_that_comes_after_its_turn_can_still_start(self):
+        self.ask(RESERVE, "a", self.SHORT, idle=True)
+        self.ask(RESERVE, "a", self.SHORT, after=1800, idle=True)
+        self.assert_starts(self.ask(START, "a", self.SHORT, after=120, idle=True), "there was no room for too long")
 
     def test_a_clock_that_goes_back_stops_nobody(self):
         self.ask(START, "a", self.SHORT)
