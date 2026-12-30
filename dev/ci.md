@@ -74,7 +74,7 @@ A macOS shard that never got a runner did not fail: GitHub often has no macOS ru
 
 A job installs shellcheck only when its shard runs `dev/check-repo.sh`, `dev/test-check-repo.sh`, or `orca/automations/tests/test-new-automation.sh`.
 
-`cost_of` in `dev/run-all.sh` holds what each entry point costs and how many parts it splits into: `dev/test-check-repo.sh`, `apps/pstack-out-of-tree/tests/test-pre-tool-use.sh`, `apps/pstack-out-of-tree/tests/test-guardrail-runner.sh`, and the tests under `orca/` read `TEST_PART=<k>/<n>` and run only that part of their cases. `--shard` gives each part, costliest first, to the shard with the least cost so far.
+`cost_of` in `dev/lib/take-turn.sh` holds what each entry point costs and how many parts it splits into: `dev/test-check-repo.sh`, `apps/pstack-out-of-tree/tests/test-pre-tool-use.sh`, `apps/pstack-out-of-tree/tests/test-guardrail-runner.sh`, and the tests under `orca/` read `TEST_PART=<k>/<n>` and run only that part of their cases. `--shard` gives each part, costliest first, to the shard with the least cost so far.
 
 `check-repo (ubuntu-latest)`, the check the `main` ruleset requires, passes when every Ubuntu and Bash 3.2 shard passed. Nothing waits for macOS. Inside a job, the tests use every CPU: `dev/test-check-repo.sh` runs its cases at once, `dev/check-repo.sh` runs shellcheck four files at a time, and the tests under `orca/` run through `dev/lib/unittest_parallel.py`, one process per CPU.
 

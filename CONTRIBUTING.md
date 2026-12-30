@@ -22,7 +22,9 @@ This runs the checks in `dev/`, the tests that span the repository in `dev/test-
 
 ### Waiting for a turn
 
-Several runs at once slow each other down until the machine stands still, so on your machine `run-all.sh` first waits for its turn (`orca/lib/machine_gate.py`). When no other run is going, it starts at once. Otherwise it starts 60 seconds or more after the last start, when the CPU and the memory have room. While it waits, it says once a minute what it waits for. After 45 minutes it starts as soon as no other run has started for 60 seconds. A run whose tests take longer than 90 minutes is stopped and fails with exit code 124. CI never waits, and neither do `--list`, `--plan`, and `--cost`. When the queue itself breaks, the tests run without it, after a warning.
+Several runs at once slow each other down until the machine stands still, so on your machine `run-all.sh`, and a `test-*.sh` that you start directly, first waits for its turn (`orca/lib/machine_gate.py`). Tests that together cost at most 50 CPU seconds in `cost_of` (`dev/lib/take-turn.sh`) start at once. Costlier ones start at once when no other run is going. Otherwise they start 60 seconds or more after the last start, when the CPU and the memory have room. While a run waits, it says once a minute what it waits for. After 45 minutes the run starts as soon as no other run has started for 60 seconds. A run whose tests take longer than 90 minutes is stopped and fails with exit code 124. CI never waits, and neither do `--list`, `--plan`, and `--cost`. When the queue itself breaks, the tests run without it, after a warning.
+
+What you start in another way does not wait: `python3 -m unittest`, `dev/lib/unittest_parallel.py`, and npm commands. Run a whole test folder through its `test-*.sh`.
 
 To start without waiting, and without the 90 minutes:
 

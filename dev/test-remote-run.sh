@@ -34,7 +34,7 @@ export SCRATCH="$SANDBOX/repo" ORIGIN="$SANDBOX/origin.git"
 mkdir -p "$SCRATCH/dev/lib" "$SCRATCH/.github/scripts"
 cp "$ROOT/.gitignore" "$SCRATCH/"
 cp "$ROOT/dev/remote-run.sh" "$ROOT/dev/run-all.sh" "$ROOT/dev/select-tests.sh" "$SCRATCH/dev/"
-cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/test-users.awk" "$SCRATCH/dev/lib/"
+cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/take-turn.sh" "$ROOT/dev/lib/test-users.awk" "$SCRATCH/dev/lib/"
 cp "$ROOT/.github/scripts/plan-remote-run.sh" "$ROOT/.github/scripts/run-tla-config.sh" "$SCRATCH/.github/scripts/"
 script() {
   mkdir -p "$(dirname "$SCRATCH/$1")"
@@ -44,7 +44,7 @@ script() {
 script dev/check-repo.sh <<<'echo "the check speaks"'
 script dev/test-good.sh <<<'echo "the good test speaks"'
 script dev/test-bad.sh <<<'echo "the bad test speaks"; exit 1'
-# run-all.sh knows a test of this name as one of 180 seconds in 4 parts.
+# run-all.sh knows a test of this name as a costly one in 4 parts.
 script dev/test-check-repo.sh <<<'echo "the long test speaks"'
 # A check.sh writes TLC's output to a folder of its own in TMPDIR. macOS's mktemp
 # does not look at TMPDIR.
@@ -232,7 +232,7 @@ fresh
 check "tests that pass" "exit 0" "$(remote tests dev/test-good.sh dev/test-check-repo.sh)"
 check "one start, on the current branch, with the names" "start topic tests dev/test-good.sh dev/test-check-repo.sh" "$(starts)"
 check "each job is reported once, though the first one is read twice" "1 1 1 1" \
-  "$(count '^ok - Check the names, 3 min$' "$OUT") $(count '^ok - remote tests (1/4), 3 min$' "$OUT") $(count '^ok - remote tests (4/4), 3 min$' "$OUT") $(grep -c 'log$' "$FAKE/calls" | sed 's/^5$/1/')"
+  "$(count '^ok - Check the names, 3 min$' "$OUT") $(count '^ok - remote tests (1/5), 3 min$' "$OUT") $(count '^ok - remote tests (5/5), 3 min$' "$OUT") $(grep -c 'log$' "$FAKE/calls" | sed 's/^6$/1/')"
 check "a skipped job is not reported" no "$(says 'remote other')"
 check "it says where the run is and how to come back" "yes yes" \
   "$(says https://github.com/o/r/actions/runs/101) $(says './dev/remote-run.sh watch 101')"
@@ -294,7 +294,7 @@ check "an unknown kind is refused" "exit 2" "$(remote all)"
 check "none of them called GitHub" 0 "$(count . "$FAKE/calls")"
 check "a refused name prints no plan" "" "$("$PLAN" tests dev/test-good.sh nope 2>/dev/null || true)"
 check "a plan names each test once and splits by cost" 'tests=dev/test-check-repo.sh dev/test-good.sh
-shards=["1/4","2/4","3/4","4/4"]
+shards=["1/5","2/5","3/5","4/5","5/5"]
 configs=[]' "$("$PLAN" tests dev/test-check-repo.sh dev/test-good.sh dev/test-check-repo.sh)"
 check "a cheap test gets one shard" 'shards=["1/1"]' "$("$PLAN" tests dev/test-good.sh | grep shards)"
 check "a plan names each config once" 'tests=

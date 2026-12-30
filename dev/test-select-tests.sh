@@ -12,7 +12,7 @@ set -euo pipefail
 #   ./dev/test-select-tests.sh
 #
 # The other paths and comments below are of the made-up repository:
-# test-reads-only: dev/select-tests.sh dev/lib/test-users.awk dev/lib/repo-files.sh dev/run-all.sh dev/lib/system-bash.sh .github/workflows/check.yml
+# test-reads-only: dev/select-tests.sh dev/lib/test-users.awk dev/lib/repo-files.sh dev/lib/take-turn.sh dev/run-all.sh dev/lib/system-bash.sh .github/workflows/check.yml
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/lib/system-bash.sh"
@@ -38,7 +38,7 @@ check() {
 REPO="$SANDBOX/repo"
 mkdir -p "$REPO/dev/lib"
 cp "$ROOT/dev/run-all.sh" "$ROOT/dev/select-tests.sh" "$REPO/dev/"
-cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
+cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/take-turn.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
 for t in dev/check-repo.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh \
   orca/lib/tests/test-lib.sh \
   orca/automations/tests/test-owner-contact.sh \
@@ -203,15 +203,19 @@ changed "an entry point deeper in a plugin: itself too" \
 rm -r "$REPO/orca/plugins/panel/src"
 changed "the orca/ README: dev/check-repo.sh" dev/check-repo.sh "" orca/README.md orca/README.ja.md
 changed "a data file in orca/lib/: every orca/ test" "$ORCA" "" orca/lib/data.json
+UBUNTU_SHARDS=2
 changed "a deleted module: every orca/ test and the two that check that files exist" "$ORCA_GONE" "" orca/lib/gone.py
 changed "a deleted file of a package: every orca/ test and the two that check that files exist" "$ORCA_GONE" "" orca/lib/pkg/gone.py
 changed "a renamed module: every orca/ test and the two that check that files exist" "$ORCA_GONE" "" orca/lib/gone.py orca/lib/lone.py
+unset UBUNTU_SHARDS
 changed "a deleted file of a bot: as another file of that bot, and the two that check that files exist" \
   "dev/check-repo.sh dev/test-auto-merge.sh ${BOT_A#* } plugins/mstack/tests/test-add-formal-verification-oracle.sh" "" orca/automations/bot-a/scripts/gone.py
 changed "a deleted instruction to its agent: the same" \
   "dev/check-repo.sh dev/test-auto-merge.sh ${BOT_A#* } plugins/mstack/tests/test-add-formal-verification-oracle.sh" "" orca/automations/bot-a/skills/bot-a/gone.md
+UBUNTU_SHARDS=2
 changed "a deleted bot: every orca/ test and the two that check that files exist" "$ORCA_GONE" "" orca/automations/bot-gone/scripts/run.py
 changed "a file of no bot, module, or plugin: every orca/ test and, deleted, those two" "$ORCA_GONE" "" orca/automations/notes.txt
+unset UBUNTU_SHARDS
 
 PANEL=orca/plugins/panel/
 panel_reason() { echo "${1:-orca/lib/lone.py}" | "$REPO/dev/select-tests.sh" --changed --why | sed -n "s|^${PANEL}tests/test-panel.sh$(printf '\t')||p"; }
@@ -289,9 +293,10 @@ changed "and the tests of that plugin, when it has some" "dev/check-repo.sh dev/
 rm -r "$REPO/plugins/notes"
 changed "the framework: its tests, ubuntu and Bash 3.2" "$FRAMEWORK" "$FRAMEWORK" \
   apps/pstack-out-of-tree/scripts/install.sh
-UBUNTU_SHARDS=4 BASH32_SHARDS=3
+UBUNTU_SHARDS=6 BASH32_SHARDS=3
 changed "a script of the framework that dev/test-check-repo.sh rewrites: that test too" "$FRAMEWORK dev/test-check-repo.sh" \
   "$FRAMEWORK dev/test-check-repo.sh" apps/pstack-out-of-tree/scripts/lib/cleanliness.sh
+UBUNTU_SHARDS=7
 changed "a deleted file that dev/test-check-repo.sh names: that test too, and the one that checks that files exist" \
   "$FRAMEWORK dev/test-auto-merge.sh dev/test-check-repo.sh" "" apps/pstack-out-of-tree/playbooks/gone-too.md
 rm "$REPO/apps/pstack-out-of-tree/recipes/ja/README.md"
@@ -325,10 +330,11 @@ for path in README.md README.ja.md AGENTS.md CLAUDE.md docs/guide.md \
   .agents/capture/page.mjs; do
   changed "$path: dev/check-repo.sh, ubuntu only" dev/check-repo.sh "" "$path"
 done
-# dev/test-check-repo.sh costs 180 in four parts, so a change that runs it
-# takes four shards on ubuntu and three under Bash 3.2.
+# dev/test-check-repo.sh costs more than a shard's budget in each of its four
+# parts, so a change that runs it takes five shards on ubuntu and three under
+# Bash 3.2.
 CHECK_REPO="dev/check-repo.sh dev/test-check-repo.sh"
-UBUNTU_SHARDS=4 BASH32_SHARDS=3
+UBUNTU_SHARDS=5 BASH32_SHARDS=3
 for path in dev/check-repo.sh dev/lib/check-words.pl dev/japanese-allowlist.txt dev/new-automation.sh dev/automation-template/README.md dev/automation-template/run.py; do
   changed "$path: dev/test-check-repo.sh, which uses it, under Bash 3.2 too" "$CHECK_REPO" "$CHECK_REPO" "$path"
 done
@@ -354,7 +360,7 @@ changed "a shell script in a bot's project skill: those tests, and Bash 3.2 with
 changed "a shell script known by its shebang: Bash 3.2 too" \
   "dev/check-repo.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh" \
   "dev/check-repo.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh" .agents/skills/s/run
-UBUNTU_SHARDS=7 BASH32_SHARDS=3 MACOS_SHARDS=2
+UBUNTU_SHARDS=10 BASH32_SHARDS=3 MACOS_SHARDS=2
 # The jobs run every test through the first four. A workflow and a script that is not a
 # test do not use what they name, so no test uses no-one.sh.
 for path in dev/run-all.sh .github/workflows/check.yml .github/scripts/run-bash32.sh .github/scripts/install-shellcheck.sh .github/scripts/no-one.sh dev/new.sh dev/lib/gone.pl .github/workflows/new.txt apps/other/a newfolder/a; do
@@ -374,7 +380,7 @@ file orca/automations/tests/unused.js "x"
 changed "a file that only a test that lists the bots reaches: every orca/ test" "$ORCA" "" orca/automations/tests/unused.js
 rm "$REPO/orca/automations/tests/unused.js"
 git -C "$REPO" checkout -q "$OWNER_CONTACT"
-UBUNTU_SHARDS=7 BASH32_SHARDS=3
+UBUNTU_SHARDS=10 BASH32_SHARDS=3
 
 for event in push schedule workflow_dispatch; do
   check "a $event run: everything, and macOS without orca/'s tests" "$(outputs "$ALL" "" "$MAC_ALL")" "$("$REPO/dev/select-tests.sh" --event "$event")"
@@ -387,16 +393,15 @@ changed "no change: dev/check-repo.sh, ubuntu only" dev/check-repo.sh ""
 # --ubuntu-shard <k>: what the k-th ubuntu job runs.
 shard_of() { printf '%s\n' "$2" | "$REPO/dev/select-tests.sh" --changed --ubuntu-shard "$1"; }
 # The first shard holds the relay's tests, which cost the most. It and the last
-# one hold no test that runs shellcheck.
-for k in 1 7; do
-  check "everything, ubuntu job $k of the 7 shards: its shard, without shellcheck" \
-    "$(printf 'shard=%s\ntests=%s\nneeds_shellcheck=no' "$k/7" "$ALL")" "$(shard_of "$k" newfolder/a)"
+# four hold no test that runs shellcheck.
+for k in 1 7 8 9 10; do
+  check "everything, ubuntu job $k of the 10 shards: its shard, without shellcheck" \
+    "$(printf 'shard=%s\ntests=%s\nneeds_shellcheck=no' "$k/10" "$ALL")" "$(shard_of "$k" newfolder/a)"
 done
 for k in 2 3 4 5 6; do
-  check "everything, ubuntu job $k of the 7 shards: its shard, with shellcheck for dev/check-repo.sh or its part of dev/test-check-repo.sh" \
-    "$(printf 'shard=%s\ntests=%s\nneeds_shellcheck=yes' "$k/7" "$ALL")" "$(shard_of "$k" newfolder/a)"
+  check "everything, ubuntu job $k of the 10 shards: its shard, with shellcheck for dev/check-repo.sh or its part of dev/test-check-repo.sh" \
+    "$(printf 'shard=%s\ntests=%s\nneeds_shellcheck=yes' "$k/10" "$ALL")" "$(shard_of "$k" newfolder/a)"
 done
-check "everything, ubuntu job 8: nothing to run" "$(printf 'shard=\ntests=%s\nneeds_shellcheck=no' "$ALL")" "$(shard_of 8 newfolder/a)"
 check "one bot, ubuntu job 1: the one shard, with shellcheck for dev/check-repo.sh" \
   "$(printf 'shard=1/1\ntests=%s\nneeds_shellcheck=yes' "$BOT_A")" "$(shard_of 1 orca/automations/bot-a/scripts/more.py)"
 check "one bot, ubuntu job 2: nothing to run" "$(printf 'shard=\ntests=%s\nneeds_shellcheck=no' "$BOT_A")" "$(shard_of 2 orca/automations/bot-a/scripts/more.py)"
@@ -435,13 +440,13 @@ git -C "$REPO" mv orca/lib/lone.py orca/lib/moved.py
 git -C "$REPO" commit -qm "rename lone"
 git -C "$REPO" switch -q main
 git -C "$REPO" merge -q --no-ff -m merge rename
-check "a pull request run reads the old name of a rename too" "$(outputs "$ORCA_GONE" "")" \
+check "a pull request run reads the old name of a rename too" "$(UBUNTU_SHARDS=2 outputs "$ORCA_GONE" "")" \
   "$("$REPO/dev/select-tests.sh" --event pull_request)"
 
 # --branch: what the branch, the index, and the work tree change since the
 # branch left origin/main.
 branch() { "$REPO/dev/select-tests.sh" --branch; }
-UBUNTU_SHARDS=7 BASH32_SHARDS=3
+UBUNTU_SHARDS=10 BASH32_SHARDS=3
 check "--branch without origin/main: everything" "$(outputs "$ALL" "$BASH32_ALL")" "$(branch 2> "$SANDBOX/err")"
 check "--branch without origin/main says why" yes "$(grep -q "no commit shared with origin/main" "$SANDBOX/err" && echo yes || echo no)"
 unset UBUNTU_SHARDS BASH32_SHARDS
@@ -463,7 +468,7 @@ file orca/automations/bot-a/scripts/new.py "X = 4"
 check "--branch reads an untracked file" "$(outputs "$BOT_A" "")" "$(branch)"
 rm "$REPO/orca/automations/bot-a/scripts/new.py"
 git -C "$REPO" mv orca/lib/base.py orca/lib/ground.py
-check "--branch reads the old name of a rename" "$(outputs "$ORCA_GONE" "")" "$(branch)"
+check "--branch reads the old name of a rename" "$(UBUNTU_SHARDS=2 outputs "$ORCA_GONE" "")" "$(branch)"
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "test-select-tests: $FAILURES failure(s)." >&2

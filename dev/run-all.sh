@@ -21,47 +21,13 @@ set -euo pipefail
 # because many entry points start a process per CPU themselves.
 #
 # CI splits the entry points dev/select-tests.sh picks into shards, one job
-# each, and runs --shard in every job. An entry point that cost_of splits into
-# parts runs once per part with TEST_PART=<i>/<parts>, and each part goes to
-# a shard on its own. Each test works in its own mktemp -d, so the parts share
-# no files.
+# each, and runs --shard in every job. An entry point that cost_of in
+# dev/lib/take-turn.sh splits into parts runs once per part with
+# TEST_PART=<i>/<parts>, and each part goes to a shard on its own. Each test
+# works in its own mktemp -d, so the parts share no files.
 #
-# Before it runs a test, it waits until this machine has room for one more run
-# (orca/lib/machine_gate.py), for at most 45 minutes, and it stops a run after
-# 90 minutes. DARK_FACTORY_GATE=off skips both, and so does CI, whose machines
-# have one run each. What the waits were like:
-#
-#   python3 orca/lib/machine_gate.py report
-
-# cost_of <entry point>: prints the CPU seconds the entry point takes, measured
-# with /usr/bin/time on a six-CPU Linux machine, and the number of parts it
-# splits into. Only an entry point that reads TEST_PART splits. Name an entry
-# point here when it costs more than the default; shards are balanced by
-# these numbers.
-cost_of() {
-  case "$1" in
-    orca/automations/harvest/tests/test-harvest.sh) echo 400 16 ;;
-    dev/test-check-repo.sh) echo 180 4 ;;
-    # Each part of these two also builds the wrapper: about 2s.
-    apps/pstack-out-of-tree/tests/test-pre-tool-use.sh) echo 115 8 ;;
-    apps/pstack-out-of-tree/tests/test-guardrail-runner.sh) echo 20 3 ;;
-    orca/automations/aerosmith/tests/test-aerosmith.sh) echo 96 2 ;;
-    orca/automations/crazy-diamond/tests/test-crazy-diamond.sh) echo 270 5 ;;
-    orca/automations/moody-blues/tests/test-moody-blues.sh) echo 86 2 ;;
-    orca/automations/hierophant-green/tests/test-hierophant-green.sh) echo 26 1 ;;
-    # Without npm ci. It moves the relay's clock through whole days.
-    apps/bot-network/tests/test-bot-network.sh) echo 130 1 ;;
-    # These wait more than they compute, so the cost is the time they take.
-    plugins/mstack/tests/test-image-skills.sh) echo 18 1 ;;
-    apps/pstack-out-of-tree/tests/test-opencode-plugin.sh) echo 12 1 ;;
-    dev/test-scan-secrets.sh) echo 18 1 ;;
-    dev/test-run-queue.sh) echo 40 1 ;;
-    dev/check-repo.sh) echo 12 1 ;;
-    orca/automations/tests/test-new-automation.sh) echo 25 1 ;;
-    plugins/mstack/tests/test-add-pr-supplements.sh) echo 10 1 ;;
-    *) echo 5 1 ;;
-  esac
-}
+# Tests that together cost more than LIGHT in dev/lib/take-turn.sh first wait
+# for a turn on this machine, as that file says.
 
 usage() {
   echo "usage: $0 [--changed | --parallel | --shard <k>/<n> | --plan <k>/<n> | --cost | --list] [<entry point>...]" >&2
@@ -93,26 +59,7 @@ done
 [[ "$mode" != changed || -z "$only" ]] || usage
 
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
-
-# take_turn: hands this run to the gate, which starts it again with the same
-# arguments when it is its turn, and with DARK_FACTORY_GATE set. A gate that
-# cannot even start, for example without python3, leaves a line in its log, in
-# the folder that Place names there.
-take_turn() {
-  [[ -z "${DARK_FACTORY_GATE:-}" && -z "${GITHUB_ACTIONS:-}" ]] || return 0
-  # Python sets LC_CTYPE when no locale is set. The tests get the one from here.
-  local env_args=(-u LC_CTYPE) dir="${DARK_FACTORY_GATE_DIR:-/tmp/dark-factory-gate-$(id -u)}"
-  if [[ -n "${LC_CTYPE+set}" ]]; then env_args=("LC_CTYPE=$LC_CTYPE"); fi
-  if python3 -I orca/lib/machine_gate.py check; then
-    exec python3 -I orca/lib/machine_gate.py run env "${env_args[@]}" ./dev/run-all.sh ${ARGS[@]+"${ARGS[@]}"}
-  fi
-  echo "run-all: warning: orca/lib/machine_gate.py does not start, so the tests run without waiting for a turn." >&2
-  export DARK_FACTORY_GATE=off
-  mkdir -m 700 "$dir" 2>/dev/null || true
-  if [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]]; then
-    { echo "{\"event\": \"trouble\", \"kind\": \"gate-does-not-start\", \"at\": $(date +%s)}" >> "$dir/log.jsonl"; } 2>/dev/null || true
-  fi
-}
+. dev/lib/take-turn.sh
 
 # turn_lost: whether the gate this run came from is gone, as after kill -9.
 # Its turn is free then, so this run must start no more tests.
@@ -121,15 +68,9 @@ turn_lost() {
   ! kill -0 "${BASH_REMATCH[1]}" 2>/dev/null
 }
 
-# Before the tests are picked, because the branch may change during the wait.
 if [[ "$mode" == changed ]]; then
-  take_turn
   picked="$(./dev/select-tests.sh --branch --why)"
-  echo "run-all: this branch needs:"
-  while IFS=$'\t' read -r t reason; do
-    echo "  $t: $reason"
-    only="$only $t "
-  done <<<"$picked"
+  while IFS=$'\t' read -r t reason; do only="$only $t "; done <<<"$picked"
 fi
 
 . dev/lib/repo-files.sh
@@ -166,7 +107,7 @@ units() {
     else
       i=1
       while [[ "$i" -le "$parts" ]]; do
-        echo "$(((cost + parts - 1) / parts)) $t $i/$parts"
+        echo "$(cost_of_part "$t" "$i/$parts") $t $i/$parts"
         i=$((i + 1))
       done
     fi
@@ -177,6 +118,13 @@ if [[ "$mode" == cost ]]; then
   units split | awk '{ cost += $1; n++ } END { print cost + 0, n + 0 }'
   exit 0
 fi
+
+# wait_for_turn <unit lines>: returns when this run may run these units. After a
+# wait it is a new process, which has read the arguments again and, with
+# --changed, picked the tests again, because the branch may change meanwhile.
+wait_for_turn() {
+  take_turn "$(awk '{ cost += $1 } END { print cost + 0 }' <<<"$1")" ./dev/run-all.sh ${ARGS[@]+"${ARGS[@]}"}
+}
 
 # run_units <jobs> <unit lines>: runs every unit, at most <jobs> at once, in
 # the order of the lines. Prefixes each line of output with
@@ -225,9 +173,12 @@ label() {
   if [[ "$2" == - ]]; then echo "$1"; else echo "$1 $2"; fi
 }
 
-if [[ "$mode" != plan ]]; then take_turn; fi
-
 if [[ "$mode" == parallel || "$mode" == changed ]]; then
+  wait_for_turn "$(units whole)"
+  if [[ "$mode" == changed ]]; then
+    echo "run-all: this branch needs:"
+    while IFS=$'\t' read -r t reason; do echo "  $t: $reason"; done <<<"$picked"
+  fi
   cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
   jobs=$((cpus / 2))
   if [[ "$jobs" -lt 1 ]]; then jobs=1; fi
@@ -264,11 +215,13 @@ EOF
     echo "run-all: shard $shard has nothing to run."
     exit 0
   fi
+  wait_for_turn "$MINE"
   run_units "$(grep -c . <<<"$MINE")" "${MINE%$'\n'}"
   echo "run-all: shard $shard passed in ${SECONDS}s."
   exit 0
 fi
 
+wait_for_turn "$(units whole)"
 failed=""
 for t in "${ENTRIES[@]}"; do
   if turn_lost; then

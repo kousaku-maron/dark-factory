@@ -53,7 +53,7 @@ done
 REPO="$SANDBOX/repo"
 mkdir -p "$REPO/dev/lib"
 cp "$ROOT/dev/run-all.sh" "$ROOT/dev/select-tests.sh" "$REPO/dev/"
-cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
+cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/take-turn.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
 STANDINS="dev/check-repo.sh
 dev/test-check-repo.sh
 dev/test-a.sh
@@ -106,10 +106,10 @@ for cpus in 1 3; do
   : > "$PEAK"
   CPUS="$cpus" "$REPO/dev/run-all.sh" --parallel > /dev/null 2>&1 || true
   check "--parallel on $cpus CPUs runs one entry point at a time" 1 "$(sort -n "$PEAK" | tail -n 1)"
-  check "--parallel on $cpus CPUs runs the costliest first" "orca/automations/harvest/tests/test-harvest.sh
+  check "--parallel on $cpus CPUs runs the costliest first" "orca/automations/aerosmith/tests/test-aerosmith.sh
 dev/test-check-repo.sh
+orca/automations/harvest/tests/test-harvest.sh
 apps/pstack-out-of-tree/tests/test-pre-tool-use.sh
-orca/automations/aerosmith/tests/test-aerosmith.sh
 dev/check-repo.sh
 dev/test-a.sh
 some/component/tests/test-b.sh" "$(cat "$RAN")"
