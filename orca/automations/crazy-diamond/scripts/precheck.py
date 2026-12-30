@@ -202,8 +202,10 @@ def run(cfg, state, home, agent=None):
     if problem:
         raise Stop("config", problem, cannot_start=True)
     now = state_files.utcnow()
-    running_records = [r for r in (state_files.read_json(state.workers, {}) or {}).values()
-                       if r["state"] == worker_queue.RUNNING]
+    # Read before GitHub: a head it gives may be from before the push of a worker whose end is recorded after this.
+    workers_before = state_files.read_json(state.workers, {}) or {}
+    rounds_before = read_rounds(state)
+    running_records = [r for r in workers_before.values() if r["state"] == worker_queue.RUNNING]
     answers = worker_runs.ask_orca(running_records, now)
     try:
         read = pr_search.read_open(cfg)
@@ -225,12 +227,14 @@ def run(cfg, state, home, agent=None):
             return Outcome(1)
         with state_writer.locked(state):
             workers_now = state_files.read_json(state.workers, {}) or {}
-            rounds_now = (state_files.read_json(state.rounds) or {}).get("prs") or {}
+            rounds_now = read_rounds(state)
+            ended = round_counts.ended_since(rounds_before, rounds_now)
             reconciled_snapshot = {
                 pr.key: round_counts.reconcile_rounds_for_pr(
                     rounds_now.get(pr.key),
                     pr.head_sha,
-                    (workers_now.get(pr.key) or {}).get("state") == worker_queue.RUNNING,
+                    pr.key in ended or (workers_now.get(pr.key) or {}).get("state") == worker_queue.RUNNING,
+                    now,
                 )[0]
                 for pr in prs
             }
@@ -270,20 +274,21 @@ def run(cfg, state, home, agent=None):
             suggestion_issues.note_merged(writer, state, merged)  # before seen.json, which forgets the PR
         events += reply_leftovers.events(replies, notices, open_keys, quiet, now)
         raw_workers = state_files.read_json(state.workers, {}) or {}
-        rounds_prs = (state_files.read_json(state.rounds) or {}).get("prs") or {}
+        rounds_prs = read_rounds(state)
+        ended = round_counts.ended_since(rounds_before, rounds_prs)
         worker_queue.check_workers(cfg, raw_workers, rounds_prs, answers, now)
-        worker_queue.queue_moved(cfg, raw_workers, prs, now)
+        worker_queue.queue_moved(cfg, raw_workers, prs, workers_before)
         reconciled_prs = dict(rounds_prs)
         reconcile_actions = {}
         for pr in prs:
-            is_running = (raw_workers.get(pr.key) or {}).get("state") == worker_queue.RUNNING
-            updated, reason = round_counts.reconcile_rounds_for_pr(rounds_prs.get(pr.key), pr.head_sha, is_running)
+            was_running = pr.key in ended or (raw_workers.get(pr.key) or {}).get("state") == worker_queue.RUNNING
+            updated, reason = round_counts.reconcile_rounds_for_pr(rounds_prs.get(pr.key), pr.head_sha, was_running, now)
             reconciled_prs[pr.key] = updated
             reconcile_actions[pr.key] = reason
         dropped_limit_events = set()
         for pr_key, bucket_map in new_notified.items():
             entry = reconciled_prs.get(pr_key)
-            if not entry or reconcile_actions.get(pr_key) == "auto_reset":
+            if not entry or pr_key in ended or reconcile_actions.get(pr_key) == "auto_reset":
                 dropped_limit_events.update((pr_key, bucket) for bucket in bucket_map)
                 continue
             rounds = entry.get("rounds") or {}
@@ -395,6 +400,10 @@ def run(cfg, state, home, agent=None):
         return Outcome(1, busy=True)
     print(f"pending: {len(events)} events, {startable} queued to start -> {state.pending}")
     return Outcome(0, judged=judged)
+
+
+def read_rounds(state):
+    return (state_files.read_json(state.rounds) or {}).get("prs") or {}
 
 
 def write_heads(writer, heads, new_seen):

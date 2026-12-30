@@ -8,11 +8,12 @@ import unittest
 import test_stack_order as stacks
 from test_crazy_diamond import REPO, base_config, check, comment, minutes_ago, pr_node
 from test_stack_order import CONFLICT, key, stack
+from test_state_writer import Race
 
 REMARK = {"comments": [comment("C1")]}
 
 
-class MovedCase(stacks.StackCase):
+class MovedCase(stacks.StackCase, Race):
     def setUp(self):
         super().setUp()
         self.baseline(*stack(1, 2))
@@ -51,14 +52,11 @@ class DoingItAgain(MovedCase):
 
     def test_a_precheck_that_began_before_the_worker_stopped_leaves_the_record_alone(self):
         self.start(**REMARK)
-        self.moved()
-        stopped_at = self.record()["moved"][0]["at"]
-        self.edit_state("workers.json", lambda w: w[key(1)]["moved"][0].update(at=minutes_ago(-1)))
+        self.precheck_while(self.moved, after=True)
+        self.assertEqual((self.start_all(), self.state_of(1)), ([], "moved"))
         self.head("sha2", **REMARK)
-        self.assertEqual(self.tick()[0], [])
-        self.assertEqual(self.state_of(1), "moved")
-        self.edit_state("workers.json", lambda w: w[key(1)]["moved"][0].update(at=stopped_at))
-        self.assertEqual(self.tick()[0], [key(1)])
+        self.assertEqual(self.precheck().returncode, 0)
+        self.assertEqual([r["head_sha"] for r in self.start_all()], ["sha2"])
 
     def test_a_precheck_that_dies_after_it_queued_the_pr_again_has_written_the_new_head(self):
         self.start(**REMARK)
