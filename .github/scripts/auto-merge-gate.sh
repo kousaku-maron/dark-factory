@@ -46,7 +46,8 @@ DEPENDABOT="dependabot[bot]"
 #   state of its commit status, and that writes it to GitHub. A mistake there
 #   could let every later pull request merge unverified. Also the code that
 #   decides whose pull requests a worker takes, and so whose code runs on the
-#   owner's computer. The files that only supply the facts are not listed.
+#   owner's computer, and the code that decides whose issues it takes, and so
+#   whose words it follows. The files that only supply the facts are not listed.
 # - leak: the code that decides whether a report about a pull request may reach
 #   GitHub. A report says how to reproduce each finding, and what a public
 #   repository has shown cannot be taken back. The code that writes the reports
@@ -67,6 +68,7 @@ pass	apps/pstack-out-of-tree/*.md
 hook	apps/pstack-out-of-tree/*
 mark	orca/lib/commit_status.py
 mark	orca/lib/pr_authors.py
+mark	orca/automations/aerosmith/scripts/issue_trust.py
 mark	orca/automations/crazy-diamond/scripts/pr_statuses.py
 mark	orca/automations/moody-blues/scripts/pr_statuses.py
 leak	orca/lib/pr_artifact.py
