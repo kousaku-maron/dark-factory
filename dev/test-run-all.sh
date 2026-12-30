@@ -53,7 +53,7 @@ done
 REPO="$SANDBOX/repo"
 mkdir -p "$REPO/dev/lib"
 cp "$ROOT/dev/run-all.sh" "$ROOT/dev/select-tests.sh" "$REPO/dev/"
-cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
+cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/take-turn.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
 STANDINS="dev/check-repo.sh
 dev/test-check-repo.sh
 dev/test-a.sh

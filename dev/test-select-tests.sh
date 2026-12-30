@@ -12,7 +12,7 @@ set -euo pipefail
 #   ./dev/test-select-tests.sh
 #
 # The other paths and comments below are of the made-up repository:
-# test-reads-only: dev/select-tests.sh dev/lib/test-users.awk dev/lib/repo-files.sh dev/run-all.sh dev/lib/system-bash.sh .github/workflows/check.yml
+# test-reads-only: dev/select-tests.sh dev/lib/test-users.awk dev/lib/repo-files.sh dev/lib/take-turn.sh dev/run-all.sh dev/lib/system-bash.sh .github/workflows/check.yml
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/lib/system-bash.sh"
@@ -38,7 +38,7 @@ check() {
 REPO="$SANDBOX/repo"
 mkdir -p "$REPO/dev/lib"
 cp "$ROOT/dev/run-all.sh" "$ROOT/dev/select-tests.sh" "$REPO/dev/"
-cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
+cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/take-turn.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
 for t in dev/check-repo.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh \
   orca/lib/tests/test-lib.sh \
   orca/automations/tests/test-owner-contact.sh \

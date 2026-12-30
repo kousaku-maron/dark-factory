@@ -34,7 +34,7 @@ export SCRATCH="$SANDBOX/repo" ORIGIN="$SANDBOX/origin.git"
 mkdir -p "$SCRATCH/dev/lib" "$SCRATCH/.github/scripts"
 cp "$ROOT/.gitignore" "$SCRATCH/"
 cp "$ROOT/dev/remote-run.sh" "$ROOT/dev/run-all.sh" "$ROOT/dev/select-tests.sh" "$SCRATCH/dev/"
-cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/test-users.awk" "$SCRATCH/dev/lib/"
+cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/take-turn.sh" "$ROOT/dev/lib/test-users.awk" "$SCRATCH/dev/lib/"
 cp "$ROOT/.github/scripts/plan-remote-run.sh" "$ROOT/.github/scripts/run-tla-config.sh" "$SCRATCH/.github/scripts/"
 script() {
   mkdir -p "$(dirname "$SCRATCH/$1")"

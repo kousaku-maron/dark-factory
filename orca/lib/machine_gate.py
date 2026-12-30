@@ -1,6 +1,6 @@
 """Lets heavy work start on this machine only when there is room for it, one start at a time.
 
-    python3 orca/lib/machine_gate.py run <command>...   # waits for its turn, then runs the command (dev/run-all.sh)
+    python3 orca/lib/machine_gate.py run <command>...   # waits for its turn, then runs the command (dev/lib/take-turn.sh)
     python3 orca/lib/machine_gate.py report             # sums up the log: waits, runs at once, what went wrong
 
 Everything is in one folder per machine and user (Place), which may vanish at any time nothing runs:
@@ -421,7 +421,7 @@ def say(text):
 
 def run(command, place, machine, limits=LIMITS):
     """Waits for a turn and runs the command. Returns its exit code, TIMEOUT, or minus the signal that ended the run."""
-    about = {"run": uuid.uuid4().hex[:12], "pid": os.getpid(), "where": os.getcwd()}
+    about = {"run": uuid.uuid4().hex[:12], "pid": os.getpid(), "where": _folder()}
     log = Log(place, about["run"], machine.wall, say)
     slot = None
     try:
@@ -444,6 +444,13 @@ def run(command, place, machine, limits=LIMITS):
     return code
 
 
+def _folder():
+    try:
+        return os.getcwd()
+    except OSError:  # it is deleted
+        return "?"
+
+
 def _supervise(command, run_id, machine, limits):
     # In the process group of this process, so that Ctrl-C, Ctrl-Z, and a kill of the group reach the tests as they
     # would without the gate. No file of this process is inheritable; others the caller opened are for the command.
@@ -454,24 +461,24 @@ def _supervise(command, run_id, machine, limits):
         machine.sleep_until_end(child, stop_at - machine.steady())
     code = child.returncode
     if code is None and not machine.stop_signal:
-        _stop_all(child, mark, machine, limits)
+        _stop_all(child, mark, machine, limits, told=False)
         return "timeout", TIMEOUT
     if code is not None and code < 0:
         code = 128 - code
     # The command may end on a signal before this process gets it, or without it. Its tests can still run then.
     if code is None or code in (128 + signal.SIGINT, 128 + signal.SIGTERM, 128 + signal.SIGKILL):
-        _stop_all(child, mark, machine, limits)
+        _stop_all(child, mark, machine, limits, told=True)
         return "interrupted", -machine.stop_signal if machine.stop_signal else code
     return "failed" if code else "passed", code
 
 
-def _stop_all(child, mark, machine, limits):
-    """Ends the command, then what it started: SIGTERM once for each, so that the cleanup a test starts on it can end,
-    and SIGKILL for what is left. The first step is for the command alone, because after Ctrl-C the tests may be
-    cleaning up already."""
+def _stop_all(child, mark, machine, limits, told):
+    """Ends the command and what it started: SIGTERM once for each, so that the cleanup a test starts on it can end,
+    and SIGKILL for what is left. told: a signal came from outside. Ctrl-C and timeout(1) send it to the tests too, and
+    a second one would cut their cleanup short, so the first step only waits."""
     known = _processes_of({child.pid} if child.poll() is None else set(), mark)
-    for number, whom in ((signal.SIGTERM, {child.pid}), (signal.SIGTERM, None), (signal.SIGKILL, None)):
-        for pid in known if whom is None else whom & known:
+    for number in (*([None] if told else []), signal.SIGTERM, signal.SIGKILL):
+        for pid in known if number else ():
             _send(pid, number)
         stop_at = machine.steady() + limits.stop_grace
         while machine.steady() < stop_at:

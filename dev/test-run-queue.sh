@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tests with real processes that ./dev/run-all.sh waits for its turn on this
-# machine and always gives it back: two runs at once, runs and waiters that
-# die, a program a test leaves behind, a test that hangs, a run inside a run,
-# and a gate that is broken. orca/lib/tests/test_machine_gate.py tests what the
-# gate decides at which load and time.
+# Tests with real processes that ./dev/run-all.sh, and a test that is started
+# directly, wait for a turn on this machine and always give it back: two runs at
+# once, runs and waiters that die, a program a test leaves behind, a test that
+# hangs, a run inside a run, tests that cost little, and a gate that is broken.
+# orca/lib/tests/test_machine_gate.py tests what the gate decides at which load
+# and time.
 #
 #   ./dev/test-run-queue.sh
 
@@ -45,23 +46,27 @@ until_true() {
 gone() { ! kill -0 "$1" 2>/dev/null; }
 has() { [[ "$(cat "$2" 2>/dev/null)" == *"$1"* ]]; }
 
-# A sandbox repository whose dev/test-a.sh does what $DOES says. dev/test-b.sh
-# runs after it.
+# A sandbox repository. HEAVY does what $DOES says and has the name of a test
+# that costs much. LIGHT_TEST costs little and runs after it.
 REPO="$SANDBOX/repo"
-mkdir -p "$REPO/dev/lib" "$REPO/orca/lib"
+HEAVY=dev/test-check-repo.sh LIGHT_TEST=dev/test-z.sh
+mkdir -p "$REPO/dev/lib" "$REPO/dev/bin" "$REPO/orca/lib" "$REPO/orca/automations/harvest/tests"
 cp "$SCRIPT_DIR/run-all.sh" "$REPO/dev/"
-cp "$SCRIPT_DIR/lib/repo-files.sh" "$REPO/dev/lib/"
+cp "$SCRIPT_DIR/lib/repo-files.sh" "$SCRIPT_DIR/lib/take-turn.sh" "$SCRIPT_DIR/lib/system-bash.sh" "$REPO/dev/lib/"
+cp "$SCRIPT_DIR/bin/bash" "$REPO/dev/bin/"
 GATE="$REPO/orca/lib/machine_gate.py"
 cp "$SCRIPT_DIR/../orca/lib/machine_gate.py" "$GATE" # test-reads: orca/lib/machine_gate.py
 printf '#!/bin/sh\n' > "$REPO/dev/check-repo.sh"
-cat > "$REPO/dev/test-a.sh" <<'TEST'
+cat > "$REPO/$HEAVY" <<'TEST'
 #!/usr/bin/env bash
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+. "$SCRIPT_DIR/lib/system-bash.sh"
 echo "runs $NAME"
 echo "start $NAME" >> "$RAN"
 case "${DOES:-}" in
   wait) while [[ ! -e "$GO" ]]; do sleep 0.1; done ;;
-  # Until the other of two runs says that it waits.
-  overlap) until grep -q "waited 0s" "$OUTS"/[ab].out; do sleep 0.1; done ;;
+  # Until the other of two runs says that it waits, but not for ever when it does not.
+  overlap) for _ in $(seq 600); do ! grep -q "waited 0s" "$OUTS"/[ab].out || break; sleep 0.1; done ;;
   fail) exit 1 ;;
   leave)
     sleep 300 > /dev/null 2>&1 &
@@ -79,18 +84,28 @@ time.sleep(300)' &
     ;;
   tidy)
     trap 'sleep 1; touch "$LEFT.tidy"' EXIT
+    trap 'exit 143' TERM
     sleep 300
     ;;
   look) echo "LC_CTYPE: ${LC_CTYPE-not set}"; echo "fd three" >&3 ;;
+  look-all)
+    printf 'args:'; printf ' <%s>' "$@"
+    echo " stdin: $(cat) part: ${TEST_PART:-} in: ${PWD##*/}"
+    exit 7
+    ;;
   nest) DOES="" NAME=inner ./dev/run-all.sh ;;
+  nest-test) DOES="" NAME=inner ./dev/test-check-repo.sh ;;
 esac
 echo "end $NAME" >> "$RAN"
 TEST
-cat > "$REPO/dev/test-b.sh" <<'TEST'
+cat > "$REPO/$LIGHT_TEST" <<'TEST'
 #!/usr/bin/env bash
-echo "$NAME" >> "$RAN.b"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+. "$SCRIPT_DIR/lib/system-bash.sh"
+echo "$NAME" >> "$RAN.light"
 TEST
-chmod +x "$REPO"/dev/*.sh
+sed 's|/lib/system-bash|/../../../../dev&|' "$REPO/$LIGHT_TEST" > "$REPO/orca/automations/harvest/tests/test-harvest.sh"
+chmod +x "$REPO"/dev/*.sh "$REPO/orca/automations/harvest/tests/test-harvest.sh"
 export RAN="$SANDBOX/ran" GO="$SANDBOX/go" LEFT="$SANDBOX/left" OUTS="$SANDBOX"
 # The limits of the gate are minutes, so some tests call it with shorter ones.
 cat > "$REPO/quick.py" <<'QUICK'
@@ -105,6 +120,11 @@ begin() {
   NAME="$1" DOES="$2" "$REPO/dev/run-all.sh" > "$SANDBOX/$1.out" 2>&1 &
   PID=$!
 }
+# begin_test <name> <what the test does>: the same for the test alone.
+begin_test() {
+  NAME="$1" DOES="$2" "$REPO/$HEAVY" > "$SANDBOX/$1.out" 2>&1 &
+  PID=$!
+}
 # begin_quick <name> <what the test does> <longest run>: the same with short limits.
 begin_quick() {
   (cd "$REPO" && NAME="$1" DOES="$2" LONGEST="$3" exec python3 quick.py run ./dev/run-all.sh) > "$SANDBOX/$1.out" 2>&1 &
@@ -114,11 +134,11 @@ fresh() { rm -rf "$DARK_FACTORY_GATE_DIR" "$RAN"* "$GO" "$LEFT"* "$SANDBOX"/*.ou
 report() { python3 "$GATE" report; }
 locked() { grep -l . "$DARK_FACTORY_GATE_DIR"/running/* 2>/dev/null | grep -c . || true; }
 
-begin a overlap; a=$PID
-begin b overlap; b=$PID
+begin_test a overlap; a=$PID
+begin_test b overlap; b=$PID
 rc=0; wait "$a" || rc=$?; wait "$b" || rc=$?
-check "two runs at once both pass" 0 "$rc"
-check "two runs at once take turns" "start end start end" "$(cut -d' ' -f1 "$RAN" | tr '\n' ' ' | sed 's/ $//')"
+check "two tests started directly at once both pass" 0 "$rc"
+check "two tests started directly at once take turns" "start end start end" "$(cut -d' ' -f1 "$RAN" | tr '\n' ' ' | sed 's/ $//')"
 check "one of them says what it waits for" 1 "$(grep -h 'machine-gate: waited 0s: ' "$SANDBOX"/[ab].out | grep -c .)"
 check "the log has both, and what the machine was like" "2 2" \
   "$(grep -c '"outcome": "passed"' "$DARK_FACTORY_GATE_DIR/log.jsonl") $(grep -cE '"load": \{"source": "(psi|loadavg)"' "$DARK_FACTORY_GATE_DIR/log.jsonl")"
@@ -129,7 +149,7 @@ begin holder wait; holder=$PID
 until_true has "start holder" "$RAN"
 begin killed ""; killed=$PID
 begin stopped ""; stopped=$PID
-begin next ""; next=$PID
+begin_test next ""; next=$PID
 until_true has "waited 0s" "$SANDBOX/killed.out"
 until_true has "waited 0s" "$SANDBOX/stopped.out"
 until_true has "waited 0s" "$SANDBOX/next.out"
@@ -140,14 +160,43 @@ check "SIGTERM ends a waiting run as it ends any program" 143 "$rc"
 kill -KILL "$holder"
 wait "$holder" 2>/dev/null || true
 rc=0; wait "$next" || rc=$?
-check "after kill -9 of the running one and of a waiting one the next one runs" "0 yes" "$rc $(has "end next" "$RAN" && echo yes)"
+check "after kill -9 of the running run-all.sh and of a waiting one the next one runs" "0 yes" "$rc $(has "end next" "$RAN" && echo yes)"
 check "the runs that stopped waiting ran nothing" "start holder,start next,end next" "$(grep -v 'end holder' "$RAN" | paste -s -d, -)"
 check "none of them leaves a lock file" 0 "$(locked)"
 check "the report counts the runs without an end" yes "$(has "no end in the log 2, interrupted 1" <(report) && echo yes || echo no)"
 check "the report suspects no lock" yes "$(has "may have kept after its run: 0" <(report) && echo yes || echo no)"
 touch "$GO"
-until_true has "stops before dev/test-b.sh" "$SANDBOX/holder.out"
-check "the killed run starts no more tests" next "$(cat "$RAN.b")"
+until_true has "stops before $LIGHT_TEST" "$SANDBOX/holder.out"
+check "the killed run starts no more tests" no "$([[ -e "$RAN.light" ]] && echo yes || echo no)"
+
+fresh
+begin holder wait; holder=$PID
+until_true has "start holder" "$RAN"
+NAME=direct "$REPO/$LIGHT_TEST" > "$SANDBOX/a.out" 2>&1
+NAME=run-all "$REPO/dev/run-all.sh" --parallel "$LIGHT_TEST" > "$SANDBOX/b.out" 2>&1
+(cd "$REPO/orca/automations/harvest/tests" && NAME=part TEST_PART=2/16 ./test-harvest.sh) >> "$SANDBOX/a.out" 2>&1
+check "tests that cost little, and a small part of one that costs much, start while another run goes on" \
+  "direct run-all part 1 0" "$(paste -s -d' ' "$RAN.light") $(grep -c '"event": "wait"' "$DARK_FACTORY_GATE_DIR/log.jsonl") $(grep -c machine-gate "$SANDBOX/a.out" "$SANDBOX/b.out" | cut -d: -f2 | sort -u)"
+(cd "$REPO/orca/automations/harvest/tests" && NAME=whole exec ./test-harvest.sh) > "$SANDBOX/whole.out" 2>&1 & whole=$!
+until_true has "waited 0s" "$SANDBOX/whole.out"
+kill -TERM "$whole"
+wait "$whole" || true
+check "the whole of it, started in its own folder, waits" no "$(has whole "$RAN.light" && echo yes || echo no)"
+kill -KILL "$holder"
+wait "$holder" 2>/dev/null || true
+touch "$GO"
+until_true has "stops before" "$SANDBOX/holder.out"
+
+fresh
+begin_test holder wait; holder=$PID
+until_true has "start holder" "$RAN"
+kill -KILL "$holder"
+wait "$holder" 2>/dev/null || true
+rc=0; NAME=next DOES="" "$REPO/$HEAVY" > "$SANDBOX/next.out" 2>&1 || rc=$?
+check "after kill -9 of a test that was started directly the next one starts at once" "0 yes no" \
+  "$rc $(has "end next" "$RAN" && echo yes) $(has "waited" "$SANDBOX/next.out" && echo yes || echo no)"
+touch "$GO"
+until_true has "end holder" "$RAN"
 
 fresh
 rc=0; NAME=a DOES=leave "$REPO/dev/run-all.sh" > "$SANDBOX/a.out" 2>&1 || rc=$?
@@ -159,6 +208,10 @@ kill "$(cat "$LEFT")"
 fresh
 rc=0; NAME=outer DOES=nest "$REPO/dev/run-all.sh" > "$SANDBOX/a.out" 2>&1 || rc=$?
 check "a run inside a run takes no turn of its own" "0 start outer,start inner,end inner,end outer 1" \
+  "$rc $(paste -s -d, "$RAN") $(grep -c '"event": "start"' "$DARK_FACTORY_GATE_DIR/log.jsonl")"
+fresh
+rc=0; (cd "$REPO" && NAME=outer DOES=nest-test "$HEAVY") > "$SANDBOX/a.out" 2>&1 || rc=$?
+check "a test started by a test takes no turn of its own" "0 start outer,start inner,end inner,end outer 1" \
   "$rc $(paste -s -d, "$RAN") $(grep -c '"event": "start"' "$DARK_FACTORY_GATE_DIR/log.jsonl")"
 rc=0; NAME=a DOES=fail "$REPO/dev/run-all.sh" > "$SANDBOX/a.out" 2>&1 || rc=$?
 check "a run that fails keeps its exit code" 1 "$rc"
@@ -203,11 +256,38 @@ until_true has "start a" "$RAN"
 kill -TERM "$a"
 wait "$a" 2>/dev/null || true
 check "a test that is stopped cleans up after itself" yes "$([[ -e "$LEFT.tidy" ]] && echo yes || echo no)"
+rm "$LEFT.tidy" "$RAN"
+NAME=a DOES=tidy python3 -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' "$REPO/$HEAVY" > "$SANDBOX/a.out" 2>&1 & a=$!
+until_true has "start a" "$RAN"
+kill -TERM -- "-$a"
+rc=0; wait "$a" || rc=$?
+check "a signal for a whole process group, as timeout sends it, does not cut the cleanup of a test short" "143 yes" \
+  "$rc $([[ -e "$LEFT.tidy" ]] && echo yes || echo no)"
 
 fresh
 (unset LANG LC_ALL LC_CTYPE; NAME=a DOES=look "$REPO/dev/run-all.sh" > "$SANDBOX/a.out" 2>&1 3> "$SANDBOX/three") || true
 check "the tests get the locale and the open files of the caller" "LC_CTYPE: not set fd three" \
   "$(grep LC_CTYPE: "$SANDBOX/a.out") $(cat "$SANDBOX/three")"
+for ctype in "" C; do
+  (
+    unset LANG LC_ALL LC_CTYPE
+    if [[ -n "$ctype" ]]; then export LC_CTYPE="$ctype"; fi
+    NAME=a DOES=look "$REPO/$HEAVY" 2>/dev/null 3> "$SANDBOX/three"
+  ) > "$SANDBOX/a.out"
+  check "so does a test started directly, with LC_CTYPE=$ctype" "runs a LC_CTYPE: ${ctype:-not set} fd three" \
+    "$(paste -s -d' ' "$SANDBOX/a.out") $(cat "$SANDBOX/three")"
+done
+for gate in "" off; do
+  rc=0
+  (cd "$REPO/orca" && echo input | DARK_FACTORY_GATE="$gate" TEST_PART=3/4 NAME=a DOES=look-all "../$HEAVY" "one  two" '*' "") > "$SANDBOX/a.out" 2>/dev/null || rc=$?
+  check "it keeps its arguments, stdin, TEST_PART, folder, and exit code, and prints nothing more (gate: ${gate:-on})" \
+    "7 runs a args: <one  two> <*> <> stdin: input part: 3/4 in: orca" "$rc $(paste -s -d' ' "$SANDBOX/a.out")"
+done
+
+fresh
+rc=0
+(mkdir "$SANDBOX/gone" && cd "$SANDBOX/gone" && rmdir "$SANDBOX/gone" && NAME=a DOES="" exec "$REPO/$HEAVY") > "$SANDBOX/a.out" 2>&1 || rc=$?
+check "a test started in a deleted folder runs" "0 start a,end a" "$rc $(paste -s -d, "$RAN")"
 
 if [[ -e /dev/full ]]; then
   fresh
@@ -223,6 +303,11 @@ broken() {
   NAME=a DOES="" "$REPO/dev/run-all.sh" > "$SANDBOX/a.out" 2>&1 || rc=$?
   NAME=b DOES=fail "$REPO/dev/run-all.sh" > "$SANDBOX/b.out" 2>&1 || rc2=$?
   check "with $1 the tests run once, and pass and fail as ever" "0 1 start a,end a,start b" "$rc $rc2 $(paste -s -d, "$RAN")"
+  : > "$RAN"
+  rc=0 rc2=0
+  NAME=a DOES="" "$REPO/$HEAVY" > "$SANDBOX/c.out" 2>&1 || rc=$?
+  NAME=b DOES=fail "$REPO/$HEAVY" > "$SANDBOX/c.out" 2>&1 || rc2=$?
+  check "and so do tests started directly" "0 1 start a,end a,start b" "$rc $rc2 $(paste -s -d, "$RAN")"
 }
 fresh
 echo "not a folder" > "$DARK_FACTORY_GATE_DIR"
@@ -231,7 +316,7 @@ check "the run warns" yes "$(has "machine-gate: gate-failed" "$SANDBOX/a.out" &&
 fresh
 mkdir -p "$DARK_FACTORY_GATE_DIR/gate.lock"
 broken "a gate.lock that cannot be opened"
-check "the log says so" yes "$(has "gate-failed 2" <(report) && echo yes || echo no)"
+check "the log says so" yes "$(has "gate-failed 4" <(report) && echo yes || echo no)"
 fresh
 mkdir "$SANDBOX/no-python"
 printf '#!/bin/sh\nexit 127\n' > "$SANDBOX/no-python/python3"
@@ -239,9 +324,11 @@ chmod +x "$SANDBOX/no-python/python3"
 with_python="$PATH"
 PATH="$SANDBOX/no-python:$PATH"
 broken "no python3"
+NAME=a DOES="" "$REPO/$HEAVY" 2> /dev/null > "$SANDBOX/c.out"
+check "the warning is not in the output of the test" "runs a" "$(cat "$SANDBOX/c.out")"
 PATH="$with_python"
 check "the run warns, and the log says so" "yes yes" \
-  "$(has "does not start" "$SANDBOX/a.out" && echo yes) $(has "gate-does-not-start 2" <(report) && echo yes)"
+  "$(has "does not start" "$SANDBOX/a.out" && echo yes) $(has "gate-does-not-start 5" <(report) && echo yes)"
 
 fresh
 "$REPO/dev/run-all.sh" --list > /dev/null
@@ -251,11 +338,35 @@ rc=0; "$REPO/dev/run-all.sh" dev/test-missing.sh > /dev/null 2>&1 || rc=$?
 check "what runs no test asks for no turn" "2 no" "$rc $([[ -e "$DARK_FACTORY_GATE_DIR" ]] && echo yes || echo no)"
 NAME=a DARK_FACTORY_GATE=off "$REPO/dev/run-all.sh" > /dev/null
 NAME=a GITHUB_ACTIONS=true "$REPO/dev/run-all.sh" > /dev/null
-check "DARK_FACTORY_GATE=off and CI skip the gate" "no 2" "$([[ -e "$DARK_FACTORY_GATE_DIR" ]] && echo yes || echo no) $(grep -c end "$RAN")"
+NAME=a DARK_FACTORY_GATE=off "$REPO/$HEAVY" > /dev/null
+NAME=a GITHUB_ACTIONS=true "$REPO/$HEAVY" > /dev/null
+check "DARK_FACTORY_GATE=off and CI skip the gate" "no 4" "$([[ -e "$DARK_FACTORY_GATE_DIR" ]] && echo yes || echo no) $(grep -c end "$RAN")"
 NAME=a "$REPO/dev/run-all.sh" --shard 1/1 > "$SANDBOX/a.out" 2>&1
 NAME=b "$REPO/dev/run-all.sh" --parallel > "$SANDBOX/b.out" 2>&1
 check "--shard and --parallel keep their mode" "yes yes" \
-  "$(has "shard 1/1 passed" "$SANDBOX/a.out" && echo yes) $(has "[dev/test-a.sh] runs b" "$SANDBOX/b.out" && echo yes)"
+  "$(has "shard 1/1 passed" "$SANDBOX/a.out" && echo yes) $(has "[$HEAVY] runs b" "$SANDBOX/b.out" && echo yes)"
+
+# turns <command>...: prints how many turns the command took.
+turns() {
+  fresh
+  NAME=a DOES="" "$@" > /dev/null 2>&1 || true
+  grep -c '"event": "start"' "$DARK_FACTORY_GATE_DIR/log.jsonl" 2>/dev/null || true
+}
+check "--shard, --parallel, and a costly part take one turn each" "1 1 1" \
+  "$(turns "$REPO/dev/run-all.sh" --shard 1/1) $(turns "$REPO/dev/run-all.sh" --parallel) $(TEST_PART=1/4 turns "$REPO/$HEAVY")"
+# --changed takes its turn for what dev/select-tests.sh picks.
+printf '#!/bin/sh\nprintf "%%s\\tbecause\\n" $PICK\n' > "$REPO/dev/select-tests.sh"
+i=0 many=""
+while [[ "$i" -lt 11 ]]; do
+  i=$((i + 1)) many="$many dev/test-y$i.sh"
+  printf '#!/bin/sh\n' > "$REPO/dev/test-y$i.sh"
+done
+chmod +x "$REPO"/dev/*.sh
+check "--changed takes a turn for a costly test, and none for one that costs little" "1 " \
+  "$(PICK="$HEAVY" turns "$REPO/dev/run-all.sh" --changed) $(PICK="$LIGHT_TEST" turns "$REPO/dev/run-all.sh" --changed)"
+# shellcheck disable=SC2086 # the names hold no spaces
+check "tests that each cost little take a turn when they cost much together" "1 " \
+  "$(turns "$REPO/dev/run-all.sh" $many) $(turns "$REPO/dev/run-all.sh" ${many% dev/test-y11.sh})"
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "test-run-queue: $FAILURES failure(s)." >&2
