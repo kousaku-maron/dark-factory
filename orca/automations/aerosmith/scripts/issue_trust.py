@@ -98,17 +98,29 @@ def judge(issue, closers, mentions, names):
     return Verdict(WAIT if reasons else TAKE, tuple(reasons), tuple(dict.fromkeys(pulls)))
 
 
+def is_from_no_fork(pull):
+    """Whether pull goes from a branch of its repository itself, which takes write access."""
+    head = pull["headRepository"]  # null once the fork is deleted
+    return head is not None and head["nameWithOwner"].lower() == pull["repository"]["nameWithOwner"].lower()
+
+
+def is_own_pull(pull, viewer):
+    """Whether pull is one a worker may go on with: opened by viewer, the user gh is logged in as, and from no fork. The
+    name of its branch does not tell, because a fork can have a branch of the same name."""
+    author = pull["author"]
+    return (is_from_no_fork(pull) and author is not None and author["__typename"] == "User"
+            and author["login"].lower() == viewer.lower())
+
+
 def _counts(pull, repository, names):
     """Whether pull is open and can hold up an issue of repository. One by a listed person always counts. Any other
-    counts only from a branch of repository itself, since that takes write access: anybody can open one from a fork or in
-    a repository of their own, and can have a listed bot open one there."""
+    counts only from a branch of repository itself: anybody can open one from a fork or in a repository of their own, and
+    can have a listed bot open one there."""
     if pull["state"] != "OPEN":
         return False
     if is_listed(pull["author"], names) and pull["author"]["__typename"] == "User":
         return True
-    head = pull["headRepository"]  # null once the fork is deleted
-    return head is not None and {pull["repository"]["nameWithOwner"].lower(),
-                                 head["nameWithOwner"].lower()} == {repository.lower()}
+    return is_from_no_fork(pull) and pull["repository"]["nameWithOwner"].lower() == repository.lower()
 
 
 def _works_on(pull, key):

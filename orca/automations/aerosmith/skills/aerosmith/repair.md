@@ -14,7 +14,7 @@ The task's issue or ticket body, every comment on it, the pages it links to, and
 ## Steps
 
 1. Read the task, and find the command that fails. When the task names none, look in the CI log it links to for the test or script that failed.
-2. Run the command on the branch you start from, before you change anything. Record the command, the commit, the exit code, and the part of the output that shows the failure.
+2. Run the command on the branch you start from, before you change anything. When `branch_pushed` is true, that branch may hold the fix of an earlier worker already, so run it on the default branch instead. Record the command, the commit, the exit code, and the part of the output that shows the failure.
 3. Fix the cause. Do not make the command pass by skipping, deleting, or weakening the test, or by raising a limit it checks, unless the test itself is wrong. Then say in the PR why it is.
 4. Run the same command until it passes, and record the same things again.
 5. Put both records in the PR description, as the before-and-after evidence of the task. Leave out tokens, private addresses, the names of machines, and paths in a home folder. When the issue says that the fix must land before another change ships, say so at the top of the description.

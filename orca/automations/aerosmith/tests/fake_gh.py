@@ -21,6 +21,8 @@ The fixture holds:
 - "branches": the branches that exist (default: every branch); "merged_heads" {branch: base}: the base of the
   merged PR whose head was that branch; "default_branch" (default "main"); "missing" [N]: numbers that are neither
   an issue nor a PR, for which `api repos/R/issues/N` fails with HTTP 404.
+- `api graphql` answers the queries of scripts/issues.py from the same "prs". There, a PR's "author" is a User unless
+  "author_type" says otherwise, and its "headRepository" is the repository of its url unless given (null: deleted).
 Each call is appended to FAKE_GH_LOG as one JSON line.
 """
 import json
@@ -28,6 +30,7 @@ import os
 import re
 import sys
 
+import fake_gh_graphql
 
 NOT_FOUND = object()
 
@@ -58,6 +61,25 @@ def pull(fx, url):
     return dict(out, stack={"base": {"ref": pr["stack"]}}) if "stack" in pr else out
 
 
+def graphql(fx, argv):
+    repository = dict(p.partition("=")[::2] for p in argv[3::2])
+    repository = f"{repository['owner']}/{repository['name']}"
+    prs = []
+    for url, pr in fx.get("prs", {}).items():
+        where = {"nameWithOwner": re.search(r"github\.com/([^/]+/[^/]+)/pull/", url).group(1)}
+        if where["nameWithOwner"] == repository:
+            prs.append({"url": url, "state": pr.get("state", "OPEN"), "isDraft": pr.get("isDraft", False),
+                        "reviewDecision": pr.get("reviewDecision"), "body": pr.get("body", ""),
+                        "headRefName": pr.get("headRefName"), "repository": where,
+                        "author": {"__typename": pr.get("author_type", "User"), "login": pr.get("author", "owner")},
+                        "headRepository": pr["headRepository"] and {"nameWithOwner": pr["headRepository"]}
+                        if "headRepository" in pr else where})
+    said, errors = fake_gh_graphql.graphql({"repository": {"nameWithOwner": repository, "pullRequests": prs}}, argv)
+    if errors:
+        raise ValueError(errors)
+    return said
+
+
 def answer(fx, argv):
     """The fake's stdout for argv, or None when it has no answer."""
     if argv[:2] == ["issue", "view"]:
@@ -81,6 +103,8 @@ def answer(fx, argv):
     if argv[:2] == ["pr", "list"] and "--head" in argv:
         base = fx.get("merged_heads", {}).get(argv[argv.index("--head") + 1])
         return [{"baseRefName": base}] if base else []
+    if argv[:2] == ["api", "graphql"]:
+        return graphql(fx, argv)
     if argv[:2] == ["repo", "view"]:
         return {"defaultBranchRef": {"name": fx.get("default_branch", "main")}}
     if argv[:2] == ["api", "user"]:
@@ -105,9 +129,8 @@ def answer(fx, argv):
             return {"type": "file"} if f"{m.group(2)}/{m.group(1)}" in fx.get("files", []) else NOT_FOUND
         m = re.fullmatch(r"repos/[^/]+/[^/]+/git/matching-refs/heads/(.+)", path)
         if m:
-            branch = m.group(1)
-            exists = "branches" not in fx or branch in fx["branches"]
-            return [{"ref": f"refs/heads/{branch}"}] if exists else []
+            found = [b for b in fx.get("branches", [m.group(1)]) if b.startswith(m.group(1))]
+            return [{"ref": f"refs/heads/{branch}"} for branch in found]
         m = re.fullmatch(r"repos/[^/]+/[^/]+/issues/(\d+)/timeline", path)
         if m:
             return "\n".join(fx.get("timeline", {}).get(m.group(1), []))

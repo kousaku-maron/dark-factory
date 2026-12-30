@@ -24,6 +24,7 @@ import aerosmith
 import github
 import machine_gate
 import notion_source
+import own_work
 import routing
 import state_files
 import state_writer
@@ -87,18 +88,14 @@ def refresh_targets(cfg, ledger):
             ledger["targets"][str(n)] = dict(github.read_target(cfg.repository, n, me), told_closed=told)
     except github.GhError as e:
         raise Stop("github", str(e)) from None
-    for _, b in queued:
+    for bid, b in queued:
         target = ledger["targets"].get(str(work_ledger.goal_pr(b["goal"])), {})
         if b["mode"] != work_ledger.JOIN_TARGET or target.get("state") not in ("merged", "closed"):
             continue
         if target["state"] == "merged":
             b.update(mode=work_ledger.NEW_PR, pr=None, base=target.get("landing"))
             continue
-        work_ledger.uncount_unstarted(ledger, b)
-        for tid in b["tasks"]:
-            if ledger["tasks"][tid]["state"] == work_ledger.BUNDLED:
-                ledger["tasks"][tid].update(state=work_ledger.OPEN, bundle=None)
-        b.update(state=work_ledger.BUNDLE_STOPPED, reason="the goal PR closed without merging before work started")
+        work_ledger.leave_queue(ledger, bid, "the goal PR closed without merging before work started")
 
 
 def bundle_event(ledger, kind, bid, b, **extra):
@@ -109,16 +106,20 @@ def bundle_event(ledger, kind, bid, b, **extra):
 
 
 def check_prs(cfg, ledger):
-    """Records the state of each open bundle's PR, and moves a bundle whose PR is open and whose worker is done
-    forward when the PR merged or closed; returns the events the owner is told of: a PR closed without merging,
-    and, once per PR, a PR a bundle's PR had to merge before that merged first."""
+    """Records the state of the PR of each open bundle, but for a queued one of tickets, and moves a bundle whose PR is
+    open and whose worker is done forward when the PR merged or closed; returns the events the owner is told of: a PR
+    closed without merging, and, once per PR, a PR a bundle's PR had to merge before that merged first. A
+    queued bundle of an issue from GitHub whose PR is over leaves the queue, so that no worker starts on it."""
     events = []
-    for bid, b in work_ledger.bundles(ledger, (work_ledger.PR_OPEN, work_ledger.RUNNING)):
-        if not (b.get("pr") or {}).get("url"):
+    for bid, b in work_ledger.bundles(ledger, work_ledger.OPEN_BUNDLE_STATES):
+        if not (b.get("pr") or {}).get("url") or b["state"] == work_ledger.QUEUED and not work_ledger.issue_of(ledger, b):
             continue
         state = github.pr_state(gh(["pr", "view", b["pr"]["url"], "--json", "state,isDraft,reviewDecision"]))
         b["pr"]["state"] = state
+        if b["state"] == work_ledger.QUEUED and state in ("merged", "closed"):
+            work_ledger.leave_queue(ledger, bid, None)
         if b["state"] == work_ledger.PR_OPEN and state in ("merged", "closed"):
+            work_ledger.count_unreported(ledger, bid, state)
             b["state"] = work_ledger.PR_MERGED if state == "merged" else work_ledger.PR_CLOSED
             for tid in b["tasks"]:
                 task = ledger["tasks"][tid]
@@ -160,10 +161,12 @@ def worker_record(bid, b):
     return dict(b, run=f"{bid}/{b['run']}")
 
 
-def check_workers(ledger, now):
+def check_workers(cfg, ledger, now):
     """Asks Orca about the workers, and gives up the run of each running bundle whose worker is gone, or that got none in
     worker_runs.START_LIMIT. A worker Orca says nothing clear about counts as alive, because a second one would do the same
-    work. Returns (an event for each bundle with tasks that stopped at the limit of tries, a line for each run)."""
+    work. Before the run of an issue from GitHub is given up, its bundle gets the PR that GitHub has from its branch,
+    because the worker may have opened one and not reported it. Returns (an event for each bundle with tasks that stopped
+    at the limit of tries, a line for each run)."""
     now, events, given_up = datetime.datetime.fromisoformat(now), [], []
     running = work_ledger.bundles(ledger, (work_ledger.RUNNING,))
     answers = worker_runs.ask_orca([worker_record(bid, b) for bid, b in running], now)
@@ -173,6 +176,13 @@ def check_workers(ledger, now):
         if why is None:
             continue
         run, dispatch = b["run"], b["dispatch"]
+        if work_ledger.issue_of(ledger, b):
+            try:
+                pr = own_work.pr_from(cfg.repository, b["branch"])
+            except github.GhError as e:
+                raise Stop("github", str(e)) from None
+            if pr:
+                work_ledger.take_up_pr(ledger, bid, pr)
         given_up.append(f"given up: run {run} of {bid}: {why}")
         stopped = work_ledger.give_up_run(ledger, bid, why)
         if stopped:
@@ -286,7 +296,7 @@ def run(home, cfg, state, take_baseline=False, agent=None):
         return baseline(home, cfg, state, saved, edited, now)
     ledger = copy.deepcopy(saved)
     bodies, added, changed = notion_source.take_in(home, cfg, ledger, edited, now)
-    lost, given_up = check_workers(ledger, now)  # before the reads of GitHub, which settle the tasks and PRs it leaves
+    lost, given_up = check_workers(cfg, ledger, now)  # before check_issues and check_prs, which settle what it leaves
     make_bot_issues_repairs(ledger, now)
     check_issues(cfg, ledger)
     refresh_targets(cfg, ledger)

@@ -70,6 +70,14 @@ class Repository:
     def comments(self, number):
         return self._issue_list(number, "comments(first: 25, after: $after)", issue_trust.COMMENT_FIELDS)
 
+    def pulls_from(self, branch):
+        """Every pull request whose branch has this name, in whatever state and from whatever fork."""
+        fields = f"{issue_trust.PULL_FIELDS} isDraft reviewDecision"
+        return _all_pages(lambda after: self._ask(
+            f"pullRequests(headRefName: $branch, first: 50, after: $after)"
+            f" {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {fields} }} }}",
+            "$branch: String!, $after: String", branch=branch, after=after)["pullRequests"])
+
     def _issue_list(self, number, connection, fields):
         fields = f"page: {connection} {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {fields} }} }}"
         return _all_pages(lambda after: self.issue(number, fields, ", $after: String", after=after)["page"])

@@ -97,13 +97,17 @@ def pr_url(repository, number):
     return f"https://github.com/{repository}/pull/{int(number)}"
 
 
+def has_branch(repository, branch):
+    refs = gh_json(["api", f"repos/{repository}/git/matching-refs/heads/{branch}"])
+    return any(r.get("ref") == f"refs/heads/{branch}" for r in refs or [])
+
+
 def landing_branch(repository, base):
     """The branch a PR merged into `base` lives on now: `base` while it exists; once it is gone, the base of the
     merged PR whose head it was, followed down the stack; the repository's default branch when that ends."""
     branch = base
     for _ in range(20):
-        refs = gh_json(["api", f"repos/{repository}/git/matching-refs/heads/{branch}"])
-        if any(r.get("ref") == f"refs/heads/{branch}" for r in refs or []):
+        if has_branch(repository, branch):
             return branch
         merged = gh_json(["pr", "list", "--repo", repository, "--state", "merged", "--head", branch,
                           "--json", "baseRefName", "--limit", "1"])

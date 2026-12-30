@@ -23,13 +23,13 @@ BASELINE, UNLABELED, OPEN, BUNDLED, IN_PR, MERGED, SKIPPED, CLOSED, STOPPED = (
     "baseline", "unlabeled", "open", "bundled", "in_pr", "merged", "skipped", "closed", "stopped")
 LIVE_TASK_STATES = (UNLABELED, OPEN, BUNDLED, IN_PR)
 # A task's `bundle` is the last one it joined, also when the task is open again, so that a corrected report of an earlier
-# bundle does not change it. None before the first, after reopen-task, and after a goal PR closed before the work began.
+# bundle does not change it. None before the first, after reopen-task, and after its bundle left the queue.
 # Bundle states. QUEUED, RUNNING, and PR_OPEN are open; the others are final.
 QUEUED, RUNNING, PR_OPEN, PR_MERGED, PR_CLOSED, BUNDLE_STOPPED = (
     "queued", "running", "pr_open", "merged", "closed", "stopped")
 OPEN_BUNDLE_STATES = (QUEUED, RUNNING, PR_OPEN)
 # A task that this many workers worked on and did not finish stops instead of opening again. join_bundle counts each
-# worker ahead in the task's `attempts`; uncount_unstarted and state.counts_after take back one that did no work on it.
+# worker ahead in the task's `attempts`; uncount_unstarted and reports.counts_after take back one that did no work on it.
 MAX_ATTEMPTS = 2
 # So does a task that this many workers did not touch (`untouched`), so that a run that does nothing is not repeated
 # without end. Once the task came too late for a worker, once a start went wrong; a third time needs the owner.
@@ -84,6 +84,18 @@ def add_task(ledger, task_id, ticket_id, kind, ref, title, state, now):
                                 "retarget": None}
 
 
+def is_from_github(tid, task):
+    """Whether aerosmith took the issue from GitHub itself, and not from a ticket that names it. Such an issue is its own
+    ticket, that ticket's only task, and the goal of that task, all with the id OWNER/REPO#N."""
+    return task["ticket"] == tid
+
+
+def issue_of(ledger, bundle):
+    """The id of the issue from GitHub that the bundle is for, or None for a bundle of tickets."""
+    goal = bundle["goal"]
+    return goal if goal in ledger["tasks"] and is_from_github(goal, ledger["tasks"][goal]) else None
+
+
 def is_bot_issue(task):
     """Whether a bot, such as CI, opened the task's issue. That bot closes it once it sees the fix, so no PR may."""
     return task.get("opened_by_bot", False)
@@ -120,11 +132,47 @@ def new_bundle(ledger, goal, task_ids, now, mode=NEW_PR, base=None, pr=None):
     return bid
 
 
+def take_up_pr(ledger, bid, pr):
+    """Gives a running bundle the PR that its worker worked on and did not report."""
+    b = ledger["bundles"][bid]
+    b.update(pr=pr, unreported=True)
+    if pr["state"] in ("merged", "closed"):
+        count_unreported(ledger, bid, pr["state"])
+
+
+def count_unreported(ledger, bid, state):
+    """Settles the issue from GitHub of a bundle whose PR merged or closed, when its last worker did not report on that PR.
+    Nobody knows how far that worker got, so the issue counts as in the PR, and gets no second one now. After a merge this
+    leaves a person's issue alone: `Closes` closed it, or a part of it is left for another PR."""
+    b = ledger["bundles"][bid]
+    tid = issue_of(ledger, b)
+    if tid is None or not b.get("unreported") or state == "merged" and not is_bot_issue(ledger["tasks"][tid]):
+        return
+    task = ledger["tasks"][tid]
+    if task["state"] == OPEN or (task["state"], task["bundle"]) == (BUNDLED, bid):
+        task.update(state=IN_PR, bundle=bid)
+        b["tasks"] = [tid]
+
+
+def leave_queue(ledger, bid, reason):
+    """Takes a queued bundle out of the queue and opens its tasks. One that has a PR of its own goes on following it."""
+    b, tasks = ledger["bundles"][bid], ledger["tasks"]
+    uncount_unstarted(ledger, b)
+    waiting = [t for t in b["tasks"] if tasks[t]["state"] == BUNDLED]
+    for tid in waiting:
+        tasks[tid].update(state=OPEN, bundle=None)
+    if b["pr"] and b["mode"] == NEW_PR:
+        b["tasks"] = [t for t in b["tasks"] if t not in waiting]
+        b.update(state=PR_OPEN)
+    else:
+        b.update(state=BUNDLE_STOPPED, reason=reason)
+
+
 def give_up_run(ledger, bid, why):
     """Ends the run of a running bundle whose worker is gone, or that got none, for `why`, and returns the tasks that
-    stopped for it. Only a recorded worker counts in the attempts of its tasks, and one it was the MAX_ATTEMPTS-th of
-    stops. The others wait with the bundle for its next run. But when the bundle has a PR they open again, as after a report that handled none, because the PR may have landed or closed, and the owner may
-    want them in another one. So does a task whose ticket is no longer one to work on."""
+    stopped for it: those that this recorded worker was the MAX_ATTEMPTS-th not to finish. The others wait with the bundle
+    for its next run. But when the bundle has a PR they open again, because that PR may have landed or closed, and the
+    owner may want them in another one. A task whose ticket is no longer one to work on opens again too."""
     b, tasks = ledger["bundles"][bid], ledger["tasks"]
     uncount_unstarted(ledger, b)
     stopped, waiting, opened = [], [], []
@@ -139,6 +187,8 @@ def give_up_run(ledger, bid, why):
         else:
             waiting.append(tid)
     b["tasks"] = [t for t in b["tasks"] if t not in opened]
+    if b["pr"] and issue_of(ledger, b):
+        b["unreported"] = True
     if waiting:
         join_bundle(ledger, bid, waiting)
         b["tickets"] = [t for t in b["tickets"] if t in {tasks[tid]["ticket"] for tid in b["tasks"]}]
