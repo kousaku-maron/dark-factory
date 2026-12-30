@@ -345,7 +345,7 @@ class Pages(ReportHome):
         for _ in range(3):
             self.tick()
         self.assertEqual([page[0] for page in self.pages()], [SHA1, SHA2])
-        writes = [tool for tool, _ in self.notion.calls if tool != fake_codex.QUERY]
+        writes = [tool for tool, _ in self.notion.calls if tool in (fake_codex.CREATE, fake_codex.UPDATE)]
         self.assertEqual(writes, [fake_codex.CREATE] * 2)
 
     def test_publish_triage_writes_the_page_without_the_automation(self):
@@ -476,6 +476,157 @@ class Pages(ReportHome):
         self.assertEqual(self.run_script("send_reports.py").returncode, 0)
         self.tick()
         self.assertEqual((self.notion.starts, self.links()), ([], [PR_URL + MARK]))
+
+
+class TheOwnerHearsOfWrongColumns(ReportHome):
+    """The number of findings is a text, the column for the commit is missing, and the select for the result lacks options."""
+    TOLD = ("- 列「コミット」がありません。種類が「テキスト」の列を作ってください。\n"
+            "- 列「結果」に選択肢「未対応あり」がありません。足してください。\n"
+            "- 列「結果」に選択肢「対応ずみ」がありません。足してください。\n"
+            "- 列「マージを止める指摘」の種類が「テキスト」です。「数値」に変えてください。\n")
+
+    def setUp(self):
+        super().setUp()
+        self.two_findings()
+        self.ask_and_decline()
+        self.break_columns()
+        self.tick()
+
+    def break_columns(self, **more):
+        columns = {**fake_codex.COLUMNS, "マージを止める指摘": "text", **more}
+        del columns["コミット"]
+        self.notion.change(columns=columns, options={**fake_codex.OPTIONS, "結果": ["合格", "不合格", "判断待ち"]})
+
+    def mend_columns(self):
+        self.notion.change(columns=fake_codex.COLUMNS, options=fake_codex.OPTIONS)
+
+    def wait_is_over(self):
+        """The columns are looked at again only 10 minutes after the last time."""
+        def earlier(columns):
+            checked_at = datetime.datetime.fromisoformat(columns["checked_at"]) - datetime.timedelta(minutes=10)
+            columns["checked_at"] = checked_at.isoformat()
+
+        self.edit_state("columns.json", earlier)
+
+    def ends(self, code):
+        r = self.tick()
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r
+
+    def wakes(self):
+        """The exit code of the Automation's precheck: 0 wakes the agent."""
+        r = self.run_script("automation-precheck.sh", cwd=self.home)
+        self.wait_for_sender()
+        return r.returncode
+
+    def ack(self):
+        self.state_py("ack-columns", self.state_file("columns.json")["since"])
+
+    def test_once_and_the_status_is_written_all_the_same(self):
+        r = self.ends(14)
+        self.assertIn("columns (14): crazy-diamond のレポートを Notion に書けません。", r.stdout)
+        self.assertIn(self.TOLD, r.stdout)
+        self.assertIn("warning: no report is written to Notion until its columns are right: ", r.stderr)
+        self.assertEqual(self.wakes(), 0)
+        self.assertIn(self.TOLD, self.state_file("columns.json")["message"])
+        self.assertIn("config/automations/crazy-diamond.yaml", self.state_file("columns.json")["message"])
+        self.ack()
+        self.assertEqual([self.wakes(), self.wakes()], [1, 1])
+        self.ends(14)
+
+        self.assertEqual((set(self.links()), self.pages(), self.state_file("stop.json"), self.puts()),
+                         ({PR_URL + MARK}, [], None, []))
+        said = json.dumps(self.calls(), ensure_ascii=False)
+        for text in ("marker-", "選択肢", "Notion", fake_codex.DATA_SOURCE_ID):
+            self.assertNotIn(text, said)
+
+    def test_once_they_are_right_the_page_is_written_and_linked(self):
+        self.ack()
+        self.mend_columns()
+        self.wait_is_over()
+        self.ends(14)
+        self.assertEqual((len(self.pages()), self.state_file("columns.json")), (1, None))
+        self.ends(1)
+        self.assertEqual(self.links()[-1], self.page_link())
+
+    def test_without_a_report_that_is_due_the_record_goes_away_too(self):
+        self.edit_state("reports.json", lambda reports: reports.clear())
+        self.mend_columns()
+        self.wait_is_over()
+        self.ends(14)
+        self.assertIsNone(self.state_file("columns.json"))
+
+    def test_without_commit_statuses(self):
+        self.configure(report_to="notion", publish_commit_status="false", notion={
+            "link_name": "Work", "data_source": f"collection://{fake_codex.DATA_SOURCE_ID}"})
+        self.ends(14)
+        self.assertEqual(self.wakes(), 0)
+        self.ack()
+        self.assertEqual(self.wakes(), 1)
+
+    def test_a_run_with_work_goes_on_and_a_later_one_tells(self):
+        self.set_prs(pr_node(1, sha=SHA1, checks=[PASSED], mergeable="CONFLICTING"))
+        self.assertEqual(self.precheck().returncode, 0)
+        r = self.precheck()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("busy", r.stdout)
+        self.route_all()
+        self.ends(0)  # the PR waits for its worker
+        self.state_py("next")
+        self.ends(14)
+        self.assertEqual(self.wakes(), 0)
+
+    def test_another_stop_in_between_does_not_make_the_owner_hear_it_twice(self):
+        self.ack()
+        self.write_fixture({**self.fx, "fail": {"exit": 1, "stderr": "down"}})
+        self.assertEqual(self.wakes(), 0)
+        self.assertEqual(self.state_file("stop.json")["code"], 12)
+        self.write_fixture({k: v for k, v in self.fx.items() if k != "fail"})
+        self.assertEqual(self.wakes(), 1)
+        self.ends(14)
+        self.assertIsNone(self.state_file("stop.json"))
+
+    def test_a_refused_status_that_was_told_does_not_hide_them(self):
+        os.remove(os.path.join(self.state, "columns.json"))
+        self.set_prs(pr_node(1, sha=SHA1, checks=[PASSED]), refuse_statuses={REPO: "gh: Forbidden (HTTP 403)"})
+        self.ends(13)
+        self.state_py("ack-stop", self.state_file("stop.json")["since"])
+        self.ends(13)
+        self.assertEqual(self.wakes(), 0)
+        self.ack()
+        self.assertEqual(self.wakes(), 1)
+
+    def test_recheck_columns_tells_again_of_what_is_still_wrong(self):
+        self.ack()
+        self.state_py("recheck-columns")
+        self.ends(1)
+        self.assertEqual(self.wakes(), 0)
+        self.mend_columns()
+        self.state_py("recheck-columns")
+        self.assertEqual(self.wakes(), 1)
+        self.assertEqual((len(self.pages()), self.state_file("columns.json")), (1, None))
+
+    def test_an_ack_of_older_problems_changes_nothing(self):
+        self.ack()
+        since = "2026-01-01T00:00:00+00:00"
+        self.edit_state("columns.json", lambda columns: columns.update(since=since))
+        self.break_columns(リポジトリ="number")
+        self.wait_is_over()
+        self.ends(14)
+        found = self.state_file("columns.json")
+        self.assertEqual((len(found["problems"]), found["reported"]), (5, False))
+        r = self.state_py("ack-columns", since, code=1)
+        self.assertIn(f"columns.json is about other problems, since {found['since']}: ", r.stderr)
+        self.assertEqual(self.state_file("columns.json"), found)
+
+    def test_they_are_forgotten_once_the_reports_go_elsewhere(self):
+        columns = self.state_file("columns.json")
+        for to, notion in (("none", {}), ("notion", {"data_source": f"{'0' * 8}-0000-4000-8000-{'0' * 12}"})):
+            with self.subTest(to=to):
+                self.write_json(os.path.join(self.state, "columns.json"), columns)
+                self.report_to(to, **notion)
+                self.ends(1)
+                self.assertIsNone(self.state_file("columns.json"))
 
 
 class TheLinkOnceThePullRequestIsClosed(ReportHome):

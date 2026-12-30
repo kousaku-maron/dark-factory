@@ -17,7 +17,8 @@ sys.path.insert(0, LIB)
 import fake_codex  # noqa: E402
 import report_queue  # noqa: E402
 import report_sender  # noqa: E402
-from notion_codex import CREATE_PAGES, QUERY, UPDATE_PAGE  # noqa: E402
+from notion_codex import CREATE_PAGES, FETCH, QUERY, UPDATE_PAGE  # noqa: E402
+from report_page_text import VERIFICATION  # noqa: E402
 from report_pages import Report  # noqa: E402
 from report_to import NOTION, ReportTo  # noqa: E402
 
@@ -25,12 +26,12 @@ REPO = "example-org/example-app"
 KEYS = [report_queue.key_of(REPO, number, "a" * 40) for number in (1, 2, 3)]
 
 
-class SendWaitingTest(unittest.TestCase):
+class SenderCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="report-sender.")
         self.addCleanup(tmp.cleanup)
         self.notion = fake_codex.FakeNotion(tmp.name)
-        self.reports = {}
+        self.reports, self.columns = {}, None
         self.texts = {key: f"# レポート {i}\n" for i, key in enumerate(KEYS, 1)}
 
     def add(self, *keys):
@@ -46,13 +47,20 @@ class SendWaitingTest(unittest.TestCase):
     def change(self, fn):
         self.reports = json.loads(json.dumps(fn(self.reports)))
 
+    def change_columns(self, fn):
+        self.columns = json.loads(json.dumps(fn(self.columns)))
+
+    def bot(self, render=None):
+        return report_sender.Bot("example-bot", VERIFICATION, lambda: self.reports, render or self.render, self.change,
+                                 lambda: self.columns, self.change_columns)
+
     def send(self, seconds=60, link_name="Work", render=None, codex=None):
         """One run, as a process of its own would do it. Every codex it started has ended when it is over."""
         env = {**self.notion.env, **({"CODEX_BIN": codex} if codex else {})}
         started = time.monotonic()
         with mock.patch.dict(os.environ, env):
-            report_sender.send_waiting(ReportTo(NOTION, link_name, fake_codex.DATA_SOURCE_ID), "example-bot",
-                                       lambda: self.reports, render or self.render, self.change, seconds=seconds)
+            report_sender.send_waiting(ReportTo(NOTION, link_name, fake_codex.DATA_SOURCE_ID), self.bot(render),
+                                       seconds=seconds)
         self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0, 0))
         for pid in self.notion.starts:
             with self.assertRaises(ProcessLookupError):
@@ -72,6 +80,8 @@ class SendWaitingTest(unittest.TestCase):
     def contents(self):
         return [page["content"] for page in self.notion.pages]
 
+
+class SendWaitingTest(SenderCase):
     def test_every_report_that_is_due_gets_its_page_from_one_codex(self):
         self.add(*KEYS)
         self.send()
@@ -247,7 +257,8 @@ class SendWaitingTest(unittest.TestCase):
 
     def test_the_alarm_ends_a_codex_that_hangs(self):
         # The last one has the time to make the page on a busy machine.
-        for on, how, seconds, pages in (("initialize", "hang", 1, 0), (QUERY, "hang", 2, 0), (CREATE_PAGES, "silent", 8, 1)):
+        for on, how, seconds, pages in (("initialize", "hang", 1, 0), (FETCH, "hang", 2, 0), (QUERY, "hang", 2, 0),
+                                        (CREATE_PAGES, "silent", 8, 1)):
             with self.subTest(on=on):
                 self.reports = {}
                 self.notion.change(pages=[], troubles=[])
@@ -283,11 +294,202 @@ class SendWaitingTest(unittest.TestCase):
         self.add(KEYS[0])
         started = time.monotonic()
         with mock.patch.dict(os.environ, {**self.notion.env, "CODEX_BIN": wrapper}):
-            report_sender.send_waiting(ReportTo(NOTION, "Work", fake_codex.DATA_SOURCE_ID), "example-bot",
-                                       lambda: self.reports, self.render, self.change, seconds=4)
+            report_sender.send_waiting(ReportTo(NOTION, "Work", fake_codex.DATA_SOURCE_ID), self.bot(), seconds=4)
         self.assertLess(time.monotonic() - started, 30)
-        self.assertEqual([tool for tool, _ in self.notion.calls], [QUERY])
+        self.assertEqual([tool for tool, _ in self.notion.calls], [FETCH, QUERY])
         self.assertIn("no end after 4 seconds", self.state(KEYS[0])[0][2])
+
+
+class WrongColumnsTest(SenderCase):
+    COMMIT = "列「コミット」がありません。種類が「テキスト」の列を作ってください。"
+    BLOCKING = "列「マージを止める指摘」の種類が「テキスト」です。「数値」に変えてください。"
+
+    def setUp(self):
+        super().setUp()
+        self.add(*KEYS)
+
+    def break_columns(self, **more):
+        """Without the column for the commit, and with the others that are given."""
+        self.notion.change(columns={**{k: v for k, v in fake_codex.COLUMNS.items() if k != "コミット"}, **more})
+
+    def mend_columns(self):
+        self.notion.change(columns=fake_codex.COLUMNS)
+
+    def told(self):
+        """The owner has been told, and the last look was longer ago than the wait."""
+        self.columns = {**self.columns, "reported": True, "since": "2026-01-01T00:00:00+00:00"}
+        self.wait_is_over()
+
+    def wait_is_over(self):
+        checked_at = datetime.datetime.fromisoformat(self.columns["checked_at"]) - datetime.timedelta(minutes=10)
+        self.columns = {**self.columns, "checked_at": checked_at.isoformat()}
+
+    def tools(self):
+        return [tool for tool, _ in self.notion.calls]
+
+    def test_no_page_is_written_until_the_columns_are_right_and_then_all_of_them_in_one_run(self):
+        self.break_columns()
+        before = self.reports
+        self.send()
+        self.assertEqual((self.notion.pages, self.reports, self.tools()), ([], before, [FETCH]))
+        self.assertEqual({k: self.columns[k] for k in ("data_source", "problems", "error", "reported")}, {
+            "data_source": fake_codex.DATA_SOURCE_ID, "problems": [self.COMMIT], "error": None, "reported": False})
+        self.assertIn(self.COMMIT, self.columns["message"])
+        self.assertEqual(self.columns["since"], self.columns["checked_at"])
+
+        self.mend_columns()
+        self.wait_is_over()
+        self.send()
+        self.assertEqual((self.contents(), self.columns), (list(self.texts.values()), None))
+        self.assertEqual(self.state(), [(False, True, None)] * 3)
+        self.assertEqual((self.tools().count(FETCH), len(self.notion.starts)), (2, 2))
+
+    def test_columns_that_are_right_are_looked_at_once_in_a_run_that_writes_and_never_in_another(self):
+        self.send()
+        self.assertEqual((self.tools().count(FETCH), self.columns), (1, None))
+        self.add(KEYS[0])
+        self.send(codex="/nonexistent/codex")  # the page has that text
+        self.assertEqual(self.state(), [(False, True, None)] * 3)
+
+    def test_a_new_problem_is_told_again_and_what_is_left_of_the_old_ones_is_not(self):
+        self.break_columns(**{"マージを止める指摘": "text"})
+        self.send()
+        self.told()
+        self.break_columns()
+        self.send()
+        self.assertEqual((self.columns["problems"], self.columns["reported"], self.columns["since"][:4]),
+                         ([self.COMMIT], True, "2026"))
+        self.assertNotIn(self.BLOCKING, self.columns["message"])
+
+        since = self.columns["since"]
+        self.wait_is_over()
+        self.break_columns(**{"マージを止める指摘": "text"})
+        self.send()
+        self.assertEqual((self.columns["problems"], self.columns["reported"]), ([self.COMMIT, self.BLOCKING], False))
+        self.assertNotEqual(self.columns["since"], since)
+
+    def test_a_look_that_fails_tells_nothing_new(self):
+        for on, how, seconds, error in ((FETCH, "refuse", 60, "Notion refuses this"), (FETCH, "die", 60, "ConnectorError"),
+                                        (FETCH, "hang", 3, "no end after 3 seconds"),
+                                        ("initialize", "hang", 3, "no end after 3 seconds")):
+            with self.subTest(on=on, how=how):
+                self.notion.change(columns=fake_codex.COLUMNS, troubles=[], pages=[])
+                self.reports, self.columns = {}, None
+                self.add(*KEYS)
+                self.notion.trouble(on, how)
+                self.send(seconds=seconds)
+                self.assertEqual((self.columns, self.notion.pages), (None, []))
+                self.assertIn(error, self.state()[0][2])
+
+                self.notion.no_trouble()
+                self.ten_minutes_pass()
+                self.break_columns()
+                self.send()
+                self.told()
+                self.mend_columns()
+                self.notion.trouble(on, how)
+                before, reports = self.columns, self.reports
+                self.send(seconds=seconds)
+                self.assertEqual({**self.columns, "checked_at": None, "error": None}, {**before, "checked_at": None})
+                self.assertGreater(self.columns["checked_at"], before["checked_at"])
+                self.assertIn(error, self.columns["error"])
+                self.assertEqual((self.reports, self.notion.pages), (reports, []))
+
+    def test_an_answer_without_columns_changes_nothing(self):
+        self.notion.trouble(FETCH, "empty")
+        self.send()
+        self.assertEqual((self.contents(), self.columns), (list(self.texts.values()), None))
+        self.notion.no_trouble()
+        self.break_columns()
+        self.texts[KEYS[0]] = "# 別の本文\n"
+        self.add(KEYS[0])
+        self.send()
+        self.told()
+        self.notion.trouble(FETCH, "empty")
+        self.send()
+        self.assertEqual((self.columns["problems"], self.columns["reported"]), ([self.COMMIT], True))
+        self.assertIn("has no columns", self.columns["error"])
+
+    def test_a_missing_option_holds_up_the_reports_that_do_not_need_it_too(self):
+        self.notion.change(options={**fake_codex.OPTIONS, "結果": ["合格"]})
+        self.send()
+        self.assertEqual((self.columns["problems"], self.tools()),
+                         (["列「結果」に選択肢「不合格」がありません。足してください。"], [FETCH]))
+
+    def test_nothing_goes_to_notion_for_ten_minutes_after_a_look(self):
+        self.break_columns()
+        self.send()
+        self.mend_columns()
+        self.notion.trouble(FETCH, "refuse")
+        for _ in range(2):
+            calls, starts = len(self.notion.calls), len(self.notion.starts)
+            self.send()
+            self.assertEqual((len(self.notion.calls), len(self.notion.starts)), (calls, starts))
+            self.wait_is_over()
+            self.send()  # a look that fails begins the wait again
+            self.assertEqual(self.tools()[calls:], [FETCH])
+        self.columns = {**self.columns, "checked_at": "2999-01-01T00:00:00+00:00"}  # the clock was wrong
+        self.notion.no_trouble()
+        self.send()
+        self.assertEqual((self.columns, len(self.notion.pages)), (None, 3))
+
+    def test_a_run_that_is_killed_during_a_look_waits_too(self):
+        def killed(*_):
+            raise KeyboardInterrupt  # nothing after the look runs
+
+        self.break_columns()
+        self.send()
+        self.wait_is_over()
+        with mock.patch.object(report_sender.ReportPages, "raw_schema", killed), self.assertRaises(KeyboardInterrupt):
+            self.send()
+        calls = len(self.notion.calls)
+        self.send()
+        self.assertEqual(len(self.notion.calls), calls)
+
+    def test_the_record_goes_away_without_a_report_that_is_due(self):
+        self.break_columns()
+        self.send()
+        self.mend_columns()
+        self.wait_is_over()
+        self.reports = {}
+        self.send()
+        self.assertEqual((self.columns, self.notion.pages), (None, []))
+
+    def test_another_data_source_is_looked_at_at_once(self):
+        other = {"data_source": "0" * 8, "problems": [self.COMMIT], "message": "m", "since": "2026-01-01T00:00:00+00:00",
+                 "checked_at": report_sender._now(), "error": None, "reported": True}
+        self.columns = other
+        self.break_columns()
+        self.send()
+        self.assertEqual((self.columns["data_source"], self.columns["reported"]), (fake_codex.DATA_SOURCE_ID, False))
+        self.columns = other
+        self.mend_columns()
+        self.send()
+        self.assertEqual((self.columns, len(self.notion.pages)), (None, 3))
+
+    def test_what_a_command_saves_during_a_look_is_not_lost(self):
+        self.break_columns()
+        for how, seconds in ((None, 60), ("refuse", 60)):
+            for command, reported in ((lambda: {**self.columns, "reported": True}, True), (lambda: None, False)):
+                with self.subTest(how=how, reported=reported):
+                    self.columns = None
+                    self.notion.no_trouble()
+                    self.send()
+                    self.wait_is_over()
+                    if how:
+                        self.notion.trouble(FETCH, how)
+                    raw_schema = report_sender.ReportPages.raw_schema
+
+                    def during(pages):
+                        self.columns = command()
+                        return raw_schema(pages)
+
+                    with mock.patch.object(report_sender.ReportPages, "raw_schema", during):
+                        self.send(seconds=seconds)
+                    if how and not reported:  # recheck-columns: the next run looks at once
+                        self.assertIsNone(self.columns)
+                    else:
+                        self.assertEqual((self.columns["problems"], self.columns["reported"]), ([self.COMMIT], reported))
 
 
 class StartTest(unittest.TestCase):

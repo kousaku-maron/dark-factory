@@ -3,10 +3,10 @@
 
     send_reports.py [--home DIR]
 
-The precheck starts it when a report is due and does not wait for it (orca/lib/report_sender.py). One runs at a time: it
-ends at once while another one has <state>/reports.lock. It takes <state>/state.lock only to read and write
-<state>/reports.json, never while it talks to Notion. A program makes each page from the saved artifacts, and nothing of
-it goes to GitHub. Python standard library only.
+The precheck starts it when a report is due, or while the columns in Notion are wrong, and does not wait for it
+(orca/lib/report_sender.py). One runs at a time: it ends at once while another one has <state>/reports.lock. It takes
+<state>/state.lock only to read and write <state>/reports.json and <state>/columns.json, never while it talks to Notion.
+A program makes each page from the saved artifacts, and nothing of it goes to GitHub. Python standard library only.
 """
 from __future__ import annotations
 
@@ -49,8 +49,14 @@ def send(cfg):
         with state_writer.locked(state) as writer:
             writer.write_reports(fn(state_files.read_json(state.reports) or {}))
 
+    def change_columns(fn):
+        with state_writer.locked(state) as writer:
+            writer.write_columns(fn(state_files.read_json(state.columns)))
+
+    bot = report_sender.Bot("moody-blues", VERIFICATION, read, lambda key: report_of(cfg.artifacts_dir, key), change,
+                            lambda: state_files.read_json(state.columns), change_columns)
     with state_writer.sending(state):
-        report_sender.send_waiting(cfg.report_to, "moody-blues", read, lambda key: report_of(cfg.artifacts_dir, key), change)
+        report_sender.send_waiting(cfg.report_to, bot)
 
 
 def main(argv):

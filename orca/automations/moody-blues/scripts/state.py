@@ -10,6 +10,12 @@
     state.py [--home DIR] ack-stop <since>                         the owner has been told about the stop.json with this
                                                                    since; exit 1 when it is about another stop by now
     state.py [--home DIR] unreported-stop
+    state.py [--home DIR] ack-columns <since>                      the owner has been told about the columns.json with this
+                                                                   since; exit 1 when it is about other problems by now
+    state.py [--home DIR] unreported-columns                       exit 0 when columns.json is not reported yet
+    state.py [--home DIR] recheck-columns                          the owner says that the columns in Notion are right: the
+                                                                   next precheck with a report to write has them looked
+                                                                   at, and the owner is told again of what is still wrong
     state.py [--home DIR] ack-missing-skills
     state.py [--home DIR] ack-outlook-unreadable                   the owner has been told about outlook_unreadable.json;
                                                                    the PRs of pending.json are next
@@ -136,6 +142,20 @@ def ack_stop(state, writer, since):
         return 1
     writer.write_stop(dict(stop, reported=True))
     print(f"acknowledged: {stop.get('message')}")
+    return 0
+
+
+def ack_columns(state, writer, since):
+    columns = state_files.read_json(state.columns)
+    if not columns:
+        print("no wrong columns to acknowledge")
+        return 0
+    if columns["since"] != since:
+        print(f"columns.json is about other problems, since {columns['since']}: {' '.join(columns['problems'])}; nothing was "
+              "acknowledged", file=sys.stderr)
+        return 1
+    writer.write_columns(dict(columns, reported=True))
+    print(f"acknowledged: {' '.join(columns['problems'])}")
     return 0
 
 
@@ -410,6 +430,17 @@ def run_command(argv):
     if cmd == "unreported-stop" and not args:
         stop = state_files.read_json(state.stop)
         return 0 if stop and not stop.get("reported") else 1
+    if cmd == "ack-columns" and len(args) == 1:
+        with state_writer.locked(state) as writer:
+            return ack_columns(state, writer, args[0])
+    if cmd == "unreported-columns" and not args:
+        columns = state_files.read_json(state.columns)
+        return 0 if columns and not columns["reported"] else 1
+    if cmd == "recheck-columns" and not args:
+        with state_writer.locked(state) as writer:
+            writer.write_columns(None)
+        print("the next precheck with a report to write has the columns looked at")
+        return 0
     if cmd == "ack-missing-skills" and not args:
         with state_writer.locked(state) as writer:
             return ack_missing_skills(state, writer)

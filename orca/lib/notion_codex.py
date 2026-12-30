@@ -51,6 +51,16 @@ def tagged_json(text, tag):
         return None
 
 
+def option_names(prop):
+    """The option names of a status or select property in a data-source-state schema entry: its "options", or for
+    a status property, the options inside its "groups" ({"to_do": [...], "in_progress": [...], "complete": [...]})."""
+    options = list(prop.get("options") or [])
+    for group in (prop.get("groups") or {}).values():
+        options += group if isinstance(group, list) else []
+    names = [o.get("name") if isinstance(o, dict) else o for o in options]
+    return list(dict.fromkeys(n for n in names if isinstance(n, str) and n))
+
+
 def page_url(page_id):
     return f"https://app.notion.com/p/{page_id}"
 
@@ -151,6 +161,7 @@ class NotionSession:
         self.server, self.link_name, self.data_source_id = server, link_name, data_source_id
         self.allowed_tools = frozenset(allowed_tools)
         self._link = None
+        self._schema = None
 
     def link_id(self):
         if self._link is None:
@@ -175,11 +186,16 @@ class NotionSession:
         return {"accounts": [{"name": link.get("link_name"), "workspace": link.get("profile_workspace_name")}
                              for link in self.server.links("notion")]}
 
+    def raw_schema(self):
+        """{name: entry} of the columns, as Notion's fetch gives them, or {} when the answer has none. Read once."""
+        if self._schema is None:
+            page = self.fetch_json(f"collection://{self.data_source_id}")
+            state = tagged_json(page.get("text", ""), "data-source-state") or {}
+            self._schema = {p.get("name", name): p for name, p in (state.get("schema") or {}).items()}
+        return self._schema
+
     def schema(self):
-        page = self.fetch_json(f"collection://{self.data_source_id}")
-        state = tagged_json(page.get("text", ""), "data-source-state") or {}
-        props = state.get("schema") or {}
-        return {"properties": {p.get("name", name): p.get("type") for name, p in props.items()}}
+        return {"properties": {name: p.get("type") for name, p in self.raw_schema().items()}}
 
     def query_answer(self, data):
         """The answer to one notion-query-data-sources request."""

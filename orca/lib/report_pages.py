@@ -14,6 +14,7 @@ import re
 
 from notion_codex import (
     CREATE_PAGES,
+    FETCH,
     QUERY,
     UPDATE_PAGE,
     Failure,
@@ -26,7 +27,7 @@ from notion_codex import (
 from notion_file_names import file_names_as_code
 from report_page_text import BLOCKING, COMMIT, KIND, PR_URL, REPOSITORY, RESULT, TITLE
 
-ALLOWED_TOOLS = frozenset({QUERY, CREATE_PAGES, UPDATE_PAGE})
+ALLOWED_TOOLS = frozenset({FETCH, QUERY, CREATE_PAGES, UPDATE_PAGE})
 _SUMMARY_RE = re.compile(r"<summary>(.*?)</summary>")
 # A "<" that starts a tag, for Notion also one with a space before the name of an object. <https://...> is a link.
 _TAG_RE = re.compile(r"<(?=[A-Za-z/!?]|\s+(?:page|database|data-source)\b)(?!https?://[^\s<>]*>)", re.I)

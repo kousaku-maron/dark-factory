@@ -394,8 +394,9 @@ python3 scripts/crazy-diamond/precheck.py --home .
 | 11 | `gh` がログインしていない |
 | 12 | `gh` がないか失敗した、または GitHub がエラーを返した |
 | 13 | [コミットステータス](#pr-のコミットステータス)を GitHub に断られた、またはほかの何かが同じ名前で書いている。PR の対応は止まらず、扱う変化がある実行は `0` で終わる |
+| 14 | やることがなく、[Notion の列が必要な構成と違う](../../README.ja.md#notion-のレポート)。PR の対応は止まらない。ほかのコードになる実行は、そのコードで終わる |
 
-10 以上で止まったときは、理由が `state/crazy-diamond/stop.json` に残る。
+10 から 13 で止まったときは、理由が `state/crazy-diamond/stop.json` に残る。列のどこが違うかは `state/crazy-diamond/columns.json` に残る。
 
 ### 誰の PR を見張るか
 
@@ -532,7 +533,7 @@ python3 scripts/crazy-diamond/state.py --home . release example-org/example-app 
 orca automations edit <id> --enabled
 ```
 
-`automation-precheck.sh` がエージェントを起こすのは、変化があるとき、待っている PR のために worker の枠が空いたとき、hold の期限が切れたとき、返信が残っていたとき、precheck が新しく止まったときだけ。エージェントは止まった理由を一度だけ、`state/crazy-diamond/stop.json` にリンクした item に書く。同じ理由で止まっている間は起こさない。
+`automation-precheck.sh` がエージェントを起こすのは、変化があるとき、待っている PR のために worker の枠が空いたとき、hold の期限が切れたとき、返信が残っていたとき、precheck が新しく止まったとき、Notion の列に新しく違うところが見つかったときだけ。エージェントは止まった理由を一度だけ、`state/crazy-diamond/stop.json` にリンクした item に書く。同じ理由で止まっている間は起こさない。列の違うところは一度だけ、`state/crazy-diamond/columns.json` にリンクした item に書く。
 
 `--results-to none` で実行結果を bot の home にもチャットにも残さないので、エージェントの最後のメッセージは誰にも届かない。エージェントはどの実行も `NO_REPLY` で終える。オーナーに伝えることは Orca の item にだけ書き、item はPRごとに1つにする。item を足す前に `orca bot item list --link <PR の URL>` で同じものの item を探すので、同じPRについての次の実行も同じ item に書く。worker の結果は PR の item へのコメントにし、PR が open の間 item は Waiting のまま残す。オーナーの確認や判断が要るとき（下書きした返信を送る、設計の判断が要るマージ、`notify` の変化、precheck の停止）は、item を質問と選択肢つきの Needs you にする。オーナーにすることがない実行は何も書かない。
 
@@ -586,6 +587,7 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 | `verifier-triage.jsonl` | `state.py` の `record-round`・`answer-question`・`record-triage`。`not_triaged` の行は precheck | verifier 指摘の判断結果（追記専用）。`precheck.py` では、オーナー承認済みの `wontfix`、`false_positive`、`follow_up` が該当する `blocking` 指摘を抑制し、`not_triaged` 以外のどの行も該当する `suggestion` 指摘を止める |
 | `triage-reports.json` | precheck と `state.py publish-triage` | PR ごとに、worker なしで最後に公開したレポートのコミットと出し先と、もとにしたログのハッシュ。リポジトリが private でないと GitHub が答えた日も |
 | `reports.json` | ページを書く対象にするのは `state.py` と precheck。ページを書くのは `send_reports.py`。ステータスにリンクを付けるのは precheck | `report_to: notion` のとき、PR とコミットごとに、Notion のページ、書いた文のハッシュ、書く必要があるか、最後のエラー、コミットステータスにページへのリンクがまだないかもしれないこと（`unlinked`） |
+| `columns.json` | `send_reports.py`。伝えた印は `state.py ack-columns <since>` が、その `since` のものだけに付ける。消すのは `state.py recheck-columns` と、レポートの出し先が変わったときの precheck | `report_to: notion` で、Notion の列が必要な構成と違う間だけある。違うところ、オーナーに見せる文、いつからか、最後に見た時刻、エージェントが伝えたかどうか |
 | `replies.json` | `replies.py` | PR とコメントごとの、指摘と返信の文面、それについてのオーナーの答えと元の Orca のイベント、GitHub にあるもの |
 | `reply-notices.json` | precheck と `state.py route` | 残っていないかを調べた返信と、オーナーに知らせた返信 |
 | `suggestion-issues.json` | マージされた PR を足すのは precheck。ほかは `suggestion_issues.py` | `only_suggestions: issue` のとき、マージされた PR ごとに、precheck がマージに気づいた時刻、issue を最後に書き始めた時刻、issue の URL、最後のエラー。issue の要らない PR は消す |

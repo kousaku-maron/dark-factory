@@ -49,7 +49,7 @@ import time
 import harvest
 from codex_connector import AppServer, ConnectorError, ToolError  # harvest puts orca/lib on sys.path
 from notion_codex import (FETCH, HISTORY, QUERY, SELF, UPDATE_PAGE, Failure, NotionSession, Refused, emit_error,
-                          normalize_id, page_content, page_url, property_values, tagged_json)
+                          normalize_id, option_names, page_content, page_url, property_values, tagged_json)
 
 SEARCH = "notion.search"
 ALLOWED_TOOLS = frozenset({FETCH, HISTORY, QUERY, SEARCH, SELF, UPDATE_PAGE})
@@ -61,22 +61,11 @@ APPEND_HEADING = "## GitHub"
 NOT_FOUND = re.compile(r"could not find|not found|does not exist|object_not_found", re.I)
 
 
-def option_names(prop):
-    """The option names of a status or select property in a data-source-state schema entry: its "options", or for
-    a status property, the options inside its "groups" ({"to_do": [...], "in_progress": [...], "complete": [...]})."""
-    options = list(prop.get("options") or [])
-    for group in (prop.get("groups") or {}).values():
-        options += group if isinstance(group, list) else []
-    names = [o.get("name") if isinstance(o, dict) else o for o in options]
-    return list(dict.fromkeys(n for n in names if isinstance(n, str) and n))
-
-
 class Notion(NotionSession):
     def __init__(self, cfg, server):
         super().__init__(server, cfg.link_name, "", ALLOWED_TOOLS)  # resolve_data_source() sets it
         self.cfg = cfg
         self._pages = {}
-        self._schema = None
 
     def resolve_data_source(self):
         """Sets data_source_id to the data source the scope view reads: the dataSourceUrl Notion gives for it."""
@@ -96,18 +85,9 @@ class Notion(NotionSession):
                     return
         raise Failure("schema", "tracker.scope.view_url: Notion names no data source for that view")
 
-    def raw_schema(self):
-        if self._schema is None:
-            page = self.fetch_json(f"collection://{self.data_source_id}")
-            state = tagged_json(page.get("text", ""), "data-source-state") or {}
-            self._schema = {p.get("name", name): p for name, p in (state.get("schema") or {}).items()}
-        return self._schema
-
     def schema(self):
-        props = self.raw_schema()
-        status = props.get(self.cfg.status_property) or {}
-        return {"properties": {name: p.get("type") for name, p in props.items()},
-                "status_options": option_names(status), "url_pattern": URL_PATTERN}
+        status = self.raw_schema().get(self.cfg.status_property) or {}
+        return {**super().schema(), "status_options": option_names(status), "url_pattern": URL_PATTERN}
 
     def typed_property(self, kind):
         """The name of the first property of this type, or ""."""

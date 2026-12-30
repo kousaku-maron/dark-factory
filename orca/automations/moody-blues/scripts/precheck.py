@@ -32,7 +32,8 @@ nobody (exit 1). On subsequent runs, PRs whose head_sha matches <state>/seen.jso
 while new PRs and PRs whose head_sha moved are evaluated normally. --dry-run skips writing or
 removing state files.
 
-With report_to: notion, each run first starts send_reports.py when a report is due, and does not wait for it.
+With report_to: notion, each run first starts send_reports.py when a report is due, or while the columns in Notion are
+wrong, and does not wait for it.
 
 With publish_commit_status, the run ends with the commit statuses of the PRs' heads (pr_statuses.py), also when no worker
 can start. --dry-run prints them on stderr.
@@ -41,6 +42,8 @@ Exit codes: 0 wrote pending.json (with --dry-run: it would be written); 1 nothin
 baseline recorded; 2 usage; 10 config; 11 gh auth; 12 GitHub API or gh failure; 13 a commit status that
 GitHub refuses or something else writes. A stop (10 and up) is printed as `stopped (<code> <kind>): <message>`
 and written to <state>/stop.json. Code 13 stops nothing: a run that has PRs to start exits 0 and only records it.
+14 stops nothing either and is not in stop.json: it takes the place of 1 while <state>/columns.json says that the columns in
+Notion are wrong, and `columns (14): <message>` says what the owner has to change.
 """
 from __future__ import annotations
 
@@ -63,6 +66,7 @@ import moody_blues
 import pr_authors
 import pr_checks
 import pr_statuses
+import report_columns
 import report_queue
 import report_sender
 import report_to
@@ -77,6 +81,7 @@ BUSY_PENDING_SECONDS = 15 * 60
 # nothing at all.
 CARRY_OVER_SECONDS = 15
 STOP_CODES = {"config": 10, "auth": 11, "api": 12, "status": 13}
+WRONG_COLUMNS = 14
 _MISSING = object()
 
 PR_FIELDS = f"""
@@ -364,7 +369,12 @@ def judge(cfg, state, seen_prs, *, dry_run):
 
 
 def start_sender(cfg, state, home):
-    """Starts the process that writes the reports that are due to Notion, and says which ones failed the last time."""
+    """Starts the process that writes the reports that are due to Notion, and that looks whether wrong columns are right by
+    now. Says which reports failed the last time."""
+    if os.path.exists(state.columns):
+        with state_writer.locked(state) as writer:
+            if not wrong_columns(cfg, state):  # it is about a database that the reports do not go to
+                writer.write_columns(None)
     if cfg.report_to.to != report_to.NOTION:
         return
     reports = state_files.read_json(state.reports) or {}
@@ -373,8 +383,17 @@ def start_sender(cfg, state, home):
         if reports[key]["error"]:
             print(f"warning: the report of {key} is not in Notion and is tried again: {reports[key]['error']}",
                   file=sys.stderr)
-    if due:
+    columns = wrong_columns(cfg, state)
+    if columns:
+        print(report_columns.warning(columns), file=sys.stderr)
+    if due or columns:
         report_sender.start(SENDER, home)
+
+
+def wrong_columns(cfg, state):
+    """The columns.json about the database that the reports go to, or None."""
+    columns = state_files.read_json(state.columns)
+    return columns if report_columns.is_about(columns, cfg.report_to) else None
 
 
 def resolve_launch(cfg, home, agent, *, check_quota):
@@ -390,13 +409,14 @@ class Outcome:
     code: int  # 0 or 1
     board: turns.Turns | None = None  # None: the run did not judge the PRs
     cannot_start: bool = False  # a skill is missing, so no worker can start
+    busy: bool = False
 
 
 def run(cfg, state, home, agent=None, skills_home=None, dry_run=False):
     """Returns the Outcome, or raises Stop."""
     if busy(state):
         print("busy: a run is about to start workers")
-        return Outcome(1)
+        return Outcome(1, busy=True)
     public = report_to.public_problem(cfg.report_to, cfg.repositories)
     if public:
         raise Stop("config", public, cannot_start=True)
@@ -484,6 +504,17 @@ def clear_stop(state, *, keep_status, dry_run):
             writer.write_stop(None)
 
 
+def end(cfg, state, outcome):
+    """The exit code of a run without a Stop."""
+    columns = wrong_columns(cfg, state)
+    if outcome.code != 1 or outcome.busy or not columns:
+        return outcome.code
+    line = f"columns ({WRONG_COLUMNS}): {columns['message']}"
+    print(line)
+    print(line, file=sys.stderr)
+    return WRONG_COLUMNS
+
+
 def say_cannot_start(cfg, state, started, *, dry_run):
     """Writes the commit statuses of a run in which no worker can start. That is what the owner hears about, so whatever
     fails here is only a warning, and what judge finds is not saved."""
@@ -537,7 +568,7 @@ def run_and_record(home, started, *, agent, skills_home, dry_run):
         return code
     if not cfg.publish_commit_status:
         clear_stop(state, keep_status=False, dry_run=dry_run)
-        return outcome.code
+        return end(cfg, state, outcome)
     problems, judged = [], False
     if outcome.board:
         problems, judged = pr_statuses.publish(cfg, outcome.board, started, dry_run=dry_run)
@@ -545,7 +576,7 @@ def run_and_record(home, started, *, agent, skills_home, dry_run):
         clear_stop(state, keep_status=not judged, dry_run=dry_run)
         if outcome.cannot_start:
             say_cannot_start(cfg, state, started, dry_run=dry_run)
-        return outcome.code
+        return end(cfg, state, outcome)
     stop = Stop("status", "; ".join(problems))
     if outcome.code == 1:
         return report_stop(state, stop, dry_run=dry_run)

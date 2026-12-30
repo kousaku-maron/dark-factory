@@ -15,7 +15,8 @@ wakes nobody.
 At a round limit the owner is told once, except when only suggestions are waiting: those go to
 verifier-triage.jsonl as not_triaged. When a verified head has past findings, or has findings but nothing for a
 worker, it publishes the verification-triage on that commit (standing_triage.py). With `report_to: notion`, that is a page in
-Notion: each run first starts send_reports.py when one is due, and never waits for it.
+Notion: each run first starts send_reports.py when one is due, or while the columns in Notion are wrong, and never waits
+for it.
 
 With `only_suggestions: issue`, a head whose verification has suggestions and nothing that blocks wakes nobody either. Its
 suggestions are recorded in the same way. Once the PR is merged, a later run starts suggestion_issues.py, which opens one
@@ -42,7 +43,9 @@ a success that no longer holds.
 
 Exit codes: 0 wrote pending.json; 1 nothing to do, busy, or baseline recorded; 2 usage; 10 config;
 11 gh auth; 12 GitHub API or gh failure; 13 a commit status cannot be written, and nothing else is to do. A stop
-(10 and up) is printed as `stopped (<code> <kind>): <message>` and written to <state>/stop.json.
+(10 and up) is printed as `stopped (<code> <kind>): <message>` and written to <state>/stop.json. 14 is no stop and not in
+stop.json: it takes the place of 1 while <state>/columns.json says that the columns in Notion are wrong, and
+`columns (14): <message>` says what the owner has to change.
 """
 import dataclasses
 import os
@@ -80,6 +83,7 @@ BUSY_PROCESSING_SECONDS = 60 * 60
 BUSY_PENDING_SECONDS = 15 * 60
 PUBLISH_TIMEOUT_SECONDS = 10
 STOP_CODES = {"config": 10, "auth": 11, "api": 12, "status": 13}
+WRONG_COLUMNS = 14
 
 
 class Stop(Exception):
@@ -447,6 +451,17 @@ def clear_stop(state, *, keep_status):
             writer.write_stop(None)
 
 
+def end(cfg, state, outcome):
+    """The exit code of a run without a Stop."""
+    columns = send_reports.wrong_columns(cfg, state)
+    if outcome.code != 1 or outcome.busy or not columns:
+        return outcome.code
+    line = f"columns ({WRONG_COLUMNS}): {columns['message']}"
+    print(line)
+    print(line, file=sys.stderr)
+    return WRONG_COLUMNS
+
+
 def run_and_record(home, agent, started):
     """The exit code of the run. A Stop is in stop.json, which goes away with the next run that has none. The commit
     statuses come last, so that nothing waits for them."""
@@ -468,7 +483,7 @@ def run_and_record(home, agent, started):
         return code
     if not cfg.publish_commit_status:
         clear_stop(state, keep_status=False)
-        return outcome.code
+        return end(cfg, state, outcome)
     problems, judged = [], False
     if outcome.busy:
         problems, _ = pr_statuses.publish_from_saved(cfg, state, started, only_lower=True)
@@ -476,7 +491,7 @@ def run_and_record(home, agent, started):
         problems, judged = pr_statuses.publish_judged(cfg, state, outcome.judged, started)
     if not problems:
         clear_stop(state, keep_status=not judged)
-        return outcome.code
+        return end(cfg, state, outcome)
     stop = Stop("status", "; ".join(problems))
     if outcome.code == 1 and not outcome.busy:
         return report_stop(state, stop)
