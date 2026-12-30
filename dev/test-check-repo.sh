@@ -393,6 +393,8 @@ expect fail "rule 15: an automation's shell script runs another one's" two_bots 
 expect_output "$A/scripts/probe.sh:2 depends on bot-b. $BOT_FIX"
 expect fail "rule 15: a SKILL.md runs another automation's script" two_bots "$A/skills/bot-a/SKILL.md" '# Bot A' 'Run `python3 scripts/bot-b/state.py list`.'
 expect_output "$A/skills/bot-a/SKILL.md:2 depends on bot-b. $BOT_FIX"
+expect fail "rule 15: a file beside SKILL.md runs another automation's script" two_bots "$A/skills/bot-a/part.md" '# Part' 'Run `python3 scripts/bot-b/state.py list`.'
+expect_output "$A/skills/bot-a/part.md:2 depends on bot-b. $BOT_FIX"
 expect pass "rule 15: a test in orca/lib reads an automation" two_bots orca/lib/tests/probe.py 'import bot_b' 'P = "../../automations/bot-b/scripts"'
 expect pass "rule 15: an automation's test reads another one" two_bots "$A/tests/probe.py" 'import bot_b' 'P = "../../bot-b/scripts"'
 expect pass "rule 15: a comment, a docstring, and a message name another automation" two_bots "$A/scripts/probe.py" '# See "bot-b" for """ quotes.' \

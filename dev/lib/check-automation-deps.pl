@@ -17,8 +17,8 @@
 # - tests/: they do not ship to a bot, and some run two automations together.
 # - YAML, and a state file whose path the config names: the owner connects the
 #   two bots there, and neither runs the other's code.
-# - comment lines, docstrings, and Markdown other than SKILL.md and prompt.md,
-#   which only mention an automation.
+# - comment lines, docstrings, and Markdown other than prompt.md and an
+#   automation's skills/, which only mention an automation.
 # - the folder install.sh passes to orca/lib/install.py: it is the automation's
 #   own.
 #
@@ -71,7 +71,7 @@ sub computed_path {
 }
 
 for my $f (@ARGV) {
-  next if $f =~ m{/tests/|\.test\.[jt]s$|\.ya?ml$} || ($f =~ /\.md$/ && $f !~ m{/(SKILL|prompt)\.md$});
+  next if $f =~ m{/tests/|\.test\.[jt]s$|\.ya?ml$} || ($f =~ /\.md$/ && $f !~ m{/skills/|/prompt\.md$});
   my $own = $f =~ m{^orca/automations/([^/]+)/} ? $1 : '';
   next unless $own || $f =~ m{^orca/(lib|plugins)/};
   open my $fh, '<:raw', $f or die "check-automation-deps: cannot read $f: $!\n";
