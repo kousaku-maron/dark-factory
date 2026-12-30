@@ -84,12 +84,23 @@ def add_task(ledger, task_id, ticket_id, kind, ref, title, state, now):
                                 "retarget": None}
 
 
+def is_bot_issue(task):
+    """Whether a bot, such as CI, opened the task's issue. That bot closes it once it sees the fix, so no PR may."""
+    return task.get("opened_by_bot", False)
+
+
 def give_label(task, tid, lab, now):
-    """Labels an unlabeled task. A repair becomes its own goal, in place of one named before, and has no deadline."""
-    task.update(label=lab.name, action=lab.action, state=SKIPPED if lab.action == aerosmith.SKIP else OPEN)
-    if lab.action == aerosmith.REPAIR:
-        task.update(goal={"key": tid, "source": LABEL_SOURCE, "evidence": "a repair is its own goal", "at": now},
-                    goal_question=None, before=[])
+    """Labels an unlabeled task."""
+    if lab.action == aerosmith.REPAIR or is_bot_issue(task):
+        open_repair(task, tid, now, lab.name)
+    else:
+        task.update(label=lab.name, action=lab.action, state=SKIPPED if lab.action == aerosmith.SKIP else OPEN)
+
+
+def open_repair(task, tid, now, label=None):
+    """Opens an unlabeled task as a repair: its own goal, in place of one named before, with no deadline."""
+    task.update(label=label, action=aerosmith.REPAIR, state=OPEN, goal_question=None, before=[],
+                goal={"key": tid, "source": LABEL_SOURCE, "evidence": "a repair is its own goal", "at": now})
 
 
 def is_repair_goal(ledger, goal):

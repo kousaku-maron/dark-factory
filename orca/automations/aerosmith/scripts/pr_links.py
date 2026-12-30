@@ -1,5 +1,5 @@
-"""What `state.py done` does on GitHub with a bundle's PR: whether it closes the issues it fixes, and one comment
-per issue on the line that fixes it."""
+"""What `state.py done` does on GitHub with a bundle's PR: whether it has the right link to each issue it
+fixes, and one comment per issue on the line that fixes it."""
 from __future__ import annotations
 import dataclasses
 import re
@@ -7,7 +7,7 @@ import urllib.parse
 
 import aerosmith  # noqa: F401  (puts orca/lib on sys.path)
 import github
-from closing_refs import closing_refs
+from closing_refs import closing_refs, part_refs
 
 PR_URL = re.compile(r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
 # What the check of a PR's links found: every link as it should be, some to add or remove, GitHub not read, or
@@ -28,9 +28,19 @@ class PullRequest:
     named: frozenset       # the issue tasks (OWNER/REPO#N, lowercase) its description names with a closing keyword
     closes: frozenset      # the issue tasks it is linked to, so that landing on the default branch closes them
     closes_on_merge: bool  # merging it into its present base closes them
+    part_of: frozenset     # the issue tasks its description says it is a part of
+    in_title: frozenset    # those its title names with a closing keyword, which a merge may put in a commit message
+    bot_issues: frozenset  # every issue task that a bot opened: no PR may close one
+
+    def has_right_link(self, tid):
+        """Whether an issue it fixes needs no other line. `Part of` says who works on a bot's issue, until the merge."""
+        return (self.merged or tid in self.part_of) if tid in self.bot_issues else tid in self.closes
+
+    def bot_issues_it_would_close(self):
+        return sorted(self.bot_issues & (self.closes | self.named | self.in_title))
 
 
-def read_pr(url):
+def read_pr(url, bot_issues):
     """The PR as gh reads it now, or raises GhError.
 
     On the default branch GitHub's own links are the truth. On any other base GitHub makes no link from a keyword
@@ -43,14 +53,20 @@ def read_pr(url):
     url = github.pr_url(repository, number)
     view = github.gh_json(["api", f"repos/{repository}/pulls/{number}"])
     base, default = view["base"]["ref"], view["base"]["repo"]["default_branch"]
-    named = frozenset(ref.lower() for ref in closing_refs(repository, view["body"]))
+    named = _tasks(closing_refs(repository, view["body"]))
     closes = named
     if base == default:
         linked = github.gh_json(["pr", "view", url, "--json", "closingIssuesReferences"])
-        closes = frozenset(_issue_ref(i["url"]).lower() for i in linked["closingIssuesReferences"])
+        closes = _tasks(_issue_ref(i["url"]) for i in linked["closingIssuesReferences"])
     stack = view.get("stack")
     return PullRequest(url=url, repository=repository, number=number, merged=view["merged"], named=named,
-                       closes=closes, closes_on_merge=(stack["base"]["ref"] if stack else base) == default)
+                       closes=closes, closes_on_merge=(stack["base"]["ref"] if stack else base) == default,
+                       part_of=_tasks(part_refs(repository, view["body"])),
+                       in_title=_tasks(closing_refs(repository, view["title"])), bot_issues=bot_issues)
+
+
+def _tasks(refs):
+    return frozenset(ref.lower() for ref in refs)
 
 
 def _issue_ref(url):
@@ -72,30 +88,41 @@ def links(status, missing=None, extra=(), closes_on_merge=None, **error):
 
 def check(pr, inside, outside):
     """The links to add and remove: `inside` are the issue tasks the PR fixes, `outside` those of the run it does not
-    ({task id: issue URL})."""
-    missing = {tid: f"Closes {_ref_in(pr, url)}" for tid, url in inside.items() if tid not in pr.closes}
-    extra = [tid for tid in outside if tid in pr.closes]
-    return links(MISMATCH if missing or extra else OK, missing, extra, pr.closes_on_merge)
+    ({task id: issue URL}). closes_on_merge is None when every one is a bot's."""
+    missing = {tid: f"{'Part of' if tid in pr.bot_issues else 'Closes'} {_ref_in(pr, url)}"
+               for tid, url in inside.items() if not pr.has_right_link(tid)}
+    extra = [tid for tid in outside if tid in pr.closes - pr.bot_issues] + pr.bot_issues_it_would_close()
+    only_bots = inside.keys() | outside.keys() <= pr.bot_issues
+    return links(MISMATCH if missing or extra else OK, missing, extra, None if only_bots else pr.closes_on_merge)
 
 
 def advice(pr, found):
     """The lines that say how to mend what `check` found."""
-    missing, extra = found["missing"], found["extra"]
+    missing, extra = found["missing"], [tid for tid in found["extra"] if tid not in pr.bot_issues]
+    of_bots = ", ".join(pr.bot_issues_it_would_close())
     if pr.merged:
         return ([f"{pr.url} has merged without closing {', '.join(missing)}, and a line added now closes nothing. "
                  "Tell the owner to close them by hand."] if missing else []) + \
                ([f"{pr.url} has merged and says it closes {', '.join(extra)}, which it does not fix. Tell the owner "
-                 "to check that they are open."] if extra else [])
+                 "to check that they are open."] if extra else []) + \
+               ([f"{pr.url} has merged and says it closes {of_bots}, which only the bot that opened it can call fixed. "
+                 "Tell the owner to check that it is open, unless that bot has seen the fix."] if of_bots else [])
     out = []
-    to_write = [line for tid, line in missing.items() if tid not in pr.named]
+    if of_bots:
+        out.append(f"{pr.url} closes {of_bots}, which the bot that opened it closes once it sees the fix. Take the "
+                   "closing keyword before it out of the title and the description, and remove the link on the PR.")
+    waiting = [tid for tid in missing if tid in pr.named - pr.bot_issues]
+    to_write = {tid: line for tid, line in missing.items() if tid not in waiting}
     if to_write:
-        lines = " ".join(f"'{line}'" for line in to_write)
-        out += [f"{pr.url} does not close {', '.join(t for t in missing if t not in pr.named)}. Put the lines at the "
+        lines = " ".join(f"'{line}'" for line in to_write.values())
+        of_bot = not pr.bot_issues.isdisjoint(to_write)
+        says = "have the line for" if of_bot else "close"
+        out += [f"{pr.url} does not {says} {', '.join(to_write)}. Put the lines at the "
                 "top of its description, where no open code block hides them, and keep the rest:",
                 f"  f=$(mktemp) && {{ printf '%s\\n' {lines} ''; gh pr view {pr.url} --json body --jq .body; }} > "
                 f"\"$f\" && gh pr edit {pr.url} --body-file \"$f\"",
-                "When the PR fixes only a part of one, take it out of handled in the report instead."]
-    waiting = [tid for tid in missing if tid in pr.named]
+                "When the PR fixes only a part of one, take it out of handled in the report "
+                f"{'as well' if of_bot else 'instead'}."]
     if waiting:
         out.append(f"The description of {pr.url} has the line for {', '.join(waiting)}, but GitHub has not linked it "
                    "yet. Leave the line as it is.")

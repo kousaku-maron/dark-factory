@@ -8,9 +8,9 @@ The fixture holds:
   issue is open, with no body); `issue view` answers state, body, comments, and closedByPullRequestsReferences.
 - "timeline" {N: ["OWNER/REPO#M", ...]}: the PRs whose cross-references `api .../issues/N/timeline` prints, one per
   line, as its --jq filter would.
-- "prs" {url: {"state", "isDraft", "reviewDecision", "author", "baseRefName", "headRefName", "body", "links": [issue
-  url], "stack": branch}}; `pr view` prints it with author as {"login"} (default "owner"). `api repos/R/issues/N` is
-  a PR when a PR url ends in /pull/N. closingIssuesReferences are "links" (Development links, or ones left over from
+- "prs" {url: {"state", "isDraft", "reviewDecision", "author", "baseRefName", "headRefName", "title", "body",
+  "links": [issue url], "stack": branch}}; `pr view` prints it with author as {"login"} (default "owner").
+  `api repos/R/issues/N` is a PR when a PR url ends in /pull/N. closingIssuesReferences are "links" (Development links, or ones left over from
   another base) and, on the default branch, each `Closes ...` line of the body. `api repos/R/pulls/N` answers from the
   same entry; "stack" is the base of its native stack. `pr edit --body-file` changes the body.
 - "comments" {pr url: [body]}: the PR's conversation. `api repos/R/issues/N/comments` prints them, and with
@@ -53,7 +53,7 @@ def closing_references(fx, url, pr):
 
 def pull(fx, url):
     pr, default = fx["prs"][url], fx.get("default_branch", "main")
-    out = {"body": pr.get("body"), "merged": pr.get("state") == "MERGED",
+    out = {"title": pr.get("title", "a title"), "body": pr.get("body"), "merged": pr.get("state") == "MERGED",
            "base": {"ref": pr.get("baseRefName", default), "repo": {"default_branch": default}}}
     return dict(out, stack={"base": {"ref": pr["stack"]}}) if "stack" in pr else out
 
