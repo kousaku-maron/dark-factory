@@ -133,7 +133,9 @@ class Answer:
             raise ValueError("first must be 1 to 100")
         types = ["".join(word.title() for word in t.split("_")) for t in arguments.get("itemTypes", [])]
         items = [i for i in items if i is None or ((not types or i["__typename"] in types)
-                                                   and i.get("state") in arguments.get("states", [i.get("state")]))]
+                                                   and i.get("state") in arguments.get("states", [i.get("state")])
+                                                   and i.get("headRefName") == arguments.get("headRefName",
+                                                                                             i.get("headRefName")))]
         if "orderBy" in arguments:
             items.sort(key=lambda i: i["number"] if i else 0, reverse=arguments["orderBy"]["direction"] == "DESC")
         start = int((arguments.get("after") or "cursor-0").split("-")[1])
@@ -144,6 +146,16 @@ class Answer:
                 else self.select(whole[name], below) if below else whole[name] for alias, name, _, below in inner}
 
 
+def graphql(fixture, argv):
+    """(the answer to an `api graphql` call for the fixture, without its errors; those errors)."""
+    given = {}
+    for flag, pair in zip(argv[2::2], argv[3::2]):
+        name, _, value = pair.partition("=")
+        given[name] = {"-f": str, "-F": int}[flag](value)
+    answer = Answer(fixture)
+    return {"data": answer.select(fixture, Query(given.pop("query"), given).selection)}, answer.errors
+
+
 def main(argv):
     with open(os.environ["FAKE_GH_FIXTURE"], encoding="utf-8") as f:
         fixture = json.load(f)
@@ -151,17 +163,12 @@ def main(argv):
     if argv == ["api", "user"]:
         said = {"login": fixture["me"]}
     elif argv[:2] == ["api", "graphql"]:
-        given = {}
-        for flag, pair in zip(argv[2::2], argv[3::2]):
-            name, _, value = pair.partition("=")
-            given[name] = {"-f": str, "-F": int}[flag](value)
-        answer = Answer(fixture)
-        said = {"data": answer.select(fixture, Query(given.pop("query"), given).selection)}
-        if answer.errors:
+        said, errors = graphql(fixture, argv)
+        if errors:
             broken = fixture.get("broken", {})
             if not broken.get("silent"):
-                said["errors"] = answer.errors
-            code, stderr = broken.get("exit", 1), broken.get("stderr", f"gh: {answer.errors[0]['message']}")
+                said["errors"] = errors
+            code, stderr = broken.get("exit", 1), broken.get("stderr", f"gh: {errors[0]['message']}")
     else:
         raise ValueError(f"no answer for {argv}")
     said = json.dumps(said, ensure_ascii=False)

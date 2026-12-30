@@ -56,7 +56,8 @@ def outcome_of(tid, task, attempts, untouched, report, pr):
     """What the report makes of a task of its run. A task in left opens again, but the MAX_UNTOUCHED-th time it stops.
     With a PR, a task the report leaves out opens again, but one left out MAX_ATTEMPTS times stops; without one, it
     stops."""
-    if tid in report["retarget"] and task["kind"] == work_ledger.ISSUE and task["action"] != aerosmith.REPAIR:
+    if (tid in report["retarget"] and task["kind"] == work_ledger.ISSUE and task["action"] != aerosmith.REPAIR
+            and not work_ledger.is_from_github(tid, task)):
         return RETARGET
     if pr and tid in report["handled"]:
         return work_ledger.IN_PR
@@ -104,6 +105,7 @@ def first_report(b, tasks, report):
     of_run = [t for t in b["tasks"] if tasks[t]["state"] == work_ledger.BUNDLED]
     had = (b["pr"] or {}).get("url")
     pr = report["pr"] or had
+    b.pop("unreported", None)
     b["reported"] = {"run": b["run"], "pr": pr, "outcomes": {},
                      "added": bool(had) and github.pr_number(had) == github.pr_number(pr),
                      "attempts": {t: tasks[t]["attempts"] for t in of_run},

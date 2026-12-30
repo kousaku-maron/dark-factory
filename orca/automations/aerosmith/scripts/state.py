@@ -68,6 +68,7 @@ import time
 import aerosmith
 import github
 import machine_gate
+import own_work
 import reports
 import routing
 import state_files
@@ -175,6 +176,8 @@ def takes_goal(ledger, raw, source):
     if task["kind"] != work_ledger.ISSUE or task["state"] not in (work_ledger.UNLABELED, work_ledger.OPEN):
         raise SystemExit(fail(f"{tid} is a {task['kind']} task that is {task['state']}; only an issue task not yet in a "
                               "bundle takes a goal"))
+    if work_ledger.is_from_github(tid, task):
+        raise SystemExit(fail(f"{tid} was taken from GitHub and gets a new PR on the default branch; it takes no goal"))
     if task["action"] == aerosmith.REPAIR:
         raise SystemExit(fail(f"{tid} is a repair, which gets a new PR on the default branch; it takes no goal"))
     if source not in (work_ledger.CANDIDATES, work_ledger.INFERRED, work_ledger.OWNER_SOURCE):
@@ -370,13 +373,17 @@ def bundle_view(ledger, bid):
 
 
 def next_bundle(home, state, agent=None):
-    """Marks the oldest queued bundle running and prints it; exit 1 when none is queued, no slot is free, a
-    running worker has the PR of each, or machine_gate.py says to wait.
+    """Marks the oldest bundle that can start running, and prints it. Exit 1, with why on stderr, when none can start.
+    What GitHub has of the work on an issue is read without the lock, so nothing starts when the queue changed meanwhile.
     fix_comments says whether `done` will comment on the fixes, which the worker then reports."""
     cfg = aerosmith.load_config(home)
     worker_launch = aerosmith.resolve_worker_launch(cfg, home, agent=agent)
     limit = cfg.max_parallel_workers
     wait_for_turn(cfg, state)
+    try:
+        known, branch = own_work_on_first(cfg, work_ledger.read_ledger(state))
+    except github.GhError as e:
+        return fail(f"nothing was started: cannot read what GitHub has of the work: {e}")
     with state_writer.locked(state) as writer:  # after the resolve: agy takes seconds, and others write meanwhile
         ledger = work_ledger.read_ledger(state)
         running, queued = (work_ledger.bundles(ledger, (work_ledger.RUNNING,)),
@@ -389,14 +396,33 @@ def next_bundle(home, state, agent=None):
         if not startable:
             return fail(f"{len(queued)} queued: a running worker has the PR of each")
         bid, b = startable[0]
+        if work_ledger.issue_of(ledger, b) and not b["pr"] and bid != known:
+            return fail("nothing was started: the queue changed meanwhile; a later run starts it")
         gate = machine_gate.ask_for_worker(machine_gate.START, cfg.state_dir, idle=not running)
         if not gate.start:
             return fail(f"{len(queued)} queued: {gate}")
         b.update(state=work_ledger.RUNNING, dispatch=None, started_at=state_files.now_iso(), asked_at=None,
                  ended_at=None, silent_since=None)
+        if bid == known and not b["pr"]:
+            b.update(branch=branch.name, pr=branch.pr)
         writer.write_ledger(ledger)
     return emit(dict(bundle_view(ledger, bid), fix_comments=cfg.post_fix_comments and bool(b["pr"]),
+                     **({"branch": b["branch"], "branch_pushed": bool(b["pr"]) or branch.pushed} if "branch" in b else {}),
                      **worker_launch))
+
+
+def own_work_on_first(cfg, ledger):
+    """(the id of the first startable bundle, the own_work.NextBranch of its issue), or (None, None) when there is nothing
+    to read: no slot is free, no bundle can start, or it is of a ticket or has its PR."""
+    if len(work_ledger.bundles(ledger, (work_ledger.RUNNING,))) >= cfg.max_parallel_workers:
+        return None, None
+    for bid, b in routing.startable_bundles(ledger)[:1]:
+        tid = work_ledger.issue_of(ledger, b)
+        if tid and not b["pr"]:
+            others = {routing.pr_number(other) for _, other in
+                      work_ledger.bundles(ledger, work_ledger.OPEN_BUNDLE_STATES)}
+            return bid, own_work.next_branch(cfg.repository, tid, others)
+    return None, None
 
 
 def wait_for_turn(cfg, state):
