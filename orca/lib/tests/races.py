@@ -18,11 +18,11 @@ def race(test, first, file, second, *, env):
     stdin text. Returns the CompletedProcess of each."""
     marks = tempfile.mkdtemp(prefix="race.")
     test.addCleanup(shutil.rmtree, marks)
-    a = _start(test, first, dict(env, PAUSE_DIR=marks, PAUSE_AT=file))
-    if not _until(test, a, os.path.join(marks, "paused")):
+    a = start(test, first, dict(env, PAUSE_DIR=marks, PAUSE_AT=file))
+    if not until(test, a, os.path.join(marks, "paused")):
         test.fail(f"{first} never wrote {file}: {a.communicate()}")
-    b = _start(test, second, dict(env, PAUSE_DIR=marks))
-    _until(test, b, os.path.join(marks, "waiting"))
+    b = start(test, second, dict(env, PAUSE_DIR=marks))
+    until(test, b, os.path.join(marks, "waiting"))
     with open(os.path.join(marks, "go"), "w", encoding="utf-8"):
         pass
     ended = []
@@ -33,7 +33,8 @@ def race(test, first, file, second, *, env):
     return ended
 
 
-def _start(test, command, env):
+def start(test, command, env):
+    """The process of a command that runs through paused.py."""
     more = command[-1] if isinstance(command[-1], dict) else {}
     argv = command[:-1] if more else command
     process = subprocess.Popen([sys.executable, PAUSED, *argv], env=env, text=True, stdin=subprocess.PIPE,
@@ -46,7 +47,7 @@ def _start(test, command, env):
     return process
 
 
-def _until(test, process, mark):
+def until(test, process, mark):
     """Waits until the process ends or leaves the mark. True when it left the mark."""
     stop_at = time.monotonic() + 30
     while time.monotonic() < stop_at:

@@ -683,6 +683,49 @@ class PreviewAndSaveTest(BotConfigApiFixtureTest):
         self.assertEqual(_read(aero_path), AEROSMITH_SAMPLE)
         self.assertFalse(os.path.exists(os.path.join(self.bots_root, "_orca", "worker-models.yaml")))
 
+    def test_text_with_half_a_character_is_an_error_in_japanese(self) -> None:
+        alpha = self.make_bot("alpha")
+        cd_path = os.path.join(alpha, "config", "automations", "crazy-diamond.yaml")
+        _write(cd_path, CRAZY_DIAMOND_SAMPLE)
+        half = "model-\ud83d"
+        server = {"target": {"kind": "global_worker_models"}, "expectedSha256": None}
+        automation = {"botDir": "alpha", "automation": "crazy-diamond"}
+        cases = {
+            "model": {**server, "agents": {"claude": {"model": half}}},
+            "agent": {**server, "agents": {half: {"model": "m"}}},
+            "bot": {"target": {"kind": "bot_worker_models", "botDir": half}, "expectedSha256": None, "agents": {}},
+            "worker model of an automation": {
+                "target": {"kind": "automation_worker_models", **automation},
+                "expectedSha256": _sha256_file(cd_path),
+                "workerModels": {"default": {"claude": {"model": half}}},
+            },
+            "setting": {
+                "target": {"kind": "automation_settings", **automation},
+                "expectedSha256": _sha256_file(cd_path),
+                "patch": {"actions.comment": half},
+            },
+        }
+        for name, payload in cases.items():
+            for command in ("preview", "save"):
+                with self.subTest(name, command=command):
+                    encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+                    res = self.run_cli(
+                        command, "--bots-root", self.bots_root, "--skip-catalog", "--framed", "--payload-b64", encoded,
+                    )
+                    self.assertEqual((res.returncode, res.stderr), (1, ""))
+                    answer = _decode_framed(res.stdout)
+                    self.assertEqual((answer["ok"], answer["code"]), (False, "validation_error"))
+                    self.assertRegex(answer["error"], "[ぁ-ん]")
+        self.assertEqual(_read(cd_path), CRAZY_DIAMOND_SAMPLE)
+        self.assertFalse(os.path.exists(os.path.join(self.bots_root, "_orca")))
+
+        whole = "model-\U0001f600"
+        code, saved = self.run_json(
+            "save", "--bots-root", self.bots_root, "--skip-catalog",
+            payload={**server, "agents": {"claude": {"model": whole}}},
+        )
+        self.assertEqual((code, saved["snapshot"]["globalWorkerModels"]["agents"]["claude"]["model"]), (0, whole))
+
     def test_rejects_broken_existing_automation_yaml_without_writing(self) -> None:
         alpha = self.make_bot("alpha", agent="claude")
         cd_path = os.path.join(alpha, "config", "automations", "crazy-diamond.yaml")
