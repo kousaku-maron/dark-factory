@@ -1,8 +1,10 @@
 """Where the reports of moody-blues go with each report_to, and that nothing of one reaches GitHub in a public repository.
 
 The scripts run against tests/fake_gh.py and orca/lib/tests/fake_codex.py. A precheck starts the real send_reports.py as a
-process of its own, and settle waits for it.
+process of its own, and settle waits for it. Notion answers that process only after the precheck has ended, so that what the
+precheck reads last does not depend on which of the two is faster.
 """
+import contextlib
 import datetime
 import json
 import os
@@ -49,8 +51,9 @@ class ReportCase(ScriptCase):
     def report_to(self, text):
         self.write_config(CONFIG + STATUS + text)
 
-    def run_script(self, *args, extra_env=None, **kwargs):
-        return super().run_script(*args, extra_env={**self.notion.env, **(extra_env or {})}, **kwargs)
+    def run_script(self, name, *args, extra_env=None, **kwargs):
+        with self.notion.held() if "precheck" in name else contextlib.nullcontext():
+            return super().run_script(name, *args, extra_env={**self.notion.env, **(extra_env or {})}, **kwargs)
 
     def sender_runs(self):
         return subprocess.run(["pgrep", "-f", self.sender], stdout=subprocess.DEVNULL).returncode == 0

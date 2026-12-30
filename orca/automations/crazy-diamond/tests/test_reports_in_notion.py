@@ -2,8 +2,10 @@
 the links of the commit statuses, and what a Notion that fails does to them.
 
 The scripts run against tests/fake_gh.py and orca/lib/tests/fake_codex.py. The precheck starts send_reports.py as it does
-for a real bot, and each test waits for that process to end.
+for a real bot, and each test waits for that process to end. Notion answers it only after the precheck has ended, so that
+what the precheck reads last does not depend on which of the two is faster.
 """
+import contextlib
 import datetime
 import json
 import os
@@ -52,6 +54,12 @@ class ReportHome(QuestionHome):
         # setUp of the base runs the precheck before there is a Notion.
         notion = self.notion.env if hasattr(self, "notion") else {}
         return super().script_env(**{**notion, **({"CODEX_BIN": self.codex} if self.codex else {}), **more})
+
+    def run_script(self, name, *args, **kwargs):
+        # setUp of the base runs the precheck before there is a Notion.
+        held = "precheck" in name and hasattr(self, "notion")
+        with self.notion.held() if held else contextlib.nullcontext():
+            return super().run_script(name, *args, **kwargs)
 
     def senders(self):
         """The processes of this bot home that send reports."""
