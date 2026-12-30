@@ -65,12 +65,13 @@ class EveryCommandWritesItsAnswer(OutlookCase):
         self.state_py("done", key(1), "--run", run, "--head-sha", "sha1")
         self.assertIsNone(self.work())
 
-    def test_finish_drops_what_was_not_routed(self):
+    def test_a_refused_finish_keeps_what_was_not_routed(self):
         self.set_prs(pr_node(1, **CONFLICT), pr_node(2))
         self.precheck()
         self.state_py("claim")
-        self.finish()
-        self.assertIsNone(self.work())
+        refused = self.run_script("state.py", "finish", self.state_file("processing.json")["generated_at"])
+        self.assertEqual(refused.returncode, 1)
+        self.assertEqual(self.work(), "it has a change no agent has taken up yet")
 
     def test_hold_and_release(self):
         self.queue(1)
@@ -215,7 +216,7 @@ class TriageCommandsWriteWhatIsDecided(QuestionHome):
 
     def test_the_precheck_writes_it_before_the_slow_report_to_github(self):
         self.state_py("claim")
-        self.finish()
+        self.drop_claim()
         self.round(records=[record(RENAME, "wontfix")], not_landed=[fp(CRASH)])
         self.verify(SHA2, created_at="2026-12-22T10:00:00Z", past_findings=[
             {"fingerprint": fp(RENAME), "status": "remains", "title": RENAME, "checked_by": "verifier"}])
