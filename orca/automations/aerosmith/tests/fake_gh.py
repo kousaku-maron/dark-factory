@@ -23,6 +23,9 @@ The fixture holds:
   an issue nor a PR, for which `api repos/R/issues/N` fails with HTTP 404.
 - `api graphql` answers the queries of scripts/issues.py from the same "prs". There, a PR's "author" is a User unless
   "author_type" says otherwise, and its "headRepository" is the repository of its url unless given (null: deleted).
+  It answers only the entries of "issues" that have an "author" [type, login]. Of those it also knows the state,
+  "reopened" [time], and the comments "said" [[type, login, time]].
+- `pr view` gives a merged PR a "mergedAt" when its entry has none.
 Each call is appended to FAKE_GH_LOG as one JSON line.
 """
 import json
@@ -61,6 +64,15 @@ def pull(fx, url):
     return dict(out, stack={"base": {"ref": pr["stack"]}}) if "stack" in pr else out
 
 
+def issue_node(url, issue):
+    def actor(kind, login):
+        return {"__typename": kind, "login": login}
+
+    return {"number": int(url.rsplit("/", 1)[1]), "state": issue["state"], "author": actor(*issue["author"]),
+            "timelineItems": [{"__typename": "ReopenedEvent", "createdAt": at} for at in issue.get("reopened", [])],
+            "comments": [{"author": actor(*who), "createdAt": at} for *who, at in issue.get("said", [])]}
+
+
 def graphql(fx, argv):
     repository = dict(p.partition("=")[::2] for p in argv[3::2])
     repository = f"{repository['owner']}/{repository['name']}"
@@ -74,7 +86,9 @@ def graphql(fx, argv):
                         "author": {"__typename": pr.get("author_type", "User"), "login": pr.get("author", "owner")},
                         "headRepository": pr["headRepository"] and {"nameWithOwner": pr["headRepository"]}
                         if "headRepository" in pr else where})
-    said, errors = fake_gh_graphql.graphql({"repository": {"nameWithOwner": repository, "pullRequests": prs}}, argv)
+    listed = [issue_node(url, i) for url, i in fx.get("issues", {}).items() if isinstance(i, dict) and "author" in i]
+    said, errors = fake_gh_graphql.graphql({"repository": {"nameWithOwner": repository, "pullRequests": prs,
+                                                           "issues": listed}}, argv)
     if errors:
         raise ValueError(errors)
     return said
@@ -92,6 +106,8 @@ def answer(fx, argv):
         pr = dict(fx["prs"][argv[2]])
         if "--jq" in argv:
             return pr.get("body", "")
+        if pr.get("state") == "MERGED":
+            pr.setdefault("mergedAt", "2026-12-10T10:00:00Z")
         pr["author"] = {"login": pr.get("author", "owner")}
         pr["closingIssuesReferences"] = closing_references(fx, argv[2], pr)
         return pr

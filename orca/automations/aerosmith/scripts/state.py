@@ -23,8 +23,9 @@
                                                          the running worker route named has been handed these tasks,
                                                          which join its bundle. Exit 1 and no change when route would
                                                          not hand them to it by now: run route again
-    state.py [--home DIR] answer <goal> merge|new        the owner's answer to a route's ask (goal: pr#N, or the
-                                                         ticket id): join that PR, or make a new bundle and PR
+    state.py [--home DIR] answer <goal> merge|new        the owner's answer to a route's ask (goal: pr#N, a
+                                                         ticket id, or an issue's OWNER/REPO#N): join that PR,
+                                                         or make a new bundle and PR
     state.py [--home DIR] next [--agent ID]              starts the oldest queued bundle if a slot is free and
                                                          machine_gate.py says that a worker may start; waits up to
                                                          90 seconds while another one has only just started
@@ -62,6 +63,7 @@
 """
 import json
 import os
+import re
 import sys
 import time
 
@@ -156,16 +158,16 @@ def reopen_task(writer, ledger, args):
     tid, task = task_of(ledger, args[0])
     if task["state"] != work_ledger.STOPPED:
         return fail(f"{tid} is {task['state']}; only a stopped task opens again")
-    work_ledger.leave_bundle(ledger, tid)
-    task.update(state=work_ledger.OPEN if task.get("action") else work_ledger.UNLABELED, reason=None, untouched=0,
-                idle_told=None)
+    work_ledger.open_again(ledger, tid)
+    if work_ledger.is_from_github(tid, task):
+        task.update(returned=0, asked_until=state_files.now_iso())
     writer.write_ledger(ledger)
     return {"id": tid, "state": task["state"]}
 
 
 def goal_arg(raw):
-    """A goal from the command line: pr#N, or a ticket id (which is the ticket's goal)."""
-    if work_ledger.goal_pr(raw.lower()) is not None:
+    """A goal from the command line: pr#N, an issue's id OWNER/REPO#N, or a ticket id (which is the ticket's goal)."""
+    if work_ledger.goal_pr(raw.lower()) is not None or re.fullmatch(r"[\w.-]+/[\w.-]+#\d+", raw):
         return raw.lower()
     return normalize_id(raw)
 
@@ -394,7 +396,9 @@ def next_bundle(home, state, agent=None):
             return fail(f"all {limit} worker slots are busy; {len(queued)} queued")
         startable = routing.startable_bundles(ledger)
         if not startable:
-            return fail(f"{len(queued)} queued: a running worker has the PR of each")
+            return fail(f"{len(queued)} queued: a running worker has the PR of each"
+                        + (", or a PR for another issue with its title is open"
+                           if any(work_ledger.issue_of(ledger, b) for _, b in queued) else ""))
         bid, b = startable[0]
         if work_ledger.issue_of(ledger, b) and not b["pr"] and bid != known:
             return fail("nothing was started: the queue changed meanwhile; a later run starts it")
@@ -487,7 +491,9 @@ def done(home, state, args):
     emit({"bundle": bid, "state": b["state"], "item": ledger["tickets"][work_ledger.lead_ticket(b)].get("item"),
           "items": {t: ledger["tickets"][t].get("item") for t in b["tickets"]},
           "tasks": {t: ledger["tasks"][t]["state"] for t in sorted(named) if t in ledger["tasks"]},
-          "idle": sorted(t for t in b["tasks"] if b["reported"]["outcomes"].get(t) == reports.IDLE),
+          "idle": sorted(t for t in b["tasks"] if b["reported"]["outcomes"].get(t) == reports.IDLE or
+                         work_ledger.is_from_github(t, ledger["tasks"][t])
+                         and work_ledger.stopped_idle(ledger["tasks"][t])),
           "links": links, "comments": comments})
     return reports.finish(bid, pr, links, comments)
 

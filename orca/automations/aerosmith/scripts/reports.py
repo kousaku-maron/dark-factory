@@ -73,7 +73,8 @@ def counts_after(outcome, attempts, untouched):
 
 
 def apply_outcome(task, tid, outcome, bid, counts, report, pr):
-    task.update(counts_after(outcome, *counts), bundle=bid, idle_told=False if outcome == IDLE else None)
+    ask = outcome == IDLE or outcome == work_ledger.STOPPED and work_ledger.is_from_github(tid, task)
+    task.update(counts_after(outcome, *counts), bundle=bid, idle_told=False if ask else None)
     if outcome == work_ledger.IN_PR:
         task.update(state=work_ledger.IN_PR, reason=None)
     elif outcome in (work_ledger.OPEN, LEFT):

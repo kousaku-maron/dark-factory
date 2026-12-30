@@ -29,13 +29,20 @@ class GitHubHome(LostWorker):
         return self.run_script(PRECHECK)
 
     def take_in(self, number, title="Tests fail on main", by_bot=True):
-        """Puts the issue in the ledger as a ticket, its one task, and its own goal."""
+        """Puts the issue, open, in the fake GitHub, and in the ledger as a ticket, that ticket's one task, and its goal."""
         ledger, tid = self.ledger(), key(number)
         ledger["tickets"][tid] = {"url": issue(number), "title": title, "origin": "new", "item": None, "active": True}
         work_ledger.add_task(ledger, tid, tid, work_ledger.ISSUE, issue(number), title, work_ledger.UNLABELED, LONG_AGO)
         ledger["tasks"][tid].update(goal={"key": tid, "source": "ticket", "evidence": "a test", "at": LONG_AGO},
                                     **({"opened_by_bot": True} if by_bot else {}))
         self.save("state", ledger)
+        author = ["Bot", "github-actions"] if by_bot else ["User", "owner"]
+        self.edit_issue(number, state="OPEN", author=author)
+
+    def edit_issue(self, number, **changes):
+        issues = self.gh.get("issues", {})
+        issues[issue(number)] = dict(issues.get(issue(number), {}), **changes)
+        self.write_gh(dict(self.gh, issues=issues))
 
     def edit(self, part, name, **changes):
         ledger = self.ledger()

@@ -67,6 +67,15 @@ class Repository:
             "... on CrossReferencedEvent { source { __typename ... on PullRequest { %s } } }" % issue_trust.PULL_FIELDS)
         return [e["source"] for e in events if e["source"]["__typename"] == "PullRequest"]
 
+    def reopened(self, number):
+        return [e["createdAt"] for e in self._issue_list(
+            number, "timelineItems(first: 100, after: $after, itemTypes: [REOPENED_EVENT])",
+            "... on ReopenedEvent { createdAt }")]
+
+    def comment_heads(self, number):
+        """Who wrote each comment, and when."""
+        return self._issue_list(number, "comments(first: 100, after: $after)", f"author {issue_trust.ACTOR} createdAt")
+
     def comments(self, number):
         return self._issue_list(number, "comments(first: 25, after: $after)", issue_trust.COMMENT_FIELDS)
 

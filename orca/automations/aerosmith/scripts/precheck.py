@@ -22,6 +22,7 @@ import time
 
 import aerosmith
 import github
+import issue_rounds
 import machine_gate
 import notion_source
 import own_work
@@ -68,6 +69,15 @@ def make_bot_issues_repairs(ledger, now):
     for tid, task in ledger["tasks"].items():
         if task["state"] == work_ledger.UNLABELED and work_ledger.is_bot_issue(task):
             work_ledger.open_repair(task, tid, now)
+
+
+def leave_queue(ledger):
+    """Takes each issue from GitHub that is no longer one to work on out of the queue. Its task stays open, and joins the
+    queue again when the issue is one to work on again."""
+    for bid, b in work_ledger.bundles(ledger, (work_ledger.QUEUED,)):
+        tid = work_ledger.issue_of(ledger, b)
+        if tid and not ledger["tickets"][tid].get("active"):
+            work_ledger.leave_queue(ledger, bid, "the issue was no longer one to work on before work started")
 
 
 def refresh_targets(cfg, ledger):
@@ -243,12 +253,22 @@ def triage_view(ledger):
 
 
 def idle_view(ledger):
-    """[{ticket, item, tasks}] of the tasks that stopped because no worker touched them, until the owner was asked."""
+    """[{ticket, item, tasks}] of the tasks that stopped because no worker touched them, until the owner was asked. An
+    issue from GitHub that stopped at any limit is there too, with why, and its last PR."""
     out = {}
     for tid, task in sorted(ledger["tasks"].items()):
         if work_ledger.stopped_idle(task) and not task["idle_told"]:
             out.setdefault(task["ticket"], []).append(tid)
-    return [{"ticket": t, "item": ledger["tickets"][t].get("item"), "tasks": tasks} for t, tasks in sorted(out.items())]
+    return [dict({"ticket": t, "item": ledger["tickets"][t].get("item"), "tasks": tasks}, **issue_stop(ledger, t))
+            for t, tasks in sorted(out.items())]
+
+
+def issue_stop(ledger, ticket):
+    task = ledger["tasks"].get(ticket)
+    if task is None:
+        return {}
+    prs = [b["pr"]["url"] for b in ledger["bundles"].values() if b["goal"] == ticket and b["pr"]]
+    return {"why": task["reason"], "pr": max(prs, key=github.pr_number, default=None)}
 
 
 def untold(state, key, fresh):
@@ -298,9 +318,16 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     bodies, added, changed = notion_source.take_in(home, cfg, ledger, edited, now)
     lost, given_up = check_workers(cfg, ledger, now)  # before check_issues and check_prs, which settle what it leaves
     make_bot_issues_repairs(ledger, now)
+    leave_queue(ledger)
     check_issues(cfg, ledger)
     refresh_targets(cfg, ledger)
-    events = lost + check_prs(cfg, ledger) + closed_targets(ledger)
+    events = lost + check_prs(cfg, ledger)
+    try:
+        issue_rounds.open_returned(cfg, ledger, now)
+        issue_rounds.stop_repeated(ledger, now)
+    except github.GhError as e:
+        raise Stop("github", str(e)) from None
+    events += closed_targets(ledger)
     notion_source.label_body_tasks(home, cfg, key, ledger, added, bodies)
 
     triage, idle = triage_view(ledger), idle_view(ledger)
