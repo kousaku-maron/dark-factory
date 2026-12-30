@@ -63,6 +63,12 @@ def check_issues(cfg, ledger):
                 raise Stop("github", str(e)) from None
 
 
+def make_bot_issues_repairs(ledger, now):
+    for tid, task in ledger["tasks"].items():
+        if task["state"] == work_ledger.UNLABELED and work_ledger.is_bot_issue(task):
+            work_ledger.open_repair(task, tid, now)
+
+
 def refresh_targets(cfg, ledger):
     """Reads again the goal PR of every goal with open tasks or a queued join_target bundle, so route sees it as it
     is now. A queued join_target bundle whose goal PR merged meanwhile opens a new PR on the branch it landed on
@@ -281,6 +287,7 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     ledger = copy.deepcopy(saved)
     bodies, added, changed = notion_source.take_in(home, cfg, ledger, edited, now)
     lost, given_up = check_workers(ledger, now)  # before the reads of GitHub, which settle the tasks and PRs it leaves
+    make_bot_issues_repairs(ledger, now)
     check_issues(cfg, ledger)
     refresh_targets(cfg, ledger)
     events = lost + check_prs(cfg, ledger) + closed_targets(ledger)
