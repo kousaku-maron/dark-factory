@@ -49,6 +49,25 @@ class Race(BotHome):
         then = time.time() - minutes_old * 60
         os.utime(path, (then, then))
 
+    def precheck_while(self, act, *, then="read_open", after=False):
+        """(exit code, stdout) of a precheck in which act runs once, right before it reads GitHub or later the quota, or
+        with after right after GitHub answered."""
+        module, name = {"read_open": (precheck.pr_search, "read_open"),
+                        "quota": (precheck.crazy_diamond, "resolve_worker_launch")}[then]
+        real, todo, out = getattr(module, name), [act], io.StringIO()
+
+        def slow(*args, **more):
+            now = todo.pop() if todo and more.get("check_quota", True) else lambda: None
+            if not after:
+                now()
+            found = real(*args, **more)
+            if after:
+                now()
+            return found
+        with mock.patch.object(module, name, slow), mock.patch.dict(os.environ, self.script_env()), \
+                contextlib.redirect_stdout(out):
+            return precheck.main(["--home", self.home]), out.getvalue()
+
 
 class Stops(Race):
     def github_fails(self, why):
@@ -114,20 +133,6 @@ class Events(Race):
 
     def pending(self):
         return [e["kind"] for e in (self.state_file("pending.json") or {"events": []})["events"]]
-
-    def precheck_while(self, act, *, then="read_open"):
-        """(exit code, stdout) of a precheck in which act runs once, while it reads GitHub or later the quota."""
-        module, name = {"read_open": (precheck.pr_search, "read_open"),
-                        "quota": (precheck.crazy_diamond, "resolve_worker_launch")}[then]
-        real, todo, out = getattr(module, name), [act], io.StringIO()
-
-        def slow(*args, **more):
-            if todo and more.get("check_quota", True):
-                todo.pop()()
-            return real(*args, **more)
-        with mock.patch.object(module, name, slow), mock.patch.dict(os.environ, self.script_env()), \
-                contextlib.redirect_stdout(out):
-            return precheck.main(["--home", self.home]), out.getvalue()
 
     def test_a_precheck_does_not_take_away_what_is_claimed_while_it_writes(self):
         self.age("pending.json")
