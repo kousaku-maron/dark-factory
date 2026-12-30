@@ -7,12 +7,15 @@
 Without it, the tests of an Automation set DARK_FACTORY_GATE, so that no worker they start waits for the memory of the
 machine they run on.
 """
+import contextlib
+import fcntl
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from unittest import mock
 
 LIB = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -41,12 +44,37 @@ class FakeMachine:
         with open(os.path.join(self.proc, name), "w", encoding="ascii") as f:
             f.write(text)
 
+    @contextlib.contextmanager
+    def time_flies(self):
+        """The clock of the gate runs a hundred times as fast, for a script that waits for its turn."""
+        stop = threading.Event()
+
+        def run():
+            while not stop.wait(0.1):
+                self.later(10)
+
+        clock = threading.Thread(target=run)
+        clock.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            clock.join()
+
     def later(self, seconds):
         path = os.path.join(self.gate, "worker-turn")
-        with open(path, encoding="utf-8") as f:
-            turn = json.load(f)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({k: v - seconds if k != "who" and v else v for k, v in turn.items()}, f)
+        if not os.path.isfile(path):  # nobody has asked yet, or breaks()
+            return
+        with open(path, "r+", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            turn = json.loads(f.read() or "null")
+            if not turn:
+                return
+            turn["until"] -= seconds
+            turn["short_since"] = {who: at - seconds for who, at in turn["short_since"].items()}
+            f.seek(0)
+            f.truncate()
+            json.dump(turn, f)
 
     def breaks(self):
         """The gate cannot use its file any more."""

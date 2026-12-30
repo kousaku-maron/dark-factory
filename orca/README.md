@@ -80,9 +80,9 @@ Every Automation starts with its precheck, on a schedule. The precheck is a prog
 aerosmith, moody-blues, and crazy-diamond start a worker only when the memory of the machine has room for it, however many workers other Automations, other bots, or you have started. `max_parallel_workers` stays the most that one Automation runs at once.
 
 - **There is room** when at least 3 GB are free: enough for one worker and one run of the tests. On Linux, programs must also wait for memory less than 5% of the time. The load of the CPU does not count.
-- **One at a time.** After a start, the next worker on the machine waits 60 seconds, because the memory of a new one shows only after a while. A precheck that wakes an agent to start a worker keeps the turn for it, for 2 minutes at most.
+- **One at a time.** After a start, the next worker on the machine waits 60 seconds, because the memory of a new one shows only after a while. A precheck that wakes an agent to start a worker keeps the turn for it, for 2 minutes at most, and that worker starts even when the memory got short in the meantime. The agent of aerosmith, whose precheck runs only every half hour, waits up to 90 seconds for its turn.
 - **Without room, the work stays in the queue** and wakes no agent. The first precheck that finds room starts it. No worker that runs is stopped.
-- **An Automation none of whose workers run** waits 30 minutes at most, or it would never start on a machine that is always short of memory. Then it starts one worker all the same, and the 30 minutes begin again for all.
+- **An Automation none of whose workers run** waits for memory for 30 minutes at most, or it would never start on a machine that is always short of it. Then it starts one worker all the same. Each Automation has its own 30 minutes, which count only while none of its workers run.
 - **When the memory cannot be read, or this check itself fails**, workers start as if there were room, up to `max_parallel_workers`. The precheck says so.
 
 Before you start a worker by hand, ask in the same way. The command prints one line with the reason, and exits 0 when a worker may start and 1 when it has to wait. After a 0, the next worker waits 60 seconds. With `--look` it only answers.

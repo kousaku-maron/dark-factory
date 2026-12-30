@@ -104,8 +104,8 @@ import sys
 import ci_wait
 import cli_args
 import crazy_diamond
-import machine_gate
 import github
+import machine_gate
 import outlook
 import pr_holds
 import reply_leftovers

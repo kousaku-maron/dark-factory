@@ -459,6 +459,7 @@ class Memory:
 @dataclasses.dataclass(frozen=True)
 class WorkerAnswer(Answer):
     memory: Memory | None = None
+    soon: bool = False  # there is room, and only the turn of another one is in the way, for minutes at most
 
     def __str__(self):
         free = f" ({self.memory.free / 2 ** 30:.1f} GB free)" if self.memory else ""
@@ -468,10 +469,10 @@ class WorkerAnswer(Answer):
 @dataclasses.dataclass(frozen=True)
 class Turn:
     """What the last one that asked left. Until `until`, only `who` may start a worker, or nobody when who is None,
-    because one has just started. short_since: since when each look has found the memory short, or None."""
+    because one has just started. short_since: since when each Automation with no worker has found the memory short."""
     who: str | None = None
     until: float = 0
-    short_since: float | None = None
+    short_since: dict = dataclasses.field(default_factory=dict)
 
 
 def read_memory():
@@ -486,32 +487,35 @@ def decide_worker(step, turn, who, idle, memory, now, limits=LIMITS):
     only waits until the memory of a new worker shows."""
     if memory is None:
         return WorkerAnswer(True, "the free memory cannot be read"), turn
-    short = (f"less than {limits.worker_memory / 2 ** 30:.0f} GB of memory is free" if memory.free < limits.worker_memory else
+    need = limits.worker_memory
+    short = (f"less than {need / 2 ** 30:.0f} GB of memory is free" if memory.free < need else
              "programs wait for memory" if (memory.pressure or 0) >= limits.room["psi"][1] else None)
-    known = turn.short_since is not None and turn.short_since <= now
-    turn = dataclasses.replace(turn, short_since=None if not short else turn.short_since if known else now)
+    since, others = min(now, turn.short_since.get(who, now)), {k: v for k, v in turn.short_since.items() if k != who}
+    turn = dataclasses.replace(turn, short_since={**others, who: since} if short and idle else others)
     # A turn that starts in the future is of before the clock went back, and counts no more.
     kept = turn.until - max(limits.worker_turn, limits.start_gap) <= now < turn.until
     mine = who is not None and turn.who == who
     if kept and not mine:
         why = "another Automation is about to start one" if turn.who else "another one has only just started"
-        return WorkerAnswer(False, why, memory), turn
+        return WorkerAnswer(False, why, memory, soon=not short), turn
     if step == RESERVE and mine and turn.until <= now < turn.until + limits.worker_turn:
         return WorkerAnswer(False, "its last turn ran out unused, so others come first", memory), turn
-    if short and not (idle and now - turn.short_since >= limits.worker_longest_wait):
+    # Its own turn is a promise: the agent it woke takes memory too, and would be refused for that again and again.
+    if short and not (kept or idle and now - since >= limits.worker_longest_wait):
         return WorkerAnswer(False, short, memory), turn
-    if step == START:  # after a start with short memory the long wait begins again, for all
-        turn = Turn(None, now + limits.start_gap, now if short else None)
-    elif step == RESERVE and not (kept and mine):  # asking again makes its own turn no longer
+    if step == START:
+        turn = Turn(None, now + limits.start_gap, others)
+    elif step == RESERVE and not kept:  # asking again makes its own turn no longer
         turn = dataclasses.replace(turn, who=who, until=now + limits.worker_turn)
-    return WorkerAnswer(True, "memory was short for too long" if short else "there is room", memory), turn
+    why = "it is its turn" if kept else "memory was short for too long" if short else "there is room"
+    return WorkerAnswer(True, why, memory), turn
 
 
 def ask_for_worker(step, who=None, idle=False, place=None, read=read_memory, limits=LIMITS, wall=time.time):
     """The WorkerAnswer to whether one more AI worker may start now. who: the folder an Automation keeps its state in,
     which RESERVE needs. idle: it has work, and none of its workers run. Then short memory keeps it waiting for
-    worker_longest_wait at most, or it would never start on a machine that has no more memory to give. Never waits
-    longer than a moment, and never raises."""
+    worker_longest_wait, and no longer, or it would never start on a machine that has no more memory to give. Never
+    waits longer than a moment, and never raises."""
     if os.environ.get(SKIP):
         return WorkerAnswer(True, f"{SKIP} is set")
     place, who = place or Place(), who and os.path.realpath(who)
@@ -527,7 +531,7 @@ def ask_for_worker(step, who=None, idle=False, place=None, read=read_memory, lim
             _lock_soon(f)
             f.seek(0)
             saved = _parse(f.read())
-            answer, turn = decide_worker(step, Turn(saved.get("who"), saved.get("until", 0), saved.get("short_since")),
+            answer, turn = decide_worker(step, Turn(saved.get("who"), saved.get("until", 0), saved.get("short_since", {})),
                                          who, idle, memory, wall(), limits)
             if step != LOOK:
                 f.truncate(0)

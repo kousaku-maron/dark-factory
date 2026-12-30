@@ -201,9 +201,9 @@ class OneMachine(unittest.TestCase):
     def asks_and_starts_none(self, first, second):
         self.assertEqual(first.precheck().returncode, 0)
         self.assertEqual(second.precheck().returncode, 1)
-        self.machine.later(119)
+        self.machine.later(80)  # not 119: the clock of this machine goes on as well
         self.assertEqual(second.precheck().returncode, 1)
-        self.machine.later(1)
+        self.machine.later(40)
         self.assertEqual(second.precheck().returncode, 0)
         self.assertEqual(len(second.start_all()), 1)
 

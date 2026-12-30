@@ -26,8 +26,7 @@ class Memory(test_stack_order.TurnCase):
 
     def later(self, minutes=1):
         """The PRs that got a worker that much later, or None when no agent woke."""
-        if os.path.exists(os.path.join(self.machine.gate, "worker-turn")):
-            self.machine.later(60 * minutes)
+        self.machine.later(60 * minutes)
         r = self.precheck(*NODES)
         self.assertIn(r.returncode, (0, 1), r.stderr)
         self.said = r.stdout
@@ -49,13 +48,19 @@ class Memory(test_stack_order.TurnCase):
         self.assertEqual(self.later(), [2])
         self.assertIn("less than 3 GB of memory is free 3", self.machine.report())
 
-    def test_next_starts_none_when_memory_got_short_after_the_precheck(self):
+    def test_the_agent_that_the_precheck_wakes_starts_one_although_it_takes_memory_itself(self):
         self.assertEqual(self.precheck(*NODES).returncode, 0)
+        self.machine.memory(2.9)
+        self.assertEqual([self.numbered(record["key"]) for record in self.start_all()], [1])
+
+    def test_an_agent_that_comes_too_late_for_its_turn_starts_none_without_room(self):
+        self.assertEqual(self.precheck(*NODES).returncode, 0)
+        self.machine.later(120)
         self.machine.memory(2.9)
         r = self.run_script("state.py", "next")
         self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"{NO_ROOM}; 3 PRs wait for the next precheck\n"))
         self.machine.memory(8)
-        self.assertEqual(self.later(), [1])
+        self.assertEqual(self.later(minutes=2), [1])
 
     def test_when_none_runs_one_starts_after_half_an_hour_also_without_room(self):
         self.machine.memory(1)

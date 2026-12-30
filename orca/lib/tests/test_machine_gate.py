@@ -309,12 +309,29 @@ class AskForWorker(Case):
         self.assert_starts(self.ask(RESERVE, "a"))
         self.assertEqual(self.ask(RESERVE, "b"), self.OTHER_TURN)
         self.assertEqual(self.ask(START), self.OTHER_TURN)
-        self.assert_starts(self.ask(START, "a", after=119))
+        self.assert_starts(self.ask(START, "a", after=119), "it is its turn")
         self.assertEqual(self.ask(START, "a"), self.JUST_STARTED)
+
+    def test_the_agent_that_a_precheck_wakes_gets_its_worker_although_it_takes_memory_itself(self):
+        self.ask(RESERVE, "a", idle=True)
+        self.assert_starts(self.ask(START, "a", self.SHORT, after=30, idle=True), "it is its turn")
+
+    def test_after_its_turn_it_needs_memory_as_the_others_do(self):
+        self.ask(RESERVE, "a")
+        self.assertEqual(self.ask(START, "a", self.SHORT, after=120), self.WAITS_FOR_MEMORY)
+
+    def test_soon_says_that_only_the_turn_of_another_is_in_the_way(self):
+        def soon(memory=self.ROOM):
+            return machine_gate.ask_for_worker(LOOK, "b", False, self.place, lambda: memory, wall=lambda: self.now).soon
+
+        self.assertFalse(soon())
+        for step in (RESERVE, START):
+            self.ask(step, "a")
+            self.assertEqual((soon(), soon(self.SHORT)), (True, False))
 
     def test_a_turn_that_is_not_used_ends_and_then_goes_to_another(self):
         self.assert_starts(self.ask(RESERVE, "a"))
-        self.assert_starts(self.ask(RESERVE, "a", after=119))
+        self.assert_starts(self.ask(RESERVE, "a", after=119), "it is its turn")
         self.assertEqual(self.ask(RESERVE, "a", after=1),
                          Answer(False, "its last turn ran out unused, so others come first"))
         self.assert_starts(self.ask(RESERVE, "b"))
@@ -323,10 +340,6 @@ class AskForWorker(Case):
         self.ask(RESERVE, "a")
         self.assert_starts(self.ask(START, "a", after=120))
 
-    def test_a_reserved_turn_does_not_help_when_memory_got_short(self):
-        self.ask(RESERVE, "a")
-        self.assertEqual(self.ask(START, "a", self.SHORT), self.WAITS_FOR_MEMORY)
-
     def test_a_look_leaves_nothing(self):
         self.assert_starts(self.ask(LOOK))
         self.assert_starts(self.ask(LOOK))
@@ -334,20 +347,26 @@ class AskForWorker(Case):
         self.assertEqual(self.ask(LOOK), self.JUST_STARTED)
         self.assertIn("1 AI workers started", machine_gate.report(self.place))
 
-    def test_with_no_worker_of_its_own_it_waits_for_memory_half_an_hour_at_most(self):
+    def test_with_no_worker_of_its_own_it_waits_for_memory_half_an_hour_and_no_longer(self):
         self.ask(RESERVE, "a", self.SHORT, idle=True)
         self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=1799, idle=True), self.WAITS_FOR_MEMORY)
-        self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=1), self.WAITS_FOR_MEMORY)
-        self.assert_starts(self.ask(RESERVE, "a", self.SHORT, idle=True), "memory was short for too long")
-        self.assert_starts(self.ask(START, "a", self.SHORT, after=30, idle=True), "memory was short for too long")
-        # The next one waits as long again, so these starts do not pile up.
-        self.assertEqual(self.ask(START, "b", self.SHORT, after=1799, idle=True), self.WAITS_FOR_MEMORY)
-        self.assert_starts(self.ask(START, "b", self.SHORT, after=1, idle=True), "memory was short for too long")
+        self.assert_starts(self.ask(RESERVE, "a", self.SHORT, after=1, idle=True), "memory was short for too long")
+        self.assert_starts(self.ask(START, "a", self.SHORT, after=30, idle=True), "it is its turn")
+        self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=1800, idle=True), self.WAITS_FOR_MEMORY)
 
-    def test_the_half_hour_begins_again_when_there_was_room(self):
-        self.ask(RESERVE, "a", self.SHORT, idle=True)
-        self.ask(START, "b", after=1700)
-        self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=100, idle=True), self.WAITS_FOR_MEMORY)
+    def test_each_automation_has_a_half_hour_of_its_own(self):
+        for who in "ab":
+            self.assertEqual(self.ask(RESERVE, who, self.SHORT, idle=True), self.WAITS_FOR_MEMORY)
+        self.assert_starts(self.ask(START, "a", self.SHORT, after=1800, idle=True), "memory was short for too long")
+        self.assertEqual(self.ask(START, "b", self.SHORT, idle=True), self.JUST_STARTED)
+        self.assert_starts(self.ask(START, "b", self.SHORT, after=60, idle=True), "memory was short for too long")
+
+    def test_the_half_hour_begins_again_when_there_was_room_or_a_worker_ran(self):
+        for memory, idle in ((self.ROOM, True), (self.SHORT, False)):
+            with self.subTest(memory=memory, idle=idle):
+                self.ask(START, "a", self.SHORT, after=60, idle=True)
+                self.ask(START, "a", memory, after=1700, idle=idle)
+                self.assertEqual(self.ask(START, "a", self.SHORT, after=100, idle=True), self.WAITS_FOR_MEMORY)
 
     def test_a_clock_that_goes_back_stops_nobody(self):
         self.ask(START, "a", self.SHORT)

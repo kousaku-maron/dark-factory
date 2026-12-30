@@ -17,7 +17,8 @@
     state.py [--home DIR] answer <goal> merge|new        the owner's answer to a route's ask (goal: pr#N, or the
                                                          ticket id): join that PR, or make a new bundle and PR
     state.py [--home DIR] next [--agent ID]              starts the oldest queued bundle if a slot is free and
-                                                         machine_gate.py says that a worker may start
+                                                         machine_gate.py says that a worker may start; waits up to
+                                                         90 seconds while another one has only just started
     state.py [--home DIR] started <bundle> --run R --dispatch D [--item N]
                                                          records the worker of the run of a bundle `next` started; exit
                                                          1 when that run was given up or has another worker, and this
@@ -43,6 +44,7 @@
 import json
 import os
 import sys
+import time
 
 import aerosmith
 import github
@@ -58,6 +60,7 @@ USAGE = __doc__.split("\n\n", 1)[1]
 # What a report makes of a task of its run is IN_PR, OPEN (for a later bundle), STOPPED, or RETARGET (open, no goal). A
 # task the worker did not touch is LEFT (open) or, after MAX_UNTOUCHED such workers, IDLE (stopped).
 LEFT, IDLE, RETARGET = "left", "idle", "retarget"
+TURN_SECONDS = 90  # for wait_for_turn. An agent may stop a command after 2 minutes
 MUST_FIX, TRY_AGAIN = 3, 4  # the exit codes of a `done` that recorded the report and is not finished
 
 
@@ -315,6 +318,7 @@ def next_bundle(home, state, agent=None):
     cfg = aerosmith.load_config(home)
     worker_launch = aerosmith.resolve_worker_launch(cfg, home, agent=agent)
     limit = cfg.max_parallel_workers
+    wait_for_turn(cfg, state)
     with state_writer.locked(state) as writer:  # after the resolve: agy takes seconds, and others write meanwhile
         ledger = work_ledger.read_ledger(state)
         running, queued = (work_ledger.bundles(ledger, (work_ledger.RUNNING,)),
@@ -331,6 +335,18 @@ def next_bundle(home, state, agent=None):
         writer.write_ledger(ledger)
     return emit(dict(bundle_view(ledger, bid), fix_comments=cfg.post_fix_comments and bool(b["pr"]),
                      **worker_launch))
+
+
+def wait_for_turn(cfg, state):
+    """While a worker that another Automation or this one started keeps the turn, and there is memory. The next precheck
+    comes only after half an hour, so that a bundle that waited for it would hardly ever run beside another one."""
+    ledger = work_ledger.read_ledger(state)
+    running, queued = (len(work_ledger.bundles(ledger, (s,))) for s in (work_ledger.RUNNING, work_ledger.QUEUED))
+    if not queued or running >= cfg.max_parallel_workers:
+        return
+    stop_at = time.monotonic() + TURN_SECONDS
+    while time.monotonic() < stop_at and machine_gate.ask_for_worker(machine_gate.LOOK, cfg.state_dir).soon:
+        time.sleep(1)
 
 
 def next_cmd(home, state, args):
