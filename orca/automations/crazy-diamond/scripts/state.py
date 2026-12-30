@@ -7,7 +7,8 @@
     state.py [--home DIR] route <event key>                       sends a claimed event to the owner, the PR's
                                                                   running worker, or the PR's queued record
     state.py [--home DIR] next [--agent ID]                        starts the oldest queued PR that may start, if a
-                                                                  slot is free; outlook.py says which may
+                                                                  slot is free and machine_gate.py says that a worker
+                                                                  may start; outlook.py says which PR may
     state.py [--home DIR] started <pr key> --run R --dispatch D [--item N]
                                                                   records a running worker's dispatch and item;
                                                                   exit 1 when run R is no longer the PR's worker,
@@ -103,6 +104,7 @@ import sys
 import ci_wait
 import cli_args
 import crazy_diamond
+import machine_gate
 import github
 import outlook
 import pr_holds
@@ -206,7 +208,7 @@ def read_quota_before_lock(cfg, home, agent):
 
 def next_worker(cfg, state, writer, home, agent=None):
     """Marks the oldest queued PR that may start running and prints its record, with the head and base the precheck
-    last read; exit 1 when none is queued, no slot is free, or no queued PR may start."""
+    last read; exit 1 when none is queued, no slot is free, no queued PR may start, or machine_gate.py says to wait."""
     now = state_files.utcnow()
     board = outlook.load(cfg, state, now)
     workers, heads, queue = board.workers, board.heads, board.queue()
@@ -226,6 +228,10 @@ def next_worker(cfg, state, writer, home, agent=None):
     except crazy_diamond.ConfigError as e:
         print(e, file=sys.stderr)
         raise SystemExit(10) from None
+    gate = machine_gate.ask_for_worker(machine_gate.START, cfg.state_dir, idle=not board.running())
+    if not gate.start:
+        print(f"{len(queue)} queued, none can start: {gate}", file=sys.stderr)
+        return 1
     head = heads.get(key) or {}
     first_ev_sha = ((workers[key].get("events") or [{}])[0].get("pr") or {}).get("head_sha")
     start_head_sha = head.get("head_sha") or first_ev_sha

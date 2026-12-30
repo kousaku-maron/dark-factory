@@ -16,7 +16,8 @@
     state.py [--home DIR] route                          puts every goal's open tasks in a bundle; prints where
     state.py [--home DIR] answer <goal> merge|new        the owner's answer to a route's ask (goal: pr#N, or the
                                                          ticket id): join that PR, or make a new bundle and PR
-    state.py [--home DIR] next [--agent ID]              starts the oldest queued bundle if a slot is free
+    state.py [--home DIR] next [--agent ID]              starts the oldest queued bundle if a slot is free and
+                                                         machine_gate.py says that a worker may start
     state.py [--home DIR] started <bundle> --run R --dispatch D [--item N]
                                                          records the worker of the run of a bundle `next` started; exit
                                                          1 when that run was given up or has another worker, and this
@@ -45,6 +46,7 @@ import sys
 
 import aerosmith
 import github
+import machine_gate
 import pr_links
 import routing
 import state_files
@@ -307,7 +309,8 @@ def bundle_view(ledger, bid):
 
 
 def next_bundle(home, state, agent=None):
-    """Marks the oldest queued bundle running and prints it; exit 1 when none is queued or no slot is free.
+    """Marks the oldest queued bundle running and prints it; exit 1 when none is queued, no slot is free, or
+    machine_gate.py says to wait.
     fix_comments says whether `done` will comment on the fixes, which the worker then reports."""
     cfg = aerosmith.load_config(home)
     worker_launch = aerosmith.resolve_worker_launch(cfg, home, agent=agent)
@@ -320,6 +323,9 @@ def next_bundle(home, state, agent=None):
             return fail("no bundle is queued")
         if len(running) >= limit:
             return fail(f"all {limit} worker slots are busy; {len(queued)} queued")
+        gate = machine_gate.ask_for_worker(machine_gate.START, cfg.state_dir, idle=not running)
+        if not gate.start:
+            return fail(f"{len(queued)} queued: {gate}")
         bid, b = queued[0]
         b.update(state=work_ledger.RUNNING, dispatch=None, started_at=state_files.now_iso())
         writer.write_ledger(ledger)

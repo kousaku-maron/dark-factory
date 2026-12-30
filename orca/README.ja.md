@@ -75,6 +75,26 @@ Automation の実行は、伝えることを Orca の item にだけ書く。チ
 
 ![1回の実行。プログラムの precheck が、決めた時刻に Notion や GitHub を読む。することがなければ、そこで終わり、AI は起きない。することがあるか、誤りで止まったときは、AI のエージェント（The agent）が起きて仕事を分ける。プログラムの待ちの列（Queue）が、始めてよいものを1つ選ぶ。AI の worker がその仕事をして、エージェントに報告する。人の判断が要るときは、エージェントが Orca の item で聞き（Needs you）、人の答えがエージェントに戻る。](./assets/one-run.svg)
 
+### worker をもう1人始めるメモリがあるか
+
+aerosmith、moody-blues、crazy-diamond は、マシンのメモリに空きがあるときだけ worker を始める。ほかの Automation、ほかのボット、人が手で始めた worker が何人いても、見るのは空きだけ。`max_parallel_workers` は、1つの Automation が同時に動かす数の上限のまま。
+
+- **空きがある**とは、3 GB 以上空いていること。worker 1人と、テスト1回分にあたる。Linux では、プログラムがメモリを待っている時間が 5% 未満であることも要る。CPU の混み具合は見ない。
+- **一度に1人ずつ。** 1人始めたら、そのマシンの次の worker は 60 秒待つ。始めたばかりの worker のメモリは、少したたないと数字に出ないため。worker を始めるためにエージェントを起こした precheck は、そのエージェントのために順番を取っておく。長くて 2 分。
+- **空きがなければ、仕事は待ち行列に残り**、エージェントは起きない。空きを見つけた最初の precheck が始める。動いている worker は止めない。
+- **自分の worker が1人も動いていない Automation** が待つのは、長くて 30 分。いつもメモリが足りないマシンで、永久に始まらなくなるのを防ぐため。30 分たつと空きがなくても1人始め、全員の 30 分を数え直す。
+- **メモリを読めないときや、この確認そのものが壊れたとき**は、空きがあるときと同じように、`max_parallel_workers` まで始める。precheck がそのことを出力する。
+
+手で worker を始める前にも、同じように聞ける。コマンドは理由を1行で出し、始めてよければ 0、待つなら 1 で終わる。0 のあと、次の worker は 60 秒待つ。`--look` を付けると、答えるだけで何も残さない。
+
+```bash
+python3 orca/lib/machine_gate.py worker          # このリポジトリで動かす
+python3 orca/lib/machine_gate.py worker --look
+python3 orca/lib/machine_gate.py report          # 始めた数、待った回数とその理由
+```
+
+環境変数 `DARK_FACTORY_GATE=off` で、この確認を切れる。数値は [`machine_gate.py`](./lib/machine_gate.py) の先頭の `Limits` にある。
+
 ### 検証と修正の繰り返し
 
 crazy-diamond が push すると、新しい commit がまた CI と検証に戻る。1つの PR に push する回数の上限は、既定では、moody-blues の指摘で2回、ボットのコメントで5回、コンフリクト、CI の失敗、人のコメントでそれぞれ10回、全部で20回。ほかの誰かが push すると、0から数え直す。moody-blues は、`pass` も `fail` も Orca の item で人に知らせるだけで、質問はしない。点線をつなぐと、crazy-diamond が指摘を直し、決められないものだけを人に聞く。つながないときは、指摘をどうするかを人が決める。

@@ -189,7 +189,7 @@ Two separate questions decide when a PR gets its worker. `state.py show` prints 
 
 moody-blues reads the crazy-diamond states from the file `crazy_diamond_outlook` names, and runs nothing of crazy-diamond. Without the setting, no PR waits for crazy-diamond. Single PRs, separate stacks, and PRs on the same base branch never wait for each other. Neither do PRs stacked on each other in a circle, and a PR from a fork counts as below nothing.
 
-**Is there a free slot?** `max_parallel_workers` is only a safety valve for the computer and the usage quota, never a way to put PRs in order. A PR that may start and finds no free slot stays in line. The next precheck after a worker ends starts the PR that has waited longest, and does not wait for the other workers. One PR never has two workers.
+**Is there a free slot?** `max_parallel_workers` is only a safety valve for the computer and the usage quota, never a way to put PRs in order. A PR that may start and finds no free slot stays in line. The next precheck after a worker ends starts the PR that has waited longest, and does not wait for the other workers. One PR never has two workers. A PR with a free slot also waits until [there is memory for one more worker](../../README.md#is-there-memory-for-one-more-worker).
 
 ### When the state of crazy-diamond cannot be read
 
@@ -436,8 +436,8 @@ When `state/moody-blues/seen.json` does not exist, the first run records the cur
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Found PRs to verify and a free slot, or has to tell you about a missing skill or an unreadable `outlook.json`, and wrote `state/moody-blues/pending.json` (with `--dry-run`, it would be written) |
-| 1 | Nothing to do, no free slot, busy (`pending.json` is younger than 15 minutes, or another command holds `state.lock` for over 10 seconds), or baseline recorded |
+| 0 | Found PRs to verify, a free slot, and memory for a worker, or has to tell you about a missing skill or an unreadable `outlook.json`, and wrote `state/moody-blues/pending.json` (with `--dry-run`, it would be written) |
+| 1 | Nothing to do, no free slot, no memory for a worker, busy (`pending.json` is younger than 15 minutes, or another command holds `state.lock` for over 10 seconds), or baseline recorded |
 | 2 | Usage error |
 | 10 | Config error (also `report_to: github` with a public repository), invalid `seen.json`, or repository not found / inaccessible |
 | 11 | `gh` is not logged in |
@@ -471,7 +471,7 @@ python3 scripts/moody-blues/state.py --home . earlier-findings <OWNER/REPO> <PR_
 python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUMBER> <SHA>
 ```
 
-`next` marks the first PR of `pending.json` running in `workers.json` and prints what its worker needs, or exits `1` when no PR is left or no slot is free. When `pending.json` has `outlook_unreadable`, it prints only that, until `ack-outlook-unreadable` marks it reported. `started` records the worker's dispatch, and `done` deletes the record. Both exit `1` and change nothing when `<run>` is no longer the PR's worker.
+`next` marks the first PR of `pending.json` running in `workers.json` and prints what its worker needs, or exits `1` when no PR is left, no slot is free, or a worker has to wait for memory. When `pending.json` has `outlook_unreadable`, it prints only that, until `ack-outlook-unreadable` marks it reported. `started` records the worker's dispatch, and `done` deletes the record. Both exit `1` and change nothing when `<run>` is no longer the PR's worker.
 
 `write-original` saves [the original](#originals) from `--input-file` or stdin and prints its path. It exits `0` on success, `3` when that original already exists, `1` when the input is no JSON, the review has no folder, or `<run>` is no longer the PR's worker, and `2` on usage error.
 

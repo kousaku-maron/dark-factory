@@ -191,7 +191,7 @@ class Outlook:
         """{key: why} of the queued PRs: what each waits for, or that only the limit on workers keeps it."""
         running, limit = self.running(), self.cfg.max_parallel_workers
         slot = (f"ready: waits for a free slot, {running} of {limit} workers run" if running >= limit
-                else "ready: starts with the next `state.py next`")
+                else "ready: starts with the next `state.py next` that has memory for it")
         return {key: blocker or slot for key, blocker in self.queue()}
 
 

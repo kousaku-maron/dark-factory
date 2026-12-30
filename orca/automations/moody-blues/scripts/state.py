@@ -2,6 +2,7 @@
 """The state and immutable verification artifacts of moody-blues.
 
     state.py [--home DIR] next                                     starts the next PR of pending.json if a slot is free
+                                                                   and machine_gate.py says that a worker may start
     state.py [--home DIR] started <pr key> --run R --dispatch D [--item N]
                                                                    records a running worker's dispatch and item; exit 1
                                                                    when run R is no longer the PR's worker, which must
@@ -38,6 +39,7 @@ import artifact_fields
 import artifact_input
 import artifact_store
 import cli_args
+import machine_gate
 import moody_blues
 import state_files
 import state_writer
@@ -55,7 +57,7 @@ def emit(data):
 
 def next_worker(state, writer, artifacts_dir):
     """Marks the first PR of pending.json that still needs one running, and prints what its worker needs; exit 1 when
-    there is none or no slot is free."""
+    there is none, no slot is free, or machine_gate.py says to wait."""
     pending = state_files.read_json(state.pending)
     if pending is None:
         print("nothing pending", file=sys.stderr)
@@ -75,6 +77,10 @@ def next_worker(state, writer, artifacts_dir):
             continue
         if running >= pending["max_parallel_workers"]:
             why = f"all {running} worker slots are busy; {len(prs)} PRs wait for the next precheck"
+            break
+        gate = machine_gate.ask_for_worker(machine_gate.START, state.dir, idle=not running)
+        if not gate.start:
+            why = f"{gate}; {len(prs)} PRs wait for the next precheck"
             break
         prs.pop(0)
         failures = record.get("failures", 0) if record.get("head_sha") == pr["head_sha"] else 0

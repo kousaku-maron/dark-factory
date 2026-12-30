@@ -75,6 +75,26 @@ Every Automation starts with its precheck, on a schedule. The precheck is a prog
 
 ![The precheck, a program, runs on a schedule and reads Notion or GitHub. When there is nothing to do, the run ends there and no AI wakes up. When there is work, or an error stopped the precheck, the agent wakes and sorts the work. The queue, a program, picks one that may start, and a worker, an AI, does that work and reports to the agent. When the agent needs you, it asks on the Orca item, and your answer goes back to it.](./assets/one-run.svg)
 
+### Is there memory for one more worker
+
+aerosmith, moody-blues, and crazy-diamond start a worker only when the memory of the machine has room for it, however many workers other Automations, other bots, or you have started. `max_parallel_workers` stays the most that one Automation runs at once.
+
+- **There is room** when at least 3 GB are free: enough for one worker and one run of the tests. On Linux, programs must also wait for memory less than 5% of the time. The load of the CPU does not count.
+- **One at a time.** After a start, the next worker on the machine waits 60 seconds, because the memory of a new one shows only after a while. A precheck that wakes an agent to start a worker keeps the turn for it, for 2 minutes at most.
+- **Without room, the work stays in the queue** and wakes no agent. The first precheck that finds room starts it. No worker that runs is stopped.
+- **An Automation none of whose workers run** waits 30 minutes at most, or it would never start on a machine that is always short of memory. Then it starts one worker all the same, and the 30 minutes begin again for all.
+- **When the memory cannot be read, or this check itself fails**, workers start as if there were room, up to `max_parallel_workers`. The precheck says so.
+
+Before you start a worker by hand, ask in the same way. The command prints one line with the reason, and exits 0 when a worker may start and 1 when it has to wait. After a 0, the next worker waits 60 seconds. With `--look` it only answers.
+
+```bash
+python3 orca/lib/machine_gate.py worker          # in this repository
+python3 orca/lib/machine_gate.py worker --look
+python3 orca/lib/machine_gate.py report          # how many started, how often one had to wait, and why
+```
+
+`DARK_FACTORY_GATE=off` in the environment turns the check off. The numbers are in `Limits` at the top of [`machine_gate.py`](./lib/machine_gate.py).
+
 ### Verifying and fixing repeat
 
 When crazy-diamond pushes, the new commit goes back to CI and verification. By default, it pushes to one pull request at most 2 times for moody-blues findings, 5 for comments from bots, 10 each for conflicts, CI failures, and comments from people, and 20 in all. The count starts again from 0 when someone else pushes. moody-blues tells you about a `pass` and a `fail` on the Orca item, and asks nothing. With the dotted arrow set up, crazy-diamond fixes the findings and asks you about the ones it cannot decide. Without it, you decide what to do about them.

@@ -111,7 +111,7 @@ When the owner answers on the item, run `python3 S/state.py answer <goal> merge`
 
 ## 5. Start the next workers
 
-Run at most the config's `max_parallel_workers` workers at once. Bundles over the limit stay queued and start oldest first on a later run once a worker frees up. Do not create items for queued bundles.
+Run at most the config's `max_parallel_workers` workers at once. Bundles over the limit stay queued and start oldest first on a later run once a worker frees up. `next` also exits 1 while a worker has to wait for memory or has only just started, and says so: the bundle stays queued, and a later run starts it. Do not try again in this run, and do not start one without `next`. Do not create items for queued bundles.
 
 Repeat `python3 S/state.py next` until its exit code is 1 (both `precheck.py` and `state.py next` accept `--agent <agent>` to pick or override the agent). Each time it exits 0, start the bundle in its JSON output (`bundle`, `goal`, `mode`, `base`, `before`, `target` (the goal PR as gh last read it), `ticket`, `url`, `title`, `item` (the lead ticket's), `tickets` (each ticket's `url` and `item`), `run`, `pr`, `tasks` (each with its `ticket` and `goal`), `fix_comments` (whether `done` will comment on the PR at the line of each fix), and when resolved, `worker_model` and `worker_start_args`). `next` marks it running, and `run` names this start, so no bundle starts twice. A run that has no worker recorded 15 minutes later is given up, and the bundle is queued again. A bundle with a `pr` already has an open PR: its worker adds `tasks` to that PR.
 

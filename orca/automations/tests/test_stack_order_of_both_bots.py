@@ -1,7 +1,9 @@
-"""Tests that moody-blues waits for the real crazy-diamond, and that the two never wait for each other.
+"""Tests that moody-blues waits for the real crazy-diamond, that the two never wait for each other, and that only one of
+the two starts a worker when both ask at the same moment.
 
 Each bot runs its own scripts, its own fake gh, and its own fake orca, in a home of its own. Only the files that connect
 them go across: crazy-diamond's outlook.json and moody-blues' artifacts."""
+import concurrent.futures
 import datetime
 import importlib.util
 import json
@@ -12,6 +14,8 @@ import time
 import unittest
 
 AUTOMATIONS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.join(AUTOMATIONS, "..", "lib", "tests"))
+import fake_machine  # noqa: E402
 
 
 def stack_order_tests(bot):
@@ -153,6 +157,55 @@ class BothBots(unittest.TestCase):
         self.crazy_tick()
         self.assertIn(1, self.moody_tick())
         self.assertIsNone(self.moody.artifact(1, 3))
+
+
+class OneMachine(unittest.TestCase):
+    """Both bots have a PR for a worker, and the machine has room."""
+
+    def setUp(self):
+        self.machine = fake_machine.FakeMachine(self, free=8)
+        self.bots = crazy.StackCase(), moody.TurnCase()
+        for bot in self.bots:
+            self.addCleanup(bot.doCleanups)
+            bot.setUp()
+        crazy_diamond, moody_blues = self.bots
+        crazy_diamond.baseline(*crazy.stack(1))
+        crazy_diamond.set_prs(*crazy.stack(1, pr1=crazy.CONFLICT))
+        self.assertEqual(crazy_diamond.precheck().returncode, 0)
+        crazy_diamond.route_all()
+        moody_blues.gh["prs"] = moody.stack(1)
+
+    def ask_at_once(self):
+        """The bots whose precheck wakes an agent, and the others."""
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            codes = list(pool.map(lambda bot: bot.precheck().returncode, self.bots))
+        return ([bot for bot, code in zip(self.bots, codes) if code == 0],
+                [bot for bot, code in zip(self.bots, codes) if code == 1])
+
+    def test_when_both_ask_at_once_one_starts_a_worker_and_the_other_a_minute_later(self):
+        [first], [second] = self.ask_at_once()
+        r = second.run_script("state.py", "next")
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertEqual(len(first.start_all()), 1)
+        self.assertEqual(second.precheck().returncode, 1)
+        self.machine.later(60)
+        self.assertEqual(second.precheck().returncode, 0)
+        self.assertEqual(len(second.start_all()), 1)
+
+    def test_a_bot_that_asks_and_starts_none_stops_the_other_for_two_minutes_at_most(self):
+        for first, second in ((0, 1), (1, 0)):
+            with self.subTest(first=("crazy-diamond", "moody-blues")[first]):
+                self.setUp()
+                self.asks_and_starts_none(self.bots[first], self.bots[second])
+
+    def asks_and_starts_none(self, first, second):
+        self.assertEqual(first.precheck().returncode, 0)
+        self.assertEqual(second.precheck().returncode, 1)
+        self.machine.later(119)
+        self.assertEqual(second.precheck().returncode, 1)
+        self.machine.later(1)
+        self.assertEqual(second.precheck().returncode, 0)
+        self.assertEqual(len(second.start_all()), 1)
 
 
 if __name__ == "__main__":
