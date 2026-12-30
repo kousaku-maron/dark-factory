@@ -12,7 +12,7 @@ import sys
 sys.path.pop(0)  # orca/lib, which python3 puts there: the script gets its own folder instead
 
 import os  # noqa: E402
-import runpy  # noqa: E402
+import runpy  # noqa: E402  # test-reads: nothing
 
 ENDED_WITH_1 = 100
 

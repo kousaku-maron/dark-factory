@@ -1,6 +1,7 @@
 """What automation-precheck.sh of each Automation does when its Python crashes. Exit 0 wakes the agent, which tells the owner
 of each crashes/<id>.txt and renames it to <id>.told.
 """
+# test-reads-only: orca/automations/<bot>/scripts/ orca/automations/<bot>/config.example.yaml orca/lib/crash-notice.sh orca/lib/crash_exit.py orca/lib/yaml_subset.py
 import os
 import shutil
 import subprocess
