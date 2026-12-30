@@ -394,8 +394,9 @@ The first run records what is on your PRs now (conflicts, failing checks, commen
 | 11 | `gh` is not logged in |
 | 12 | `gh` is missing or failed, or GitHub returned an error |
 | 13 | GitHub refuses the [commit status](#the-commit-status-on-a-pr), or something else writes one with that name. The work on the PRs goes on: a run with changes to handle exits `0` |
+| 14 | Nothing to do, and [the columns in Notion are wrong](../../README.md#reports-in-notion). The work on the PRs goes on: every other code comes before this one |
 
-When it stops with 10 or above, the reason stays in `state/crazy-diamond/stop.json`.
+When it stops with 10 to 13, the reason stays in `state/crazy-diamond/stop.json`. What is wrong with the columns is in `state/crazy-diamond/columns.json`.
 
 ### Whose PRs
 
@@ -532,7 +533,7 @@ Once the precheck runs by hand as [Configuration](#configuration) shows, enable 
 orca automations edit <id> --enabled
 ```
 
-`automation-precheck.sh` wakes the agent only when there is a change, when a worker slot frees up for a waiting PR, when a hold ran out, when a reply was left, or when the precheck has newly stopped. The agent puts the stop reason once on an item linked to `state/crazy-diamond/stop.json`. While it stays stopped for the same reason, it does not wake the agent.
+`automation-precheck.sh` wakes the agent only when there is a change, when a worker slot frees up for a waiting PR, when a hold ran out, when a reply was left, when the precheck has newly stopped, or when something new is wrong with the columns in Notion. The agent puts the stop reason once on an item linked to `state/crazy-diamond/stop.json`. While it stays stopped for the same reason, it does not wake the agent. What is wrong with the columns goes once on an item linked to `state/crazy-diamond/columns.json`.
 
 `--results-to none` keeps run results out of the bot's home and chat, so the agent's final message reaches no one and it ends every run with `NO_REPLY`. It writes to you only on Orca items, one per PR. It finds a case's item again with `orca bot item list --link <PR URL>` before it adds one, so a new run on the same case writes to the same item. A worker's result is a comment on the PR's item, which stays open as Waiting while the PR is open. When you have something to check or decide (drafted replies to send, a merge that needs a design call, a `notify` change, a stop), the item turns Needs you with a question and options. A run with nothing for you writes nothing.
 
@@ -586,6 +587,7 @@ All in `state/crazy-diamond/`.
 | `verifier-triage.jsonl` | `state.py record-round`, `answer-question`, and `record-triage`; the precheck adds `not_triaged` entries | Append-only verifier finding dispositions; owner-approved `wontfix`, `false_positive`, and `follow_up` entries suppress matching blocking findings, and any entry but `not_triaged` stops a suggestion, in `precheck.py` |
 | `triage-reports.json` | the precheck and `state.py publish-triage` | Per PR, the commit the last report without a worker is on, where that report went, and a hash of the logs it was made from, and the day GitHub said that the repository is not private |
 | `reports.json` | `state.py` and the precheck, which make a page due; `send_reports.py`, which writes the page; the precheck, which gives the status its link | With `report_to: notion`, per PR and commit: the page in Notion, a hash of the text on it, whether it is due, the last error, and whether the commit status may still lack the link to the page (`unlinked`) |
+| `columns.json` | `send_reports.py`; `state.py ack-columns <since>` marks it reported, and only the one with that `since`; `state.py recheck-columns` deletes it, and so does the precheck when the reports go elsewhere | With `report_to: notion`, only while the columns in Notion are wrong: what is wrong, the text for you, since when, when they were last looked at, and whether the agent told you |
 | `replies.json` | `replies.py` | Per PR and comment, the findings and text of the reply, your answers about them with the Orca event each came from, and what of it is on GitHub |
 | `reply-notices.json` | the precheck and `state.py route` | Which replies were looked up as left, and which of them you were told about |
 | `suggestion-issues.json` | the precheck, which adds a merged PR; `suggestion_issues.py` | With `only_suggestions: issue`, per merged PR: when a precheck saw the merge, when the last write of its issue began, the URL of the issue, and the last error. A PR that needs no issue is taken out |

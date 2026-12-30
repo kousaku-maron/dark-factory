@@ -312,6 +312,7 @@ class Waiting(QuestionHome):
                     (state_command, "done", KEY, "--run", "r"), (state_command, "reset-rounds", KEY),
                     (state_command, "hold", REPO, "1", "--for", "1h"), (state_command, "release", REPO, "1"),
                     (state_command, "finish", "x"), (state_command, "ack-stop", LONG_AGO),
+                    (state_command, "ack-columns", LONG_AGO), (state_command, "recheck-columns"),
                     (state_command, "record-round", *pr, "--target-sha", SHA1, "--input-file", round_file),
                     (state_command, "answer-question", *pr, "--question", "Q1", "--answer", "a")):
                 with self.subTest(command=(script.__name__, *args)):

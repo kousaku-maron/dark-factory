@@ -7,10 +7,12 @@ The precheck starts it with start_if_due and never waits for it, and so does `st
 from what is saved when it is sent, without AI. What fails stays due in reports.json for a later run. Exit codes: 0 done;
 1 busy, because another one sends or a command keeps state.lock; 2 usage; 10 config.
 """
+import os
 import sys
 
 import cli_args
 import crazy_diamond
+import report_columns
 import report_queue
 import report_sender
 import state_files
@@ -27,7 +29,12 @@ def start(home):
 
 
 def start_if_due(cfg, state, home):
-    """Starts a process of this script when a report waits, and warns about each that failed before."""
+    """Starts a process of this script when a report waits, or while the columns in Notion are wrong. Warns about each
+    report that failed before."""
+    if os.path.exists(state.columns):
+        with state_writer.locked(state) as writer:
+            if not wrong_columns(cfg, state):  # it is about a database that the reports do not go to
+                writer.write_columns(None)
     if cfg.report_to.to != NOTION:
         return
     reports = state_files.read_json(state.reports, {})
@@ -36,8 +43,17 @@ def start_if_due(cfg, state, home):
         if reports[key]["error"]:
             print(f"warning: the report of {key} could not be written to Notion and is tried again: {reports[key]['error']}",
                   file=sys.stderr)
-    if waiting:
+    columns = wrong_columns(cfg, state)
+    if columns:
+        print(report_columns.warning(columns), file=sys.stderr)
+    if waiting or columns:
         start(home)
+
+
+def wrong_columns(cfg, state):
+    """The columns.json about the database that the reports go to, or None."""
+    columns = state_files.read_json(state.columns)
+    return columns if report_columns.is_about(columns, cfg.report_to) else None
 
 
 def send(cfg, state):

@@ -3,7 +3,8 @@ set -uo pipefail
 
 # The --precheck command of the Orca Automation. Exit 0 wakes the agent, any
 # other exit skips this run. A stop wakes the agent once, to tell the owner,
-# until state.py ack-stop marks it reported.
+# until state.py ack-stop marks it reported. Wrong columns in Notion do the
+# same until state.py ack-columns.
 #
 #   automation-precheck.sh [<bot home>]   (default: the current directory)
 
@@ -17,5 +18,6 @@ if [[ "$rc" -eq 0 ]]; then
 fi
 if [[ "$rc" -ge 10 ]]; then
   python3 "$SCRIPT_DIR/state.py" --home "$BOT_HOME" unreported-stop && exit 0
+  python3 "$SCRIPT_DIR/state.py" --home "$BOT_HOME" unreported-columns && exit 0
 fi
 exit 1
