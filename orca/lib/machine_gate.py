@@ -474,14 +474,19 @@ class WorkerAnswer(Answer):
 
 @dataclasses.dataclass(frozen=True)
 class Waiting:
-    """The place in line of one that was told to wait. It holds the others up only for minutes after it asked, so that a
-    machine with room does not stand still. It keeps the place for longer, so that one that asks each half hour finds
-    it."""
+    """Since when one waits. In line, it holds the others up only for minutes after it asked, so that a machine with
+    room does not stand still. Its wait counts on for longer, so that one that asks each half hour finds it."""
     since: float
     asked: float  # the last time
 
     def asked_within(self, seconds, now):
         return 0 <= now - self.asked < seconds
+
+
+def _with_ask(waits, who, now, limits):
+    """waits, {who: Waiting}, now that who asks: without those that have gone, and with who, since now when it is new."""
+    here = {one: wait for one, wait in waits.items() if wait.asked_within(limits.worker_place, now)}
+    return {**here, who: Waiting(here[who].since if who in here else now, now)}
 
 
 NO_NAME = ""  # in line, all that ask without a name are one
@@ -490,17 +495,18 @@ NO_NAME = ""  # in line, all that ask without a name are one
 @dataclasses.dataclass(frozen=True)
 class Turn:
     """What the last one that asked left. Until `until`, only `who` may start a worker, or nobody when who is None,
-    because one has just started. short_since: since when each one with no worker has found the memory or the CPU
+    because one has just started. no_room: the Waiting of each one with no worker that has found the memory or the CPU
     short. waiting: the Waiting of each one that was told to wait and has got no yes since."""
     who: str | None = None
     until: float = 0
-    short_since: dict = dataclasses.field(default_factory=dict)
+    no_room: dict = dataclasses.field(default_factory=dict)
     waiting: dict = dataclasses.field(default_factory=dict)
 
     @classmethod
     def of(cls, saved):
-        return cls(saved.get("who"), saved.get("until", 0), saved.get("short_since", {}),
-                   {who: Waiting(**place) for who, place in saved.get("waiting", {}).items()})
+        no_room, waiting = ({who: Waiting(**wait) for who, wait in saved.get(name, {}).items()}
+                            for name in ("no_room", "waiting"))
+        return cls(saved.get("who"), saved.get("until", 0), no_room, waiting)
 
 
 def read_memory():
@@ -543,13 +549,14 @@ def decide_worker(step, turn, who, idle, memory, cpu, now, limits=LIMITS):
     if memory is None:
         return WorkerAnswer(True, "the free memory cannot be read"), turn
     short = _short_of(memory, cpu, limits)
-    since, others = min(now, turn.short_since.get(who, now)), {k: v for k, v in turn.short_since.items() if k != who}
     me = who or NO_NAME
-    waiting = {one: place for one, place in turn.waiting.items() if place.asked_within(limits.worker_place, now)}
-    waiting[me] = Waiting(waiting[me].since if me in waiting else now, now)
+    no_room, waiting = (_with_ask(waits, me, now, limits) for waits in (turn.no_room, turn.waiting))
+    since = no_room[me].since
+    if not (short and idle):
+        del no_room[me]
     first = me == next_in_line({one: place for one, place in waiting.items()
                                 if place.asked_within(limits.worker_holds_up, now)})
-    turn = dataclasses.replace(turn, short_since={**others, who: since} if short and idle else others, waiting=waiting)
+    turn = dataclasses.replace(turn, no_room=no_room, waiting=waiting)
     # A turn that starts in the future is of before the clock went back, and counts no more.
     kept = turn.until - max(limits.worker_turn, limits.start_gap) <= now < turn.until
     if kept and (who is None or turn.who != who):
@@ -563,7 +570,8 @@ def decide_worker(step, turn, who, idle, memory, cpu, now, limits=LIMITS):
             return WorkerAnswer(False, "another one has waited longer", memory), turn
     del waiting[me]
     if step == START:
-        turn = Turn(None, now + limits.start_gap, others, waiting)
+        no_room.pop(me, None)
+        turn = Turn(None, now + limits.start_gap, no_room, waiting)
     elif step == RESERVE and not kept:  # asking again makes its own turn no longer
         turn = dataclasses.replace(turn, who=who, until=now + limits.worker_turn)
     why = "it is its turn" if kept else "there was no room for too long" if short else "there is room"
