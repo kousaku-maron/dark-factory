@@ -50,7 +50,7 @@ class Report:
         return f"https://github.com/{self.repo}/pull/{self.number}"
 
     def properties(self):
-        return {TITLE: _without_tags(self.title), REPOSITORY: self.repo, PR_URL: self.pr_url,
+        return {TITLE: file_names_as_code(_without_tags(self.title)), REPOSITORY: self.repo, PR_URL: self.pr_url,
                 COMMIT: self.sha.lower(), KIND: self.kind, RESULT: self.result, BLOCKING: self.blocking}
 
     def content(self):

@@ -141,6 +141,19 @@ class ReportPagesTest(unittest.TestCase):
         self.put(dataclasses.replace(REPORT, title="#7 <page> と a < b"))
         self.assertEqual(self.notion.pages[0]["properties"]["タイトル"], "#7 <\u200bpage> と a < b")
 
+    def test_a_file_name_in_a_title_is_code(self):
+        self.put(dataclasses.replace(REPORT, title="#7 api.py と `b.py` を直す（e.g. 3.5）"))
+        self.assertEqual(self.notion.pages[0]["properties"]["タイトル"], "#7 `api.py` と `b.py` を直す（e.g. 3.5）")
+
+    def test_a_page_whose_title_has_a_plain_file_name_is_written_again_and_stays_the_only_one(self):
+        report = dataclasses.replace(REPORT, title="#7 api.py を直す")
+        page_id = "1" * 32
+        self.notion.change(pages=[
+            {"id": page_id, "properties": {**report.properties(), "タイトル": report.title}, "content": "前の本文"}])
+        self.assertEqual(self.put(report), page_id)
+        self.assertEqual([(p["id"], p["properties"]["タイトル"], p["content"]) for p in self.notion.pages],
+                         [(page_id, "#7 `api.py` を直す", report.markdown)])
+
     def test_a_missing_link_is_an_account_failure(self):
         for change, name in (({}, "Other"), ({"links": []}, "Work")):
             with self.subTest(name=name):
