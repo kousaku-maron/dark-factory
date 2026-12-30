@@ -166,7 +166,7 @@ def label(home, writer, ledger, args):
         return fail(f"{tid}: pick one of the labels: {names}" if not given else f"{given} is not a label ({names})")
     work_ledger.give_label(task, tid, lab, state_files.now_iso())
     writer.write_ledger(ledger)
-    return {"id": tid, "label": lab.name, "action": lab.action, "state": task["state"]}
+    return {"id": tid, "label": lab.name, "action": task["action"], "state": task["state"]}
 
 
 def stop_task(writer, ledger, args):
@@ -187,7 +187,7 @@ def reopen_task(writer, ledger, args):
     if task["state"] != work_ledger.STOPPED:
         return fail(f"{tid} is {task['state']}; only a stopped task opens again")
     work_ledger.leave_bundle(ledger, tid)
-    task.update(state=work_ledger.OPEN if task.get("label") else work_ledger.UNLABELED, reason=None, untouched=0,
+    task.update(state=work_ledger.OPEN if task.get("action") else work_ledger.UNLABELED, reason=None, untouched=0,
                 idle_told=None)
     writer.write_ledger(ledger)
     return {"id": tid, "state": task["state"]}
@@ -398,7 +398,8 @@ def bundle_view(ledger, bid):
     lead = work_ledger.lead_ticket(b)
     ticket = ledger["tickets"][lead]
     tasks = [dict({k: ledger["tasks"][t][k] for k in ("ticket", "kind", "ref", "title", "label", "action", "goal",
-                                                      "before")}, id=t)
+                                                      "before")}, id=t,
+                  **({"opened_by_bot": True} if work_ledger.is_bot_issue(ledger["tasks"][t]) else {}))
              for t in b["tasks"] if ledger["tasks"][t]["state"] == work_ledger.BUNDLED]
     return {"bundle": bid, "goal": b["goal"], "mode": b["mode"], "base": b["base"], "before": b["before"],
             "target": ledger["targets"].get(str(work_ledger.goal_pr(b["goal"]))),
@@ -612,21 +613,22 @@ def check_links(ledger, b):
               and tasks[t]["state"] in (work_ledger.IN_PR, work_ledger.MERGED)}
     outside = {t: tasks[t]["ref"] for t, outcome in reported["outcomes"].items()
                if tasks[t]["kind"] == work_ledger.ISSUE and outcome != work_ledger.IN_PR}
-    if not reported["pr"] or not (inside or outside):
+    bot_issues = frozenset(t for t, task in tasks.items() if work_ledger.is_bot_issue(task))
+    if not reported["pr"] or not (inside or outside or bot_issues):
         return None, pr_links.links(pr_links.NONE)
     try:
-        pr = pr_links.read_pr(reported["pr"])
+        pr = pr_links.read_pr(reported["pr"], bot_issues)
     except github.GhError as e:
         return None, pr_links.links(pr_links.UNREAD, error=str(e))
     return pr, pr_links.check(pr, inside, outside)
 
 
 def comment_fixes(home, ledger, b, pr, report):
-    """With post_fix_comments, one comment per issue this run fixed in a PR that was there before it, once the PR is
-    linked to the issue."""
+    """With post_fix_comments, one comment per issue this run fixed in a PR that was there before it, once the PR has
+    the right link to the issue."""
     reported = b["reported"]
     fixes = {t: (ledger["tasks"][t]["ref"], report["fixes"].get(t)) for t, outcome in reported["outcomes"].items()
-             if outcome == work_ledger.IN_PR and pr and t in pr.closes}
+             if outcome == work_ledger.IN_PR and pr and pr.has_right_link(t)}
     if not reported["added"] or not fixes:
         return {}
     try:

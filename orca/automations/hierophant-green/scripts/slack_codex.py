@@ -28,8 +28,6 @@ import json
 import os
 import re
 import sys
-import urllib.error
-import urllib.request
 
 import hierophant
 import state_writer
@@ -85,6 +83,8 @@ class FileTooLarge(Exception):
 
 
 def download(url, max_bytes):
+    import urllib.error  # slow to load, and few runs download
+    import urllib.request
     if not url.startswith("https://"):
         raise ConnectorError(f"{READ_FILE}: download_url is not https")
     try:
