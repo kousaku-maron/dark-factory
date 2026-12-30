@@ -6,7 +6,12 @@ set -euo pipefail
 # CI green filtering, paginated files lookup, immutable artifact storage,
 # noise prevention, exit codes, and the Automation precheck wrapper.
 #
+# It also checks every decision that the prechecks of the tests made
+# (tests/decision_pairs.py). To keep them, as {"facts", "answer"} per line of
+# <folder>/decisions.jsonl:
+#
 #   ./orca/automations/moody-blues/tests/test-moody-blues.sh
+#   MOODY_BLUES_DECISIONS=<folder> ./orca/automations/moody-blues/tests/test-moody-blues.sh
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/../../../../dev/lib/system-bash.sh"
@@ -21,5 +26,10 @@ export PYTHONPYCACHEPREFIX="$SANDBOX/pycache"
 export CODEX_BIN=/nonexistent/codex
 unset GH_TOKEN GITHUB_TOKEN GH_HOST
 
+mkdir -p "${MOODY_BLUES_DECISIONS:=$SANDBOX/decisions}"
+MOODY_BLUES_DECISIONS="$(CDPATH='' cd -- "$MOODY_BLUES_DECISIONS" && pwd)"
+export MOODY_BLUES_DECISIONS
+
 cd "$SCRIPT_DIR/.."
-python3 "$SCRIPT_DIR/../../../../dev/lib/unittest_parallel.py" tests
+PYTHONPATH="$SCRIPT_DIR/recorder" python3 "$SCRIPT_DIR/../../../../dev/lib/unittest_parallel.py" tests
+python3 "$SCRIPT_DIR/decision_pairs.py" "$MOODY_BLUES_DECISIONS"
