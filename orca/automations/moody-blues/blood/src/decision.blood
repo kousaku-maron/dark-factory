@@ -1,0 +1,97 @@
+/// decide of ../../scripts/turns.py, a function of its input alone.
+namespace moody_decide
+
+const CHECKS_APPEAR: i64 = 10 * SECOND
+
+pub fn decide(facts: Facts) -> Answer fails { BadInput } {
+    let .Some(looked) = facts.looked.value else { return look(facts) }
+    let board = Board.new(facts, looked)?
+    for result in facts.compared { board.add_compared(result)? }
+    let ready = board.ready()
+    if facts.comparing != .Off {
+        let compared = [i for i in ready if board.rows[i].head.needs_worker.value.is_some()]
+        if facts.comparing == .Open {
+            for i in ready { if !compared.contains(i) { return Answer.Compare(board.rows[i].pr.key.clone()) } }
+        }
+        ready = move compared
+    }
+    let running: i64 = 0
+    for worker in facts.workers.values_view() { if worker is .Running { running += 1 } }
+    let free_slots = std.num.max(0, facts.settings.max_parallel_workers - running)
+    let can_start = !ready.is_empty() && free_slots > 0
+    if can_start && facts.memory.value.is_none() {
+        return Answer.AskMemory { idle: running == 0, standings: board.standings() }
+    }
+    let memory_waits = waits_of(facts.memory.value)
+    let start = if can_start && memory_waits.is_none() { [board.rows[i].pr.key.clone() for i in ready] } else { [] }
+    let tell = false
+    if facts.outlook.value is .Some(.Unreadable { since, reported, .. }) {
+        tell = facts.now.ns >= since.ns + TELL_AFTER && !reported
+    }
+    let wake = tell || !start.is_empty()
+    Answer.Finish {
+        standings: board.standings(),
+        heads: board.saved_heads(free_slots, memory_waits),
+        forget_seen: forget_seen(facts, board),
+        ready: ready.len(),
+        free_slots,
+        start,
+        tell_unreadable: tell,
+        wake,
+    }
+}
+
+/// An empty text means that nothing waits, as in turns.py, although only null should.
+priv fn waits_of(memory: Option<Memory>) -> Option<str> {
+    if memory is .Some(m) && m.waits.value is .Some(why) && !why.is_empty() { .Some(why.clone()) } else { .None }
+}
+
+priv fn forget_seen(facts: Facts, board: Board) -> Vec<str> {
+    let now: Map<str, str> = Map.new()
+    for row in board.rows { now.insert(row.pr.key.clone(), row.pr.head_sha.clone()) }
+    let gone: Vec<str> = []
+    for key in facts.seen.keys_view() {
+        let forget = if now.get_view(key) is .Some(sha) { facts.seen.get_view(key) != .Some(sha) } else { facts.complete }
+        if forget { gone.push(key.clone()) }
+    }
+    gone.sort()
+    gone
+}
+
+priv fn ci_of(facts: Facts, pr: PullRequest) -> Ci { if facts.settings.require_ci_green { pr.ci } else { .Green } }
+
+/// Where the PR stands, or None when that depends on whether its head has an artifact.
+priv fn standing_without_look(facts: Facts, pr: PullRequest) -> Option<Standing> {
+    if facts.workers.get_view(pr.key) is .Some(.Running) { return .Some(.Running) }
+    if pr.scope.value is .Some(.Excluded) { return .Some(.OutOfScope) }
+    if facts.seen.get_view(pr.key) is .Some(sha) && sha == pr.head_sha {
+        return .Some(if pr.scope.value is .Some(.Unwanted) { .OutOfScope } else { .Baseline })
+    }
+    .None
+}
+
+priv fn look(facts: Facts) -> Answer {
+    let artifacts: Vec<LookAt> = []
+    for pr in facts.prs {
+        if standing_without_look(facts, pr).is_some() { continue }
+        let files = pr.scope.value is .Some(.Unknown) && ci_of(facts, pr) == .Green
+        artifacts.push(LookAt { key: pr.key.clone(), files })
+    }
+    let is_read = facts.outlook.value is .Some(.Read { .. })
+    Answer.Look { artifacts, findings_saved_at: if is_read { [pr.key.clone() for pr in facts.prs] } else { [] } }
+}
+
+priv fn known(map: Map<str, bool>, name: str, key: str) -> bool fails { BadInput } {
+    let .Some(value) = map.get_view(key) else { fail BadInput { why: "looked.$name lacks $key" } }
+    value
+}
+
+pub fn standing(facts: Facts, looked: Looked, pr: PullRequest, seen_at: Time) -> Standing fails { BadInput } {
+    if standing_without_look(facts, pr) is .Some(standing) { return standing }
+    if known(looked.artifacts, "artifacts", pr.key)? { return .Verified }
+    let ci = ci_of(facts, pr)
+    if ci == .Failed || (ci == .NoCheck && facts.now.ns >= seen_at.ns + CHECKS_APPEAR) { return .CiStops }
+    if pr.scope.value is .Some(.Unwanted) { return .OutOfScope }
+    if pr.scope.value is .Some(.Unknown) && ci == .Green && !known(looked.files, "files", pr.key)? { return .OutOfScope }
+    if ci == .Green { .Ready } else { .CiRuns }
+}

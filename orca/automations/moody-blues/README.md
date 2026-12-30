@@ -510,3 +510,17 @@ It never asks what to do about a finding. crazy-diamond decides that when its [`
 Tests run against `tests/fake_gh.py` inside isolated temporary directories and never call GitHub, Codex, or Notion.
 
 What the precheck does is decided by `turns.decide` in `scripts/turns.py`, a function that takes JSON, gives JSON, and touches nothing else. The run also checks every decision its tests led to. With `MOODY_BLUES_DECISIONS=<folder>`, it keeps them in `<folder>/decisions.jsonl`, one `{"facts", "answer"}` per line.
+
+### The same decision in Blood
+
+`blood/` holds the same function written in [Blood](https://github.com/anomalyco/blood), to try the language on a real decision. **Nothing uses it**: `install.sh` does not install it, and the precheck asks `scripts/turns.py`. When you change `turns.decide`, change `blood/src/` too, or delete `blood/` when the trial is over.
+
+It needs the version of Blood that `blood/package.blood` names, in `~/.blood/toolchains/v<version>/`, and a C compiler. `blood/build.sh` builds it in `~/.local/share/moody-blues/` when its source has changed, and prints the path of the command. The command takes the facts on stdin and prints the answer:
+
+```bash
+"$(./orca/automations/moody-blues/blood/build.sh)" <facts.json
+```
+
+Exit code 0 means that there is an answer, 20 that the facts have another shape than `turns.Facts`, 23 that reading or writing failed, and any other one that it broke.
+
+Where Blood is installed, `test-moody-blues.sh` also gives it every decision of the run and fails on any other answer. `tests/test-blood.sh` runs the rest of its tests. Without Blood, both say `SKIPPED` and pass.

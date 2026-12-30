@@ -1,0 +1,65 @@
+/// What the decisions recorded from the tests in Python do not reach. Every answer is the one of turns.py; the errors are only of Blood.
+namespace moody_decide
+
+const FACTS: str = r#"{"now":"2026-01-01T12:00:00Z","settings":{"require_ci_green":true,"max_parallel_workers":4},"comparing":"over","prs":[{"key":"o/r#1","repo":"o/r","number":1,"head_sha":"a","head_ref":null,"base_ref":"main","ci":"green","scope":"unknown"}],"complete":true,"seen":{},"heads":{"o/r#1":{"head_sha":"a","seen_at":"2026-01-01T11:59:50Z","moves":null,"needs_worker":"w","maybe_decided":null}},"workers":{},"outlook":null,"looked":{"artifacts":{"o/r#1":false},"files":{"o/r#1":true},"findings_saved_at":{}},"compared":[],"memory":{"waits":null}}"#
+
+/// The answer to FACTS with `old` replaced, or why there is none.
+priv fn with(old: str, new: str) -> str {
+    assert FACTS.contains(old)
+    try { answer(FACTS.replace(old, new))? } catch { BadInput { why } => why }
+}
+
+priv fn waiting_with(old: str, new: str) -> str {
+    let line = with(old, new)
+    for part in line.split("\"waiting\":\"") { if !part.starts_with("{") { return part[0..part.find("\"") ?? 0].clone() } }
+    line
+}
+
+test "a PR with no file that is wanted is out of scope" {
+    assert with(r#""files":{"o/r#1":true}"#, r#""files":{"o/r#1":false}"#) == r#"{"do":"finish","standings":{"o/r#1":"out_of_scope"},"heads":{"o/r#1":{"head_sha":"a","seen_at":"2026-01-01T11:59:50Z","moves":null,"needs_worker":"w","maybe_decided":null,"waiting":"never verified at this head (exclude or path_globs)"}},"forget_seen":[],"ready":0,"free_slots":4,"start":[],"tell_unreadable":false,"wake":false}"#
+}
+
+test "no check stops a PR ten seconds after its head was seen, and not before" {
+    assert waiting_with(r#""ci":"green""#, r#""ci":"none""#) == "its checks are not green"
+    let early = FACTS.replace(r#""ci":"green""#, r#""ci":"none""#).replace("T12:00:00Z", "T11:59:59.999999Z")
+    assert (answer(early)?).contains(r#""waiting":"its checks still run""#)
+}
+
+test "the next try starts exactly at its time" {
+    assert waiting_with(r#""workers":{}"#, r#""workers":{"o/r#1":{"state":"failed","failures":2,"failed_at":"2026-01-01T20:30:00+09:00"}}"#) == "ready: starts next"
+    assert waiting_with(r#""workers":{}"#, r#""workers":{"o/r#1":{"state":"failed","failures":2,"failed_at":"2026-01-01T20:30:00.000001+09:00"}}"#) == "failed: 2 workers ended without a result; the next one starts after 2026-01-01T21:00:00.000001+09:00"
+}
+
+test "an empty reason of the memory is none" {
+    assert waiting_with(r#""waits":null"#, r#""waits":"""#) == "ready: starts next"
+    assert waiting_with(r#""waits":null"#, r#""waits":"full""#) == "ready: full"
+}
+
+test "a fact that is missing where the answer needs it is an error" {
+    assert with(r#""artifacts":{"o/r#1":false}"#, r#""artifacts":{}"#) == "looked.artifacts lacks o/r#1"
+    assert with(r#""files":{"o/r#1":true}"#, r#""files":{}"#) == "looked.files lacks o/r#1"
+    assert with(r#""compared":[]"#, r#""compared":[{"key":"o/r#2","needs_worker":null,"maybe_decided":null}]"#) == "compared names o/r#2, which is not in prs"
+    let verified = FACTS.replace(r#""artifacts":{"o/r#1":false}"#, r#""artifacts":{"o/r#1":true}"#)
+    let read = verified.replace(r#""outlook":null"#, r#""outlook":{"state":"read","written_at":"2026-01-01T12:00:00Z","prs":{}}"#)
+    let why = try { answer(read)? } catch { BadInput { why } => why }
+    assert why == "looked.findings_saved_at lacks o/r#1"
+}
+
+test "input of another shape is refused" {
+    let is_refused = [
+        (r#""memory":{"waits":null}"#, r#""memory":{}"#),
+        (r#","memory":{"waits":null}"#, ""),
+        (r#""scope":"unknown""#, r#""scope":"other""#),
+        (r#""scope":"unknown""#, r#""scope":"unknown","more":1"#),
+        (r#""ci":"green""#, r#""ci":null"#),
+        (r#""number":1"#, r#""number":true"#),
+        (r#""number":1"#, r#""number":"1""#),
+        (r#""complete":true"#, r#""complete":1"#),
+        (r#""workers":{}"#, r#""workers":{"o/r#1":{"state":"running","failures":1}}"#),
+        (r#""workers":{}"#, r#""workers":{"o/r#1":{"state":"failed","failures":1}}"#),
+        (r#""outlook":null"#, r#""outlook":{"state":"unreadable","why":"","since":"2026-01-01T12:00:00Z"}"#),
+        (r#""now":"2026-01-01T12:00:00Z""#, r#""now":"2026-01-01T12:00:00""#),
+        (r#"{"now""#, r#"[{"now""#),
+    ]
+    for pair in is_refused { assert with(pair.0, pair.1).contains(" expected at byte ") }
+}

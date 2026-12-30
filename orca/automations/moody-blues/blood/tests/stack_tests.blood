@@ -1,0 +1,25 @@
+namespace moody_decide
+
+/// What is below each PR, by key. Each PR is "key head base", and "-" is the head of a fork.
+priv fn stacked(prs: Vec<str>) -> str {
+    let refs: Vec<Branches> = []
+    for pr in prs {
+        let words = pr.split(" ")
+        refs.push(Branches { key: words[0].clone(), head: if words[1] == "-" { .None } else { .Some(words[1].clone()) }, base: words[2].clone() })
+    }
+    let lows = below(refs)
+    std.text.join([std.text.join([refs[low].key.clone() for low in lows[i]], ",") for i in 0..refs.len()], " ")
+}
+
+test "all PRs under a PR count, sorted by key" {
+    assert stacked(["r#2 b a", "r#10 c b", "r#1 a main", "r#3 d c"]) == "r#1 r#1,r#2  r#1,r#10,r#2"
+}
+
+test "PRs in a circle are not under one another, and the one on top of them waits for all" {
+    assert stacked(["r#1 a a"]) == ""
+    assert stacked(["r#1 a c", "r#2 b a", "r#3 c b", "r#4 d c", "r#5 e d"]) == "   r#1,r#2,r#3 r#1,r#2,r#3,r#4"
+}
+
+test "a fork, an empty branch and another repository hold nobody" {
+    assert stacked(["r#1 - main", "r#2 b -", "r#3  main", "r#4 d ", "s#5 x main", "r#6 y x"]) == "     "
+}

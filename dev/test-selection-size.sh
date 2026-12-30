@@ -52,7 +52,7 @@ SETTINGS="$A/tests/test-bot-config-forms.sh $A/tests/test-precheck-crashes.sh or
   picks $A/harvest/scripts/harvest.py $A/harvest/tests/test-harvest.sh $SETTINGS
   picks $A/hierophant-green/scripts/hierophant.py $A/hierophant-green/tests/test-hierophant-green.sh $SETTINGS
   picks $A/crazy-diamond/scripts/round_counts.py $A/crazy-diamond/tests/test-crazy-diamond.sh ${SETTINGS/ orca\/lib/ $A/tests/test-stack-order-of-both-bots.sh orca/lib}
-  picks $A/moody-blues/scripts/reviews.py $A/moody-blues/tests/test-moody-blues.sh ${SETTINGS/ orca\/lib/ $A/tests/test-stack-order-of-both-bots.sh orca/lib}
+  picks $A/moody-blues/scripts/reviews.py $A/moody-blues/tests/test-blood.sh $A/moody-blues/tests/test-moody-blues.sh ${SETTINGS/ orca\/lib/ $A/tests/test-stack-order-of-both-bots.sh orca/lib}
 }
 picks $A/harvest/skills/harvest/SKILL.md $A/harvest/tests/test-harvest.sh $A/tests/test-owner-contact.sh orca/lib/tests/test-orca-lib.sh
 picks $A/harvest/README.md $A/tests/test-owner-contact.sh

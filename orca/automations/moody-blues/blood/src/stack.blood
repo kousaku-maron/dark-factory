@@ -1,0 +1,48 @@
+/// pr_stack.below of orca/lib/pr_stack.py: which open PRs a PR is stacked on. Its docstring has the rules.
+namespace moody_decide
+
+pub const WAIT_LIMIT: i64 = 6 * 60 * MINUTE
+
+pub struct Branches {
+    pub key: str
+    pub head: Option<str>
+    pub base: str
+}
+
+/// For each PR the places of all PRs under it, at any depth, sorted by key. PRs in a circle are not under one another.
+pub fn below(refs: Vec<Branches>) -> Vec<Vec<u64>> {
+    let under = [reach(refs, i) for i in 0..refs.len()]
+    let all: Vec<Vec<u64>> = []
+    for i in 0..refs.len() {
+        let lows = [low for low in 0..refs.len() if under[i][low] && !under[low][i]]
+        lows.sort_by { a, b => refs[a].key.cmp(refs[b].key) }
+        all.push(move lows)
+    }
+    all
+}
+
+priv fn reach(refs: Vec<Branches>, from: u64) -> Vec<bool> {
+    let found = Vec.filled(refs.len(), false)
+    let todo: Vec<u64> = [from]
+    while todo.try_pop() is .Some(current) {
+        for low in 0..refs.len() {
+            if !found[low] && is_on(refs[current], refs[low]) {
+                found[low] = true
+                todo.push(low)
+            }
+        }
+    }
+    found
+}
+
+priv fn is_on(upper: Branches, lower: Branches) -> bool {
+    let .Some(head) = lower.head else { return false }
+    !head.is_empty() && head == upper.base && repo_of(lower.key) == repo_of(upper.key)
+}
+
+/// owner/repo of owner/repo#12
+priv fn repo_of(key: str) -> view str {
+    let end = key.len()
+    while end > 0 && key.byte(end - 1) != '#' { end -= 1 }
+    if end == 0 { key[0..key.len()] } else { key[0..end - 1] }
+}

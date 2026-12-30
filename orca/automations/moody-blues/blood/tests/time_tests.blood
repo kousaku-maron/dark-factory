@@ -1,0 +1,27 @@
+/// The forms of a time. Every expected time is what Python's isoformat prints; Python also takes some forms refused here.
+namespace moody_decide
+
+priv fn after(text: str, ns: i64) -> str { try { Time.parse(text)?.iso_after(ns) } catch { std.Malformed { .. } => "refused" } }
+
+test "the sum is in the zone of the text, with six digits of a fraction or none" {
+    assert after("2026-01-01T11:30:00Z", 30 * MINUTE) == "2026-01-01T12:00:00+00:00"
+    assert after("2026-01-01T11:30:00.12-00:00", 30 * MINUTE) == "2026-01-01T12:00:00.120000+00:00"
+    assert after("2025-12-31T23:59:59.000001-04:45", MINUTE) == "2026-01-01T00:00:59.000001-04:45"
+    assert after("2024-02-28T23:30:00+14:00", 60 * MINUTE) == "2024-02-29T00:30:00+14:00"
+}
+
+test "two texts of one instant are the same instant" {
+    let here = Time.parse("2026-01-01T12:00:00Z")?
+    assert Time.parse("2026-01-01T21:00:00.000000+09:00")?.ns == here.ns
+    assert Time.parse("2026-01-01T08:30:00-03:30")?.ns == here.ns
+    assert Time.parse("2026-01-01T12:00:00.000001Z")?.ns == here.ns + 1000
+}
+
+test "every other form is refused" {
+    for text in [
+        "", "2026-01-01", "2026-01-01T12:00:00", "2026-01-01T12:00Z", "2026-01-01 12:00:00Z", "2026-01-01t12:00:00Z",
+        "2026-01-01T12:00:00z", "2026-01-01T12:00:00+0900", "2026-01-01T12:00:00+09", "2026-01-01T12:00:00+24:00",
+        "2026-01-01T12:00:00.Z", "2026-01-01T12:00:00.1234567Z", "2026-01-01T12:00:00.1234567+09:00", "2026-02-29T12:00:00Z",
+        "2026-01-31T23:59:60Z", "2026-01-01T24:00:00Z", "2026-01-01T12:00:00Z ",
+    ] { assert after(text, 0) == "refused" }
+}
