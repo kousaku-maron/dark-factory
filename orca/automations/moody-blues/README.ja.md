@@ -429,7 +429,7 @@ python3 scripts/moody-blues/precheck.py --home . [--agent ID] [--skills-home DIR
 `state/moody-blues/seen.json` が存在しない初回実行では、更新の新しい20件までの open PR（除外対象・CI 未完了・`path_globs` 不一致も含む）の現在の `head_sha` を ISO8601 UTC の `baseline_at` とともに `seen.json` に記録し、`baseline: recorded <N> PRs; only new PRs or new commits from now on wake the agent` を出力してエージェントを起こさずに終了コード `1` で終わる。
 
 - `pstack` スキルの事前実在チェックは baseline 記録より先に走る。スキルが欠けている間は `missing_skills` を報告するだけで `seen.json` は書かないため、スキル導入後の初回実行で正しく baseline が刻まれる。
-- `--dry-run` を付けると `seen.json`・`pending.json`・`missing_skills.json`・`outlook_unreadable.json`・`stop.json` の書き込みや削除を行わない。
+- `--dry-run` を付けると `seen.json`・`pending.json`・`missing_skills.json`・`outlook_unreadable.json`・`columns.json`・`stop.json` の書き込みや削除を行わない。
 - 2 回目以降の実行では、`head_sha` が `seen.json` と一致する PR は `exclude`・`require_ci_green`・`path_globs` の設定が変わってもスキップされる。新規 PR と `head_sha` が進んだ既存 PR は通常どおり検証候補として扱われる。
 - `head_sha` が進んだエントリは `seen.json` から整理され、全 open PR が取得できたとき（`issueCount <= 20`）はクローズ済み PR も整理される。`seen.json` ファイルと `baseline_at` は常に残るため、2 回目以降に初回 baseline へ逆戻りすることはない。
 - `crazy-diamond` と同じく、GraphQL 1 回の取得対象は初回 baseline・2 回目以降ともに更新順の上位 20 件（`MAX_PRS = 20`）まで。
@@ -443,8 +443,11 @@ python3 scripts/moody-blues/precheck.py --home . [--agent ID] [--skills-home DIR
 | 11 | `gh` がログインしていない |
 | 12 | `gh` 不在・失敗、または GitHub API エラー |
 | 13 | [コミットステータス](#pr-のコミットステータス)を GitHub に断られた、またはほかの何かが同じ名前で書いている。検証は止まらず、検証する PR がある実行は `0` で終わる |
+| 14 | 対象がなく、[Notion の列が必要な構成と違う](../../README.ja.md#notion-のレポート)。検証は止まらない。ほかのコードになる実行は、そのコードで終わる |
 
-終了コード `10` 以上のときは理由を `state/moody-blues/stop.json` に記録する。`automation-precheck.sh` は `state.py ack-stop <since>` が実行されるまで、新しい停止ごとに 1 回だけエージェントを起こす。`<since>` は、エージェントがオーナーに伝えた停止の `since`。そのときの `stop.json` が別の停止なら、何も変えずに `1` で終わる。
+終了コード `10` から `13` のときは理由を `state/moody-blues/stop.json` に記録する。`automation-precheck.sh` は `state.py ack-stop <since>` が実行されるまで、新しい停止ごとに 1 回だけエージェントを起こす。`<since>` は、エージェントがオーナーに伝えた停止の `since`。そのときの `stop.json` が別の停止なら、何も変えずに `1` で終わる。
+
+列のどこが違うかは `state/moody-blues/columns.json` に残す。`stop.json` とは別なので、片方がもう片方を隠さない。エージェントは、このファイルに紐づく item に 1 回だけ書く。`state.py ack-columns <since>` が、`ack-stop` と同じように、伝えた印を付ける。`state.py recheck-columns` はこのファイルを消す。書くレポートがある次の precheck で、列をすぐに見直す。
 
 ### `state.py`
 
@@ -455,6 +458,9 @@ python3 scripts/moody-blues/state.py --home . started <OWNER/REPO#N> --run <run>
 python3 scripts/moody-blues/state.py --home . done <OWNER/REPO#N> --run <run>
 python3 scripts/moody-blues/state.py --home . ack-stop <since>
 python3 scripts/moody-blues/state.py --home . unreported-stop
+python3 scripts/moody-blues/state.py --home . ack-columns <since>
+python3 scripts/moody-blues/state.py --home . unreported-columns
+python3 scripts/moody-blues/state.py --home . recheck-columns
 python3 scripts/moody-blues/state.py --home . ack-missing-skills
 python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
 python3 scripts/moody-blues/state.py --home . show

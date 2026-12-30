@@ -429,7 +429,7 @@ python3 scripts/moody-blues/precheck.py --home . [--agent ID] [--skills-home DIR
 When `state/moody-blues/seen.json` does not exist, the first run records the current `head_sha` of at most the 20 most recently updated open PRs (including excluded PRs, non-green CI, and PRs that do not match `path_globs`) into `seen.json` with an ISO8601 UTC `baseline_at` timestamp, prints `baseline: recorded <N> PRs; only new PRs or new commits from now on wake the agent`, and exits `1` without waking the agent.
 
 - The `pstack` skill availability check runs before baseline recording. If a required skill is missing, `missing_skills` is reported and `seen.json` is not written until the skill is installed.
-- `--dry-run` skips writing or removing state files (`seen.json`, `pending.json`, `missing_skills.json`, `outlook_unreadable.json`, and `stop.json`).
+- `--dry-run` skips writing or removing state files (`seen.json`, `pending.json`, `missing_skills.json`, `outlook_unreadable.json`, `columns.json`, and `stop.json`).
 - On subsequent runs, PRs whose `head_sha` matches `seen.json` are skipped even if `exclude`, `require_ci_green`, or `path_globs` changes. New PRs and existing PRs whose `head_sha` moved are evaluated normally.
 - Entries whose `head_sha` moved are pruned from `seen.json`, and closed PRs are pruned when the search returns all open PRs (`issueCount <= 20`). `seen.json` and `baseline_at` are always kept so subsequent runs never re-baseline.
 - Like `crazy-diamond`, the single GraphQL call reads at most the 20 most recently updated open PRs (`MAX_PRS = 20`) during both the initial baseline and subsequent runs.
@@ -443,8 +443,11 @@ When `state/moody-blues/seen.json` does not exist, the first run records the cur
 | 11 | `gh` is not logged in |
 | 12 | `gh` missing, failed, or returned a GitHub API error |
 | 13 | GitHub refuses the [commit status](#the-commit-status-on-a-pr), or something else writes one with that name. Verification goes on: a run with PRs to verify exits `0` |
+| 14 | Nothing to do, and [the columns in Notion are wrong](../../README.md#reports-in-notion). Verification goes on: every other code comes before this one |
 
-When `precheck.py` exits `10` or above, the reason is recorded in `state/moody-blues/stop.json`. `automation-precheck.sh` wakes the agent once for each new stop until `state.py ack-stop <since>` marks it reported. `<since>` is the `since` of the stop the agent told you about: when `stop.json` is about another stop by then, the command changes nothing and exits `1`.
+When `precheck.py` exits `10` to `13`, the reason is recorded in `state/moody-blues/stop.json`. `automation-precheck.sh` wakes the agent once for each new stop until `state.py ack-stop <since>` marks it reported. `<since>` is the `since` of the stop the agent told you about: when `stop.json` is about another stop by then, the command changes nothing and exits `1`.
+
+What is wrong with the columns is in `state/moody-blues/columns.json`, apart from `stop.json`, so that neither hides the other. The agent puts it once on an item linked to that file. `state.py ack-columns <since>` marks it reported, in the same way as `ack-stop`. `state.py recheck-columns` deletes it, and the next precheck with a report to write has the columns looked at again at once.
 
 ### `state.py`
 
@@ -455,6 +458,9 @@ python3 scripts/moody-blues/state.py --home . started <OWNER/REPO#N> --run <run>
 python3 scripts/moody-blues/state.py --home . done <OWNER/REPO#N> --run <run>
 python3 scripts/moody-blues/state.py --home . ack-stop <since>
 python3 scripts/moody-blues/state.py --home . unreported-stop
+python3 scripts/moody-blues/state.py --home . ack-columns <since>
+python3 scripts/moody-blues/state.py --home . unreported-columns
+python3 scripts/moody-blues/state.py --home . recheck-columns
 python3 scripts/moody-blues/state.py --home . ack-missing-skills
 python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
 python3 scripts/moody-blues/state.py --home . show
