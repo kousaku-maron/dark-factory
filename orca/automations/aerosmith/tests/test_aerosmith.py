@@ -770,7 +770,7 @@ class Goals(BotHome):
         self.assertIn("pr#100-b1", started)
         self.assertIn("pr#101-b1", started)
         for bid in ("pr#101-b1", "pr#100-b1"):
-            payload = {"id": A, "bundle": bid, "heading": f"Bot: {bid}", "text": "PR: https://example.com/pr/1"}
+            payload = {"id": A, "bundle": bid, "run": 1, "heading": f"Bot: {bid}", "text": "PR: https://example.com/pr/1"}
             r = self.run_script("notion_codex_adapter.py", "append", stdin=json.dumps(payload))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         bundles = self.ledger()["bundles"]

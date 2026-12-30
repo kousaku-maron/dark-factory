@@ -102,8 +102,9 @@ def without_report(record, now):
     return dict(record, ended_at=now.isoformat(), asked_at=None)
 
 
-def check(record, answers, now):
-    """(the record as it is now, why its worker is lost or None). answers is what ask_orca returned. now is from before
+def check(record, answers, now, no_answer_limit=NO_ANSWER_LIMIT):
+    """(the record as it is now, why its worker is lost or None). answers is what ask_orca returned. A worker that Orca
+    says nothing clear about for no_answer_limit is lost; with None it counts as alive for as long. now is from before
     the PRs were read: a worker whose end an agent saw later may have pushed a newer head than the one that was read.
     Times are whole seconds, so an end in the same second as now may be later too."""
     if _agent_saw_end(record):
@@ -115,7 +116,7 @@ def check(record, answers, now):
         answer = answers[record["run"]]
         record = dict(record, asked_at=now.isoformat(),
                       silent_since=None if answer else record.get("silent_since") or now.isoformat())
-        if answer is None and now >= _parse(record["silent_since"]) + NO_ANSWER_LIMIT:
+        if answer is None and no_answer_limit and now >= _parse(record["silent_since"]) + no_answer_limit:
             return record, "Orca could say nothing about the worker for 6 hours"
         if answer == ALIVE:
             record["ended_at"] = None

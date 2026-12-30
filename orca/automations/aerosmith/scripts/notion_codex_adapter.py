@@ -7,7 +7,7 @@
 Exit 0 with the result; exit 1 with {"error": {"kind", "message"}}; exit 3 when a guard refuses.
 Only the tools in ALLOWED_TOOLS are ever called. The one write is `append`: one heading and what follows
 it, added at the end of the body of a ticket while a bundle holding a task of it has a running worker, once
-per run of that bundle for each ticket (append_refusal). The ticket's existing content is never edited. After
+per run of that bundle for each ticket (append_target). The ticket's existing content is never edited. After
 an append, the ticket's new last edit time and the heading go to the ticket's own_writes, so the precheck tells
 the bot's own edit from a person's.
 """
@@ -136,10 +136,11 @@ class Notion(NotionSession):
             out[page_id] = page_content(text)
         return {"bodies": out}
 
-    def append(self, raw_id, heading, text, files, bundle_id=None):
-        """Adds one heading, the text, and the files at the end of the ticket's body, for `bundle_id` (default: the
-        oldest running bundle of the ticket that has not written its section of this run)."""
-        refusal = append_refusal(self, raw_id, bundle_id) or files_refusal(files) or content_refusal(f"{heading}\n{text}")
+    def append(self, raw_id, heading, text, files, bundle_id=None, run=None):
+        """Adds one heading, the text, and the files at the end of the ticket's body, for that run of `bundle_id`
+        (default: the oldest running bundle of the ticket that has not written its section of this run)."""
+        writes_for, refusal = append_target(self, raw_id, bundle_id, run)
+        refusal = refusal or files_refusal(files) or content_refusal(f"{heading}\n{text}")
         if not heading.strip() or not text.strip():
             refusal = refusal or "append needs a heading and a text"
         if refusal:
@@ -148,53 +149,56 @@ class Notion(NotionSession):
         media = [self.upload(path) for path in files]
         self.call(UPDATE_PAGE, {"page_id": page_id, "command": "insert_content",
                                 "content": append_markdown(heading, text, media), "position": {"type": "end"}})
-        mark_appended(self, page_id, heading, bundle_id)
+        mark_appended(self, page_id, heading, *writes_for)
         return {"ok": True, "files": len(media)}
 
 
-def running_bundle(cfg, page_id, bundle_id=None):
-    """(ledger, bundle id, bundle) of a bundle holding a task of the ticket whose worker runs: `bundle_id`, or else
-    the oldest one that has not written its section of this run to the ticket (the oldest of all when each has).
-    None when there is no such bundle."""
-    ledger = work_ledger.read_ledger(state_files.State(cfg.state_dir)) or work_ledger.empty_ledger()
+def running_bundle(ledger, page_id, bundle_id=None):
+    """(bundle id, bundle) of a bundle holding a task of the ticket whose worker runs: `bundle_id`, or else the oldest
+    one that has not written its section of this run to the ticket (the oldest of all when each has). None when there
+    is no such bundle."""
     found = [(bid, b) for bid, b in work_ledger.bundles(ledger, (work_ledger.RUNNING,), ticket=page_id)
              if bundle_id is None or bid == bundle_id]
     fresh = [(bid, b) for bid, b in found if [b["run"], page_id] not in b["appended_runs"]]
-    return (ledger,) + (fresh or found)[0] if found else None
+    return (fresh or found)[0] if found else None
 
 
-def append_refusal(notion, raw_page, bundle_id=None):
-    """Why appending to this page is refused, or None. Both the append op and `raw call` use it."""
+def append_target(notion, raw_page, bundle_id=None, run=None):
+    """((bundle id, run) the section on this page is of, None), or (None, why appending to it is refused). A named bundle
+    takes its run too, because its worker may be of a run that was given up. Both the append op and `raw call` use it."""
     page_id = normalize_id(raw_page or "")
     if not page_id:
-        return "the append names no page_id"
+        return None, "the append names no page_id"
     ledger = work_ledger.read_ledger(state_files.State(notion.cfg.state_dir)) or work_ledger.empty_ledger()
     if page_id not in ledger["tickets"]:
-        return f"{page_id} is not a ticket aerosmith holds"
-    found = running_bundle(notion.cfg, page_id, bundle_id)
+        return None, f"{page_id} is not a ticket aerosmith holds"
+    found = running_bundle(ledger, page_id, bundle_id)
     if not found:
-        return (f"{page_id} has no running worker" + (f" in {bundle_id}" if bundle_id else "")
-                + "; only a worker's work is written to the ticket")
-    _, bid, bundle = found
+        return None, (f"{page_id} has no running worker" + (f" in {bundle_id}" if bundle_id else "")
+                      + "; only a worker's work is written to the ticket")
+    bid, bundle = found
+    if bundle_id and run != bundle["run"]:
+        return None, f"{bid} is at run {bundle['run']}, not run {run}; only the worker of its present run is written"
     if [bundle["run"], page_id] in bundle["appended_runs"]:
-        return f"{page_id} already has the section of this run of {bid}"
+        return None, f"{page_id} already has the section of this run of {bid}"
     try:
         notion.require_in_data_source(page_id)
     except Refused as e:
-        return str(e)
-    return None
+        return None, str(e)
+    return (bid, bundle["run"]), None
 
 
-def mark_appended(notion, page_id, heading, bundle_id=None):
-    """Records the append on the running bundle's run and the ticket's own_writes, with the edit time the ticket
-    shows right after it."""
+def mark_appended(notion, page_id, heading, bid, run):
+    """Records the append on that run of the bundle, which may have ended meanwhile, and in the ticket's own_writes, with
+    the edit time the ticket shows right after it."""
     try:
         edited = notion_tickets.edit_time(notion.fetch_json(page_id).get("page_last_edited_at"))
     except (ToolError, ConnectorError):
         edited = ""
-    with state_writer.locked(state_files.State(notion.cfg.state_dir)) as writer:
-        ledger, bid, bundle = running_bundle(notion.cfg, page_id, bundle_id)
-        bundle["appended_runs"].append([bundle["run"], page_id])
+    state = state_files.State(notion.cfg.state_dir)
+    with state_writer.locked(state) as writer:
+        ledger = work_ledger.read_ledger(state)
+        ledger["bundles"][bid]["appended_runs"].append([run, page_id])
         ticket = ledger["tickets"][page_id]
         ticket["own_writes"] = ticket.get("own_writes", []) + [{"at": edited, "heading": " ".join(heading.split()),
                                                                 "bundle": bid, "written": state_files.now_iso()}]
@@ -225,10 +229,11 @@ def raw(home, cfg, argv):
         page_id = str(args.get("page_id", ""))
         if not re.fullmatch(r"[0-9a-fA-F]{32}", page_id.replace("-", "")):
             return "page_id must be the ticket's 32-hex page id, not a URL"
-        refusal = append_refusal(Notion(home, cfg, server), page_id) or content_refusal(str(args["content"]))
+        writes_for, refusal = append_target(Notion(home, cfg, server), page_id)
+        refusal = refusal or content_refusal(str(args["content"]))
         if refusal is None:
             heading = str(args["content"]).lstrip()[3:].split("\n", 1)[0]
-            appended.append((Notion(home, cfg, server), normalize_id(page_id), heading))
+            appended.append((Notion(home, cfg, server), normalize_id(page_id), heading, *writes_for))
         return refusal
 
     code = codex_connector.main(argv, allowed_tools=ALLOWED_TOOLS, guard=guard,
@@ -281,7 +286,7 @@ def run_command(argv):
                 result = n.history(payload.get("id", ""), payload.get("since"))
             else:
                 result = n.append(payload.get("id", ""), str(payload.get("heading", "")), str(payload.get("text", "")),
-                                  payload.get("files") or [], payload.get("bundle") or None)
+                                  payload.get("files") or [], payload.get("bundle") or None, payload.get("run"))
     except Refused as e:
         return emit_error("refused", str(e), 3)
     except Failure as e:

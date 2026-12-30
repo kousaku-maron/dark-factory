@@ -93,6 +93,27 @@ def new_bundle(ledger, goal, task_ids, now, mode=NEW_PR, base=None, pr=None):
     return bid
 
 
+def give_up_run(ledger, bid, why):
+    """Ends the run of a running bundle whose worker is gone, for `why`, and returns the tasks that stopped for it. The
+    others wait with the bundle in the queue for its next run, so that `started` and `done` refuse a worker of this one
+    that comes late. A recorded worker counts in their attempts, and a task it was the MAX_ATTEMPTS-th of stops."""
+    b, tasks = ledger["bundles"][bid], ledger["tasks"]
+    waiting, stopped = [t for t in b["tasks"] if tasks[t]["state"] == BUNDLED], []
+    if b["dispatch"]:
+        stopped = [t for t in waiting if tasks[t]["attempts"] >= MAX_ATTEMPTS]
+        for tid in stopped:
+            tasks[tid].update(state=STOPPED, reason=f"{tasks[tid]['attempts']} workers did not finish it; the last: {why}")
+        waiting = [t for t in waiting if t not in stopped]
+        join_bundle(ledger, bid, waiting)
+    if waiting:
+        b.update(state=QUEUED, run=b["run"] + 1, dispatch=None)
+    elif b["pr"]:
+        b.update(state=PR_OPEN, dispatch=None)
+    else:
+        b.update(state=BUNDLE_STOPPED, reason=why, dispatch=None)
+    return stopped
+
+
 def uncount_unstarted(ledger, bundle):
     """Before a bundle ends: takes back the count of its tasks that no worker got, because none is recorded."""
     for tid in bundle["tasks"]:

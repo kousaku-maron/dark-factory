@@ -195,7 +195,15 @@ precheck は、Notion と GitHub を読んでいる間はロックを持たな�
 
 `state.py next` が作業束の1回の作業を始め、`state.py started` がその回の worker を記録する。worker も、何かをする前に自分で `started` を呼ぶ。15 分たっても worker が記録されない回は取りやめになり、次の precheck が作業束を待ちに戻す。`started` は 1 回につき worker を 1 人だけ受け付け、取りやめた回の worker は断る。断られた worker は何も変えない。`state.py done <bundle> --run <run> --report <file>` は、名指した回を終わらせる。作業束がもうその回でなければ断るので、流し直しても、後の worker の回を終わらせない。
 
-worker が報告しないまま止まったときは、`state.py stop <bundle> '<理由>'` でその作業束を止めると枠が空く。
+### 報告しないまま終わった worker
+
+precheck は、動いている作業束の worker のことを Orca に聞く。worker が終わっていて、10 分たってもだれも `state.py done` を実行していなければ、precheck はその回を取りやめ、作業束を元の順番のまま待ちに戻す。これは、束の中のタスクそれぞれの 1 回に数える。2 人の worker が終えられなかったタスクは止まり、エージェントがチケットの Orca の item を Needs you にして知らせる（`worker_lost`）。`state.py reopen-task <task>` で、もう一度開ける。
+
+再起動の直後の Orca は、まだ動いている worker を「終わった」と答えることがある。だから、10 分たった後の答えだけで決める。Orca が生きていると答える worker は、何時間かかっても作業束を持ち続ける。Orca の答えがはっきりしない worker も同じに扱う。2 人目が同じ作業をしてしまうからである。
+
+報告しないまま止まった worker は、端末が開いたまま残ることがあり、その間 Orca は「生きている」と答える。あなたかエージェントがこれに気づいたら、`state.py done <bundle> --run <run>` を `--report` なしで実行する。次の precheck がその回を取りやめる。作業束とそのタスクをもう動かさないときは、`state.py stop <bundle> '<理由>'` で止める。
+
+取りやめた後に届いた報告は、何も変えない。エージェントが item に載せる。
 
 ## worker のモデル設定
 
@@ -245,7 +253,7 @@ orca automations edit <id> --enabled
 | `fetch` | `{"id"}` | `{"text"}`（ページ全体） |
 | `bodies` | `{"ids": [...]}` | `{"bodies": {id: 本文}}` |
 | `history` | `{"id", "since"?}` | `{"text"}`（変更履歴） |
-| `append` | `{"id", "heading", "text", "files"?, "bundle"?}` | `{"ok": true, "files": 上げた数}`（本文の最後に見出しと文と画像・動画を足し、そのあとのチケットの最終更新日時をチケットの `own_writes` に記録する） |
+| `append` | `{"id", "heading", "text", "files"?, "bundle"?, "run"?}`（`bundle` には、その worker の `run` も要る） | `{"ok": true, "files": 上げた数}`（本文の最後に見出しと文と画像・動画を足し、そのあとのチケットの最終更新日時をチケットの `own_writes` に記録する） |
 
 チケットは `{"id", "url", "title", "status", "assignees", "properties", "edited_at", "urls"}`。`id` は32桁の16進数、`assignees` はユーザーの UUID の配列。`properties` は `include` と `exclude` に書いたプロパティの値で、`{名前: [値]}`（空なら `[]`）。`edited_at` は最終更新日時（ISO 8601、ミリ秒）、`urls` は `notion.url_properties` の値。失敗は終了コード 1 と `{"error": {"kind", "message"}}`、断ったときは終了コード 3 と `kind: "refused"`。`kind: "account"` は precheck の 11、それ以外は 13 になる。
 

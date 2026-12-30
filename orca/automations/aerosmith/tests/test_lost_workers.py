@@ -92,7 +92,7 @@ class BackToTheQueue(LostWorker):
                 self.assertEqual(self.run_of(), ("running", 1, "w1"))
                 self.assertEqual(self.half_an_hour()["workers"]["startable"], 1)
                 self.assertEqual(self.run_of(), ("queued", 2, None))
-                again = self.begin("w2")
+                again = self.begin("w2", EXITED)
                 self.assertEqual((again["bundle"], again["run"], [t["id"] for t in again["tasks"]]), (FIRST, 2, [body(A)]))
                 self.assertIsNone(self.half_an_hour(), "the second worker has a grace of its own")
                 self.assertEqual(self.run_of(), ("running", 2, "w2"))
@@ -203,9 +203,10 @@ class Tries(LostWorker):
         self.assertEqual((self.run_of(), self.tries()), (("queued", 4, None), ("bundled", 1)))
 
     def test_only_the_tasks_at_the_limit_stop_and_the_others_go_on(self):
-        self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"}})
         self.begin("w1")
-        self.lose("w1")  # issue 1 joined the queued bundle after this worker
+        self.lose("w1")
+        self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"}})
+        self.tick()
         self.assertEqual((self.tries(), self.tries(key(1))), (("bundled", 2), ("bundled", 1)))
         self.begin("w2")
         [event] = self.lose("w2")["events"]
@@ -216,6 +217,7 @@ class Tries(LostWorker):
 
     def test_a_bundle_with_a_pr_goes_on_following_it_when_its_new_tasks_stop(self):
         self.begin("w1")
+        self.set_pr(PR)
         self.report(FIRST, pr=PR, handled=[body(A)])
         self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"}})
         self.tick()
