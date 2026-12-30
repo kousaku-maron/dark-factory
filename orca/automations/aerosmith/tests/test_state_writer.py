@@ -526,6 +526,8 @@ class HeldLock(Race):
                     (state_command, "ack-stop", LONG_AGO), (state_command, "label", body(A), "bug"),
                     (state_command, "stop-task", body(A), "why"), (state_command, "reopen-task", body(A)),
                     (state_command, "ask-target", key(1)), (state_command, "route"), (state_command, "answer", A, "new"),
+                    (state_command, "ack-ask", A, key(1)), (state_command, "ack-handoff", bundle, "d", key(1)),
+                    (state_command, "ack-idle", body(A)), (state_command, "ack-event", LONG_AGO, A),
                     (state_command, "next"), (state_command, "started", bundle, "--run", "1", "--dispatch", "d"),
                     (state_command, "done", bundle, "--run", "1", "--report", report),
                     (state_command, "stop", bundle, "why")):

@@ -3,15 +3,13 @@ after. Until the agent acknowledges that it told them, the next agent gets the s
 
 Runs the real scripts as test_aerosmith.py does. An agent is dead an hour after it last wrote processing.json.
 """
-import json
 import unittest
 
-from test_aerosmith import A, D, E, REPO, base_config, base_fixture, body, issue, key, pr, row
+from test_aerosmith import A, D, E, base_config, base_fixture, body, issue, key, pr, row
 from test_state_writer import Race
 
 PR = pr(21)
 BUNDLE, WORKER = f"{A}-b1", f"dispatch-{A}-b1"
-LATER = "2026-12-02T00:00:00.000Z"
 
 
 class Agent(Race):
@@ -25,8 +23,8 @@ class Agent(Race):
         self.agent_run()
         self.assertEqual(self.start()["bundle"], BUNDLE)
 
-    def add_issues(self, *ns, ticket=A):
-        self.edit_rows(**{ticket: {"body": " ".join(issue(n) for n in ns), "edited": LATER}})
+    def add_issues(self, *ns):
+        self.edit_rows(**{A: {"body": " ".join(issue(n) for n in ns), "edited": f"2026-12-02T00:0{len(ns)}:00.000Z"}})
 
     def claim(self):
         r = self.precheck()
@@ -65,7 +63,8 @@ class AsksTheOwner(Agent):
         self.assertIn(goal, self.pending()["route"], "the owner was not asked, and nobody will")
         self.ok("claim")
         self.assertEqual(self.route(goal), first)
-        self.ok("ack-ask", goal)
+        self.refused("ack-ask", goal, body(E))
+        self.ok("ack-ask", goal, key(1))
         self.assertEqual(self.route(goal)["to"], "asked")
         self.die()
         self.assertNotIn(goal, self.pending()["route"])
@@ -178,6 +177,8 @@ class TellsTheWorker(Agent):
 
     def test_a_task_the_worker_got_from_an_agent_that_died_counts_in_its_report(self):
         self.die()
+        self.edit_rows(**{A: {"status": "Done"}})
+        self.pending()
         out = self.report(BUNDLE, pr=PR, handled=[body(A), key(1)])
         self.assertEqual(out["tasks"], {body(A): "in_pr", key(1): "in_pr"})
 
@@ -197,7 +198,7 @@ class TellsTheWorker(Agent):
     def test_the_owners_answer_holds_until_the_worker_is_told(self):
         self.write_config(dict(base_config(), max_parallel_workers="1", merge={"draft": "ask"}))
         self.assertEqual(self.route(A)["to"], "ask")
-        self.ok("ack-ask", A)
+        self.ok("ack-ask", A, key(1))
         self.ok("answer", A, "merge")
         for _ in range(2):
             self.assertEqual(self.route(A)["to"], "worker")
@@ -224,18 +225,25 @@ class TellsOfEvents(Agent):
         closed = f"pr_closed:{BUNDLE}"
         for told, left in ((None, [D, closed]), (closed, [D]), (D, [])):
             if told:
-                self.ok("claim")
-                self.ok("ack-event", told)
+                self.ok("ack-event", self.ok("claim")["generated_at"], told)
                 self.die()
             self.assertEqual(self.news(), left)
 
     def test_an_event_that_is_not_claimed_is_refused(self):
-        self.claim()
-        self.refused("ack-event", "nope")
+        self.refused("ack-event", self.claim()["generated_at"], "nope")
+
+    def test_an_agent_that_only_took_long_does_not_acknowledge_a_change_it_never_saw(self):
+        first = dict(self.claim(), generated_at="2026-01-01T00:00:00+00:00")
+        self.save("processing", first, minutes_old=90)
+        self.edit_rows(**{D: {"status": "In review"}})
+        self.assertEqual(self.claim()["changed"][-1]["reason"], "status changed")
+        self.refused("ack-event", first["generated_at"], D)
+        self.die()
+        self.assertEqual([c["reason"] for c in self.pending()["changed"]], ["assignee removed", "status changed"])
 
 
 class WrongRun(Agent):
-    """The agent wrote another run in the worker's spec than `next` printed, and recorded the worker with the right one."""
+    """The worker's spec names another run than `next` printed, and the agent recorded the worker with the right one."""
 
     def test_the_slot_is_free_after_a_done_with_the_bundles_run(self):
         self.assertIn("change nothing", self.refused("started", BUNDLE, "--run", "2", "--dispatch", WORKER))

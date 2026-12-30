@@ -51,8 +51,8 @@ def route_plan(cfg, ledger, goal):
       open one is joined like an open PR (below), as a join_target bundle; a closed one holds the tasks.
     - A bundle whose worker runs or whose PR is open: join it (worker: hand the tasks to the running worker;
       reopen: queue the bundle again on the same PR) when cfg.merge says auto for its PR's state and the PR is
-      the owner's, or when the owner answered merge; ask the owner once otherwise. The answer new makes a new
-      bundle beside it. While the bundle runs with no worker recorded, or with one that Orca says has ended, the tasks
+      the owner's, or when the owner answered merge; ask the owner otherwise, until ack-ask says that they were
+      asked. The answer new makes a new bundle beside it. While the bundle runs with no worker recorded, or with one that Orca says has ended, the tasks
       it would take wait."""
     tasks = open_tasks(ledger, goal)
     plan = {"goal": goal, "tasks": tasks}
@@ -74,7 +74,7 @@ def route_plan(cfg, ledger, goal):
         at_work = b["dispatch"] and not b.get("ended_at")
         join = {work_ledger.PR_OPEN: REOPEN, work_ledger.QUEUED: QUEUE}.get(b["state"], WORKER if at_work else WAIT)
         answer = q.get("answer") if q and q.get("bundle") == bid else None
-        asked = bool(q and q.get("bundle") == bid)
+        asked = bool(q and q.get("bundle") == bid and q["asked_at"])
     elif number is None:
         return dict(plan, to=NEW, mode=work_ledger.NEW_PR, base=None)
     elif target is None:
@@ -87,7 +87,7 @@ def route_plan(cfg, ledger, goal):
         plan.update(pr=target["url"], pr_state=target["state"], own=bool(target.get("own")))
         join = NEW
         answer = q.get("answer") if q and not q.get("bundle") else None
-        asked = bool(q and not q.get("bundle"))
+        asked = bool(q and not q.get("bundle") and q["asked_at"])
     if answer == SEPARATE:
         return dict(plan, to=NEW, mode=work_ledger.NEW_PR, base=goal_base(ledger, goal), bundle=None)
     if answer == MERGE or (plan["own"] and cfg.merge.get(plan["pr_state"], aerosmith.ASK) == aerosmith.AUTO):

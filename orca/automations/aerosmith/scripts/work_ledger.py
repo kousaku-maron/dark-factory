@@ -130,6 +130,12 @@ def uncount_unstarted(ledger, bundle):
             ledger["tasks"][tid]["attempts"] -= 1
 
 
+def stopped_idle(task):
+    """Whether the task stopped because MAX_UNTOUCHED workers did no work on it. `idle_told` says whether the owner was
+    asked about that, and is None in any other task."""
+    return task["state"] == STOPPED and task.get("idle_told") is not None
+
+
 def leave_bundle(ledger, tid):
     """Takes a stopped task off the bundle it stopped in. What happens to that bundle no longer changes the task."""
     task = ledger["tasks"][tid]

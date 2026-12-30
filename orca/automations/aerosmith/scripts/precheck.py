@@ -410,12 +410,21 @@ def triage_view(ledger):
     return [{"ticket": dict(ledger["tickets"][t], id=t), "tasks": tasks} for t, tasks in sorted(out.items())]
 
 
+def idle_view(ledger):
+    """[{ticket, item, tasks}] of the tasks that stopped because no worker touched them, until the owner was asked."""
+    out = {}
+    for tid, task in sorted(ledger["tasks"].items()):
+        if work_ledger.stopped_idle(task) and not task["idle_told"]:
+            out.setdefault(task["ticket"], []).append(tid)
+    return [{"ticket": t, "item": ledger["tickets"][t].get("item"), "tasks": tasks} for t, tasks in sorted(out.items())]
+
+
 def untold(state, key, fresh):
-    """The changed or events entries for the next agent, oldest first: those a dead agent left in processing.json, those
-    of the pending.json this run replaces that no run claimed, and this run's new ones. A ticket that changed again has
-    an entry for each change, because a new one does not hold the reason of the one before. A precheck that died after it
-    wrote pending.json left the dead agent's entries in both files, and they are told once."""
-    dead = (state_files.read_json(state.processing) or {}).get(key, [])
+    """The changed or events entries for the next agent, oldest first: those in processing.json that a dead agent did not
+    acknowledge, those of the pending.json this run replaces that no run claimed, and this run's new ones. A ticket that
+    changed again has an entry for each change, because a new one does not hold the reason of the one before. A precheck
+    that died after it wrote pending.json left the dead agent's entries in both files, and they are told once."""
+    dead = [e for e in (state_files.read_json(state.processing) or {}).get(key, []) if not e.get("told")]
     unclaimed = (state_files.read_json(state.pending) or {}).get(key, [])
     return [e for e in dead if e not in unclaimed] + unclaimed + fresh
 
@@ -479,7 +488,7 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     events = lost + check_prs(cfg, ledger) + closed_targets(ledger)
     label_body_tasks(home, cfg, key, ledger, added, bodies)
 
-    triage = triage_view(ledger)
+    triage, idle = triage_view(ledger), idle_view(ledger)
     route = [p["goal"] for p in routing.route_plans(cfg, ledger) if p["to"] not in routing.QUIET_ROUTES]
     running = len(work_ledger.bundles(ledger, (work_ledger.RUNNING,)))
     queued = len(work_ledger.bundles(ledger, (work_ledger.QUEUED,)))
@@ -495,12 +504,13 @@ def run(home, cfg, state, take_baseline=False, agent=None):
             return 1
         changed = untold(state, "changed", changed)
         events = untold(state, "events", events)
-        wakes = bool(triage or route or changed or events or startable)
+        wakes = bool(triage or route or changed or events or idle or startable)
         writer.write_ledger(ledger)
         writer.write_pending({
             "generated_at": now, "triage": triage, "route": route, "changed": changed, "events": events,
+            "idle": idle, "labels": labels,
             "workers": {"running": running, "queued": queued, "max": cfg.max_parallel_workers, "startable": startable},
-            "labels": labels, **worker_launch} if wakes else None)
+            **worker_launch} if wakes else None)
         writer.write_processing(None)  # after pending.json, which has its changes and events now
     for line in given_up:
         print(line)
@@ -508,7 +518,8 @@ def run(home, cfg, state, take_baseline=False, agent=None):
         print("nothing to do")
         return 1
     print(f"pending: {sum(len(t['tasks']) for t in triage)} tasks to triage, {len(route)} goals to route, "
-          f"{len(changed)} changed, {len(events)} events, {startable} bundles to start -> {state.pending}")
+          f"{len(changed)} changed, {len(events)} events, {len(idle)} tickets with idle tasks, "
+          f"{startable} bundles to start -> {state.pending}")
     return 0
 
 
