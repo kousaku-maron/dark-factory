@@ -48,15 +48,16 @@ for t in dev/check-repo.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/tes
   apps/pstack-out-of-tree/tests/test-framework.sh \
   plugins/mstack/tests/test-add-formal-verification-oracle.sh \
   plugins/mstack/tests/test-mstack.sh \
-  apps/bot-network/tests/test-bot-network.sh; do
+  apps/bot-network/tests/test-bot-network.sh \
+  apps/udon/tests/test-udon.sh; do
   mkdir -p "$REPO/$(dirname "$t")"
   printf '#!/usr/bin/env bash\n' > "$REPO/$t"
   chmod +x "$REPO/$t"
 done
-ALL="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh apps/pstack-out-of-tree/tests/test-framework.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh orca/automations/bot-a/tests/test-bot-a.sh orca/automations/bot-b/tests/test-bot-b.sh orca/automations/tests/test-owner-contact.sh orca/lib/tests/test-lib.sh orca/plugins/panel/tests/test-panel.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
-MAC_ALL="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh apps/pstack-out-of-tree/tests/test-framework.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
+ALL="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh apps/pstack-out-of-tree/tests/test-framework.sh apps/udon/tests/test-udon.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh orca/automations/bot-a/tests/test-bot-a.sh orca/automations/bot-b/tests/test-bot-b.sh orca/automations/tests/test-owner-contact.sh orca/lib/tests/test-lib.sh orca/plugins/panel/tests/test-panel.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
+MAC_ALL="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh apps/pstack-out-of-tree/tests/test-framework.sh apps/udon/tests/test-udon.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
 # workerd, which the relay's tests start, does not run in the container.
-BASH32_ALL="dev/check-repo.sh apps/pstack-out-of-tree/tests/test-framework.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
+BASH32_ALL="dev/check-repo.sh apps/pstack-out-of-tree/tests/test-framework.sh apps/udon/tests/test-udon.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
 # A shell script known only by its shebang, outside orca/.
 mkdir -p "$REPO/.agents/skills/s"
 printf '#!/bin/sh\necho run\n' > "$REPO/.agents/skills/s/run"
@@ -74,6 +75,7 @@ for readme in README orca/README plugins/README apps/bot-network/README apps/pst
   file "$readme.ja.md" "lone"
 done
 file apps/bot-network/assets/flow.svg "lone"
+file apps/udon/src/main.blood "lone"
 file orca/lib/base.py "X = 1"
 file orca/lib/mid.py "from base import X"
 file orca/lib/shelled.py "print(1)"
@@ -347,6 +349,8 @@ unset UBUNTU_SHARDS BASH32_SHARDS
 changed "a deleted file of the framework: its tests, and the one that checks that files exist" "$FRAMEWORK dev/test-auto-merge.sh" \
   "$FRAMEWORK dev/test-auto-merge.sh" apps/pstack-out-of-tree/scripts/gone.py
 changed "framework Markdown: its tests, ubuntu only" "$FRAMEWORK" "" apps/pstack-out-of-tree/playbooks/wrapper-pr.md
+changed "udon: its tests, under Bash 3.2 too" "dev/check-repo.sh apps/udon/tests/test-udon.sh" \
+  "dev/check-repo.sh apps/udon/tests/test-udon.sh" apps/udon/src/main.blood
 changed "review-desk: dev/check-repo.sh, ubuntu only" dev/check-repo.sh "" \
   apps/vscode-extension-review-desk/src/extension.ts
 # The relay's tests and dev/check-repo.sh cost more than one shard's budget.

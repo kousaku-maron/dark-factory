@@ -459,6 +459,9 @@ expect_output "names orca/lib/probe.py a second time"
 expect fail "rule 18: the exceptions are gone" rm "$SIZES"
 expect_output "check-file-size: cannot read $SIZES"
 
+expect fail "rule 18: a Blood file over the limit" long apps/new/src/probe.blood 801
+expect_output "apps/new/src/probe.blood has 801 lines, over the limit of 800."
+
 # Rule 19: only one file writes what an Automation saves, for the Automations
 # dev/lib/check-state-writers.py names.
 M="orca/automations/moody-blues/scripts"
@@ -506,6 +509,13 @@ expect pass "rule 19: an automation that gets a line and writes in one file" pre
 expect pass "rule 19: an automation without a line" two_bots "$A/scripts/probe.py" 'open("x", "w")'
 expect fail "rule 19: the writer is gone" mv "$M/state_writer.py" "$M/writer.py"
 expect_output "dev/lib/check-state-writers.py names $M/state_writer.py, which is not here."
+
+# Rule 20: no file is a built program, whatever its name is.
+expect fail "rule 20: a built program for Linux" sh -c 'printf "\177ELF\002\001" > apps/new-udon'
+expect_output "apps/new-udon is a built program. Delete it"
+expect fail "rule 20: a built program for macOS with another name" sh -c 'printf "\317\372\355\376\014" > apps/pstack-out-of-tree/notes.txt'
+expect_output "apps/pstack-out-of-tree/notes.txt is a built program. Delete it"
+expect pass "rule 20: another binary file" sh -c 'printf "\211PNG\r\n\032\n\000" > apps/pstack-out-of-tree/probe.png'
 
 # Run the cases, as many at once as there are CPUs, then report them in order.
 if [[ -d "$SANDBOX/cases" ]]; then

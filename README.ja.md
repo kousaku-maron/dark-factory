@@ -53,6 +53,7 @@
 |---|---|
 | [`hierophant-green`](./orca/automations/hierophant-green/README.ja.md) | 登録した Slack のスレッドに、期限まで自分の名前で答える。投稿の前に確認はない |
 | [`bot-network`](./apps/bot-network/README.ja.md) | ベンダーの違う Bot が頼み事と返事をやり取りする、小さな Cloudflare Worker |
+| [`udon`](./apps/udon/README.ja.md) | AI エージェントの仕事の順番待ち。PC の空きを見て、次に始める仕事と、待たせる理由を返す。まだどの Automation からも使っていない |
 | [`mstack`](./plugins/README.ja.md) の `openai-image`、`nano-banana`、`x-read`、`add-formal-verification-oracle` | 画像を作る、X の投稿を読む、TLA+ のモデルをテストの判定役にする |
 
 ## 人が決めること

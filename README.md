@@ -53,6 +53,7 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 |---|---|
 | [`hierophant-green`](./orca/automations/hierophant-green/README.md) | Answers in the Slack threads you register, as you, until a deadline. It does not ask before it posts |
 | [`bot-network`](./apps/bot-network/README.md) | A small Cloudflare Worker through which bots of different vendors send each other requests and replies |
+| [`udon`](./apps/udon/README.md) | A queue for AI agent work. It looks at how much room the machine has, and tells which job starts next and why the others wait. No Automation uses it yet |
 | `openai-image`, `nano-banana`, `x-read`, and `add-formal-verification-oracle` in [`mstack`](./plugins/README.md) | Make images, read posts on X, and use a TLA+ model as a test oracle |
 
 ## What you decide

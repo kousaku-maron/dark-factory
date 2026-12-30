@@ -245,7 +245,7 @@ check_hits private-ref "looks like a personal path or a credential" "Replace it 
 # Each line drops its allowed github.com URLs first, so a private URL beside a
 # public one still fails. A <placeholder> owner passes. In a package-lock.json
 # the funding links and deprecation notices npm packages publish are skipped. The brackets keep this file from matching itself.
-PUBLIC_OWNERS='escape9th|michael-denyer|gitleaks|google|koalaman|posaune0423|tlaplus'
+PUBLIC_OWNERS='anomalyco|escape9th|michael-denyer|gitleaks|google|koalaman|posaune0423|poteto|tlaplus'
 THIS_REPO='kousaku-maron/dark-factory(\.git)?'
 MADE_UP_REPOS='(acme/app|me/alpha|me/wrapped|o/r|o/web)(\.git)?'
 check_hits private-ref "names a repository outside the public owner list" "Replace the owner with a placeholder such as <org>, or, for a public upstream, add it to PUBLIC_OWNERS in dev/check-repo.sh" 7 \
@@ -385,6 +385,17 @@ done < <(perl "$SCRIPT_DIR/lib/check-file-size.pl" dev/file-size-exceptions.txt 
 while IFS= read -r problem; do
   fail "$problem"
 done < <(python3 -I "$SCRIPT_DIR/lib/check-state-writers.py" "${FILES[@]}" || echo "dev/lib/check-state-writers.py failed. Fix the error above (AGENTS.md rule 19).")
+
+# Rule 20: no file is a built program. The first bytes tell an ELF or Mach-O
+# file, and an archive of object files, whatever its name is.
+while IFS= read -r f; do
+  fail "$f is a built program. Delete it, and let the component build it outside the repository on each machine, as apps/udon/install.sh does (AGENTS.md rule 20)."
+done < <(printf '%s\0' "${FILES[@]}" | xargs -0 perl -e '
+  for my $f (@ARGV) {
+    open my $fh, "<:raw", $f or die "$f: $!\n";
+    read $fh, my $head, 8;
+    print "$f\n" if $head =~ /^(?:\x7fELF|\xfe\xed\xfa[\xce\xcf]|[\xce\xcf]\xfa\xed\xfe|\xca\xfe\xba\xbe|!<arch>\n)/;
+  }' || echo "The check for built programs failed, so no file")
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "check-repo: $FAILURES failure(s)." >&2

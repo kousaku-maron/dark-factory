@@ -31,6 +31,7 @@ PR では macOS を実行しません。Ubuntu で `dev/check-repo.sh` と `dev/
 | `plugins/mstack/` と、`plugins/` のほかのプラグインの Markdown | そのプラグインのテストと `dev/test-marketplace.sh` | Markdown 以外なら実行する |
 | `.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | 飛ばす |
 | `apps/bot-network/` | そのテスト。`scripts/deploy.ts` なら、その一覧を Auto-merge のゲートと比べる `dev/test-auto-merge.sh` も | 飛ばす |
+| `apps/udon/` | そのテスト。今の GitHub のランナーのように Blood がない所では、Blood が要る分を `SKIPPED` と表示する | 実行する |
 | `apps/vscode-extension-review-desk/`、`dev/flow-picture.mjs`、`dev/flow-picture/`、`.github/dependabot.yml`、`.agents/capture/`、それ以外の Markdown | ほかにはなし（読むテストがないため） | 飛ばす |
 | `dev/run-all.sh` と、CI がテストを動かすのに使うもの（`.github/workflows/` の `check.yml`、`.github/scripts/` の `run-bash32.sh` と `install-shellcheck.sh`） | すべてのテスト | 実行する |
 | それ以外のファイル（リポジトリ直下のファイルなど） | すべてのテスト | 実行する |

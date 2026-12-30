@@ -91,6 +91,7 @@ scope_of() {
     # auto-merge-gate.sh passes.
     apps/bot-network/scripts/deploy.ts) echo linux apps/bot-network/tests/ dev/test-auto-merge.sh ;;
     apps/bot-network/*) echo linux apps/bot-network/tests/ ;;
+    apps/udon/*) echo bash32 apps/udon/tests/ ;;
     *.md | .agents/capture/*) echo linux ;;
     dev/* | .github/*) echo bash32 users ;;
     *) echo bash32 all ;;

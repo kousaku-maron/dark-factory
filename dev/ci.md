@@ -31,6 +31,7 @@ These rows do not look for what uses the file:
 | `plugins/mstack/`, and Markdown in any other plugin under `plugins/` | the tests of that plugin and `dev/test-marketplace.sh` | runs, except for Markdown |
 | `.claude-plugin/marketplace.json` | `dev/test-marketplace.sh` | skipped |
 | `apps/bot-network/` | its tests, and `dev/test-auto-merge.sh` for `scripts/deploy.ts`, whose list it compares with the Auto-merge gate's | skipped |
+| `apps/udon/` | its tests. Where Blood is not installed, as on GitHub's runners now, they say `SKIPPED` for what needs it | runs |
 | `apps/vscode-extension-review-desk/`, `dev/flow-picture.mjs`, `dev/flow-picture/`, `.github/dependabot.yml`, `.agents/capture/`, any other Markdown file | nothing more: no test reads them | skipped |
 | `dev/run-all.sh`, and what CI starts the tests with: `check.yml` in `.github/workflows/`, `run-bash32.sh` and `install-shellcheck.sh` in `.github/scripts/` | every entry point | runs |
 | any other file, such as one at the root | every entry point | runs |

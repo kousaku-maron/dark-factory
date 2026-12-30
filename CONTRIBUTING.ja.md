@@ -18,7 +18,7 @@
 ./dev/run-all.sh
 ```
 
-`dev/` にある検査と、`dev/test-*.sh` にあるリポジトリ全体のテストと、`<部品>/tests/test-*.sh` にある各部品のテスト（たとえば `apps/pstack-out-of-tree/tests/` にあるフレームワークのテスト）が動きます。中継のテスト `apps/bot-network/tests/test-bot-network.sh` には Node.js 22.19 以上が要り、最初の実行で npm パッケージを入れます。`apps/vscode-extension-review-desk/` のビルドとテストは含みません。[そちらの npm のコマンド](./apps/vscode-extension-review-desk/README.ja.md#開発)を使ってください。CI では `.github/workflows/review-desk.yml` がすべての PR で動き、`apps/vscode-extension-review-desk/` が変わったときにこれらを実行して、`.vsix` を成果物として残します。
+`dev/` にある検査と、`dev/test-*.sh` にあるリポジトリ全体のテストと、`<部品>/tests/test-*.sh` にある各部品のテスト（たとえば `apps/pstack-out-of-tree/tests/` にあるフレームワークのテスト）が動きます。中継のテスト `apps/bot-network/tests/test-bot-network.sh` には Node.js 22.19 以上が要り、最初の実行で npm パッケージを入れます。`apps/udon` のテストには、`apps/udon/package.blood` に書いた版の [Blood](https://github.com/anomalyco/blood) と C コンパイラが要ります。Blood がなければ `SKIPPED` と表示し、残りだけをテストします。`apps/vscode-extension-review-desk/` のビルドとテストは含みません。[そちらの npm のコマンド](./apps/vscode-extension-review-desk/README.ja.md#開発)を使ってください。CI では `.github/workflows/review-desk.yml` がすべての PR で動き、`apps/vscode-extension-review-desk/` が変わったときにこれらを実行して、`.vsix` を成果物として残します。
 
 ### 順番を待つ
 
