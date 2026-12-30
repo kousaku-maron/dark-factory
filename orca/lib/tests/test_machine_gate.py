@@ -3,12 +3,14 @@ import dataclasses
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import machine_gate  # noqa: E402
@@ -240,6 +242,21 @@ class RealWait(Case):
         done = subprocess.run([sys.executable, "-c", REAL_WAIT, self.place.path], check=True, capture_output=True,
                               text=True, timeout=60, env={**os.environ, "PYTHONPATH": os.path.dirname(machine_gate.__file__)})
         self.assertLessEqual(int(done.stdout), 5)  # at 0, 0.5, 1, 1.5, and 2 seconds
+
+
+class StopAll(unittest.TestCase):
+    def test_a_process_gets_the_signal_before_what_it_started(self):
+        sent = []
+        living = {8, 1}  # a set gives these as 8, 1
+
+        def send(pid, number):
+            sent.append((pid, number))
+            living.discard(pid)
+
+        with mock.patch.multiple(machine_gate, _send=send, _alive=living.__contains__,
+                                 _processes_of=lambda known, mark: set(living)):
+            machine_gate._stop_all(mock.Mock(), "mark", Machine(CALM), machine_gate.LIMITS, told=False)
+        self.assertEqual(sent, [(1, signal.SIGTERM), (8, signal.SIGTERM)])
 
 
 class Ask(Case):

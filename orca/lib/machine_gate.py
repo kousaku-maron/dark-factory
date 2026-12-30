@@ -506,7 +506,9 @@ def _stop_all(child, mark, machine, limits, told):
     a second one would cut their cleanup short, so the first step only waits."""
     known = _processes_of({child.pid} if child.poll() is None else set(), mark)
     for number in (*([None] if told else []), signal.SIGTERM, signal.SIGKILL):
-        for pid in known if number else ():
+        # The parents first, which have the lower numbers: a test whose child ends goes on to its cleanup, and its own
+        # signal would come in the middle of that.
+        for pid in sorted(known) if number else ():
             _send(pid, number)
         stop_at = machine.steady() + limits.stop_grace
         while machine.steady() < stop_at:
