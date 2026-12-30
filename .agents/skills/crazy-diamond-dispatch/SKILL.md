@@ -37,7 +37,7 @@ Read every result with the `/statechart` skill, and pass it `view.mjs` as the vi
 | `NoPushAfterMove` | A worker pushes only onto the head commit that `next` gave it, never onto a commit someone pushed later | A worker builds on someone else's work in progress. A worker may start while people push, so this rule is what keeps it off their commits |
 | `OneStopPerPush` | Each worker that stops because the head moved met a push of its own, by a person or by the crazy-diamond worker before it | A worker starts on a head already known to be old, and uses up a try |
 | `RetriesEnd` | Work is done again at most `MAX_MOVED_STOPS` times in a row before the owner is asked | Someone who keeps pushing wakes a worker each time, without end |
-| `OneNoticePerExpiry` | The owner is told at most once that a hold ran out | The same expired hold reaches the owner twice |
+| `OneNoticePerExpiry` | The owner is told once that a hold ran out, and again only when a run died, or was taken for dead, before its `ack-event` | The same expired hold reaches the owner again and again |
 | `EventsKept` | An agent that routes still has the `processing.json` it claimed, unless it did not touch the file for 60 minutes | Its `route` finds nothing, and a second agent wakes for the same events, or nobody handles them |
 | `HoldLeavesAndIsTold` | A hold whose taker died leaves `holds.json`, and the owner is told | The PR stays blocked forever, or it unblocks with no word |
 | `ConflictNotLeft` | A conflict that stays gets a worker that is let in by `state.py started` | A conflict waits forever |
@@ -84,7 +84,8 @@ The other configs each take one guard out of the code, and the rule the guard ke
 | `NoRefuse` | `hold`'s exit 3 when a worker runs on a held PR | `NoOverlapWithHold` |
 | `NoStartCheck` | The worker's check that the branch is at `head_sha` | `NoPushAfterMove` |
 | `Retry` | The rule not to pull and push again after a rejected push | `NoPushAfterMove` |
-| `NoUntilCheck` | `route`'s check that the expired hold's `until` matches, with two holds | `NoOverlapWithHold` |
+| `NoUntilCheck` | The check of `route` and `ack-event` that the expired hold's `until` matches, with two holds | `NoOverlapWithHold` |
+| `NoAckAfterTelling` | The order "tell, then `ack-event`": an event counts as routed before the owner or the worker is told | `HoldLeavesAndIsTold` |
 | `NoReconcile` | `check_workers` in the precheck, which queues the PR of a lost worker again | `ConflictNotLeft`, `SlotComesBack` |
 | `NoAskAgain` | The second question to Orca about a worker it said has ended, after the grace (`worker_runs.ask_orca` and `check`), in `Crash` | `OneWorker` |
 | `NoKeepUnrouted` | `unrouted_events`, which gives the events of a dead run to the next one | `ConflictNotLeft` |
@@ -135,6 +136,8 @@ No rule breaks with every guard in place. Found by the model before the code was
 
 Until `check_workers` and `unrouted_events` came, `LiveCrash` broke `ConflictNotLeft`: a run that died after `next` left a record that said `running` forever, and one that died after its claim lost its events. `NoReconcile` and `NoKeepUnrouted` show both paths.
 
+Until `state.py ack-event` came, `route` itself marked an event as routed and removed an expired hold, so a run that died before it told the owner lost the notice. The model had this under "Left out". `NoAckAfterTelling` shows the path.
+
 ## Code map and coverage
 
 The header of each `.tla` file maps each action to the code. Code that the models cover, in `orca/automations/crazy-diamond/`:
@@ -146,14 +149,14 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `scripts/outlook.py`: `recording`, `pending_events`, `unrouted_events`, `given_up`, `Outlook.coming_work`, `start_blocker`, and `queue`
 - `scripts/pr_holds.py`: `blocked`, `hold_matches`
 - `scripts/state_writer.py`: `locked`
-- `scripts/state.py`: `claim`, `route` and `send` (the queue and `hold_expired`), `next_worker`, `started`, `done`, `hold`, `release`, `finish`, and `main` (which commands take the lock)
-- `skills/crazy-diamond/SKILL.md`: step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
+- `scripts/state.py`: `claim`, `route` and `destination` (the queue, the running worker, and `hold_expired`), `ack_event`, `next_worker`, `started`, `done`, `hold`, `release`, `finish`, and `main` (which commands take the lock)
+- `skills/crazy-diamond/SKILL.md`: step 2 (`ack-event` only after the owner or the worker was told), step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.ask_orca`, `check`, and `without_report`. The stack model also has `machine_gate.ask_for_worker`, as one bit that keeps `next` and the precheck from starting a worker. `CrazyDiamond.tla` leaves that wait out: there it is only a later `next`, which each of its steps may already be
 
-Sync commit: `fbf48ba`. The models describe the covered code at this commit, and every config ran there. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
+Sync commit: `573ea62`. The models describe the covered code at this commit, and every config ran there. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
 
 ```bash
-git log --oneline fbf48ba..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
+git log --oneline 573ea62..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
   orca/lib/locked_files.py orca/lib/pr_stack.py orca/lib/worker_runs.py
 ```
 
@@ -167,7 +170,7 @@ When a verdict changes, replay the path against the real code before you trust i
 - `Tick` is backdating `until` in `holds.json`, as the `HoldExpiry` tests do.
 - `PLook` and `PRead` are one precheck with an old `pending.json`; `Race.precheck_while` in `test_state_writer.py` runs a step between them, and `os.utime` makes a file old.
 - `PRead` and `PWriteSeen` are one `self.precheck()`. A crash between them is not reachable from a test; write `pending.json` and leave `seen.json` as it was.
-- `Claim`, `Route`, `Next`, `WorkerStarted`, `Done`, and `Finish` are `self.run_script("state.py", "claim" | "route" | "next" | "started" | "done" | "finish", ...)`.
+- `Claim`, `Route`, `Ack`, `Next`, `WorkerStarted`, `Done`, and `Finish` are `self.run_script("state.py", "claim" | "route" | "ack-event" | "next" | "started" | "done" | "finish", ...)`.
 - `GiveUp` is one `self.precheck()` after `ended_at` and `asked_at`, or `started_at`, in `workers.json` are backdated. `WrongEnd` and `TakeBack` are one each while the fake `orca` says that the worker ended, and then that it lives. The `LostWorkers` tests do both.
 - `Hold` and `HolderRelease` are `self.run_script("state.py", "hold" | "release", REPO, target, ...)`.
 
@@ -190,7 +193,9 @@ If the real code does not do what the path says, the model is wrong until you pr
 - `route` that dies after it queued the event and before it marked it `routed` gives the event out twice. The second worker finds nothing to do.
 - Holds by branch glob: a glob that matches the PR is the same hold as its number. Matching is left to the tests.
 - The worker's `git fetch` and compare, and git's refusal of a push that is not a fast-forward, are one step each.
-- A session that dies after `route` removed an expired hold and before it told the owner loses that notice. `route` is where the notice counts, so it is never told twice.
+- What a handoff to a running worker tells it. The model has one kind of change, which any worker on the PR handles, so it only checks that such an event waits for its `ack-event` and is routed again when the record went meanwhile. That a handoff nobody sent comes again, and so do the notices to the owner other than `hold_expired`, is left to `orca/automations/crazy-diamond/tests/test_told_events.py`.
+- A worker that ends after the handoff was sent and before it read it. `ack-event` cannot know that, and `done` then takes the event away with the record.
+- An agent that could not tell of an event and so does not run `finish`. To the precheck it is a session that died.
 - The hold-taker stops working when its end time passes. A taker that works on past it, without holding again, can overlap a worker. The model does not cover a hold-taker that never holds.
 - How old `pending.json` and `processing.json` are. A precheck runs beside an agent that lives `MaxLong` times, at any moment, and only the `MaxLong` configs have one. An agent that touches `processing.json` while such a precheck reads GitHub is taken as one that touched it before. The code merges the events of an old `pending.json` by key, so a `hold_expired` event can appear twice in one claim; `route` tells the owner once either way.
 - A command that cannot get `state.lock` within 10 seconds (`LockBusy`) changes nothing, and the agent runs it again, up to 3 times. An agent that stops after that is a session that dies.

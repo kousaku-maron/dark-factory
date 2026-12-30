@@ -34,10 +34,14 @@
 (*   PCrash         the precheck dies between pending.json and seen.json   *)
 (*   Claim          state.py claim: pending.json -> processing.json, and   *)
 (*                  nothing while there is a processing.json               *)
-(*   Route          state.py route: a conflict queues the PR's record; a   *)
-(*                  hold_expired removes its hold and goes to the owner;   *)
-(*                  the event is then marked routed in processing.json. It *)
+(*   Route          state.py route: a conflict queues the PR's record, and *)
+(*                  is then marked routed in processing.json; one for a    *)
+(*                  running worker, and a hold_expired, change nothing     *)
+(*                  yet, and the agent tells the worker or the owner. It   *)
 (*                  does nothing when the event is not in that file        *)
+(*   Ack            state.py ack-event, after the agent told them: marks   *)
+(*                  the event routed, and removes the expired hold. A      *)
+(*                  conflict whose record went meanwhile is routed again   *)
 (*   Next           state.py next under state.lock; a new run id           *)
 (*   NextRead, NextWrite   the same without the lock (UseLock = FALSE)     *)
 (*   Start          SKILL.md step 3: orca orchestration worker-start       *)
@@ -88,7 +92,8 @@ CONSTANTS
     RefuseBusyHold,   \* hold exits 3 when a crazy-diamond worker runs on the PR
     StartCheck,       \* the worker stops when the branch is not at the record's head_sha
     RetryAfterReject, \* TRUE: a worker whose push is rejected pulls and pushes again
-    RouteChecksUntil, \* route removes a hold only when its until matches the event's
+    RouteChecksUntil, \* route and ack-event take a hold for the expired one only when its until matches the event's
+    AckAfterTelling,  \* an event is marked routed, and its hold removed, after the owner or the worker was told, not before
     Reconcile,        \* the precheck queues the PR of a lost worker again
     AskAgain,         \* the precheck asks Orca again about a worker it said has ended, before it gives it up
     KeepUnrouted,     \* the precheck hands on the unrouted events of a run that died
@@ -105,7 +110,7 @@ Workers == {1, 2}
 Times   == 0..MaxTime
 NoHold  == 0   \* holds.json has no entry; a hold's until is at least D >= 1
 
-IdleSess == [pc |-> "idle", ev |-> {}, exp |-> 0, snap |-> FALSE, cur |-> FALSE, mine |-> FALSE, dead |-> FALSE]
+IdleSess == [pc |-> "idle", ev |-> {}, tell |-> {}, exp |-> 0, snap |-> FALSE, cur |-> FALSE, mine |-> FALSE, dead |-> FALSE]
 IdleWorker == [st |-> "off", by |-> 0, expect |-> 0, local |-> 0, moved |-> FALSE, cur |-> FALSE]
 NoRecord == [st |-> "none", disp |-> FALSE, ended |-> FALSE, lost |-> 0, moved |-> 0]
 NoProc == [on |-> FALSE, owner |-> 0, ev |-> {}]
@@ -125,7 +130,7 @@ VARIABLES
     pcrashed,  \* the precheck has died once
     pending,   \* pending.json: [on, ev]
     proc,      \* processing.json: [on, owner, ev (events not marked routed)]
-    sess,      \* each session: [pc, ev (events left to route), exp (head_sha from next), snap (what a
+    sess,      \* each session: [pc, ev (events left to route), tell (the one of them it is telling of), exp (head_sha from next), snap (what a
                \* lockless next read), cur (the run id it got from next is still the record's), mine (it claimed
                \* events, so it ends with finish), dead (a precheck took it for dead, which it is not)]
     rec,       \* workers.json's record for the PR: [st: "none" | "queued" | "running" | "moved" (its worker stopped at a
@@ -309,20 +314,40 @@ Claim(s) ==
 \* precheck took the session for dead, and the file of the next session may have the event too, routed already.
 InFile(s, e) == IF e \in proc.ev \/ (proc.on /\ proc.owner = s) THEN {TRUE} ELSE IF proc.on THEN BOOLEAN ELSE {FALSE}
 
+\* What an event that somebody is told of leaves behind once it counts as told.
+MarkTold(e) ==
+    /\ proc' = [proc EXCEPT !.ev = @ \ {e}]
+    /\ hold' = IF e.k = "expiry" /\ (RouteChecksUntil => hold = e.v) THEN NoHold ELSE hold
+Told(e) == IF e.k = "expiry" THEN [notes EXCEPT ![e.v] = @ + 1] ELSE notes
+
+\* An event for the owner or for a running worker. route writes nothing about it, so to die between route and telling is
+\* to die before route, and both are one step. With AckAfterTelling = FALSE this step marks it, and Ack tells.
+Telling(e) == IF e.k = "conflict" THEN rec.st = "running" ELSE hold # NoHold /\ (RouteChecksUntil => hold = e.v)
+
 Route(s) ==
     /\ sess[s].pc = "route"
     /\ IF sess[s].ev = {}
        THEN SetPc(s, "next") /\ UNCHANGED <<rec, hold, notes, proc>>
        ELSE \E e \in sess[s].ev : \E there \in InFile(s, e) :
-              /\ sess' = [sess EXCEPT ![s].ev = @ \ {e}] /\ proc' = [proc EXCEPT !.ev = @ \ {e}]
-              /\ IF ~there THEN UNCHANGED <<rec, hold, notes>>
-                 ELSE IF e.k = "conflict"
-                 THEN /\ rec' = (IF rec.st = "none" THEN [NoRecord EXCEPT !.st = "queued"] ELSE rec)  \* running: a handoff to its worker
-                      /\ UNCHANGED <<hold, notes>>
-                 ELSE IF hold # NoHold /\ (RouteChecksUntil => hold = e.v)
-                      THEN hold' = NoHold /\ notes' = [notes EXCEPT ![e.v] = @ + 1] /\ UNCHANGED rec
-                      ELSE UNCHANGED <<rec, hold, notes>>
+              IF there /\ Telling(e)
+              THEN /\ sess' = [sess EXCEPT ![s].pc = "ack", ![s].tell = {e}] /\ UNCHANGED rec
+                   /\ IF AckAfterTelling THEN notes' = Told(e) /\ UNCHANGED <<hold, proc>>
+                                         ELSE MarkTold(e) /\ UNCHANGED notes
+              ELSE /\ sess' = [sess EXCEPT ![s].ev = @ \ {e}] /\ proc' = [proc EXCEPT !.ev = @ \ {e}]
+                   /\ rec' = IF there /\ e.k = "conflict" /\ rec.st = "none" THEN [NoRecord EXCEPT !.st = "queued"] ELSE rec
+                   /\ UNCHANGED <<hold, notes>>
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, cdw, holder,
+                   nholds, crashes, badPush, stops, ran, long>>
+
+\* The PR has one kind of change, so its record holds the conflict whenever there is one.
+Ack(s) ==
+    /\ sess[s].pc = "ack"
+    /\ \E e \in sess[s].tell : \E there \in InFile(s, e) :
+         LET again == AckAfterTelling /\ there /\ e.k = "conflict" /\ rec.st = "none"
+         IN /\ sess' = [sess EXCEPT ![s].pc = "route", ![s].tell = {}, ![s].ev = IF again THEN @ ELSE @ \ {e}]
+            /\ IF ~AckAfterTelling THEN notes' = Told(e) /\ UNCHANGED <<hold, proc>>
+               ELSE UNCHANGED notes /\ IF there /\ ~again THEN MarkTold(e) ELSE UNCHANGED <<hold, proc>>
+    /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, rec, cdw, holder,
                    nholds, crashes, badPush, stops, ran, long>>
 
 Next(s) ==
@@ -483,7 +508,7 @@ HolderCrash ==
 
 Progress ==
     \/ Tick \/ PLook \/ PRead \/ PWriteSeen \/ GiveUp
-    \/ \E s \in Sessions : Claim(s) \/ Route(s) \/ Next(s) \/ NextRead(s) \/ NextWrite(s) \/ Start(s)
+    \/ \E s \in Sessions : Claim(s) \/ Route(s) \/ Ack(s) \/ Next(s) \/ NextRead(s) \/ NextWrite(s) \/ Start(s)
                            \/ Finish(s) \/ Done(s)
     \/ \E w \in Workers : WorkerStarted(w) \/ WorkerCheck(w) \/ WorkerPush(w)
 
@@ -496,7 +521,7 @@ NextStep ==
 
 Spec == Init /\ [][NextStep]_vars
         /\ WF_vars(Tick) /\ WF_vars(PLook) /\ WF_vars(PRead) /\ WF_vars(PWriteSeen) /\ WF_vars(GiveUp) /\ WF_vars(HoldCheck)
-        /\ \A s \in Sessions : WF_vars(Claim(s) \/ Route(s) \/ Next(s) \/ NextRead(s) \/ NextWrite(s) \/ Start(s)
+        /\ \A s \in Sessions : WF_vars(Claim(s) \/ Route(s) \/ Ack(s) \/ Next(s) \/ NextRead(s) \/ NextWrite(s) \/ Start(s)
                                        \/ Finish(s) \/ Done(s))
         /\ \A w \in Workers : WF_vars(WorkerStarted(w) \/ WorkerCheck(w) \/ WorkerPush(w))
 
@@ -526,14 +551,15 @@ OneStopPerPush == stops <= gh.head
 \* The head cannot move under one PR's workers again and again without the owner hearing of it.
 RetriesEnd == rec.moved < MaxMoved
 
-\* The owner is told at most once that a hold expired.
-OneNoticePerExpiry == \A u \in Times : notes[u] <= 1
+\* The owner is told once that a hold expired, and again only when a run died, or was taken for dead, before it recorded that
+\* it had told them.
+OneNoticePerExpiry == \A u \in Times : notes[u] <= 1 + crashes + long
 
 \* An agent that routes still has the processing.json it claimed, unless a precheck took it for dead.
-EventsKept == \A s \in Sessions : (sess[s].pc = "route" /\ ~sess[s].dead) => proc.on /\ proc.owner = s
+EventsKept == \A s \in Sessions : (sess[s].pc \in {"route", "ack"} /\ ~sess[s].dead) => proc.on /\ proc.owner = s
 
 \* A crashed hold-taker's hold leaves holds.json, and the owner is told.
-HoldLeavesAndIsTold == holder.st = "crashed" ~> (hold = NoHold /\ \E u \in Times : notes[u] = 1)
+HoldLeavesAndIsTold == holder.st = "crashed" ~> (hold = NoHold /\ \E u \in Times : notes[u] >= 1)
 
 \* A conflict that stays gets a worker (or a worker that saw someone else working and told the owner).
 ConflictNotLeft == <>[](gh.conflict) => <>(\E w \in Workers : Running(w))

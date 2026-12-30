@@ -18,6 +18,8 @@ export const state = (v) => {
 // A session finds each event of its own processing.json. Without that file, an event that nothing came of was not there,
 // or was routed already.
 const routeText = (from, to) => {
+  if (Object.keys(from.sess).some((id) => from.sess[id].pc === "route" && to.sess[id].pc === "ack"))
+    return "the agent routes an event, and tells the owner or the running worker of it";
   const s = Object.keys(from.sess).find((id) => to.sess[id].ev.length < from.sess[id].ev.length);
   if (s === undefined) return "the agent has no event left to route";
   const own = from.proc.on && String(from.proc.owner) === s;
@@ -40,6 +42,7 @@ export const step = (action, from, to) => {
     case "PCrash": return "the precheck dies before seen.json";
     case "Claim": return "an agent run claims pending.json";
     case "Route": return routeText(from, to);
+    case "Ack": return "state.py ack-event records that they were told";
     case "Next": case "NextWrite": return to.rec.st === "running" && from.rec.st !== "running"
       ? "state.py next marks the PR running" : "state.py next starts nothing";
     case "NextRead": return "state.py next reads the state (no lock)";
