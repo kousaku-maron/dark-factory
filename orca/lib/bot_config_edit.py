@@ -10,7 +10,7 @@ from typing import Any, Optional
 from automation_settings import AutomationSettingsSpec, SettingsError
 from bot_config_automations import AUTOMATIONS_REL, AUTOMATION_SETTINGS_SPECS, AUTOMATION_SPECS, AutomationSpec
 from bot_config_errors import ApiError
-from bot_config_files import ensure_within_root, read_file_bytes, sha256_bytes
+from bot_config_files import ensure_within_root, read_unchanged, sha256_bytes
 from bot_config_settings import patch_automation_settings, validate_settings_patch
 from bot_config_worker_models import parse_agent_specs_payload
 from bot_config_yaml import patch_automation_worker_models, render_worker_models_file
@@ -157,20 +157,11 @@ def prepare_edit(
     expected_sha = _parse_expected_sha(payload)
     target_path, norm_target, auto_spec, settings_spec = _resolve_target_path(real_root, payload.get("target"))
 
-    exists, raw_bytes, read_err = read_file_bytes(target_path)
-    if read_err is not None:
-        raise ApiError("validation_error", read_err)
-    prev_sha = sha256_bytes(raw_bytes) if exists and raw_bytes is not None else None
-
-    if prev_sha != expected_sha:
-        raise ApiError(
-            "conflict",
-            "file changed on disk since snapshot was loaded",
-            {"expectedSha256": expected_sha, "currentSha256": prev_sha, "path": target_path},
-        )
+    raw_bytes = read_unchanged(target_path, expected_sha)
+    exists = raw_bytes is not None
 
     old_text: Optional[str] = None
-    if exists and raw_bytes is not None:
+    if raw_bytes is not None:
         try:
             old_text = raw_bytes.decode("utf-8")
         except UnicodeDecodeError as e:
@@ -251,4 +242,4 @@ def prepare_edit(
     else:
         action = "write"
     diff = _make_diff(old_text, new_text if action != "delete" else None, rel_display)
-    return target_path, norm_target, action, prev_sha, next_sha, diff, new_text
+    return target_path, norm_target, action, expected_sha, next_sha, diff, new_text
