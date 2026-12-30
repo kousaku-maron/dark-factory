@@ -85,10 +85,19 @@ test('a refusal the reviewer allowed offers post, draft, and the wont_fix value,
   }
 })
 
+test('the two sources of aerosmith say what choosing them does', (t) => {
+  const card = automationCards(t).supported.find((auto) => auto.name === 'aerosmith')
+  const row = card.settingRows.find((r) => r.fieldKey === 'source')
+  assert.deepEqual(row.options.map((opt) => opt.label), ['Notion (notion)', 'GitHub (github)'])
+  assert.ok(row.options.every((opt) => opt.description))
+  assert.deepEqual([row.isDefault, row.valueText], [true, 'Notion (notion)'])
+})
+
 test('choices of every other setting have no description', (t) => {
   const described = automationCards(t).supported.flatMap((auto) =>
     auto.settingRows
       .filter((row) => auto.name !== 'crazy-diamond' || !['actions', 'replies'].includes(row.group))
+      .filter((row) => auto.name !== 'aerosmith' || row.fieldKey !== 'source')
       .flatMap((row) => row.options.filter((opt) => opt.description).map((opt) => `${auto.name}: ${row.fieldKey}=${opt.value}`)),
   )
   assert.deepEqual(described, [])

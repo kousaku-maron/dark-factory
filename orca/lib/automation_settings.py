@@ -50,6 +50,9 @@ class SettingFieldSpec:
     # Of an enum: left out, it takes the value of this key, and saving "" drops the key. option_labels then also has the
     # values that only the other key takes, and option_descriptions may have "".
     inherits: Optional[str] = None
+    # Of an enum: a value to the top-level keys that the automation refuses beside it. Saving the value turns them into
+    # comments.
+    comments_out: Mapping[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
 
     def path(self) -> tuple[str, ...]:
         return tuple(self.key.split("."))
@@ -115,7 +118,12 @@ class AutomationSettingsSpec:
     worker_models: Optional[WorkerModelsSpec] = None
     # Top-level sections of bools that replace all their defaults once written: a key left out is then false.
     exhaustive_sections: tuple[str, ...] = ()
+    # fields_for(parsed config): the fields when they depend on what the config says; `fields` is for an empty one.
+    fields_for: Optional[Callable[[dict[str, Any]], tuple[SettingFieldSpec, ...]]] = None
     name: str = ""  # its folder's name; load_automation_settings sets it
+
+    def for_config(self, data: dict[str, Any]) -> AutomationSettingsSpec:
+        return dataclasses.replace(self, fields=self.fields_for(data)) if self.fields_for else self
 
     def field_map(self) -> dict[str, SettingFieldSpec]:
         return {field.key: field for field in self.fields}

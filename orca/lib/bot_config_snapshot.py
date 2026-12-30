@@ -174,6 +174,8 @@ def _read_automation_entry(real_root: str, file_path: str, bot_home: str) -> tup
         entry["error"] = f"{file_path}: {e}"
         return entry, None
     if settings_spec is not None:
+        settings_spec = settings_spec.for_config(data)
+        entry["settingsSchema"] = [f.to_schema_dict() for f in settings_spec.fields]
         settings, explicit_keys = extract_automation_settings(data, settings_spec)
         entry["settings"] = settings
         entry["settingsExplicitKeys"] = explicit_keys

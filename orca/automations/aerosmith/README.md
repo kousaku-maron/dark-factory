@@ -256,6 +256,8 @@ There is no baseline: every open issue that the list shows as one to take is wor
 | `merge.*` | `auto` | When a worker fixed only a part, the next one goes on in the same PR without a question |
 | `labels` | the four of [Labels](#labels) and `maintenance` | `maintenance` has the `action` `repair`: a defect that no screen shows |
 
+Bot Config shows these settings in place of the ones of Notion. Choosing `github` there in a bot that has not run yet, such as one with the example config, turns `codex`, `notion`, `jev`, and `adapter` into comments. To choose `notion`, first write `codex` and `notion` in the file.
+
 The other settings are as above. An issue is taken when it is open, its author is listed, nobody is assigned, and no open PR of anybody else closes it or says `Part of #N`. While one of these does not hold, the bot leaves the issue alone, also when it already waits for a worker; a worker at work is told. To keep an issue for yourself, assign it to yourself.
 
 - **Whose text is followed.** Only the text of listed authors that nobody else changed reaches the agent and the workers. When somebody else changed an issue's text, the bot does not take it and asks you once. A listed bot must not copy text of other people into its issues.

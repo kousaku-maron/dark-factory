@@ -137,6 +137,10 @@ SETTINGS = load_automation_settings()
 TAKES_LOWER_NUMBERS = {"hierophant-green: max_active": "0 refuses every new registration"}
 
 
+# A second config of an automation whose fields depend on the config.
+OTHER_CONFIGS = {"aerosmith": {"source": "github", "repository": "example-org/example-app"}}
+
+
 def _put(data: dict, path: tuple[str, ...], value) -> dict:
     """A copy of data with the value at path, or without the key when value is None."""
     out = copy.deepcopy(data)
@@ -182,6 +186,10 @@ class SettingsAgreeWithTheAutomationTest(unittest.TestCase):
             example.pop("hooks", None)  # they name skills that a real bot home has
             for field in spec.fields:
                 yield f"{name}: {field.key}", spec, field, example
+            other = OTHER_CONFIGS.get(name, {})
+            for field in spec.for_config(other).fields:
+                if field not in spec.fields:
+                    yield f"{name}, other config: {field.key}", spec, field, other
 
     def read(self, spec, data):
         return spec.read_config(_dump(data), "/bot", "config.yaml")
@@ -211,7 +219,10 @@ class SettingsAgreeWithTheAutomationTest(unittest.TestCase):
         for where, spec, field, example in self.each_field():
             with self.subTest(where):
                 for option in field.options:
-                    self.assertTrue(self.accepts(spec, _put(example, field.path(), option)), option)
+                    data = _put(example, field.path(), option)
+                    for section in field.comments_out.get(option, ()):
+                        data.pop(section, None)
+                    self.assertTrue(self.accepts(spec, data), option)
                 if field.options:
                     self.assertFalse(self.accepts(spec, _put(example, field.path(), "no-such-choice")))
 
