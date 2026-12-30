@@ -22,7 +22,7 @@ Run it when a change touches a function in the coverage record below, the order 
 TLC_WORKERS=1 .agents/skills/crazy-diamond-dispatch/check.sh NoRefuse   # shortest paths, slower
 ```
 
-`./dev/remote-run.sh tla crazy-diamond-dispatch` runs every config on GitHub in about 18 minutes, which is what `LiveCrash` alone takes. `Crash` has the most states, 32,022,282.
+`./dev/remote-run.sh tla crazy-diamond-dispatch` runs every config on GitHub in about 18 minutes, which is what `LiveCrash` alone takes. `Crash` has the most states, 53,807,732.
 
 `check.sh` downloads `tla2tools.jar` 1.7.4 once into `.cache/tla/` (gitignored), checks its SHA-256, and runs TLC. When a rule breaks, `check.sh` prints the path as TLC action names, drops the rule, and reruns until every rule left holds. It then compares every verdict with `expected.tsv`, and exits 0 only when every verdict is the expected one. It needs `java` (JDK 11 or later) and, on the first run, network access. With more than one TLC worker a path is short but not always the shortest; `TLC_WORKERS=1` gives the shortest.
 
@@ -157,10 +157,10 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `skills/crazy-diamond/SKILL.md`: step 2 (`ack-event` only after the owner or the worker was told, and `wait`), step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.ask_orca`, `check`, and `without_report`. The stack model also has `machine_gate.ask_for_worker`, as one bit that keeps `next` and the precheck from starting a worker. `CrazyDiamond.tla` leaves that wait out: there it is only a later `next`, which each of its steps may already be
 
-Sync commit: `ced3db0`. The models describe the covered code at this commit, and every config ran on `d68cfde`, whose covered code does the same. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
+Sync commit: `a97a5bc`. The models describe the covered code at this commit, and every config ran on `49cef67`. The only difference in between is that `route` and `ack-event` mark every copy of an event that a claim holds twice. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
 
 ```bash
-git log --oneline ced3db0..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
+git log --oneline a97a5bc..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
   orca/lib/locked_files.py orca/lib/pr_stack.py orca/lib/worker_runs.py
 ```
 
