@@ -20,7 +20,7 @@ my $LIMIT = 800;
 my $RULE = '(AGENTS.md rule 18)';
 my $SPLIT = 'Move each role in it, such as the config, the GitHub calls, or the state files, to a file of its own beside it, '
   . 'and change the callers';
-my $SOURCE = qr{\.(?:py|sh|awk|pl|[cm]?[jt]s|[jt]sx|css|html)$};
+my $SOURCE = qr{\.(?:py|sh|awk|pl|blood|[cm]?[jt]s|[jt]sx|css|html)$};
 my $EXEMPT = qr{(?:^|/)(?:test|tests|fixtures|vendor)/|(?:^|/)dev/test-[^/]*$|\.test\.[^/.]+$};
 
 # count_lines($file): the lines of a source file, or undef for another file.

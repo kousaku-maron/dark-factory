@@ -386,6 +386,17 @@ while IFS= read -r problem; do
   fail "$problem"
 done < <(python3 -I "$SCRIPT_DIR/lib/check-state-writers.py" "${FILES[@]}" || echo "dev/lib/check-state-writers.py failed. Fix the error above (AGENTS.md rule 19).")
 
+# Rule 20: no file is a built program. The first bytes tell an ELF or Mach-O
+# file, and an archive of object files, whatever its name is.
+while IFS= read -r f; do
+  fail "$f is a built program. Delete it, and let the component build it outside the repository on each machine, as orca/automations/moody-blues/blood/build.sh does (AGENTS.md rule 20)."
+done < <(printf '%s\0' "${FILES[@]}" | xargs -0 perl -e '
+  for my $f (@ARGV) {
+    open my $fh, "<:raw", $f or die "$f: $!\n";
+    read $fh, my $head, 8;
+    print "$f\n" if $head =~ /^(?:\x7fELF|\xfe\xed\xfa[\xce\xcf]|[\xce\xcf]\xfa\xed\xfe|\xca\xfe\xba\xbe|!<arch>\n)/;
+  }' || echo "The check for built programs failed, so no file")
+
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "check-repo: $FAILURES failure(s)." >&2
   exit 1

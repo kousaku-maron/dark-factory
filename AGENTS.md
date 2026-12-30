@@ -25,6 +25,7 @@ When the machine is busy, or a TLA+ config takes longer than a few minutes, run 
 17. **Create a new Automation with `./dev/new-automation.sh <name>`.** It copies `dev/automation-template/`, and every Automation keeps the files of that template.
 18. **A source file has at most 800 lines.** Put a new role in a file of its own instead of a file that is already long. `dev/file-size-exceptions.txt` names the files that are longer, with the lines each has now. A number there only goes down, in the change that makes the file shorter, and the list takes no new file. Tests, vendored code, and files that are not source are exempt.
 19. **One file writes what an Automation saves.** For aerosmith, crazy-diamond, harvest, hierophant-green, and moody-blues it is `scripts/state_writer.py`, with one method per saved file, and every other file calls it with the lock held. It is built on `orca/lib/locked_files.py`, which nothing else imports. The one exception is the folder `crashes/`, which `orca/lib/crash-notice.sh` writes and the agent marks, because it has to work when the Python does not. `WRITERS` in `dev/lib/check-state-writers.py` names the Automations this covers. Add a line there when another one has moved its writes into one file.
+20. **Commit no built program.** A component that needs one builds it on each machine, outside the repository, as `orca/automations/moody-blues/blood/build.sh` does.
 
 ## Rule Enforcement
 
@@ -49,5 +50,6 @@ When the machine is busy, or a TLA+ config takes longer than a few minutes, run 
 | 17. A new Automation from the template | `dev/check-repo.sh` (a file of the template that an Automation lacks; in CI, text marked `TODO(template)`); `orca/automations/tests/test-new-automation.sh` creates one and runs its tests |
 | 18. At most 800 lines | `dev/check-repo.sh` (`dev/lib/check-file-size.pl`: a file over the limit, a listed file with more lines than its number, and a number the file no longer has); that no change adds an entry or raises a number: Text only |
 | 19. One file writes what an Automation saves | `dev/check-repo.sh` (`dev/lib/check-state-writers.py`: anything else in a listed Automation that can change a file; its top says what it misses); that the writer has one method per file: Text only |
+| 20. No built program | `dev/check-repo.sh` (the first bytes of an ELF or Mach-O file, or of an archive of object files) |
 
 `dev/test-check-repo.sh` proves each `dev/check-repo.sh` row fails on a real violation. When a correction repeats a Text only rule, add a check in the same change and update its row.
