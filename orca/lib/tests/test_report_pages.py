@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -183,7 +184,7 @@ class NotionMarkdownTest(unittest.TestCase):
                 self.assertEqual(notion_markdown(text), want)
 
     def test_bold_around_a_file_name_stays_bold(self):
-        """Markdown opens and closes no bold between a letter and code, so a space goes there."""
+        """Bold text that starts or ends with code needs a space between its "**" and a letter outside."""
         for text, want in {
             "また**text.py**です": "また **`text.py`** です",
             "**text.py**、**直すのは run.sh**です": "**`text.py`**、**直すのは `run.sh`** です",
@@ -195,9 +196,10 @@ class NotionMarkdownTest(unittest.TestCase):
     def test_what_is_no_file_name_stays_as_it_is(self):
         for text in (
             "e.g. 3.5 倍、i.e. v1.2.3 です。次に a.m. と U.S. と No.5、etc.",
-            "終わり。Then 次.また wait...then、main...topic、*.py",
+            "終わり。Then 次.また wait...then、main...topic、*.rs",
             "https://example.com/a/text.py?x=1#L3 を見る",
             "URL:https://example.com/日本.html、（http://text.py）と www.example.com/a.md",
+            "1.https://example.com/a.html、`x`/https://example.com",
             "<https://example.com/text.py>",
             "対象: [#7 text.py と \\[a.py\\] と `b]c.py`](https://example.com/pull/7)",
             "[設計](docs/design_(v2).md)",
@@ -211,6 +213,11 @@ class NotionMarkdownTest(unittest.TestCase):
         ):
             with self.subTest(text):
                 self.assertEqual(notion_markdown(text), text)
+
+    def test_a_long_text_without_a_space_takes_no_minutes(self):
+        started = time.monotonic()
+        notion_markdown("x" * 40_000)
+        self.assertLess(time.monotonic() - started, 10)
 
     def test_a_block_that_ends_does_not_hide_the_file_names_after_it(self):
         for block in ("```\na.py\n```", "> ```\n> a.py", ">     a.py"):

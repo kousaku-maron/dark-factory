@@ -23,6 +23,7 @@ from notion_codex import (
     normalize_id,
     property_values,
 )
+from notion_file_names import file_names_as_code
 from report_page_text import BLOCKING, COMMIT, KIND, PR_URL, REPOSITORY, RESULT, TITLE
 
 ALLOWED_TOOLS = frozenset({QUERY, CREATE_PAGES, UPDATE_PAGE})
@@ -63,9 +64,9 @@ class Report:
 def notion_markdown(markdown):
     """A report of verification_text without HTML: a fold becomes its bold title and its body, and a line break in a table
     cell a space. Notion has two versions of its Markdown, and the newer one shows a <details> as text. A tag or an image in the
-    text of a finding shows as it is, so that nothing is loaded from elsewhere."""
+    text of a finding shows as it is, so that nothing is loaded from elsewhere. A file name is code."""
     text = _SUMMARY_RE.sub(r"**\1**", markdown).replace("<details>\n", "").replace("\n</details>\n", "")
-    return _without_tags(text.replace("<br>", " ")).replace("![", "!\u200b[")
+    return file_names_as_code(_without_tags(text.replace("<br>", " ")).replace("![", "!\u200b["))
 
 
 def _without_tags(text):
