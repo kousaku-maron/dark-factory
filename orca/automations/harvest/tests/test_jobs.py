@@ -642,6 +642,17 @@ class TwoRepositories(Factory, HookSteps, FixStatusHome):
         self.take(job)
         self.assertEqual(list(self.claim()), [f"hook_outdated:{run}"])
 
+    def test_a_hook_after_a_write_is_a_job_of_the_same_case(self):
+        write_skills(self.home, "example-tell")
+        self.config["hooks"] = {"tell": {"when": "after_write", "kinds": ["status_mismatch"], "skill": "example-tell"}}
+        self.write_config()
+        self.gh["items"] = [in_second(pr(2, state="MERGED", merged_at=MERGED))]
+        job = settle(f"ticket-{self.tid}", SECOND)
+        self.assertEqual(self.states(), {job: "ready"})
+        self.assertEqual(self.written(), [{"id": self.tid, "status": "Done"}])
+        self.take(job)
+        self.assertEqual([e["kind"] for e in self.claim().values()], ["hook_due"])
+
 
 class TwoRepositoriesOtherTracker(TwoRepositories):
     """The same with a ticket id that is not Notion's."""
