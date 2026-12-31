@@ -70,7 +70,7 @@
 
 ## 動かし始める
 
-必要なものは、Linux か WSL2、Orca とそこで作ったボット、`gh auth login` した `gh`、Python 3 です。Notion を読む aerosmith と harvest には、Notion をつないだ Codex も要ります。moody-blues の検証にスキルを足すなら [pstack](https://github.com/michael-denyer/pstack-claude) が、aerosmith の worker が画面を記録するには [`mstack`](./plugins/README.ja.md#入れ方) の `capture` が要ります。
+必要なものは、Linux か WSL2（[`dark-factory`](./apps/dark-factory/README.ja.md) を使うなら systemd も）、Orca とそこで作ったボット、`gh auth login` した `gh`、Python 3 です。Notion を読む aerosmith と harvest には、Notion をつないだ Codex も要ります。moody-blues の検証にスキルを足すなら [pstack](https://github.com/michael-denyer/pstack-claude) が、aerosmith の worker が画面を記録するには [`mstack`](./plugins/README.ja.md#入れ方) の `capture` が要ります。
 
 先にこのリポジトリを clone します。
 
