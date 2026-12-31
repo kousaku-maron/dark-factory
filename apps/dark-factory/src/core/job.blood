@@ -30,6 +30,7 @@ pub struct Job {
     pub action: str
     pub subject: Subject
     pub state: JobState
+    /// A running job that needs a worker has one until its worker has started.
     pub reason: Option<str>
     pub since_seconds: Option<i64>
     pub priority: i64
@@ -38,6 +39,9 @@ pub struct Job {
     pub below: Vec<i64> = []
     pub waits_for_owner: bool
 }
+
+/// A bot has the job, and its worker still has to ask machine_gate.py for room.
+pub fn Job.lacks_its_worker(j: Job) -> bool { j.state == .Running && j.needs_worker && j.reason.is_some() }
 
 /// What `jobs.py scan` prints.
 @derive(Eq, std.Json)

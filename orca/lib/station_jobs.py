@@ -30,7 +30,7 @@ class Job:
     needs_worker: bool = False
     pr_access: str = "none"   # changes | reads | none
     below: tuple = ()         # the open PRs that the one of the job is stacked on
-    reason: str = None
+    reason: str = None        # a running job that needs a worker has one until its worker has started, and none after that
     waits_for_owner: bool = False  # an asking job always does
 
     def to_dict(self):
