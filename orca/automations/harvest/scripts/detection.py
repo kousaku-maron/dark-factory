@@ -92,15 +92,17 @@ def items_of(events):
 
 
 def tickets_of(events):
-    """The ids of the tickets these events name and the view may leave out: a link_conflict or ticket_gone lasts only while
-    a run reads them. A run that reads any other ticket for a waiting event could move its item to that ticket."""
-    out = set()
+    """(gone, claimed): the tickets these events name and the view may leave out, which a run reads so that their drift
+    lasts: the ids of each ticket_gone, and {item key: the ids} of each link_conflict, of which findings.claimed_still
+    takes those to read. A run that reads any other ticket for a waiting event could move its item to that ticket."""
+    gone, claimed = set(), {}
     for ev in events:
-        if ev["kind"] == "link_conflict":
-            out.update(ev["candidates"])
-        elif ev["kind"] == "ticket_gone":
-            out.add(ev["ticket"]["id"])
-    return out
+        if ev["kind"] == "ticket_gone":
+            gone.add(ev["ticket"]["id"])
+        elif ev["kind"] == "link_conflict":
+            for item in ev["items"]:
+                claimed.setdefault(item["key"], set()).update(ev["candidates"])
+    return gone, claimed
 
 
 def detect(home, cfg, state, mode, seen, told, waiting=()):
