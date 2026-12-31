@@ -217,6 +217,17 @@ class Manual(unittest.TestCase):
         self.assertIn('The PR description has a "Target PR" section', screen)
         self.assertIn("Pass the before-and-after images and videos the worker saved as paths in `files`.", notion)
 
+    def test_a_worker_of_a_pushed_branch_looks_for_the_problem_on_the_default_branch(self):
+        self.assertIn("When `branch_pushed` is true, that branch may hold the fix of an earlier worker already, so run it "
+                      "on the default branch instead.", self.read("repair.md"))
+        rule, steps = self.read("screen.md").split("\n`fix` (defect):\n")
+        self.assertIn("When `branch_pushed` is true, the bundle's branch may hold the work of an earlier worker already. "
+                      "So do step 1 below on the default branch, and the other steps on the bundle's branch.", rule)
+        self.assertIn("change no code in step 2: confirm it in step 3, complete the PR, and list the task in `handled`.", rule)
+        fix, improve = steps.split("\n`improve` (improvement):\n")
+        self.assertIn("\n1. Reproduce it twice", fix)
+        self.assertIn("\n1. Record the current behavior", improve)
+
     def test_the_agent_is_sent_to_the_file_of_the_action(self):
         skill = self.read("SKILL.md")
         self.assertIn("[screen.md](screen.md) has the instructions for `fix` and `improve`, and [repair.md](repair.md) "
