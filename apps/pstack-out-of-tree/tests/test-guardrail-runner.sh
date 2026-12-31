@@ -256,6 +256,19 @@ mkdir -p "$WRAPPER/app/.claude/skills/my-mode"
 echo "skill" > "$WRAPPER/app/.claude/skills/my-mode/SKILL.md"
 expect fail "any new .claude/skills/ entry, not only verify or formal-"
 
+for skills_dir in .grok/skills packages/web/.opencode/skills; do
+  reset_case
+  mkdir -p "$WRAPPER/app/$skills_dir/my-mode"
+  echo "skill" > "$WRAPPER/app/$skills_dir/my-mode/SKILL.md"
+  expect fail "$skills_dir/, where pstack writes skills under Grok Build or OpenCode"
+done
+
+reset_case
+mkdir -p "$WRAPPER/app/.grok" "$WRAPPER/app/.opencode/plugins"
+echo "x" > "$WRAPPER/app/.grok/config.toml"
+echo "x" > "$WRAPPER/app/.opencode/plugins/team.js"
+expect pass "other files in .grok/ and .opencode/ are the team's"
+
 reset_case
 mkdir -p "$WRAPPER/app/artifacts"
 echo "png" > "$WRAPPER/app/artifacts/results.png"
