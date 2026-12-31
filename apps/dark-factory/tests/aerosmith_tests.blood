@@ -19,9 +19,9 @@ priv const LEDGER: str = """
     "owner/my-app#12": {"ticket": "t1", "kind": "issue", "state": "merged", "bundle": "b3", "added_at": "2026-01-01T11:00:00+00:00", "goal": null, "goal_question": null}
   },
   "bundles": {
-    "b1": {"state": "running", "queued_at": "2026-01-01T10:00:00+00:00", "started_at": "2026-01-01T11:55:00+00:00"},
-    "b2": {"state": "queued", "queued_at": "2026-01-01T10:00:00+00:00"},
-    "b3": {"state": "pr_open", "queued_at": "2026-01-01T10:00:00+00:00"}
+    "b1": {"goal": "t1", "state": "running", "queued_at": "2026-01-01T10:00:00+00:00", "started_at": "2026-01-01T11:55:00+00:00"},
+    "b2": {"goal": "t1", "state": "queued", "queued_at": "2026-01-01T10:00:00+00:00"},
+    "b3": {"goal": "t9", "state": "pr_open", "queued_at": "2026-01-01T10:00:00+00:00"}
   },
   "questions": {
     "pr#9": {"bundle": null, "tasks": ["owner/my-app#6"], "asked_at": "2026-01-01T11:30:00+00:00", "answer": null},
@@ -53,6 +53,20 @@ test "aerosmith: a job for each task that is not over" {
 test "aerosmith: an answered question asks no more" {
     let answered = LEDGER.replace("\"answer\": null", "\"answer\": \"merge\"")
     assert lines_of(repair_report(answered)).contains("my-app/aerosmith.repair/issue-6 waiting 60 not queued yet")
+}
+
+test "aerosmith: a repair whose PR closed asks for another, unless a bundle goes on with it" {
+    let closed = LEDGER.replace("\"8\": {\"state\": \"merged\"}", "\"8\": {\"state\": \"closed\"}")
+    let asks = "my-app/aerosmith.repair/issue-7 asking - which PR it belongs to, because its PR closed"
+    let waits = "my-app/aerosmith.repair/issue-7 waiting 60 not queued yet"
+    assert lines_of(repair_report(closed)).contains(asks)
+    for (state, goes_on) in [("queued", true), ("running", true), ("pr_open", true), ("merged", false), ("closed", false), ("stopped", false)] {
+        let bundle = "\"b4\": {\"goal\": \"pr#8\", \"state\": \"$state\", \"queued_at\": \"2026-01-01T10:00:00+00:00\"}"
+        assert lines_of(repair_report(closed.replace("\"bundles\": {", "\"bundles\": {$bundle,"))).contains(if goes_on { waits } else { asks })
+    }
+    assert lines_of(repair_report(closed.replace("\"key\": \"pr#8\"", "\"key\": \"t1\""))).contains(waits)
+    let unlabeled = closed.replace("\"goal\": {\"key\": \"t1\"}", "\"goal\": {\"key\": \"pr#8\"}")
+    assert lines_of(repair_report(unlabeled)).contains("my-app/aerosmith.label/ticket-t1 waiting 60 no label yet")
 }
 
 test "aerosmith: the settings say whose jobs these are" {
