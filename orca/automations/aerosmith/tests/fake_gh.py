@@ -27,6 +27,7 @@ The fixture holds:
   It answers only the entries of "issues" that have an "author" [type, login]. Of those it also knows the state,
   "title", "body", "assigned" [[type, login]], "reopened" [time],
   and the comments "said" [[type, login, time, text]]. A PR whose body has "Closes #N" closes issue N, and one that names #N mentions it.
+- `pr list` without --head answers the open "prs", with their "headRefOid".
 - `pr view` gives a merged PR a "mergedAt" when its entry has none.
 Each call is appended to FAKE_GH_LOG as one JSON line.
 """
@@ -140,6 +141,10 @@ def answer(fx, argv):
     if argv[:2] == ["pr", "list"] and "--head" in argv:
         base = fx.get("merged_heads", {}).get(argv[argv.index("--head") + 1])
         return [{"baseRefName": base}] if base else []
+    if argv[:2] == ["pr", "list"]:
+        return [{"number": int(url.rsplit("/", 1)[1]), "headRefName": pr.get("headRefName"),
+                 "headRefOid": pr.get("headRefOid"), "baseRefName": pr.get("baseRefName", fx.get("default_branch", "main")),
+                 "isCrossRepository": False} for url, pr in fx.get("prs", {}).items() if pr.get("state", "OPEN") == "OPEN"]
     if argv[:2] == ["api", "graphql"]:
         return graphql(fx, argv)
     if argv[:2] == ["repo", "view"]:

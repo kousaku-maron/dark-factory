@@ -15,7 +15,8 @@
                                                                   worker's record is gone by now: route it again
     state.py [--home DIR] next [--agent ID]                        starts the oldest queued PR that may start, if a
                                                                   slot is free and machine_gate.py says that a worker
-                                                                  may start; outlook.py says which PR may
+                                                                  may start; outlook.py says which PR may, and
+                                                                  chosen.json, when there is one, which of them does
     state.py [--home DIR] started <pr key> --run R --dispatch D [--item N]
                                                                   records a running worker's dispatch and item;
                                                                   exit 1 when run R is no longer the PR's worker,
@@ -209,15 +210,7 @@ def destination(state, writer, ev):
     if record and record["state"] == worker_queue.RUNNING and record["dispatch"] is None:
         # Its worker gets the events `next` printed, and nobody can hand it another one before it has a dispatch.
         return {"to": "queue" if worker_queue.has_event(record, ev) else "wait", "key": pr["key"]}
-    if record is None:
-        seq = 1 + max((r.get("seq", 0) for r in workers.values()), default=0)
-        record = workers[pr["key"]] = {"state": worker_queue.QUEUED, "seq": seq, "url": pr["url"], "title": pr["title"],
-                                       "head_ref": pr["head_ref"], "base_ref": pr["base_ref"], "events": [],
-                                       "item": None, "dispatch": None, "queued_at": state_files.now_iso()}
-    if not worker_queue.has_event(record, ev):
-        record["events"].append(ev)
-        if "lost" in record:
-            record["lost"] = record["lost"][-1:]  # new tries, and the next worker still knows that one was lost
+    record = worker_queue.add_event(workers, ev, state_files.now_iso())
     writer.write_workers(workers)
     if record["state"] == worker_queue.RUNNING:
         return {"to": "worker", "dispatch": record["dispatch"], "item": record["item"], "event": ev}
@@ -256,11 +249,8 @@ def ack_event(state, writer, key):
 
 
 def read_quota_before_lock(cfg, home, agent):
-    """Resolves the launch of every event kind, so that next_worker's own resolve finds the quota already read:
-    agy takes seconds, and a precheck with a time limit waits for the same lock."""
     try:
-        for kinds in ((), *((kind,) for kind in crazy_diamond.KINDS)):
-            crazy_diamond.resolve_worker_launch(cfg, home, kinds, agent=agent)
+        crazy_diamond.read_quota(cfg, home, agent)
     except crazy_diamond.ConfigError as e:
         print(e, file=sys.stderr)
         raise SystemExit(10) from None
@@ -268,7 +258,8 @@ def read_quota_before_lock(cfg, home, agent):
 
 def next_worker(cfg, state, writer, home, agent=None):
     """Marks the oldest queued PR that may start running and prints its record, with the head and base the precheck
-    last read; exit 1 when none is queued, no slot is free, no queued PR may start, or machine_gate.py says to wait."""
+    last read; exit 1 when none is queued, no slot is free, no queued PR may start, or machine_gate.py says to wait. While
+    there is a chosen.json, only the PRs in it may start, and each leaves it when it starts."""
     now = state_files.utcnow()
     board = outlook.load(cfg, state, now)
     workers, heads, queue = board.workers, board.heads, board.queue()
@@ -276,10 +267,13 @@ def next_worker(cfg, state, writer, home, agent=None):
     if not queue:
         print("no PR is queued", file=sys.stderr)
         return 1
-    ready = [k for k, blocker in queue if blocker is None]
+    chosen = state_files.read_json(state.chosen)
+    ready = [k for k, blocker in queue if blocker is None and (chosen is None or k in chosen["prs"])]
     if not ready or board.running() >= cfg.max_parallel_workers:
-        print("\n".join([f"{len(queue)} queued, none can start:"]
-                        + [f"  {k}: {why}" for k, why in board.waiting().items()]), file=sys.stderr)
+        waits = {**board.waiting(), **{k: "ready: waits until dark-factory chooses it" for k, blocker in queue
+                                       if blocker is None and k not in ready}}
+        print("\n".join([f"{len(queue)} queued, none can start:"] + [f"  {k}: {why}" for k, why in waits.items()]),
+              file=sys.stderr)
         return 1
     key = ready[0]
     event_kinds = tuple(e["kind"] for e in workers[key]["events"])
@@ -297,6 +291,9 @@ def next_worker(cfg, state, writer, home, agent=None):
     start_head_sha = head.get("head_sha") or first_ev_sha
     workers[key].update(state=worker_queue.RUNNING, run=worker_runs.new_run(), started_at=now.isoformat(),
                         start_head_sha=start_head_sha)
+    if chosen is not None:
+        # Before workers.json: after a crash in between, the PR waits to be chosen again.
+        writer.write_chosen({"prs": [k for k in chosen["prs"] if k != key]})
     writer.write_workers(workers)
     return cli_args.emit(dict(workers[key], key=key,
                               **{k: head[k] for k in ("head_sha", "base_ref", "base_sha") if k in head},

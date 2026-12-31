@@ -1,0 +1,178 @@
+/// The line for workers of this PC. orca/lib/machine_gate.py reads and writes the same file and has the same rules, in
+/// its decide_worker(). This one differs in how it counts a worker that has started or is about to: it takes the memory
+/// of each off what is free, and does not wait a minute after each start.
+namespace dark_factory
+
+const OUR_NAME: str = "dark-factory"
+const GB: f64 = 1_073_741_824.0
+const WORKER_MEMORY: f64 = 3.0 * GB
+const BUSY_MEMORY: f64 = 5.0
+const BUSY_CPU: f64 = 400.0
+const LONGEST_TURN: f64 = 120.0
+const LONGEST_WAIT: f64 = 1800.0
+const HOLDS_UP: f64 = 300.0
+const KEEPS_PLACE: f64 = 7200.0
+
+@derive(Copy, Eq, std.Json)
+pub struct Waiting {
+    pub since: f64
+    pub asked: f64
+}
+
+priv fn Waiting.asked_within(w: Waiting, seconds: f64, now: f64) -> bool { now >= w.asked && now - w.asked < seconds }
+
+@derive(std.Json)
+pub struct Turn {
+    pub who: Option<str>
+    pub until: f64 = 0.0
+    pub no_room: Map<str, Waiting> = Map.new()
+    pub waiting: Map<str, Waiting> = Map.new()
+}
+
+pub fn Turn.empty() -> Turn { Turn { who: .None, until: 0.0, no_room: Map.new(), waiting: Map.new() } }
+
+/// A file that was cut off counts as empty, as it does in machine_gate.py.
+pub fn Turn.parse(text: str) -> Turn { std.json.decode<Turn>(text) ?? Turn.empty() }
+
+/// Whether somebody has just started a worker or is about to. A turn that starts in the future is of before the clock went back.
+priv fn Turn.is_kept(t: Turn, now: f64) -> bool { t.until - LONGEST_TURN <= now && now < t.until }
+
+@derive(Copy)
+pub struct Memory {
+    pub free: f64
+    pub pressure: Option<f64>
+}
+
+@derive(Copy)
+pub struct Machine {
+    /// DARK_FACTORY_GATE is set: nobody waits for room.
+    pub open: bool
+    pub memory: Option<Memory>
+    /// The load average per CPU over 5 minutes, in percent.
+    pub cpu: Option<f64>
+}
+
+pub enum Verdict {
+    Start { why: str }
+    Wait { why: str }
+}
+
+/// Who asks for room, which says what stays in the file.
+@derive(Copy, Eq)
+pub enum Asker { Look, Server, Bot }
+
+pub struct Line {
+    turn: Turn
+    machine: Machine
+    now: f64
+    expected: i64
+    idle: bool
+    place: Waiting
+    no_room: Waiting
+    first_answer: Option<bool>
+    refused: bool
+    short: bool
+}
+
+pub fn Line.of(turn: Turn, machine: Machine, boxes: Vec<BoxView>, handed: Vec<Handed>, now: f64) -> Line {
+    let expected = [h.id.clone() for h in handed if h.needs_worker].len().to_i64()
+    if turn.is_kept(now) { expected += 1 }
+    let running = false
+    for box in boxes { for read in box.stations { if read.running > 0 { running = true } } }
+    Line {
+        turn: turn.clone()
+        machine
+        now
+        expected
+        idle: !running && handed.is_empty()
+        place: our_place(turn.waiting, now)
+        no_room: our_place(turn.no_room, now)
+        first_answer: .None
+        refused: false
+        short: false
+    }
+}
+
+priv fn our_place(waits: Map<str, Waiting>, now: f64) -> Waiting {
+    if waits.get_cloned(OUR_NAME) is .Some(w) && w.asked_within(KEEPS_PLACE, now) { return Waiting { since: w.since, asked: now } }
+    Waiting { since: now, asked: now }
+}
+
+pub fn Line.ask(mut l: Line) -> Verdict {
+    let answer = l.decide()
+    let yes = answer is .Start(_)
+    if l.first_answer.is_none() { l.first_answer = .Some(yes) }
+    l.refused = !yes
+    if yes {
+        l.expected += 1
+        l.idle = false
+        l.place = Waiting { since: l.now, asked: l.now }
+        l.no_room = l.place
+    }
+    answer
+}
+
+priv fn Line.decide(mut l: Line) -> Verdict {
+    l.short = false
+    if l.machine.open { return .Start("DARK_FACTORY_GATE is set") }
+    let .Some(memory) = l.machine.memory else { return .Start("the free memory cannot be read") }
+    let free = "${std.text.fmt_f64_fixed(memory.free / GB, 1)} GB of memory free, ${l.expected} ${if l.expected == 1 { "worker" } else { "workers" }} expected"
+    if l.short_of(memory) is .Some(short) {
+        l.short = true
+        if l.idle && l.now - l.no_room.since >= LONGEST_WAIT { return .Start("there was no room for too long, $free") }
+        return .Wait("$short ($free)")
+    }
+    if !l.is_first() { return .Wait("another one has waited longer for room") }
+    .Start(free)
+}
+
+priv fn Line.short_of(l: Line, memory: Memory) -> Option<str> {
+    if memory.free - l.expected.to_f64() * WORKER_MEMORY < WORKER_MEMORY {
+        return .Some(if l.expected == 0 { "less than 3 GB of memory is free" } else { "less than 3 GB of memory is free for one more worker" })
+    }
+    if (memory.pressure ?? 0.0) >= BUSY_MEMORY { return .Some("programs wait for memory") }
+    if (l.machine.cpu ?? 0.0) >= BUSY_CPU { return .Some("the CPU has been too busy for the last 5 minutes") }
+    .None
+}
+
+priv fn Line.is_first(l: Line) -> bool {
+    for who in l.turn.waiting.keys_view() {
+        if who == OUR_NAME { continue }
+        if l.turn.waiting.get_cloned(who) is .Some(w) && w.asked_within(HOLDS_UP, l.now) && w.since < l.place.since { return false }
+    }
+    true
+}
+
+/// What the file has to hold after the pass, or None when it stays as it is.
+pub fn Line.left(l: Line, asker: Asker) -> Option<Turn> {
+    let enters = match (asker, l.first_answer) {
+        (.Look, _) => return .None,
+        // The bot comes for the job later. Until it does, our last ask gets older and holds the others up no longer than 5 minutes.
+        (.Server, .Some(true)) => return .None,
+        // Another bot may still want the room that this one does not ask for.
+        (.Bot, .None) => return .None,
+        (.Server, .None) => false,
+        (.Server, .Some(false)) => true,
+        (.Bot, .Some(_)) => l.refused,
+    }
+    let was_there = l.turn.waiting.contains(OUR_NAME) || l.turn.no_room.contains(OUR_NAME)
+    if !enters && !was_there { return .None }
+    let place: Option<Waiting> = if enters { .Some(l.place) } else { .None }
+    let no_room: Option<Waiting> = if enters && l.short && l.idle { .Some(l.no_room) } else { .None }
+    .Some(Turn {
+        who: l.turn.who.clone()
+        until: l.turn.until
+        no_room: with_ours(l.turn.no_room, no_room, l.now)
+        waiting: with_ours(l.turn.waiting, place, l.now)
+    })
+}
+
+priv fn with_ours(waits: Map<str, Waiting>, ours: Option<Waiting>, now: f64) -> Map<str, Waiting> {
+    let left: Map<str, Waiting> = Map.new()
+    for who in waits.keys_view() {
+        if who == OUR_NAME { continue }
+        if waits.get_cloned(who) is .Some(w) && w.asked_within(KEEPS_PLACE, now) { left.insert(who.clone(), w) }
+    }
+    if ours is .Some(w) { left.insert(OUR_NAME.clone(), Waiting { since: w.since, asked: w.asked }) }
+    left
+}

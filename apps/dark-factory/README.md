@@ -2,9 +2,9 @@
 
 > **English (`README.md`)** | [日本語 (`README.ja.md`)](./README.ja.md)
 
-`dark-factory` is a command that will run the work of aerosmith, moody-blues, crazy-diamond, and harvest from one place, with one box for each repository. The command calls such a box a factory.
+`dark-factory` runs the work of aerosmith, moody-blues, crazy-diamond, and harvest from one place, with one box for each repository. The command calls such a box a factory. These four are its stations. Each one says which jobs it has, and `dark-factory` decides [which job starts next](#which-job-starts-next) and hands it to the bot in charge.
 
-**This is the first part, and it starts no work.** You can register a box, a server starts with the PC and checks each box once a minute, and `status` shows how it goes. The four [Automations](../../orca/README.md) do not read a box yet, and run as before.
+**A new box is paused.** It then only shows which jobs there are and in which order it would start them. The four [Automations](../../orca/README.md) run as before until you [switch over](#switch-a-box-over).
 
 ## Set it up
 
@@ -22,7 +22,7 @@ You need:
 
    The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
 
-2. Register a repository, and name the bot that is in charge of it:
+2. Register a repository, and name the bot that is in charge of it. The ID is `bot:` and then the `id` in `~/.orca/bots/<name>/bot.json`:
 
    ```bash
    ~/.dark-factory/bin/dark-factory factory add OWNER/my-app --bot bot:abc
@@ -44,6 +44,7 @@ my-app
   aerosmith      bot:abc
   moody-blues    bot:other
   crazy-diamond  bot:abc
+  jobs, read 3 s ago: none
 
 Problems:
 - ~/.dark-factory/factories/my-app/config.yaml:7:3: there is no station "harvset". Write below `stations:`, indented, one or more of aerosmith, moody-blues, crazy-diamond, harvest, each with a colon.
@@ -58,11 +59,14 @@ Run `setup.sh` again after you pull a change, or whenever something is missing. 
 |---|---|
 | `factory add <OWNER/REPO> --bot <ID>` | Creates the box, named after the repository, with all four stations. It never overwrites a box |
 | `factory remove <name>` | Deletes the folder of the box, with its settings |
-| `status [name]` | Shows when the server last ran, the bots in charge of each box, whether the server could read the repository, and each problem with its fix |
+| `status [name]` | Shows when the server last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
+| `resume <name>` | Lets the box hand out jobs |
+| `pause <name>` | Stops that. Jobs that a bot already has go on |
+| `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. With `--peek` it only looks and changes nothing |
 | `setup` | Installs the running program, registers the service, and starts it. `setup.sh` builds the program and then calls this |
 | `serve` | The server. systemd runs it, not you |
 
-The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way.
+The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when no job may start now, so `job next --peek` works as the precheck of an Automation.
 
 ## The settings of a box
 
@@ -87,6 +91,73 @@ There are no other items yet, and one that the server does not know counts as a 
 
 The server reads the file again every minute. **When the file has a mistake, the server goes on with the last right settings**, also after a restart, and `status` shows the file, the line, and what to write. A box that never had right settings does not run.
 
+## The jobs of a box
+
+Once a minute the server asks each station of the box for its jobs, and `status` shows them:
+
+```text
+my-app
+  repository     OWNER/my-app (can be read)
+  aerosmith      bot:abc
+  moody-blues    bot:other
+  crazy-diamond  bot:abc
+  harvest        bot:abc
+  paused: no job is handed out. This is the order it would choose. Start it with: ~/.dark-factory/bin/dark-factory resume my-app
+  jobs, read 5 s ago:
+    1   crazy-diamond  fix     PR #40      next     11 min
+    2   moody-blues    verify  PR #50      next     5 min
+    3   aerosmith      repair  issue #105  next     50 min
+        crazy-diamond  fix     PR #45      running  15 min
+        crazy-diamond  fix     PR #44      asking   2 h     1 question to you
+        crazy-diamond  fix     PR #41      waiting  12 min  crazy-diamond fix of PR #40 goes first
+        moody-blues    verify  PR #40      waiting  5 min   crazy-diamond fix of PR #40 goes first
+        moody-blues    verify  PR #51      waiting  5 min   its checks still run
+        harvest        cannot be read, last read 88 s ago
+
+Problems:
+- my-app: the jobs of harvest cannot be read: scripts/harvest/jobs.py ended with exit code 1: the settings cannot be read.
+  Fix: see what this says: cd ~/.orca/bots/a && python3 scripts/harvest/jobs.py --home ~/.orca/bots/a scan --look
+```
+
+| State | What it means |
+|---|---|
+| `next` | It would start now, in the order of the numbers |
+| `running` | A worker, or the bot itself, is at it |
+| `asking` | It waits for your answer, which you give where the bot asked |
+| `waiting` | It cannot start yet, and the text says why. The reason comes from [the order](#which-job-starts-next) or from the station itself |
+
+The time is since when the job is in this state. Jobs that ended are not in the list.
+
+The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan` in the home of the bot in charge, `~/.orca/bots/<name>/`, which it finds by the `id` in `bot.json`. While the box is paused, it adds `--look`, and then the station writes nothing.
+
+**When a station fails, `status` shows its reason, and none of its jobs start until it answers again.** The other stations go on.
+
+## Which job starts next
+
+These rules look only at what a station says about a job, never at which station it is:
+
+1. Only one job at a time changes a pull request.
+2. In a stack, the jobs that change a pull request go from the bottom up.
+3. A job that reads a pull request waits for the jobs that change it or one below it, for at most 6 hours. The same limit holds for a stack.
+4. A pull request that waits for you holds up nobody.
+5. Of the jobs that are left, the one with the smaller priority number goes first, then the one that has waited longer. The station sets the priority: repair a broken pull request, then verify, then sort what is left after a merge, then fix new issues.
+6. A job that needs a worker also waits for a free place at its station and for room on the PC.
+
+There is one line for the room on the PC, for all boxes and for the workers that you start by hand with [`machine_gate.py`](../../orca/README.md). The limits are the same as there. The memory of a new worker shows only after a while, so each job that was just handed out counts as 3 GB.
+
+**A job goes out once.** `job next` notes the job before it hands it over, and it does not offer it again until the station shows that the job ended. If the command dies before the bot gets the job, the next call offers the job again. If the bot does not start a job within 15 minutes, it goes back in the line. Until a bot has started the last jobs of a station, it gets no more of that station.
+
+`~/.dark-factory/factories/<name>/log.jsonl` has a line for each job that went out, with the reason, and for each that a station refused or that went back in the line.
+
+## Switch a box over
+
+1. Look at `status` for a while. The box is paused, so its order is only what it would do.
+2. Turn off the Automations of the four stations, so that no job starts twice.
+3. Give each bot of the box one Automation that asks for work: its precheck is `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek`, and its agent runs the same command without `--peek` and follows the line that it prints.
+4. Run `~/.dark-factory/bin/dark-factory resume <name>`.
+
+To go back, run `pause <name>`, wait two minutes, and then turn the Automations of the stations on again. A look at the stations that began before the pause can still write their records until it ends.
+
 ## What is on the PC
 
 | Path | Who writes it |
@@ -94,10 +165,16 @@ The server reads the file again every minute. **When the file has a mistake, the
 | `~/.dark-factory/bin/dark-factory` | `setup` |
 | `~/.dark-factory/factories/<name>/config.yaml` | You |
 | `~/.dark-factory/state.json` | The server, once a minute: when it ran, the last right settings of each box, and whether it could read the repository |
+| `~/.dark-factory/factories/<name>/jobs.json` | The server, once a minute: what each station said |
+| `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
+| `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
+| `~/.dark-factory/handed.json` | `job next` and the server: the jobs that went out and do not show at their station yet |
+| `/tmp/dark-factory-gate-<user ID>/worker-turn` | The line for workers, which `machine_gate.py` uses too |
 | `~/.config/systemd/user/dark-factory.service` | `setup` |
 
 - The server keeps nothing in memory from one minute to the next, so you can stop it at any time. systemd starts it again when it dies.
-- It opens no port. It only reads from GitHub, through `gh`.
+- It opens no port. It only reads from GitHub, through `gh`. In the homes of the bots, only the `jobs.py` of the stations writes.
+- The server finds `python3`, `gh`, `git`, and `orca` on the `PATH` that you had when you ran `setup`.
 - `setup` turns on [lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) for your user, so that the server starts with the PC and not when you log in. On WSL2, it starts with the Linux distribution, which Windows starts only when something uses it.
 - The log is in `journalctl --user -u dark-factory`.
 
@@ -105,12 +182,12 @@ To remove it all, run `systemctl --user disable --now dark-factory`, then delete
 
 ## Development
 
-The code is in [Blood](https://github.com/anomalyco/blood): `src/core/` decides and touches no file, command, or clock, `src/outside/` talks to files, `gh`, and systemd, and `src/commands/` has the commands.
+The code is in [Blood](https://github.com/anomalyco/blood): `src/core/` decides and touches no file, command, or clock, `src/outside/` talks to files, the homes of the bots, `gh`, and systemd, and `src/commands/` has the commands.
 
 ```bash
 ./apps/dark-factory/tests/test-dark-factory.sh
 ```
 
-The tests use a temporary home and stand-ins for `gh` and systemd. Without Blood, as in CI, they check what they can, say `SKIPPED`, and pass.
+The tests use a temporary home and stand-ins for `gh`, systemd, and the stations. Without Blood, as in CI, they check what they can, say `SKIPPED`, and pass.
 
 `DARK_FACTORY_HOME` names another folder than `~/.dark-factory`, and `DARK_FACTORY_SERVICE` another service than `dark-factory`. Set both to try a change on a PC where the real server runs. `setup` then registers a second service, so remove it afterwards.

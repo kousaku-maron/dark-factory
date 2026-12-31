@@ -4,10 +4,10 @@
 (* late answers, crashes, and a second run. One ticket.                    *)
 (*                                                                         *)
 (* Code map (orca/automations/harvest/scripts/):                           *)
-(*   Start          precheck.main takes precheck.lock; precheck.run reads  *)
-(*                  seen.json                                              *)
-(*   LoadFiles      precheck.run: read decisions.json and observed.json    *)
-(*   ReadNotion     precheck.run takes read_at (stamp), then               *)
+(*   Start          detection.recorded takes precheck.lock; precheck.run,  *)
+(*                  or jobs.read for `jobs.py scan`, reads seen.json       *)
+(*   LoadFiles      detection.detect: read decisions.json, observed.json   *)
+(*   ReadNotion     detection.detect takes read_at (stamp), then           *)
 (*                  tracker_reads.list_tickets: the scope view (status)    *)
 (*   ReadGitHub     github_reads.read_universe, then the pure part of the  *)
 (*                  run, with the version history read once                *)
@@ -32,13 +32,14 @@
 (*   ReReadAndWrite ReRead and Write as one step, when Gap is FALSE        *)
 (*   DropUnsent     status_fixes.apply_fixes: journal({}, drop=sent), a    *)
 (*                  second write of observed.json under state.lock         *)
-(*   DropGone       precheck.run: before pending.json, seen.json without   *)
+(*   DropGone       detection.save: before pending.json, seen.json without *)
 (*                  the drifts the run found gone or new                   *)
-(*   CommitPending  precheck.run: write pending.json when there are events,*)
+(*   CommitPending  detection.save: write pending.json (untold.json in     *)
+(*                  `jobs.py scan`) when there are events,                 *)
 (*                  with the after_write hook_due of the run's own write   *)
 (*                  (hook_runs.after_write_events)                         *)
-(*   CommitSeen     precheck.save: write seen.json first                   *)
-(*   CommitObserved precheck.save: then observed.json (next_statuses; a    *)
+(*   CommitSeen     detection.save: write seen.json first                  *)
+(*   CommitObserved detection.save: then observed.json (next_statuses; a   *)
 (*                  write's record is at the time apply_fixes saw it end)  *)
 (*   Crash          the run dies before a step in CrashAt (300 s timeout), *)
 (*                  or gives up there because it cannot get state.lock     *)
@@ -515,7 +516,7 @@ CommitPending(i) ==
                    ver, setter, ackVer, ackStatus, harvestVer, ansVer, lastWriteKey, byPerson,
                    overwroteFresh, staleAnswer, doubleWrite, selfAsPerson, wrongPerson, silencedOther, setBy>>
 
-\* precheck.save writes seen.json first. A deferred drift is left out, so the
+\* detection.save writes seen.json first. A deferred drift is left out, so the
 \* next run decides it again.
 CommitSeen(i) ==
     /\ pc[i] = "commitSeen"

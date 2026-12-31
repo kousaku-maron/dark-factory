@@ -18,8 +18,11 @@ on:
 
 permissions: {}
 
+# A newer run cancels an older one, whose check its own replaces. A call for a
+# new base (edited) gets a group of its own, so nothing cancels it:
+# auto-merge-base-change.yml says why.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.action == 'edited' && github.run_id || github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -31,6 +34,14 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # One gate at a time for a pull request, also when auto-merge-base-change.yml
+    # calls it. The gate reads the pull request and then writes, so an older
+    # gate beside a newer one could write last. In turn, the last one reads the
+    # base and the labels after every earlier one has written.
+    concurrency:
+      group: auto-merge-gate-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: write # to turn Auto-merge on or off
       pull-requests: write # to read the files, turn Auto-merge on or off, and label

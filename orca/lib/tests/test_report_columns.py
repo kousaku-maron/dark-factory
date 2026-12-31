@@ -1,10 +1,12 @@
 """Tests for orca/lib/report_columns.py: what the owner is told to change, for each way the columns can be wrong."""
+import datetime
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import report_columns  # noqa: E402
+import station_jobs  # noqa: E402
 from report_page_text import TRIAGE, VERIFICATION  # noqa: E402
 
 RIGHT = {
@@ -84,6 +86,35 @@ example-bot のレポートを Notion に書けません。データベースの
 dark-factory の orca/README.ja.md の「Notion のレポート」にあります。
 検証、修正、コミットステータス、マージは止まっていません。直すと、待っているページは 10 分ほどで自動で書かれます。\
 直したら、この item に答えてください。""")
+
+
+def minutes_ago(minutes):
+    return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=minutes)).isoformat()
+
+
+class Handed(unittest.TestCase):
+    """jobs.py take handed the record to an agent that has not told the owner yet, and then the columns are looked at."""
+
+    def state_after_a_look(self, wrong, *, taken, before=("a", "b"), data_source="id"):
+        record = report_columns.found(None, "id", list(before), "example-bot", minutes_ago(taken + 5))
+        looked = report_columns.found({**record, "taken_at": minutes_ago(taken)}, data_source, wrong, "example-bot",
+                                      minutes_ago(0))
+        return station_jobs.file_job("example-bot", "columns", looked, None, False).state
+
+    def test_the_same_problems_stay_with_the_agent(self):
+        self.assertEqual(self.state_after_a_look(["a", "b"], taken=10), station_jobs.RUNNING)
+
+    def test_fewer_problems_stay_with_the_agent(self):
+        self.assertEqual(self.state_after_a_look(["b"], taken=10), station_jobs.RUNNING)
+
+    def test_a_new_problem_is_told_by_another_agent(self):
+        self.assertEqual(self.state_after_a_look(["a", "b", "c"], taken=10), station_jobs.READY)
+
+    def test_the_same_problems_in_another_database_are_told_by_another_agent(self):
+        self.assertEqual(self.state_after_a_look(["a", "b"], taken=10, data_source="other"), station_jobs.READY)
+
+    def test_an_agent_that_told_nobody_in_15_minutes_loses_them(self):
+        self.assertEqual(self.state_after_a_look(["a", "b"], taken=16), station_jobs.READY)
 
 
 if __name__ == "__main__":

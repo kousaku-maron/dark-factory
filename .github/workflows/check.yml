@@ -50,9 +50,9 @@ jobs:
           ./dev/select-tests.sh --event "$EVENT" | tee -a "$GITHUB_OUTPUT"
 
   # One job per shard: dev/run-all.sh --shard runs that shard's parts of the
-  # entry points, balanced by the costs in run-all.sh. There are always
-  # UBUNTU_MAX ubuntu jobs (dev/select-tests.sh); one past the shards the
-  # selection needs runs nothing.
+  # entry points, balanced by the costs in dev/lib/take-turn.sh. There are
+  # always UBUNTU_MAX ubuntu jobs (dev/select-tests.sh); one past the shards
+  # the selection needs runs nothing.
   test-ubuntu:
     name: test (ubuntu-latest, ${{ matrix.k }})
     strategy:

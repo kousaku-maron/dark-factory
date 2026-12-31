@@ -201,7 +201,7 @@ precheck は、Notion と GitHub を読んでいる間はロックを持たな�
 |---|---|---|
 | `merge.draft`、`merge.review`、`merge.approved` | `auto`、`ask`、`ask` | 新しいタスクを、目的の開いた作業束か開いている目的の PR にそのまま入れる（`auto`）か、オーナーの答えのあとに入れる（`ask`）か。PR の状態ごとに決める（[開いている PR への合流](#開いている-pr-への合流)） |
 | `post_fix_comments` | `false` | すでに開いていた PR に作業束が足したとき、直した issue ごとに1回、直した行へのリンクと理由を PR にコメントする。PR を新しく開いた回には付けない |
-| `max_parallel_workers` | 2 | 同時に動かす作業束の worker の数。上限に達している間は、作業束は待ちになり、worker が終わったら次の回に古い順に始める。`pending.json` の `workers` に、動いている数、待っている数、今枠がある数が出る。マシンの空きを待つ間は、枠がある数は 0 になる。始めるのは1人ずつ |
+| `max_parallel_workers` | 2 | 同時に動かす作業束の worker の数。上限に達している間は、作業束は待ちになり、worker が終わったら次の回に古い順に始める。ただし、[基盤が選んだ](#仕事を始める時を基盤に任せる)作業束は、古いものより先に始める。`pending.json` の `workers` に、動いている数、待っている数、今枠がある数が出る。マシンの空きを待つ間は、枠がある数は 0 になる。始めるのは1人ずつ |
 | `notion.assignee_user_id` | なし | この人（Notion のユーザー ID）に割り当てられたチケットだけを拾う。担当者のプロパティの名前を書く `notion.assignee_property` も要る。書かなければ、だれが担当でも、担当がいなくても拾い、`notion.assignee_property` は読まない（[全員のチケットを拾う](#全員のチケットを拾う)） |
 | `notion.url_properties` | なし | 本文のほかに、issue の URL を読むプロパティ |
 | `notion.include` | なし | プロパティ名ごとの値の一覧。書いたプロパティすべてで、一覧のどれかの値を持つチケットだけを拾う |
@@ -338,6 +338,21 @@ orca automations edit <id> --enabled
 `automation-precheck.sh` は、やることがあるときと、新しく止まったときだけエージェントを起こす。止まった理由はエージェントが1回だけ、`state/aerosmith/stop.json` にリンクした item に書く。終了コード 14（基準線がまだない）のときは、基準線を記録するかを聞く。終了コード 16 のときは、最終更新日時の列を足すよう頼む。同じ理由で止まっている間は起こさない。
 
 `--results-to none` で実行結果を bot の home にもチャットにも残さないので、エージェントの最後のメッセージは誰にも届かない。エージェントはどの実行も `NO_REPLY` で終える。オーナーに伝えることは Orca の item にだけ書き、item はチケットごとに1つにする。item を足す前に `orca bot item list --link <チケットの URL>` で同じものの item を探すので、同じチケットについての次の実行も同じ item に書く。worker の結果は、PR のリンクとともにチケットの item へのコメントにする。オーナーの確認や判断が要るとき（worker が決められなかった問い、precheck の停止）は、item を質問と選択肢つきの Needs you にする。オーナーにすることがない実行は何も書かない。
+
+## 仕事を始める時を基盤に任せる
+
+`scripts/aerosmith/jobs.py` は、いつ何を始めるかを決める基盤のために、precheck の代わりをする。Automation と同時には動かさず、どちらか一方を使う。
+
+```bash
+python3 scripts/aerosmith/jobs.py --home . scan          # precheck と同じ読み取りと記録をし、仕事を全部 JSON で出す
+python3 scripts/aerosmith/jobs.py --home . scan --look   # 同じ JSON を出し、state/ には何も書かない
+python3 scripts/aerosmith/jobs.py --home . take <id>...  # この仕事だけの pending.json を書く。その後のエージェントの動きは同じ
+```
+
+- `scan` は `pending.json` を書かず、PC の混み具合も見ない。1 回しか見つからない変更と出来事は、`take` がエージェントに渡すまで `state.json`（`untold`）に残る。Automation を有効に戻したときは、precheck が渡す。
+- `take` は、もう始められない仕事が 1 つでもあれば、理由を出して終了コード 3 で終わり、何も変えない。エージェントが作業中、worker の枠が空いていない、仕事がもうない、のどれかである。
+- precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` の内容を Orca の項目に書く。
+- `take` は、選ばれた修理の作業束の id を `pending.json` の `first` に書く。エージェントがこれから作る作業束の id も書く。`state.py next` はこれを先に始める。その後も枠が空いていて PC に余裕がある限り、エージェントは待っているほかの作業束も古い順に始める。precheck は `first` を空にする。
 
 ## adapter を差し替える
 

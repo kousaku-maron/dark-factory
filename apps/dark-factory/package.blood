@@ -3,5 +3,6 @@ Package {
     entry: "dark_factory.main"
     toolchain: "0.0.26"
     caps: [.Stdio, .Env, .Fs, .Process, .Clock]
+    ffi: Ffi {}
     deps: [Dep { name: "yaml", source: .Blood, caps: [] }]
 }

@@ -57,6 +57,9 @@ class _Writer(Writer):
     def write_pending(self, data):
         self._put(self._state.pending, data)
 
+    def write_untold(self, data):
+        self._put(self._state.untold, data)
+
     def write_processing(self, data):
         self._put(self._state.processing, data)
 

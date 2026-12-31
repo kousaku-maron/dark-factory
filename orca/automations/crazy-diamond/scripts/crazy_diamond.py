@@ -534,6 +534,13 @@ def resolve_worker_launch(cfg, bot_home, event_kinds=(), agent=None, check_quota
     }
 
 
+def read_quota(cfg, home, agent=None):
+    """Resolves the launch of every event kind, so that a resolve under the lock finds the quota already read: agy takes
+    seconds, and a precheck with a time limit waits for the same lock."""
+    for kinds in ((), *((kind,) for kind in KINDS)):
+        resolve_worker_launch(cfg, home, kinds, agent=agent)
+
+
 def parse_replies(value, problems):
     """The replies section; appends to problems what is wrong with it."""
     if value is None:

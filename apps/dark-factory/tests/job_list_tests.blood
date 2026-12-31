@@ -1,0 +1,64 @@
+namespace dark_factory
+
+const EACH: str = "repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: , crazy-diamond: , aerosmith: , moody-blues: }\n"
+
+priv fn list_text(box: BoxView, handed: Vec<Handed>) -> str {
+    let file = ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(EACH) }
+    let state = State { ran_at_seconds: AT_NOON, factories: [] }
+    let seen = Seen { boxes: [box.clone()], handed: handed.clone(), turn: Turn.empty(), machine: roomy(7.0) }
+    let text = status_text([file], .Some(state), seen, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory", "dark-factory")
+    let blocks = text.split("  moody-blues    bot:abc\n")
+    blocks[1].clone()
+}
+
+test "the order, what waits and why, and what could not be read" {
+    let asking = as_state(fix_of_pr(39), .Asking)
+    asking.reason = .Some("1 question to you")
+    let blocked = as_state(fix_of_pr(38), .Blocked)
+    blocked.reason = .Some("its checks still run")
+    blocked.since_seconds = .None
+    let above = fix_of_pr(141)
+    above.below = [41]
+    let failed = StationJobs.unread(Assignment { station: .Harvest, bot: Bot { id: "bot:other" } })
+    failed.failure = .Some(Failure { why: "no bot has the ID bot:other", fix: "check the bot ID" })
+    let box = box_of("my-app", [
+        failed,
+        read_of(.CrazyDiamond, [blocked, asking, above, fix_of_pr(41), as_state(fix_of_pr(40), .Running)]),
+        read_of(.MoodyBlues, [verify_of_pr(7), verify_of_pr(8)]),
+        read_of(.Aerosmith, [tell()]),
+    ])
+    assert list_text(box, []) == """
+  jobs, read 12 s ago:
+    1   aerosmith      tell    -        next     10 min
+    2   crazy-diamond  fix     PR #41   next     10 min
+    3   moody-blues    verify  PR #7    next     10 min
+        crazy-diamond  fix     PR #40   running  10 min
+        crazy-diamond  fix     PR #39   asking   10 min  1 question to you
+        crazy-diamond  fix     PR #141  waiting  10 min  crazy-diamond fix of PR #41 goes first
+        moody-blues    verify  PR #8    waiting  10 min  less than 3 GB of memory is free for one more worker (7.0 GB of memory free, 2 workers expected)
+        crazy-diamond  fix     PR #38   waiting  -       its checks still run
+        harvest        cannot be read
+
+Problems:
+- my-app: the jobs of harvest cannot be read: no bot has the ID bot:other.
+  Fix: check the bot ID
+
+"""
+}
+
+test "a paused box shows what it would choose" {
+    let box = box_of("my-app", [read_of(.Harvest, [tell()])])
+    box.paused = true
+    assert list_text(box, []) == """
+  paused: no job is handed out. This is the order it would choose. Start it with: /f/bin/dark-factory resume my-app
+  jobs, read 12 s ago:
+    1   harvest        tell  -  next     10 min
+
+"""
+}
+
+test "a box without jobs, and one that was not read yet" {
+    assert list_text(box_of("my-app", [read_of(.Harvest, [])]), []) == "  jobs, read 12 s ago: none\n"
+    let unread = StationJobs.unread(Assignment { station: .Harvest, bot: Bot { id: "bot:abc" } })
+    assert list_text(box_of("my-app", [unread]), []) == "  jobs: not read yet\n"
+}

@@ -1,7 +1,6 @@
 ---
 name: aerosmith
-description: Notion のカンバンのチケットのタスク（チケット本文と、紐づいた issue）を受け取り、または設定したリポジトリの GitHub の issue を直接拾い、ラベルに従って作業束ごとに再現、修正、PR、チケット本文への追記まで進める。Orca Bot の Automation が起こしたときに使う。
-disable-model-invocation: true
+description: Notion のカンバンのチケットのタスク（チケット本文と、紐づいた issue）を受け取り、または設定したリポジトリの GitHub の issue を直接拾い、ラベルに従って作業束ごとに再現、修正、PR、チケット本文への追記まで進める。Orca Bot の Automation か、`dark-factory job next` の出力がこのスキルを名指ししたときだけ使う。それ以外では、自分の判断で始めない。
 ---
 
 # aerosmith
@@ -97,6 +96,7 @@ Run `python3 S/state.py claim`. When it exits 1 and says `processing.json holds 
   - `worker_lost`: a bundle's worker (`dispatch`) ended without a report anyone handled (`why`), and `tasks` stopped, because it was at least the second worker that did not finish them. `ticket`, `tickets`, and `item` are of those tasks, not of the whole bundle. No event comes for the tasks that a later worker gets: they wait with their bundle, or, when it has a PR, open again for `route`.
 - `idle`: tasks that stopped because three workers did no work on them, and that the owner was not asked about yet (`ticket`, `item`, `tasks`). An issue that aerosmith took from GitHub itself is here when it stopped at any limit, with `why` and its last PR (`pr`), if any: its workers did not finish it, its starts got no worker, it came back twice after it was fixed or closed, or two PRs in seven days were for issues of a bot with its title.
 - `workers`: bundle worker counts (`running`, `queued`, `max`, `startable`).
+- `first`: the bundles that the factory chose, which `next` starts before older ones. One that does not exist yet is made by `route`. Empty when the precheck wrote the batch.
 - `labels`: the labels to choose from (`name`, `description`, `action`).
 - `worker_model` (optional): the resolved worker model (`agent`, `model`, `effort`, `source`). Present when `<bot home>/bot.json` exists or `--agent <agent>` was passed to `precheck.py`.
 - `worker_start_args` (optional): the CLI flags for `orca orchestration worker-start` (`["--agent", "<agent>", ...]`), present with `worker_model`.
@@ -148,7 +148,7 @@ When the owner answers on the item, run `python3 S/state.py answer <goal> merge`
 
 ## 5. Start the next workers
 
-Run at most the config's `max_parallel_workers` workers at once. Bundles over the limit stay queued and start oldest first on a later run once a worker frees up. `next` takes up to 90 seconds when another worker has only just started, so let it finish. It also exits 1 when a worker has to wait longer than that, waits for room on the machine, waits for the worker that has its PR, or waits for the open PR of another issue with its title, when GitHub gives no answer about the branch of its issue, or when the queue changed meanwhile, and says so: the bundle stays queued, and a later run starts it. Do not try again in this run, and do not start one without `next`. Do not create items for queued bundles.
+Run at most the config's `max_parallel_workers` workers at once. Bundles over the limit stay queued and start on a later run once a worker frees up. `next` picks the bundle: those in `first` of the claim, then the oldest. So run it before `release`. It takes up to 90 seconds when another worker has only just started, so let it finish. It also exits 1 when a worker has to wait longer than that, waits for room on the machine, waits for the worker that has its PR, or waits for the open PR of another issue with its title, when GitHub gives no answer about the branch of its issue, or when the queue changed meanwhile, and says so: the bundle stays queued, and a later run starts it. Do not try again in this run, and do not start one without `next`. Do not create items for queued bundles.
 
 Repeat `python3 S/state.py next` until its exit code is 1 (both `precheck.py` and `state.py next` accept `--agent <agent>` to pick or override the agent). Each time it exits 0, start the bundle in its JSON output (`bundle`, `goal`, `mode`, `base`, `before`, `target` (the goal PR as gh last read it), `ticket`, `url`, `title`, `item` (the lead ticket's), `tickets` (each ticket's `url` and `item`), `run`, `pr`, `branch` and `branch_pushed` (only for an issue that aerosmith took from GitHub itself: the branch of its PR, and whether GitHub has it already), `tasks` (each with its `ticket` and `goal`), `fix_comments` (whether `done` will comment on the PR at the line of each fix), and when resolved, `worker_model` and `worker_start_args`). `next` marks it running, and `run` names this start, so no bundle starts twice. A run that has no worker recorded 15 minutes later is given up, and the bundle is queued again. A bundle with a `pr` already has an open PR: its worker adds `tasks` to that PR.
 

@@ -70,7 +70,7 @@ Once you enable them, the bots do these without asking: open a pull request, as 
 
 ## Start
 
-You need Linux or WSL2 (with systemd if you use [`dark-factory`](./apps/dark-factory/README.md)), Orca and a bot you made in it, `gh` signed in with `gh auth login`, and Python 3. aerosmith and harvest read Notion, so they also need Codex with Notion connected. The skills that you can add to moody-blues' verification are from [pstack](https://github.com/michael-denyer/pstack-claude), and aerosmith's workers record the screen with `capture` from [`mstack`](./plugins/README.md#install).
+You need Linux or WSL2 (with systemd if you use [`dark-factory`](./apps/dark-factory/README.md)), Orca and a bot you made in it, `gh` signed in with `gh auth login`, and Python 3. aerosmith and harvest also need Codex with Notion connected, but only when you use them with Notion tickets. With GitHub issues alone, these two need neither Notion nor Codex. The skills that you can add to moody-blues' verification are from [pstack](https://github.com/michael-denyer/pstack-claude), and aerosmith's workers record the screen with `capture` from [`mstack`](./plugins/README.md#install).
 
 Clone this repository first:
 

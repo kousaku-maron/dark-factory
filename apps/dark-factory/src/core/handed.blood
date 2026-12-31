@@ -1,0 +1,128 @@
+namespace dark_factory
+
+const START_WITHIN: i64 = 15 * 60
+const MEMORY_SHOWS_AFTER: i64 = 2 * 60
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Phase {
+    /// Written before the station is told, so that a crash leaves a trace.
+    Taking
+    /// The station has it, and no scan has shown yet that it started.
+    Taken
+    /// A scan showed that it started. Its worker may not have its memory yet.
+    Started { at_seconds: i64 }
+}
+
+/// A job that a bot got. The bot, the station, and the id tell it from others.
+@derive(Eq, std.Json)
+pub struct Handed {
+    pub box_name: str
+    pub station: Station
+    pub bot: str
+    pub id: str
+    pub needs_worker: bool
+    pub repository: Option<str>
+    pub pr: Option<i64>
+    pub pr_access: PrAccess
+    pub at_seconds: i64
+    pub phase: Phase
+}
+
+pub fn Handed.taking(p: Planned, now_seconds: i64) -> Handed {
+    Handed {
+        box_name: p.box_name.clone()
+        station: p.station
+        bot: p.bot.clone()
+        id: p.job.id.clone()
+        needs_worker: p.job.needs_worker
+        repository: p.job.subject.repository.clone()
+        pr: p.job.subject.pr
+        pr_access: p.job.pr_access
+        at_seconds: now_seconds
+        phase: .Taking
+    }
+}
+
+pub fn Handed.is_for(h: Handed, bot: str, station: Station, id: str) -> bool { h.bot == bot && h.station == station && h.id == id }
+
+pub fn Handed.is_outstanding(h: Handed) -> bool { h.phase is .Taking | .Taken }
+
+pub fn handed_of(text: str) -> Vec<Handed> fails { BadValue } {
+    std.json.decode<Vec<Handed>>(text) catch { bad => fail BadValue { why: bad.format() } }
+}
+
+pub struct GivenBack {
+    pub handed: Handed
+    pub why: str
+}
+
+pub struct Settled {
+    pub stays: Vec<Handed>
+    pub given_back: Vec<GivenBack>
+}
+
+/// Compares what was handed out with what the boxes show now. Whoever calls it holds the lock of the PC, so the one that
+/// left a `Taking` behind died before it told a bot.
+pub fn settle(handed: Vec<Handed>, boxes: Vec<BoxView>, now_seconds: i64) -> Settled {
+    let settled = Settled { stays: [], given_back: [] }
+    for h in handed {
+        match h.next(boxes, now_seconds) {
+            .Stays(phase) => {
+                let kept = h.clone()
+                kept.phase = phase
+                settled.stays.push(kept)
+            }
+            .Ends => {}
+            .GivenBack(why) => settled.given_back.push(GivenBack { handed: h.clone(), why }),
+        }
+    }
+    settled
+}
+
+priv enum Next {
+    Stays { phase: Phase }
+    Ends
+    GivenBack { why: str }
+}
+
+priv fn Handed.next(h: Handed, boxes: Vec<BoxView>, now_seconds: i64) -> Next {
+    match h.phase {
+        .Taking => .GivenBack("the command that handed it out ended before it told the bot"),
+        .Started { at_seconds } => if now_seconds - at_seconds >= MEMORY_SHOWS_AFTER { .Ends } else { .Stays(h.phase) },
+        .Taken => h.next_of_taken(boxes, now_seconds),
+    }
+}
+
+/// Changes nothing before every box that lists this station of this bot has a newer read: a box with an older one would
+/// still offer the job, and it would go out twice.
+priv fn Handed.next_of_taken(h: Handed, boxes: Vec<BoxView>, now_seconds: i64) -> Next {
+    if [b.name.clone() for b in boxes if b.name == h.box_name].is_empty() { return .Ends }
+    let all_newer = true
+    let read_at_seconds = 0
+    let ready = false
+    let started = false
+    let blocked: Option<str> = .None
+    for box in boxes {
+        for read in box.stations {
+            if read.station != h.station || read.bot != h.bot { continue }
+            if read.failure.is_some() || read.read_at_seconds <= h.at_seconds { all_newer = false }
+            read_at_seconds = std.num.max(read_at_seconds, read.read_at_seconds)
+            for job in read.jobs {
+                if job.id != h.id { continue }
+                match job.state {
+                    .Running | .Asking => started = true,
+                    .Ready => ready = true,
+                    .Blocked => blocked = .Some(job.reason.clone() ?? "it cannot start"),
+                }
+            }
+        }
+    }
+    if all_newer && started { return .Stays(Phase.Started { at_seconds: read_at_seconds }) }
+    if all_newer && !ready {
+        if blocked is .Some(why) { return .GivenBack("${h.station.name()} says now: $why") }
+        return .Ends
+    }
+    if now_seconds - h.at_seconds >= START_WITHIN { return .GivenBack("${h.bot} did not start it in ${duration(START_WITHIN)}") }
+    .Stays(h.phase)
+}

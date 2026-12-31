@@ -1,0 +1,52 @@
+namespace dark_factory
+
+/// What becomes of a fix of PR 41 that was handed out `ago` seconds before noon. The box was read 12 s before noon.
+priv fn after(phase: Phase, ago: i64, boxes: Vec<BoxView>) -> str {
+    let settled = settle([handed_job(fix_of_pr(41), .CrazyDiamond, ago, phase)], boxes, AT_NOON)
+    if settled.given_back.len() > 0 { return settled.given_back[0].why.clone() }
+    if settled.stays.is_empty() { return "ends" }
+    match settled.stays[0].phase {
+        .Taking => "taking",
+        .Taken => "taken",
+        .Started { at_seconds } => "started ${AT_NOON - at_seconds}",
+    }
+}
+
+priv fn shows(jobs: Vec<Job>) -> BoxView { box_of("my-app", [read_of(.CrazyDiamond, jobs)]) }
+
+test "a newer read tells what became of a job" {
+    assert after(.Taken, 30, [shows([fix_of_pr(41)])]) == "taken"
+    assert after(.Taken, 30, [shows([as_state(fix_of_pr(41), .Running)])]) == "started 12"
+    assert after(.Taken, 30, [shows([as_state(fix_of_pr(41), .Asking)])]) == "started 12"
+    assert after(.Taken, 30, [shows([])]) == "ends"
+    assert after(.Taken, 30, [shows([as_state(fix_of_pr(41), .Blocked)])]) == "crazy-diamond says now: it cannot start"
+}
+
+test "an older or failed read tells nothing" {
+    assert after(.Taken, 12, [shows([])]) == "taken"
+    let failed = shows([])
+    failed.stations[0].failure = .Some(Failure { why: "x", fix: "y" })
+    assert after(.Taken, 30, [failed]) == "taken"
+    let old = shows([fix_of_pr(41)])
+    old.name = "other"
+    old.stations[0].read_at_seconds = AT_NOON - 40
+    assert after(.Taken, 30, [shows([]), old]) == "taken"
+}
+
+test "a bot that does not start a job loses it after 15 minutes" {
+    assert after(.Taken, 15 * 60 - 1, [shows([fix_of_pr(41)])]) == "taken"
+    assert after(.Taken, 15 * 60, [shows([fix_of_pr(41)])]) == "bot:abc did not start it in 15 min"
+}
+
+test "what a dead command left, a worker whose memory shows, and a box that is gone" {
+    assert after(.Taking, 0, [shows([fix_of_pr(41)])]) == "the command that handed it out ended before it told the bot"
+    assert after(.Started { at_seconds: AT_NOON - 119 }, 300, [shows([])]) == "started 119"
+    assert after(.Started { at_seconds: AT_NOON - 120 }, 300, [shows([])]) == "ends"
+    assert after(.Taken, 5, []) == "ends"
+}
+
+test "what is saved is read again, and a broken file is no empty one" {
+    let saved: Vec<Handed> = [handed_job(fix_of_pr(41), .CrazyDiamond, 5, .Started { at_seconds: AT_NOON }), handed_job(tell(), .Harvest, 5, .Taken)]
+    assert handed_of(std.json.encode(saved))? == saved
+    for text in ["", "{}", "[{\"bot\": \"bot:abc\"}]"] { assert (try handed_of(text)).is_err() }
+}

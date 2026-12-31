@@ -366,6 +366,23 @@ orca automations edit <id> --enabled
 
 `--results-to none` keeps run results out of the bot's home and chat, so the agent's final message reaches no one and it ends every run with `NO_REPLY`. It writes to you only on Orca items, one per drift subject (the ticket, or the issue or PR, as `subject` in [Normalized JSONL](#normalized-jsonl) says), so one case keeps one item as its drift kind changes. It finds a case's item again with `orca bot item list --link <subject URL>` before it adds one, so a new run on the same case writes to the same item. When you have something to check or decide (every `notify` or `ask` event, a stop), the item turns Needs you with a question and options. A run with nothing for you writes nothing.
 
+## Let the factory start the work
+
+`scripts/harvest/jobs.py` does the precheck's part for a factory that decides when each job starts. Do not run it beside the Automation; use one or the other.
+
+```bash
+python3 scripts/harvest/jobs.py --home . scan          # does what the precheck does, and prints every job as JSON
+python3 scripts/harvest/jobs.py --home . scan --look   # reads the same, and writes nothing in state/ or in the tracker
+python3 scripts/harvest/jobs.py --home . take <id>...  # writes pending.json for these jobs; the agent goes on as always
+```
+
+- A job is one case: the events that share an Orca item. `scan` keeps the events in `untold.json` in place of `pending.json`, until `take` hands them to an agent, or until the precheck does when you turn the Automation back on.
+- An event of a drift also goes away when a `scan` that read the whole view no longer finds the drift, so the agent does not ask you about it. This holds for the events of an agent that died, too. A drift that comes back is a new job. The events of hooks (`hook_due`, `hook_outdated`) stay until an agent has them.
+- With more than one repository in the config, the job of a ticket names the first one, in the config's order, that has an issue or PR linked to the ticket. It stays the same while the job waits, while an agent works on it, and while it waits for your answer, as long as the links do.
+- `scan` also writes ticket statuses and links, as the precheck does. `--look` cannot tell which `after_write` hooks those writes would start.
+- `take` exits 3, says why, and changes nothing when one of the jobs cannot start any more: an agent is at work, or the job is gone.
+- A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent puts `stop.json` on its Orca item.
+
 ## Shadow runs and comparison
 
 To check harvest against another bot that does the same job, run it in shadow mode beside that bot and compare the two every day.
@@ -493,7 +510,8 @@ All in `state/harvest/`.
 | `state.lock` | `state.py`, `ledger.py`, and the precheck | The lock of every file here, held only while a command reads and writes them |
 | `precheck.lock` | the precheck only | The lock that keeps a second precheck run from starting, held for the whole run |
 | `seen.json` | the precheck only | When the run that last wrote it began reading (`saved_at`), the drift there is now, each with its `occurrence` (an id that is new each time the drift appears), the link of its case's Orca item (`subject`), and a status drift's cause with the status and `set_to` it was found with and the time after which no one may have changed the status for a write (`since`), and `gone` on one that a run which read part of the view did not find: when (`at`), and whether a `status_mismatch` had gone because the status moved (`moved`) |
-| `pending.json` | the precheck | The events of one run, waiting for the agent |
+| `pending.json` | the precheck, `jobs.py take` | The events of one run, waiting for the agent |
+| `untold.json` | `jobs.py`; the precheck takes its events | The events `jobs.py scan` found and no agent was handed yet (`events`), and when each was found (`since`) |
 | `processing.json` | `state.py claim`, never over another; `state.py release <generated_at>` deletes it, and only for the agent that claimed it | The events the agent is working on |
 | `stop.json` | the precheck; `state.py ack-stop <since>` marks it reported, and only the stop with that `since` | Why it stopped, and whether the agent told you |
 | `last-run.json` | the precheck | Counts, API calls, time, and `notes` of the last run |

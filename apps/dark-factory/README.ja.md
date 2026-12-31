@@ -2,9 +2,9 @@
 
 > [English (`README.md`)](./README.md) | **日本語 (`README.ja.md`)**
 
-`dark-factory` は、aerosmith、moody-blues、crazy-diamond、harvest の仕事を、リポジトリごとの「箱」でまとめて回すためのコマンドです。コマンドの中では、箱を factory と呼びます。
+`dark-factory` は、aerosmith、moody-blues、crazy-diamond、harvest の仕事を、リポジトリごとの「箱」でまとめて回すコマンドです。コマンドの中では、箱を factory と呼びます。この4つが箱の持ち場です。持ち場は今ある仕事を答え、`dark-factory` が[次に始める仕事](#次に始める仕事)を決めて、担当の Bot に渡します。
 
-**今あるのは最初の部分だけで、まだ何の仕事も始めません。** 箱を登録でき、PC と一緒に起動するサーバーが1分ごとに箱を確かめ、その様子を `status` で見られます。4つの [Automation](../../orca/README.ja.md) はまだ箱を読まず、これまでどおり動きます。
+**新しい箱は、止まった状態で始まります。** その間は、今ある仕事と、自分ならどの順に始めるかを見せるだけです。[切り替える](#箱を切り替える)までは、4つの [Automation](../../orca/README.ja.md) がこれまでどおり動きます。
 
 ## 入れ方
 
@@ -22,7 +22,7 @@
 
    最初の組み立てでは、Blood の `yaml` の部品を GitHub から取ります。版は `package.lock` で固定しています。
 
-2. リポジトリを、担当の Bot と一緒に登録します。
+2. リポジトリを、担当の Bot と一緒に登録します。ID は、`bot:` の後ろに `~/.orca/bots/<名前>/bot.json` の `id` を続けた物です。
 
    ```bash
    ~/.dark-factory/bin/dark-factory factory add OWNER/my-app --bot bot:abc
@@ -44,6 +44,7 @@ my-app
   aerosmith      bot:abc
   moody-blues    bot:other
   crazy-diamond  bot:abc
+  jobs, read 3 s ago: none
 
 Problems:
 - ~/.dark-factory/factories/my-app/config.yaml:7:3: there is no station "harvset". Write below `stations:`, indented, one or more of aerosmith, moody-blues, crazy-diamond, harvest, each with a colon.
@@ -58,11 +59,14 @@ Problems:
 |---|---|
 | `factory add <OWNER/REPO> --bot <ID>` | リポジトリの名前で箱を作り、4つの持ち場を全部入れる。今ある箱は上書きしない |
 | `factory remove <名前>` | 箱のフォルダを、設定ごと消す |
-| `status [名前]` | サーバーが最後に動いた時刻、箱ごとの担当の Bot、リポジトリを読めたか、問題と直し方を出す |
+| `status [名前]` | サーバーが最後に動いた時刻、箱ごとの担当の Bot、リポジトリを読めたか、箱の仕事、問題と直し方を出す |
+| `resume <名前>` | 箱が仕事を渡すようにする |
+| `pause <名前>` | 仕事を渡すのをやめる。Bot がもう受け取った仕事は続く |
+| `job next --bot <ID>` | 人ではなく Bot が使う。その Bot の箱で今始めてよい仕事を1回ずつ渡し、実行するスキルを出す。`--peek` を付けると、見るだけで何も変えない |
 | `setup` | 動いているプログラム自身を入れ、サービスを登録して起動する。`setup.sh` は、組み立ててからこれを呼ぶ |
 | `serve` | サーバー。systemd が動かすので、人は打たない |
 
-終了コードは、できたら 0、できなかったら 1、使い方が違えば 2 です。
+終了コードは、できたら 0、できなかったら 1、使い方が違えば 2 です。`job next` は、今始めてよい仕事がないときも 1 で終わります。そのため、`job next --peek` を Automation の事前チェックに使えます。
 
 ## 箱の設定
 
@@ -87,6 +91,73 @@ stations:
 
 サーバーは1分ごとにこのファイルを読み直します。**書き間違いがあれば、直前の正しい設定で動き続けます。** 起動し直しても同じです。`status` には、ファイル、行、正しい書き方が出ます。正しい設定が一度もない箱は動きません。
 
+## 箱の仕事
+
+サーバーは1分ごとに、箱の持ち場に今ある仕事を聞きます。`status` はそれを次のように出します。
+
+```text
+my-app
+  repository     OWNER/my-app (can be read)
+  aerosmith      bot:abc
+  moody-blues    bot:other
+  crazy-diamond  bot:abc
+  harvest        bot:abc
+  paused: no job is handed out. This is the order it would choose. Start it with: ~/.dark-factory/bin/dark-factory resume my-app
+  jobs, read 5 s ago:
+    1   crazy-diamond  fix     PR #40      next     11 min
+    2   moody-blues    verify  PR #50      next     5 min
+    3   aerosmith      repair  issue #105  next     50 min
+        crazy-diamond  fix     PR #45      running  15 min
+        crazy-diamond  fix     PR #44      asking   2 h     1 question to you
+        crazy-diamond  fix     PR #41      waiting  12 min  crazy-diamond fix of PR #40 goes first
+        moody-blues    verify  PR #40      waiting  5 min   crazy-diamond fix of PR #40 goes first
+        moody-blues    verify  PR #51      waiting  5 min   its checks still run
+        harvest        cannot be read, last read 88 s ago
+
+Problems:
+- my-app: the jobs of harvest cannot be read: scripts/harvest/jobs.py ended with exit code 1: the settings cannot be read.
+  Fix: see what this says: cd ~/.orca/bots/a && python3 scripts/harvest/jobs.py --home ~/.orca/bots/a scan --look
+```
+
+| 状態 | 意味 |
+|---|---|
+| `next` | 今始めてよい。番号の順に始まる |
+| `running` | 作業中。worker か Bot が取りかかっている |
+| `asking` | 質問中。あなたの答えを待っている。答えは、Bot が聞いてきた所に書く |
+| `waiting` | まだ始められない。理由も出る。理由は、[順番の決まり](#次に始める仕事)による物と、持ち場が答えた物がある |
+
+時間は、その状態になってからの長さです。終わった仕事は出しません。
+
+サーバーは、担当の Bot のホーム `~/.orca/bots/<名前>/` で `python3 scripts/<持ち場>/jobs.py --home <Bot のホーム> scan` を実行します。ホームは `bot.json` の `id` で探します。箱が止まっている間は `--look` を付けるので、持ち場は何も書きません。
+
+**持ち場が失敗したときは、`status` に理由が出て、次に答えるまでその持ち場の仕事は始まりません。** ほかの持ち場は進みます。
+
+## 次に始める仕事
+
+次の決まりで選びます。見るのは持ち場が仕事について答えた内容だけで、どの持ち場かでは分けません。
+
+1. 同じ PR を変える仕事は、同時に1つだけです。
+2. 積み重なった PR を変える仕事は、下から順に始めます。
+3. PR を読む仕事は、その PR か下の PR を変える仕事が終わるまで待ちます。待つのは最長6時間です。積み重なった PR の順番待ちも同じです。
+4. あなたの返事を待っている PR は、ほかの仕事を待たせません。
+5. 残った仕事は、優先順位の数字が小さい順、同じなら長く待っている順です。優先順位は持ち場が付けます。壊れた PR を直す、検証する、マージ後に残った物を仕分ける、新しい issue を直す、の順です。
+6. worker が要る仕事は、持ち場の空きと PC の空きも待ちます。
+
+PC の空きを待つ列は1つです。全部の箱と、[`machine_gate.py`](../../orca/README.ja.md) で手で始める worker が、同じ列に並びます。空きの基準も同じです。始めたばかりの worker のメモリはすぐには表れないので、渡したばかりの仕事を1件3GB と見込みます。
+
+**同じ仕事は1回だけ渡します。** `job next` は、渡す前に仕事を記録し、終わったことが持ち場の答えで分かるまで、もう一度は渡しません。Bot に渡る前にコマンドが落ちたら、次の呼び出しがその仕事を渡します。Bot が15分たっても始めない仕事は、列に戻ります。ある持ち場の仕事を渡したら、Bot がそれを始めるまで、同じ持ち場の次の仕事は渡しません。
+
+`~/.dark-factory/factories/<名前>/log.jsonl` に、渡した仕事と理由が1行ずつ残ります。持ち場が断った仕事と、列に戻った仕事も残ります。
+
+## 箱を切り替える
+
+1. しばらく `status` を見ます。箱は止まっているので、出てくる順番は「自分ならこうする」という予定だけです。
+2. 同じ仕事が二重に始まらないように、4つの持ち場の Automation を無効にします。
+3. 箱の Bot ごとに、仕事を取りに行く Automation を1つ作ります。事前チェックは `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek` です。起きた agent は、`--peek` なしの同じコマンドを実行し、出てきた1行に従います。
+4. `~/.dark-factory/bin/dark-factory resume <名前>` を実行します。
+
+元に戻すときは、`pause <名前>` を実行し、2分待ってから、Automation を有効に戻します。止める前に始まった持ち場の読み取りが、終わるまで記録を書くことがあるからです。
+
 ## PC に置く物
 
 | パス | 書く人 |
@@ -94,10 +165,16 @@ stations:
 | `~/.dark-factory/bin/dark-factory` | `setup` |
 | `~/.dark-factory/factories/<名前>/config.yaml` | あなた |
 | `~/.dark-factory/state.json` | サーバー。動いた時刻、箱ごとの直前の正しい設定、リポジトリを読めたかを1分ごとに書く |
+| `~/.dark-factory/factories/<名前>/jobs.json` | サーバー。持ち場ごとの答えを1分ごとに書く |
+| `~/.dark-factory/factories/<名前>/resumed` | `resume`。`pause` が消す。これがない箱は止まっている |
+| `~/.dark-factory/factories/<名前>/log.jsonl` | `job next` とサーバー。渡した仕事と理由 |
+| `~/.dark-factory/handed.json` | `job next` とサーバー。渡した仕事のうち、持ち場の答えにまだ表れていない物 |
+| `/tmp/dark-factory-gate-<ユーザー ID>/worker-turn` | worker の列。`machine_gate.py` も使う |
 | `~/.config/systemd/user/dark-factory.service` | `setup` |
 
 - サーバーは、次の1分に持ち越す物をメモリに置きません。いつ止めてもかまいません。落ちたら systemd が起動し直します。
-- 通信のポートは開きません。GitHub は `gh` で読むだけです。
+- 通信のポートは開きません。GitHub は `gh` で読むだけです。Bot のホームに書くのは、持ち場の `jobs.py` だけです。
+- `python3`、`gh`、`git`、`orca` は、`setup` を実行したときの `PATH` から探します。
 - `setup` は、あなたのユーザーの [linger](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) を有効にします。サーバーは、ログインを待たずに PC と一緒に起動します。WSL2 では Linux と一緒に起動しますが、Windows は、何かが使うまで Linux を起動しません。
 - 記録は `journalctl --user -u dark-factory` で見られます。
 
@@ -105,12 +182,12 @@ stations:
 
 ## 開発
 
-コードは [Blood](https://github.com/anomalyco/blood) で書いています。`src/core/` は判断だけで、ファイル、コマンド、時計に触りません。`src/outside/` はファイル、`gh`、systemd とやりとりし、`src/commands/` にコマンドがあります。
+コードは [Blood](https://github.com/anomalyco/blood) で書いています。`src/core/` は判断だけで、ファイル、コマンド、時計に触りません。`src/outside/` はファイル、Bot のホーム、`gh`、systemd とやりとりし、`src/commands/` にコマンドがあります。
 
 ```bash
 ./apps/dark-factory/tests/test-dark-factory.sh
 ```
 
-テストは一時的なホームと、`gh` と systemd の代役を使います。CI のように Blood がない所では、できる分だけ確かめ、`SKIPPED` と出して通ります。
+テストは一時的なホームと、`gh`、systemd、持ち場の代役を使います。CI のように Blood がない所では、できる分だけ確かめ、`SKIPPED` と出して通ります。
 
 `DARK_FACTORY_HOME` で `~/.dark-factory` の代わりのフォルダを、`DARK_FACTORY_SERVICE` で `dark-factory` の代わりのサービス名を指定できます。本物のサーバーが動いている PC で変更を試すときは、両方を指定します。`setup` は2つ目のサービスを登録するので、終わったら消してください。

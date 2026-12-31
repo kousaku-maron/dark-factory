@@ -1,7 +1,6 @@
 ---
 name: moody-blues
-description: 自分と、設定した作者の open な PR を別コンテキストの読み取り専用ワーカーで検証し、見つけた問題を不変な JSON 証跡として残す。Orca Bot の Automation が起こしたときに使う。
-disable-model-invocation: true
+description: 自分と、設定した作者の open な PR を別コンテキストの読み取り専用ワーカーで検証し、見つけた問題を不変な JSON 証跡として残す。Orca Bot の Automation か、`dark-factory job next` の出力がこのスキルを名指ししたときだけ使う。それ以外では、自分の判断で始めない。
 ---
 
 # moody-blues

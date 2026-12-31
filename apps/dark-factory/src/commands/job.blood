@@ -1,0 +1,64 @@
+namespace dark_factory
+
+/// The line that a bot reads, or "" when it has nothing to start.
+pub fn job_next(bot: Bot, peek: bool) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find()?
+    let stations = if peek { peek_at(home, bot)? } else { hand_out(home, bot)? }
+    if stations.is_empty() { return "" }
+    "Run these skills one at a time, in this order: ${std.text.join(["/${s.name()}" for s in stations], ", ")}"
+}
+
+priv fn peek_at(home: Home, bot: Bot) -> Vec<Station> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+    let now = seconds_of(std.sys.Clock.wall())
+    let boxes = home.boxes(home.config_files()?, home.read_state()?)
+    stations_of(starting(plan_in_line(.Look, boxes, home.read_handed()?, .Some(bot.id.clone()), now)))
+}
+
+/// Writes down each step before the next one starts. When this dies before `Taken`, the next call offers the job again.
+/// When it dies after that, the bot may already have the job, so it comes back only when settle() gives it back.
+priv fn hand_out(home: Home, bot: Bot) -> Vec<Station>
+    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+    let lock = home.lock()?
+    defer lock.release()
+    let now = seconds_of(std.sys.Clock.wall())
+    let boxes = home.boxes(home.config_files()?, home.read_state()?)
+    let settled = settle(home.read_handed()?, boxes, now)
+    let chosen = starting(plan_in_line(.Bot, boxes, settled.stays, .Some(bot.id.clone()), now))
+
+    let handed = settled.stays.clone()
+    for p in chosen { handed.push(Handed.taking(p, now)) }
+    home.write_handed(handed)?
+    for back in settled.given_back { home.log(.GivenBack, back.handed, back.why, now) }
+
+    let started: Vec<Station> = []
+    for station in stations_of(chosen) {
+        let jobs = [p.clone() for p in chosen if p.station == station]
+        let refused: Option<str> = try { take(station, bot.id, [p.job.id.clone() for p in jobs])?; .None } catch { Failure { why, .. } => .Some(why) }
+        let after = seconds_of(std.sys.Clock.wall())
+        let left: Vec<Handed> = []
+        for h in handed {
+            let entry = h.clone()
+            if entry.phase == .Taking && entry.station == station {
+                if refused.is_some() { continue }
+                entry.phase = .Taken
+                entry.at_seconds = after
+            }
+            left.push(entry)
+        }
+        handed = left
+        home.write_handed(handed)?
+        for p in jobs {
+            let entry = Handed.taking(p, after)
+            if refused is .Some(why) { home.log(.Refused, entry, why, after) } else if p.verdict is .Start(why) { home.log(.Handed, entry, why, after) }
+        }
+        if refused.is_none() { started.push(station) }
+    }
+    started
+}
+
+/// Each station once, in the order of its first job.
+priv fn stations_of(chosen: Vec<Planned>) -> Vec<Station> {
+    let stations: Vec<Station> = []
+    for p in chosen { if !stations.contains(p.station) { stations.push(p.station) } }
+    stations
+}

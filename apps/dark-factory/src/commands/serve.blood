@@ -2,7 +2,7 @@ namespace dark_factory
 
 const TURN_NS: i64 = 60_000_000_000
 
-pub fn serve() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn serve() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } {
     while true {
         let timer = std.time.Timer.start()
         try { turn()? } catch {
@@ -14,17 +14,39 @@ pub fn serve() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, 
     }
 }
 
-priv fn turn() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+/// Asks GitHub and the stations without the lock, because that takes long, and then saves it all under it.
+priv fn turn() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let home = Home.find()?
     let last = home.read_state()?
     let factories: Vec<Factory> = []
+    let reads: Vec<(str, BoxJobs)> = []
     for file in home.config_files()? {
         let name = file.name.clone()
-        factories.push(if Reading.of(file, last).in_force is .Some(right) {
-            Factory { name, last_right_config: .Some(right.text.clone()), access: .Some(ask_gh(right.config.repository)) }
-        } else {
-            Factory { name, last_right_config: .None, access: .None }
-        })
+        let .Some(right) = Reading.of(file, last).in_force else {
+            factories.push(Factory { name, last_right_config: .None, access: .None })
+            continue
+        }
+        let repository = right.config.repository.clone()
+        let access = ask_gh(repository)
+        let before = home.read_jobs(name)
+        let stations = [scan(a, repository, home.is_paused(name), BoxJobs.before(before, a, repository)) for a in right.config.assignments]
+        reads.push((name.clone(), BoxJobs { repository: repository.full_name(), stations }))
+        factories.push(Factory { name, last_right_config: .Some(right.text.clone()), access: .Some(access) })
     }
-    home.write_state(State { ran_at_seconds: seconds_of(std.sys.Clock.wall()), factories })?
+
+    let lock = home.lock()?
+    defer lock.release()
+    for (name, jobs) in reads {
+        home.write_jobs(name, jobs) catch {
+            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the jobs of $name: $path: ${kind.message()}")
+        }
+    }
+    let now = seconds_of(std.sys.Clock.wall())
+    let state = State { ran_at_seconds: now, factories }
+    let boxes = home.boxes(home.config_files()?, .Some(state.clone()))
+    let settled = settle(home.read_handed()?, boxes, now)
+    home.write_handed(settled.stays)?
+    for back in settled.given_back { home.log(.GivenBack, back.handed, back.why, now) }
+    let _ = plan_in_line(.Server, boxes, settled.stays, .None, now)
+    home.write_state(state)?
 }

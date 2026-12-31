@@ -1,0 +1,126 @@
+namespace dark_factory
+
+@derive(Eq, std.Json)
+pub struct Subject {
+    pub repository: Option<str>
+    pub pr: Option<i64>
+    pub sha: Option<str>
+    pub issue: Option<i64>
+    pub ticket: Option<str>
+}
+
+pub fn Subject.text(s: Subject) -> str {
+    if s.pr is .Some(number) { return "PR #$number" }
+    if s.issue is .Some(number) { return "issue #$number" }
+    if s.ticket is .Some(id) { return "ticket $id" }
+    "-"
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum JobState { Ready, Running, Asking, Blocked }
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PrAccess { Changes, Reads, None }
+
+@derive(Eq, std.Json)
+pub struct Job {
+    pub id: str
+    pub action: str
+    pub subject: Subject
+    pub state: JobState
+    pub reason: Option<str>
+    pub since_seconds: Option<i64>
+    pub priority: i64
+    pub needs_worker: bool
+    pub pr_access: PrAccess
+    pub below: Vec<i64> = []
+    pub waits_for_owner: bool
+}
+
+/// What `jobs.py scan` prints.
+@derive(Eq, std.Json)
+pub struct Scan {
+    pub max_workers: i64
+    pub jobs: Vec<Job>
+}
+
+pub fn Scan.parse(text: str) -> Scan fails { BadValue } {
+    std.json.decode<Scan>(text) catch { bad => fail BadValue { why: "what it prints is not a list of jobs: ${bad.format()}" } }
+}
+
+@derive(Eq, std.Json)
+pub struct Failure {
+    pub why: str
+    pub fix: str
+}
+
+/// When the last scan failed, everything but `failure` is from the last one that did not.
+@derive(Eq, std.Json)
+pub struct StationJobs {
+    pub station: Station
+    pub bot: str
+    /// When the scan started. 0: there was none yet.
+    pub read_at_seconds: i64
+    pub max_workers: i64
+    /// The workers that run for this station of this bot, also for other repositories.
+    pub running: i64
+    pub jobs: Vec<Job>
+    pub failure: Option<Failure>
+}
+
+pub fn StationJobs.of(assignment: Assignment, repository: Repository, scan: Scan, read_at_seconds: i64) -> StationJobs {
+    let running = [j.id.clone() for j in scan.jobs if j.state == .Running && j.needs_worker]
+    StationJobs {
+        station: assignment.station
+        bot: assignment.bot.id.clone()
+        read_at_seconds
+        max_workers: scan.max_workers
+        running: running.len().to_i64()
+        jobs: [j.clone() for j in scan.jobs if belongs_to(j, repository)]
+        failure: .None
+    }
+}
+
+/// A job without a repository belongs to every box of its station and bot, so that none is lost.
+priv fn belongs_to(job: Job, repository: Repository) -> bool {
+    if job.subject.repository is .Some(name) { repository.is_named(name) } else { true }
+}
+
+pub fn StationJobs.unread(assignment: Assignment) -> StationJobs {
+    let bot = assignment.bot.id.clone()
+    StationJobs { station: assignment.station, bot, read_at_seconds: 0, max_workers: 0, running: 0, jobs: [], failure: .None }
+}
+
+@derive(Eq, std.Json)
+pub struct BoxJobs {
+    pub repository: str
+    pub stations: Vec<StationJobs>
+}
+
+pub fn BoxJobs.parse(text: str) -> Option<BoxJobs> {
+    let jobs = std.json.decode<BoxJobs>(text) catch { std.json.Bad { .. } => return .None }
+    .Some(jobs)
+}
+
+/// What was read for this station and bot before, when the box still has the same repository.
+pub fn BoxJobs.before(saved: Option<BoxJobs>, assignment: Assignment, repository: Repository) -> StationJobs {
+    if saved is .Some(box) && repository.is_named(box.repository) {
+        for read in box.stations { if read.station == assignment.station && read.bot == assignment.bot.id { return read.clone() } }
+    }
+    StationJobs.unread(assignment)
+}
+
+/// A box as the order sees it: one entry in `stations` for each station of the config in force.
+pub struct BoxView {
+    pub name: str
+    pub paused: bool
+    pub stations: Vec<StationJobs>
+}
+
+pub fn BoxView.of(name: str, paused: bool, config: Option<Config>, saved: Option<BoxJobs>) -> BoxView {
+    let view = BoxView { name: name.clone(), paused, stations: [] }
+    if config is .Some(right) { view.stations = [BoxJobs.before(saved, a, right.repository) for a in right.assignments] }
+    view
+}

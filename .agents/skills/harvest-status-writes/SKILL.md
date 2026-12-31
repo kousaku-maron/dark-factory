@@ -1,6 +1,6 @@
 ---
 name: harvest-status-writes
-description: harvest がチケットのステータスを書くときに、人の編集・GitHub の動き・遅れて届くオーナーの答え・落ちた実行・重なった実行との順番で、人が設定したステータスを上書きしないかを TLA+ のモデルと TLC で確かめる。orca/automations/harvest/ の precheck.py、state_writer.py、status_fixes.py、hook_runs.py、findings.py、tracker_reads.py、github_reads.py、ledger.py、notion_adapter.py の書き込みまわりを変えたときに使う。
+description: harvest がチケットのステータスを書くときに、人の編集・GitHub の動き・遅れて届くオーナーの答え・落ちた実行・重なった実行との順番で、人が設定したステータスを上書きしないかを TLA+ のモデルと TLC で確かめる。orca/automations/harvest/ の precheck.py、jobs.py、detection.py、state_writer.py、status_fixes.py、hook_runs.py、findings.py、tracker_reads.py、github_reads.py、ledger.py、notion_adapter.py の書き込みまわりを変えたときに使う。
 ---
 
 # harvest status writes
@@ -9,7 +9,7 @@ description: harvest がチケットのステータスを書くときに、人�
 
 ## When to use
 
-Run it when a change touches a function in the coverage record below, or the order in which `precheck.run` reads and writes `seen.json`, `observed.json`, `decisions.json`, or `pending.json`.
+Run it when a change touches a function in the coverage record below, or the order in which `detection.py` and its callers read and write `seen.json`, `observed.json`, `decisions.json`, or `pending.json`.
 
 ## Run
 
@@ -83,7 +83,8 @@ Kept by checks that break when the guard is taken out of the model (see Changing
 
 The header of `HarvestStatus.tla` maps each action to the code. Code that the model covers:
 
-- `orca/automations/harvest/scripts/precheck.py`: `main` and `run_and_record` (the lock), `run` (with `read_at`, a drift that is new because its kind is reported again after `ignore`, `occurrence`, the `seen.json` written before `pending.json`, no event for an ignored setter's drift, the `asked` mark of a drift's `ask` event in `seen.json`, and the `after_write` events in `pending.json`), `save`
+- `orca/automations/harvest/scripts/detection.py`: `recorded` (the lock), `detect` and `save` (with `read_at`, a drift that is new because its kind is reported again after `ignore`, `occurrence`, the `seen.json` written before `pending.json`, no event for an ignored setter's drift, the `asked` mark of a drift's `ask` event in `seen.json`, and the `after_write` events in `pending.json`)
+- `orca/automations/harvest/scripts/precheck.py`: `run`, and `jobs.py`: `read`, which takes the same steps with `untold.json` in the place of `pending.json`
 - `orca/automations/harvest/scripts/status_fixes.py`: `stamp`, `History`, `plan_fixes` (with the ignore mode of an ignored setter and of a kind `actions` ignores), `apply_fixes`, `journal_to`, `own_write`, `settle` (with its uncertain writes), `undone`, `next_statuses`
 - `orca/automations/harvest/scripts/state_writer.py`: `one_precheck`, `locked`
 - `orca/lib/locked_files.py`: `holding` (`LockBusy` in the middle of a run is a crash at that step)

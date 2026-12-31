@@ -1,0 +1,119 @@
+namespace dark_factory
+
+/// One line for each ready job: its id, and why it waits when it does.
+priv fn planned(boxes: Vec<BoxView>, handed: Vec<Handed>, gigabytes: f64) -> Vec<str> {
+    let line = Line.of(Turn.empty(), roomy(gigabytes), boxes, handed, AT_NOON.to_f64())
+    let lines: Vec<str> = []
+    for p in plan(boxes, handed, .None, AT_NOON, mut line) {
+        lines.push(if p.verdict is .Wait(why) { "${p.job.id}: $why" } else { p.job.id.clone() })
+    }
+    lines
+}
+
+priv fn planned_for(jobs: Vec<Job>, reviews: Vec<Job>) -> Vec<str> {
+    planned([box_of("my-app", [read_of(.CrazyDiamond, jobs), read_of(.MoodyBlues, reviews)])], [], 64.0)
+}
+
+priv fn on_top_of(job: Job, below: Vec<i64>) -> Job {
+    let changed = job.clone()
+    changed.below = below.clone()
+    changed
+}
+
+test "priority first, then the one that has waited longest, then the id" {
+    let old = verify_of_pr(3)
+    old.since_seconds = .Some(AT_NOON - 9000)
+    let unknown = fix_of_pr(1)
+    unknown.since_seconds = .None
+    assert planned_for([unknown, fix_of_pr(5), fix_of_pr(4)], [old, verify_of_pr(2)]) == ["fix-4", "fix-5", "fix-1", "verify-3", "verify-2"]
+}
+
+test "a stack goes from the bottom, and the review after the fix" {
+    let waits = "crazy-diamond fix of PR #40 goes first"
+    assert planned_for([on_top_of(fix_of_pr(41), [40]), fix_of_pr(40)], [verify_of_pr(40), on_top_of(verify_of_pr(42), [41, 40])]) ==
+        ["fix-40", "fix-41: $waits", "verify-40: $waits", "verify-42: crazy-diamond fix of PR #41 goes first"]
+    for state in [JobState.Running, .Blocked] {
+        assert planned_for([on_top_of(fix_of_pr(41), [40]), as_state(fix_of_pr(40), state)], []) == ["fix-41: $waits"]
+    }
+}
+
+test "a pull request that waits for the owner holds nobody up" {
+    assert planned_for([on_top_of(fix_of_pr(41), [40]), as_state(fix_of_pr(40), .Asking)], [verify_of_pr(40)]) == ["fix-41", "verify-40"]
+    let running = as_state(fix_of_pr(40), .Running)
+    running.waits_for_owner = true
+    let second = fix_of_pr(40)
+    second.id = "second"
+    second.waits_for_owner = true
+    assert planned_for([on_top_of(fix_of_pr(41), [40]), running, second], [verify_of_pr(40)]) ==
+        ["fix-41", "second: crazy-diamond fix is at work on PR #40", "verify-40"]
+}
+
+test "two jobs do not change a pull request at the same time" {
+    let second = fix_of_pr(41)
+    second.id = "second"
+    assert planned_for([fix_of_pr(41), second], []) == ["fix-41", "second: crazy-diamond fix is at work on PR #41"]
+}
+
+test "a job holds the ones on top of it for 6 hours at most" {
+    let below = as_state(fix_of_pr(40), .Blocked)
+    let above = on_top_of(fix_of_pr(41), [40])
+    below.since_seconds = .Some(AT_NOON - 6 * 3600)
+    assert planned_for([above.clone(), below.clone()], []) == ["fix-41: crazy-diamond fix of PR #40 goes first"]
+    above.since_seconds = .Some(AT_NOON - 6 * 3600)
+    assert planned_for([above.clone(), below.clone()], []) == ["fix-41"]
+    below.since_seconds = .None
+    assert planned_for([above.clone(), below.clone()], []) == ["fix-41: crazy-diamond fix of PR #40 goes first"]
+}
+
+test "a station whose scan failed or is old starts nothing, and only its running jobs hold others up" {
+    let failed = read_of(.CrazyDiamond, [as_state(fix_of_pr(40), .Running), fix_of_pr(41)])
+    failed.failure = .Some(Failure { why: "x", fix: "y" })
+    let reviews = read_of(.MoodyBlues, [verify_of_pr(40), verify_of_pr(41)])
+    let running = "crazy-diamond fix of PR #40 goes first"
+    assert planned([box_of("my-app", [failed.clone(), reviews.clone()])], [], 64.0) ==
+        ["fix-41: the jobs of crazy-diamond cannot be read now", "verify-40: $running", "verify-41"]
+    failed.read_at_seconds = AT_NOON - 6 * 3600
+    assert planned([box_of("my-app", [failed.clone(), reviews.clone()])], [], 64.0)[1] == "verify-40"
+    reviews.read_at_seconds = AT_NOON - 300
+    assert planned([box_of("my-app", [reviews])], [], 64.0)[0] == "verify-40: the jobs of moody-blues were last read 5 min ago"
+}
+
+test "what a bot has not started yet is not handed out again, and holds up its station" {
+    let boxes: Vec<BoxView> = [box_of("my-app", [read_of(.CrazyDiamond, [fix_of_pr(41), fix_of_pr(42)]), read_of(.MoodyBlues, [verify_of_pr(41), verify_of_pr(43)])])]
+    assert planned(boxes, [handed_job(fix_of_pr(41), .CrazyDiamond, 130, .Taken)], 64.0) == [
+        "fix-41: handed to bot:abc 2 min ago, not started yet",
+        "fix-42: bot:abc has not started the last jobs of crazy-diamond yet",
+        "verify-41: crazy-diamond fix of PR #41 goes first",
+        "verify-43",
+    ]
+    assert planned(boxes, [handed_job(fix_of_pr(9), .CrazyDiamond, 130, .Started { at_seconds: AT_NOON - 60 })], 64.0)[0] == "fix-41"
+}
+
+test "no station gets more workers than it may have" {
+    let read = read_of(.CrazyDiamond, [as_state(fix_of_pr(1), .Running), fix_of_pr(2), fix_of_pr(3)])
+    read.max_workers = 2
+    assert planned([box_of("my-app", [read])], [], 64.0) == ["fix-2", "fix-3: crazy-diamond has 2 of 2 workers"]
+}
+
+test "memory is for as many workers as fit, and a job without a worker needs none" {
+    let boxes: Vec<BoxView> = [box_of("my-app", [read_of(.CrazyDiamond, [fix_of_pr(1), fix_of_pr(2), fix_of_pr(3), tell()])])]
+    let short = "less than 3 GB of memory is free for one more worker"
+    assert planned(boxes, [], 6.0) == ["tell", "fix-1", "fix-2", "fix-3: $short (6.0 GB of memory free, 2 workers expected)"]
+}
+
+test "a job without a repository is in each box of its bot, and starts once" {
+    let boxes: Vec<BoxView> = [box_of("one", [read_of(.Harvest, [tell()])]), box_of("two", [read_of(.Harvest, [tell()])])]
+    assert planned(boxes, [], 16.0) == ["tell", "tell: it starts for the box one"]
+    assert planned(boxes, [handed_job(tell(), .Harvest, 5, .Taken)], 16.0) ==
+        ["tell: handed to bot:abc 5 s ago, not started yet", "tell: handed to bot:abc 5 s ago, not started yet"]
+    boxes[0].paused = true
+    assert planned(boxes, [], 16.0) == ["tell"]
+}
+
+test "only the jobs of the bot that asks, and why they start" {
+    let boxes: Vec<BoxView> = [box_of("my-app", [read_of(.CrazyDiamond, [fix_of_pr(41)])])]
+    let line = Line.of(Turn.empty(), roomy(14.2), boxes, [handed_job(fix_of_pr(9), .Aerosmith, 5, .Taken)], AT_NOON.to_f64())
+    assert plan(boxes, [], .Some("bot:other"), AT_NOON, mut line).is_empty()
+    let found = plan(boxes, [], .Some("bot:abc"), AT_NOON, mut line)
+    assert found[0].verdict is .Start(why) && why == "priority 1, ready for 10 min, 14.2 GB of memory free, 1 worker expected"
+}
