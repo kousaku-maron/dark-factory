@@ -168,6 +168,7 @@ REFS="$NEWEST/skills/poteto-mode/references"
 
 run_install --check-only
 check "skill folders the cleanliness check knows, and personal ones, are not reported" test ! -s "$INSTALL_ERR"
+check "with nothing to report, stdout names only the harnesses whose files it read" grep -Fxq "The cleanliness check knows every project skill folder this pstack names for Codex, Antigravity, Grok Build and OpenCode." "$INSTALL_OUT"
 
 # unknown_case <description> <folder it must name> <line for grok.md>
 unknown_case() {
