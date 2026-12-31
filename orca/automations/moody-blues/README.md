@@ -530,7 +530,7 @@ Exit code 0 means that there is an answer, 20 that the facts have another shape 
 python3 scripts/moody-blues/state.py --home . blood-trial
 ```
 
-- `state/moody-blues/blood_cases.json` keeps the facts and both answers of what differed or failed. It keeps the first 10 of each kind for each built program, and at most 2 that went wrong in the same way.
+- `state/moody-blues/blood_cases.json` keeps the facts and both answers of what differed or failed. It keeps the first 10 of each kind for each built program, and at most 2 that went wrong in the same way, also when they are about different PRs.
 - `state/moody-blues/blood_counts.json` has the numbers, for each built program of its own.
 - After a change of `turns.decide`, `orca/lib/pr_stack.py`, or `blood/src/`, the program built before is not asked any more, and nothing is compared until you run `blood/build.sh` again. The command says so, and lists what an earlier program got wrong apart from the current one.
 - To end the trial, delete `~/.local/share/moody-blues/`.

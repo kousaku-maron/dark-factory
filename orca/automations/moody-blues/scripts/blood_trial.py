@@ -12,6 +12,7 @@ import collections
 import contextlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -33,6 +34,9 @@ LOOK_SECONDS, MOST_BYTES = 0.05, 10_000_000  # how often to look at how much it 
 TELL_SECONDS = 10  # for state.py blood-trial, which nobody kills
 BUILDS = 10
 CASES_OF_A_KIND, CASES_ALIKE = 10, 2  # of one build
+# What tells apart two cases of the same mistake: the key of the PR, and the place in a list. An owner has no dot, so the
+# path before the key stays.
+WHICH_ONE = re.compile(r"[\w-]+/[\w.-]+#\d+|\[\d+\]")
 PRINTED = 2000  # characters
 TOO_LATE = "no answer in time"
 SAME, DIFFERED, FAILED, LEFT_OUT = "same", "differed", "failed", "left_out"
@@ -209,11 +213,16 @@ def _counted(builds, build, now, results):
     return [*(b for b in builds if b["build"] != build), entry][-BUILDS:]
 
 
+def _mistake(case):
+    """What went wrong in the case, the same for every PR and every place in a list."""
+    return WHICH_ONE.sub("[]", case["what"])
+
+
 def _with_new(cases, new):
     """The first cases win, so that one mistake that repeats every minute does not push out another one."""
     for case in new:
-        kind = [c["what"] for c in cases if (c["build"], c["kind"]) == (case["build"], case["kind"])]
-        if len(kind) < CASES_OF_A_KIND and kind.count(case["what"]) < CASES_ALIKE:
+        kind = [_mistake(c) for c in cases if (c["build"], c["kind"]) == (case["build"], case["kind"])]
+        if len(kind) < CASES_OF_A_KIND and kind.count(_mistake(case)) < CASES_ALIKE:
             cases = [*cases, case]
     return cases
 
