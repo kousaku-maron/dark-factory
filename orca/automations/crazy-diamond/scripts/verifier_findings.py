@@ -14,7 +14,7 @@ from verification_artifacts import (
     finding_texts, list_pr_artifacts, said_about,
 )
 from verifier_log import BLOCKING, SUGGESTION, safe_path_part
-from verifier_triage import suppressed_verifier_fingerprints, triaged_verifier_fingerprints
+from verifier_triage import FIXED, has_fix, newest_decisions, suppressed_verifier_fingerprints
 
 
 @dataclasses.dataclass(frozen=True)
@@ -166,13 +166,33 @@ def finding_severity(artifacts_dir, repo, number, sha, fingerprint):
     return None
 
 
-def left_to_handle(repo, number, blocking, suggestions, triage_entries):
-    """The findings left after triage, (blocking, suggestions): blocking ones the owner did not decline or
-    send to another PR, and suggestions with no decision yet."""
+def _found_again(artifacts_dir, repo, number, sha, fixed):
+    """The records out of fixed, {fingerprint: the record that says it is fixed}, whose finding the verification of that
+    commit raises although it saw the fix."""
+    artifacts = list_pr_artifacts(artifacts_dir, repo, number) if fixed else []
+    artifact = next((a for a in artifacts if a["target_sha"] == sha), None)
+    raised = map(finding_fingerprint, artifact_findings(artifact)) if artifact else ()
+    return {fp: fixed[fp] for fp in raised if fp in fixed and has_fix(artifact, fixed[fp], artifacts)}
+
+
+def left_to_handle(artifacts_dir, repo, number, sha, blocking, suggestions, triage_entries):
+    """The findings of that commit left after triage, (blocking, suggestions): blocking ones the owner did not decline or
+    send to another PR, and suggestions with no decision yet, or found again after a fix. Each one found again after a fix
+    has fixed_before, what the record of the fix says."""
     suppressed = suppressed_verifier_fingerprints(triage_entries)
-    triaged = triaged_verifier_fingerprints(triage_entries)
-    return ([f for f in blocking if (repo, number, f["fingerprint"]) not in suppressed],
-            [f for f in suggestions if (repo, number, f["fingerprint"]) not in triaged])
+    decided = {fp: e for (e_repo, e_number, fp), e in newest_decisions(triage_entries).items()
+               if (e_repo, e_number) == (repo, number)}
+    again = _found_again(artifacts_dir, repo, number, sha, {
+        f["fingerprint"]: decided[f["fingerprint"]] for f in [*blocking, *suggestions]
+        if f["fingerprint"] in decided and decided[f["fingerprint"]]["disposition"] == FIXED})
+
+    def with_fix(finding):
+        record = again.get(finding["fingerprint"])
+        return {**finding, "fixed_before": {key: record[key] for key in ("recorded_at", "commit_sha", "reason")}
+                } if record else finding
+
+    return ([with_fix(f) for f in blocking if (repo, number, f["fingerprint"]) not in suppressed],
+            [with_fix(f) for f in suggestions if f["fingerprint"] not in decided or f["fingerprint"] in again])
 
 
 def load_verifier_artifacts(cfg, prs, triage_entries=()):
@@ -191,7 +211,8 @@ def load_verifier_artifacts(cfg, prs, triage_entries=()):
         if found is None:
             continue
         filename, verdict, blocking, suggestions = found
-        blocking, suggestions = left_to_handle(pr.repo, pr.number, blocking, suggestions, triage_entries)
+        blocking, suggestions = left_to_handle(cfg.verifier_artifacts_dir, pr.repo, pr.number, pr.head_sha, blocking,
+                                               suggestions, triage_entries)
         if blocking or suggestions:
             details[pr.key] = {
                 "sha": pr.head_sha,

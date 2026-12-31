@@ -7,6 +7,7 @@ from __future__ import annotations
 import decline_grounds
 import follow_up_item
 from record_fields import TriageError, as_line, as_object, as_text
+from verification_artifacts import parse_iso_timestamp
 from verifier_log import (
     BLOCKING, FINGERPRINT_RE, SUGGESTION, check_log_head, check_log_source, read_jsonl, safe_path_part,
 )
@@ -146,6 +147,16 @@ def suppressed_verifier_fingerprints(entries):
     }
 
 
-def triaged_verifier_fingerprints(entries):
-    """Returns {(repo, pr_number, fingerprint)} for findings a worker or the owner has decided on or taken up."""
-    return {(e["repo"], e["pr_number"], e["fingerprint"]) for e in entries if e["disposition"] != NOT_TRIAGED}
+def newest_decisions(entries):
+    """{(repo, pr_number, fingerprint): the newest entry} for findings a worker or the owner has decided on or taken up.
+    entries are oldest first."""
+    return {(e["repo"], e["pr_number"], e["fingerprint"]): e for e in entries if e["disposition"] != NOT_TRIAGED}
+
+
+def has_fix(artifact, record, artifacts):
+    """Whether the verification artifact saw the fix that the record says there is: it is of the commit of the fix or of a
+    later one, or while that commit has no verification, it was made after the record. artifacts are all of the PR."""
+    commit = record["commit_sha"].lower()
+    fix = next((a for a in artifacts if a["target_sha"].lower().startswith(commit)), None)
+    since = fix["created_at"] if fix else record["recorded_at"]
+    return parse_iso_timestamp(artifact["created_at"]) >= parse_iso_timestamp(since)

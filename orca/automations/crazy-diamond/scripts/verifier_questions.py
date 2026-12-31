@@ -321,6 +321,17 @@ def used_findings(questions, records):
     return [fp for q in questions for fp in question_findings(q)] + [r["fingerprint"] for r in records]
 
 
+def _check_new_fixes(records, target_sha, fixed_before):
+    """Refuses a fix that the verification of target_sha had already. fixed_before is {fingerprint: the commit of the fix
+    after which the finding was found again}."""
+    for i, record in enumerate(records):
+        commit = (record["commit_sha"] or "").lower()
+        old = (target_sha, fixed_before.get(record["fingerprint"]) or "")
+        if commit and any(sha.lower().startswith(commit) for sha in old):
+            raise TriageError(f"records[{i}].commit_sha: the verification of {target_sha} had {commit} and still found it; "
+                              "give the commit of a new fix, or when nothing is left to fix, decline it or ask the owner")
+
+
 def plan_round(raw, artifacts_dir, repo, pr_number, target_sha, lines, entries):
     """Checks a worker's whole round against the artifact and the logs, and returns the lines to append to each,
     (questions, triage entries), or raises TriageError."""
@@ -337,11 +348,13 @@ def plan_round(raw, artifacts_dir, repo, pr_number, target_sha, lines, entries):
 
     recorded = {e["fingerprint"] for e in entries if e["disposition"] != NOT_TRIAGED
                 and (e["repo"], e["pr_number"], e["target_sha"]) == (repo, pr_number, target_sha)}
-    left = [f["fingerprint"] for found_left in
-            verifier_findings.left_to_handle(repo, pr_number, blocking, suggestions, entries)
-            for f in found_left if f["fingerprint"] not in recorded]
+    to_handle = [f for found_left in verifier_findings.left_to_handle(
+        artifacts_dir, repo, pr_number, target_sha, blocking, suggestions, entries) for f in found_left]
+    left = [f["fingerprint"] for f in to_handle if f["fingerprint"] not in recorded]
     check_coverage(used_findings(questions, records) + not_landed, context["findings"], left,
                    "a question, in records, or, when its fix did not land, in not_landed")
+    _check_new_fixes(records, target_sha, {f["fingerprint"]: f["fixed_before"]["commit_sha"] for f in to_handle
+                                           if "fixed_before" in f})
     severity = {f["fingerprint"]: name for name, findings in
                 ((verifier_log.SUGGESTION, suggestions), (verifier_log.BLOCKING, blocking)) for f in findings}
     return plan_lines(questions, records, artifacts_dir, source, severity, lines, entries)

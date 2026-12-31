@@ -114,9 +114,10 @@ class Outcome:
 
 
 def leftover_entries(cfg, state, artifacts, prs, leftovers, rounds_prs):
-    """A not_triaged entry for each suggestion of the PRs in leftovers (pr_events.plan) that has no entry yet, so a run
-    every minute writes it once. A suggestion left at a round limit gets another when the setting now leaves it for an
-    issue, and the reverse, because the report tells the owner the reason of the latest."""
+    """A not_triaged entry for each suggestion of the PRs in leftovers (pr_events.plan) that has no entry yet, or that was
+    found again after the fix its latest one is about, so a run every minute writes it once. A suggestion left at a round
+    limit gets another when the setting now leaves it for an issue, and the reverse, because the report tells the owner
+    the reason of the latest."""
     entries = verifier_triage.read_log(state.verifier_triage) if leftovers else []
     latest, new = {(e["repo"], e["pr_number"], e["fingerprint"]): e for e in entries}, []
     for pr in prs:
@@ -135,9 +136,11 @@ def leftover_entries(cfg, state, artifacts, prs, leftovers, rounds_prs):
         for finding in artifact["suggestions"]:
             key = (pr.repo, pr.number, finding["fingerprint"])
             known = latest.get(key)
-            if known and (known["disposition"] != verifier_triage.NOT_TRIAGED or
-                          (known["reason"] == verification_text.LEFT_FOR_ISSUE) == (bucket == crazy_diamond.ISSUE)):
-                continue
+            if known and known["disposition"] == verifier_triage.NOT_TRIAGED:
+                if (known["reason"] == verification_text.LEFT_FOR_ISSUE) == (bucket == crazy_diamond.ISSUE):
+                    continue
+            elif known and known["recorded_at"] != finding.get("fixed_before", {}).get("recorded_at"):
+                continue  # decided since the artifacts were read
             latest[key] = verifier_triage.validate_entry({
                 "schema_version": verifier_log.TRIAGE_SCHEMA_VERSION,
                 "recorded_at": state_files.now_iso(),
