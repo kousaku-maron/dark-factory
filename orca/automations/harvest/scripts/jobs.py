@@ -172,7 +172,7 @@ def read(home, cfg, state, look):
         is_busy, stale = detection.waiting(state)
     if is_busy:
         return saved_cases(cfg, state)
-    result = detection.detect(home, cfg, state, mode, seen, stale)
+    result = detection.detect(home, cfg, state, mode, seen, stale, waiting=stale)
     fresh = result.events
     if look:
         if seen is None:

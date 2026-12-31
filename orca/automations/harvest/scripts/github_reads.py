@@ -12,11 +12,11 @@ PAGE = 100         # search results per call, newest first
 SEARCH_CAP = 1000  # GitHub returns no more results than this for one search
 BATCH = 50         # aliases per by-number or parent query
 PARENT_DEPTH = 3   # PRs stacked deeper than this are unknown
-ISSUE_FIELDS = """__typename number url title state stateReason closedAt body author { login }
+ISSUE_FIELDS = """__typename number url title state stateReason closedAt updatedAt body author { login }
       repository { nameWithOwner }
       closedByPullRequestsReferences(first: 10, includeClosedPrs: true) {
         nodes { number state repository { nameWithOwner } } }"""
-PR_FIELDS = """__typename number url title state isDraft baseRefName headRefName headRefOid mergedAt closedAt body
+PR_FIELDS = """__typename number url title state isDraft baseRefName headRefName headRefOid mergedAt closedAt updatedAt body
       author { login } repository { nameWithOwner }
       closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }"""
 ITEM_FIELDS = f"... on Issue {{ {ISSUE_FIELDS} }}\n      ... on PullRequest {{ {PR_FIELDS} }}"
@@ -31,17 +31,26 @@ def repo_ref(repo):
     return f'repository(owner: {json.dumps(owner)}, name: {json.dumps(name)})'
 
 
+def window_start(repo, today):
+    return (datetime.date.fromisoformat(today) - datetime.timedelta(days=repo.window_days)).isoformat()
+
+
+def search_alias(i, is_pr, is_open):
+    """The alias of the search for these items of the i-th repository."""
+    return f"s{i}{'pr' if is_pr else 'issue'}{'open' if is_open else 'closed'}"
+
+
 def searches(cfg, today):
     """{alias: search string} for the in-scope issues and PRs of every repository."""
     out = {}
     for i, r in enumerate(cfg.repositories):
-        since = (datetime.date.fromisoformat(today) - datetime.timedelta(days=r.window_days)).isoformat()
+        since = window_start(r, today)
         for kind, quals in (("issue", r.issues), ("pr", r.prs)):
             if not quals:
                 continue
             base = f"repo:{r.name} is:{kind} {quals} archived:false sort:updated-desc"
-            out[f"s{i}{kind}open"] = f"{base} is:open"
-            out[f"s{i}{kind}closed"] = f"{base} is:closed closed:>={since}"
+            out[search_alias(i, kind == "pr", True)] = f"{base} is:open"
+            out[search_alias(i, kind == "pr", False)] = f"{base} is:closed closed:>={since}"
     return out
 
 
@@ -57,11 +66,12 @@ def search_query(qs, after, checks):
 
 
 def read_scope(reader, cfg, today):
-    """({key: Item}, {key: body}) of every issue and PR the configured searches return, page by page."""
+    """({key: Item}, {key: body}, {alias: the oldest updatedAt it returned} of the searches with more than SEARCH_CAP
+    results) of every issue and PR the configured searches return, page by page."""
     aliases = {f"r{i}": r.name for i, r in enumerate(cfg.repositories)}
     checks = "".join(f"\n  {a}: {repo_ref(r)} {{ nameWithOwner }}" for a, r in aliases.items())
     pending, after = searches(cfg, today), {}
-    items, bodies = {}, {}
+    items, bodies, capped = {}, {}, {}
     while checks or pending:  # the first call also checks that each repository exists
         query, variables = search_query(pending, after, checks)
         data = reader.graphql(query, variables, repo_aliases=aliases if checks else None)
@@ -71,7 +81,11 @@ def read_scope(reader, cfg, today):
             if not after.get(alias) and (result.get("issueCount") or 0) > SEARCH_CAP:
                 reader.note(f"{q!r} has {result['issueCount']} results; GitHub returns the {SEARCH_CAP} most recently "
                             "updated, so older ones were not read")
-            for node in result.get("nodes") or []:
+                capped[alias] = ""
+            nodes = result.get("nodes") or []
+            if alias in capped and nodes:
+                capped[alias] = nodes[-1].get("updatedAt") or ""
+            for node in nodes:
                 if not node or "number" not in node or excluded(cfg, node):
                     continue
                 it = reader.item(node, in_scope=True)
@@ -82,7 +96,7 @@ def read_scope(reader, cfg, today):
                     raise reading.Stop("api", f"GitHub says {q!r} has more results but gives no endCursor to read them")
                 more[alias], after[alias] = q, page["endCursor"]
         pending = more
-    return items, bodies
+    return items, bodies, capped
 
 
 def excluded(cfg, node):
@@ -91,8 +105,8 @@ def excluded(cfg, node):
 
 
 def read_numbers(reader, cfg, keys):
-    """{key: Item} for issue or PR keys, read by number; keys that do not exist are left out."""
-    out = {}
+    """The GraphQL nodes of these issue or PR keys, read by number; keys that do not exist are left out."""
+    out = []
     keys = sorted(keys)
     for start in range(0, len(keys), BATCH):
         chunk = keys[start:start + BATCH]
@@ -103,9 +117,34 @@ def read_numbers(reader, cfg, keys):
         for j in range(len(chunk)):
             node = ((data.get(f"n{j}") or {}).get("issueOrPullRequest"))
             if node and not excluded(cfg, node):
-                it = reader.item(node, in_scope=False)
-                out[it.key] = it
+                out.append(node)
     return out
+
+
+def left_unread(cfg, today, capped, node):
+    """Whether the searches leave this issue or PR out for its age alone: it closed before the window, or its search has
+    more than SEARCH_CAP results and returned only newer ones. Any other that they do not return does not match them."""
+    i, repo = next(((i, r) for i, r in enumerate(cfg.repositories)
+                    if r.name.lower() == node["repository"]["nameWithOwner"].lower()), (None, None))
+    is_pr, is_open = node["__typename"] == "PullRequest", node["state"] == "OPEN"
+    if repo is None or not (repo.prs if is_pr else repo.issues):
+        return False
+    if not is_open and node["closedAt"][:10] < window_start(repo, today):
+        return True
+    alias = search_alias(i, is_pr, is_open)
+    return alias in capped and (node.get("updatedAt") or "") <= capped[alias]
+
+
+def read_waiting(reader, cfg, today, waiting, capped, items, bodies):
+    """Adds to items and bodies those of `waiting`, {key: whether to take it as in scope}, that the searches left unread."""
+    have = {k.lower() for k in items}
+    scoped = {k.lower(): in_scope for k, in_scope in waiting.items()}
+    for node in read_numbers(reader, cfg, {k for k in waiting if k.lower() not in have
+                                           and cfg.repo(k.rsplit("#", 1)[0])}):
+        if left_unread(cfg, today, capped, node):
+            key = harvest.item_key(node["repository"]["nameWithOwner"], node["number"])
+            items[key] = reader.item(node, in_scope=scoped.get(key.lower(), False))
+            bodies[key] = node.get("body") or ""
 
 
 def read_parents(reader, cfg, items):
@@ -151,8 +190,9 @@ def known_keys(cfg, decisions, observed, items, tickets):
     return {k for k in keys if k.lower() not in have and cfg.repo(k.rsplit("#", 1)[0])}
 
 
-def read_universe(reader, cfg, decisions, observed, tickets, today):
-    items, bodies = read_scope(reader, cfg, today)
+def read_universe(reader, cfg, decisions, observed, tickets, today, waiting):
+    items, bodies, capped = read_scope(reader, cfg, today)
+    read_waiting(reader, cfg, today, waiting, capped, items, bodies)
     cached = {k.lower(): model.Item.from_dict(d) for k, d in (observed.get("items") or {}).items()}
     fetch = set()
     for key in known_keys(cfg, decisions, observed, items, tickets):
@@ -162,5 +202,6 @@ def read_universe(reader, cfg, decisions, observed, tickets, today):
         else:
             fetch.add(key)
     if fetch:
-        items.update(read_numbers(reader, cfg, fetch))
+        read = [reader.item(node, in_scope=False) for node in read_numbers(reader, cfg, fetch)]
+        items.update({it.key: it for it in read})
     return items, bodies
