@@ -1,5 +1,6 @@
 """jobs.py, which gives the factory the work of harvest and starts what the factory chose. What it says there is to do, and
 the batch it writes, are those of precheck.py in the same home."""
+import itertools
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ from test_harvest import (MERGED, OTHER, OWNER, REPO, T1, T2, T3, BotHome, FixSt
                           issue, pr, stamp, ticket, tracker_url, write_skills)
 
 STOP = "harvest.tell/stop"
+T0 = "0" * 32
 SECOND = "example-org/another-app"  # the config names it after REPO; its item keys sort before those of REPO
 
 
@@ -198,6 +200,25 @@ class Cases(Factory, HookSteps, BotHome):
         self.assertEqual(self.states(), {}, "the PR has a ticket")
         self.assertEqual(self.ledger("none", f"{REPO}#2").returncode, 0)
         self.assert_waits_past_its_window(f"link_conflict:{REPO}#2:{T1}")
+
+    def test_a_conflict_with_a_ticket_outside_the_view_that_the_owner_linked_is_a_job_until_an_agent_has_it(self):
+        self.tracker["tickets"] = [ticket(T1, "Done", urls=[gh_url(2)]), ticket(T2, "Done", in_view=False)]
+        self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED)]
+        self.assertEqual(self.ledger("link", f"{REPO}#2", T2).returncode, 0)
+        self.assert_waits_past_its_window(f"link_conflict:{REPO}#2:{T1},{T2}")
+
+    def test_a_conflict_with_a_ticket_outside_the_view_that_a_pr_of_the_same_issue_names_is_a_job(self):
+        self.tracker["tickets"] = [ticket(T1, "Done", urls=[gh_url(2)]), ticket(T0, "Done", in_view=False)]
+        self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED, closes=[3]),
+                            pr(4, state="MERGED", merged_at=MERGED, closes=[3], body=tracker_url(T0)),
+                            issue(3, state="CLOSED", reason="COMPLETED", closers=[(2, "MERGED"), (4, "MERGED")])]
+        self.assertEqual(self.states(), {settle("issue-3"): "ready", settle("pr-2"): "ready"})
+        self.gh["hidden"] = [f"{REPO}#{n}" for n in (2, 3, 4)]
+        self.take(settle("issue-3"))
+        self.claim()
+        self.release()
+        for _ in range(2):
+            self.assertEqual(self.states(), {settle("pr-2"): "ready"})
 
     def assert_waits_past_its_window(self, key):
         """The event `key` of PR 2, the only one, stays a job after the searches stop returning the PR, until an agent has
@@ -498,6 +519,21 @@ class Status(Factory, HookSteps, FixStatusHome):
                 self.take(settle("pr-2"))
                 self.assertEqual(list(self.claim()), [f"link_conflict:{REPO}#2:{T1},{T3}"])
                 self.release()
+                self.assert_asks_about_the_owners_edit(settle(f"ticket-{T1}"))
+
+    def test_a_conflict_is_no_job_once_the_owner_takes_one_of_its_tickets_out_of_the_view(self):
+        for out, past_its_window in itertools.product((T0, T3), (False, True)):  # T0 comes before T1, T3 after it
+            with self.subTest(out=out, past_its_window=past_its_window):
+                self.setUp()
+                self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED)]
+                self.tracker["tickets"] = [ticket(tid, "Done", urls=[gh_url(2)]) for tid in (T1, out)]
+                self.assertEqual(self.states(), {settle("pr-2"): "ready"})
+                if past_its_window:
+                    self.gh["hidden"] = [f"{REPO}#2"]
+                self.assertEqual(self.states(), {settle("pr-2"): "ready"})
+                self.tracker["tickets"][1]["in_view"] = False
+                self.assert_gone(settle("pr-2"))
+                self.edit("In progress", OWNER)
                 self.assert_asks_about_the_owners_edit(settle(f"ticket-{T1}"))
 
 
