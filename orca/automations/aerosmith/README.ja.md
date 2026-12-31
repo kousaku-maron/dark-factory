@@ -191,7 +191,7 @@ precheck は、Notion と GitHub を読んでいる間はロックを持たな�
 
 - 次の precheck は、そのエージェントの `processing.json` にある変更と出来事のうち `ack-event` のないものを、新しいものの前に置いて次のエージェントに渡す。
 - オーナーへの質問は、`state.py ask-target`（issue の原因の PR はどれか）、`ack-ask`（開いている PR にタスクを入れてよいか）、`ack-idle`（3 人の worker が手を付けなかったタスク）を実行するまで、あとの回でもう一度出る。
-- 動いている worker に渡すタスクは、`state.py ack-handoff` まで開いたままになる。受け取る前に worker が終わったら、次の worker に渡る。
+- 動いている worker に渡すタスクは、`state.py ack-handoff` まで開いたままになる。受け取る前に worker が終わったら、次の worker に渡る。受け取っていて報告に載せたタスクは、チケットに追記する前に `state.py take-handed` が作業束に入れる。
 
 伝えたあと、記録する前に落ちたエージェントの分は次のエージェントに渡るので、同じものを 2 回知らせることがある。
 

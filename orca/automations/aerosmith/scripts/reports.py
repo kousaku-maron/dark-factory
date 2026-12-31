@@ -28,6 +28,15 @@ def take_handed(ledger, bid, tids):
         ledger["questions"].pop(goal, None)
 
 
+def take_reported(ledger, bid, report):
+    """Puts the tasks in the running bundle that its worker reports on and that are still open: the agent that handed
+    them over died before ack_handoff."""
+    tasks, goal = ledger["tasks"], ledger["bundles"][bid]["goal"]
+    take_handed(ledger, bid, [t for t in sorted(report["handled"] | set(report["retarget"]))
+                              if tasks.get(t, {}).get("state") == work_ledger.OPEN
+                              and (tasks[t].get("goal") or {}).get("key") == goal])
+
+
 def read_report(path):
     """The worker's report with every key, or raises SystemExit."""
     try:
@@ -129,10 +138,7 @@ def record_report(ledger, bid, run, report):
         raise SystemExit(fail(f"{bid} is at run {b['run']}, not run {run}; nothing was changed"))
     first = b["state"] == work_ledger.RUNNING
     if first:
-        # The worker has these too: the agent that handed them over died before ack_handoff.
-        take_handed(ledger, bid, [t for t in sorted(report["handled"] | set(report["retarget"]))
-                                  if tasks.get(t, {}).get("state") == work_ledger.OPEN
-                                  and (tasks[t].get("goal") or {}).get("key") == b["goal"]])
+        take_reported(ledger, bid, report)
         first_report(b, tasks, report)
     elif (b.get("reported") or {}).get("run") != b["run"]:
         raise SystemExit(fail(f"{bid} is {b['state']}, not {work_ledger.RUNNING}"))

@@ -3,6 +3,8 @@ after. Until the agent acknowledges that it told them, the next agent gets the s
 
 Runs the real scripts as test_aerosmith.py does. An agent is dead an hour after it last wrote processing.json.
 """
+import json
+import os
 import unittest
 
 from test_aerosmith import A, D, E, base_config, base_fixture, body, issue, key, pr, row
@@ -206,6 +208,74 @@ class TellsTheWorker(Agent):
             self.claim()
         self.ok("ack-handoff", BUNDLE, WORKER, key(1))
         self.assertEqual(self.ledger()["questions"], {})
+
+
+class ReportsWhatADeadAgentHandedOver(Race):
+    """PR 100 caused issue 1 of A and issue 2 of D. The worker of issue 1 was handed issue 2 by an agent that died before
+    ack-handoff, and settled both."""
+
+    GOAL_BUNDLE = "pr#100-b1"
+
+    def setUp(self):
+        super().setUp()
+        self.set_pr(pr(100), state="MERGED", draft=False)
+        self.write_fixture(dict(base_fixture(), rows=[row(A, text=issue(1)), row(D)]))
+        self.assertEqual(self.precheck().returncode, 0)
+        self.agent_run(labels={body(A): "feature", body(D): "feature"}, targets={key(1): 100})
+        self.assertEqual(self.start()["bundle"], self.GOAL_BUNDLE)
+        self.edit_rows(**{D: {"body": issue(2), "edited": "2026-12-02T00:00:00.000Z"}})
+        self.assertEqual(self.precheck().returncode, 0)
+        self.ok("claim")
+        self.ok("label", key(2), "bug")
+        self.ok("target", key(2), "100", "--source", "inferred", "--evidence", "a test")
+        [r] = self.ok("route")["routes"]
+        self.assertEqual((r["to"], r["bundle"], r["tasks"]), ("worker", self.GOAL_BUNDLE, [key(2)]))
+        self.age("processing")
+
+    def take_handed(self, run=1, **report):
+        path = os.path.join(self.home, "handed.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(report, f)
+        return self.run_script("state.py", "take-handed", self.GOAL_BUNDLE, "--run", str(run), "--report", path)
+
+    def append_to(self, page):
+        payload = {"id": page, "bundle": self.GOAL_BUNDLE, "run": 1, "heading": "Bot: fixed", "text": PR}
+        return self.run_script("notion_codex_adapter.py", "append", stdin=json.dumps(payload))
+
+    def test_the_ticket_of_the_handed_issue_gets_its_section_once_and_done_passes(self):
+        report = {"pr": PR, "handled": [key(1), key(2)]}
+        for _ in range(2):  # the agent of the report may die too, and the next one does the same again
+            r = self.take_handed(**report)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(json.loads(r.stdout), {"bundle": self.GOAL_BUNDLE, "tickets": [A, D],
+                                                    "tasks": [key(1), key(2)]})
+        for page in (A, D):
+            r = self.append_to(page)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(self.append_to(page).returncode, 3)
+        out = self.report(self.GOAL_BUNDLE, **report)
+        self.assertEqual(out["tasks"], {key(1): "in_pr", key(2): "in_pr"})
+        self.assertEqual([c["arguments"]["page_id"] for c in self.appends()], [A, D])
+        self.assertEqual(self.ledger()["tasks"][key(2)]["attempts"], 1)
+
+    def test_a_task_the_report_does_not_name_stays_out_of_the_bundle(self):
+        r = self.take_handed(pr=PR, handled=[key(1)])
+        self.assertEqual((r.returncode, json.loads(r.stdout or "{}").get("tickets")), (0, [A]), r.stderr)
+        self.assertEqual(self.tasks(D)[key(2)], "open")
+        self.assertEqual(self.append_to(D).returncode, 3)
+
+    def test_only_the_run_at_work_takes_them(self):
+        report = {"pr": PR, "handled": [key(1), key(2)]}
+        before = self.ledger()
+        r = self.take_handed(run=2, **report)
+        self.assertEqual((r.returncode, self.ledger()), (1, before))
+        self.assertIn("is at run 1, not run 2", r.stderr)
+        self.report(self.GOAL_BUNDLE, pr=PR, handled=[key(1)])
+        before = self.ledger()
+        r = self.take_handed(**report)
+        self.assertEqual((r.returncode, self.ledger()), (1, before))
+        self.assertIn("is pr_open, not running", r.stderr)
+        self.assertEqual(self.append_to(D).returncode, 3)
 
 
 class TellsOfEvents(Agent):

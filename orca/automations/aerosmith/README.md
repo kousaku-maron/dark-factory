@@ -191,7 +191,7 @@ An agent counts as dead an hour after it claimed or last ran `state.py ack-event
 
 - The next precheck gives the changes and events of that agent's `processing.json` that have no `ack-event` to the next agent, before the new ones.
 - A question to you comes again in later runs until `state.py ask-target` (which PR caused an issue), `ack-ask` (whether tasks may go into an open PR), or `ack-idle` (tasks that three workers did not touch).
-- The tasks for a running worker stay open until `state.py ack-handoff`. When the worker ends before it got them, they go to the next one.
+- The tasks for a running worker stay open until `state.py ack-handoff`. When the worker ends before it got them, they go to the next one. When it did get them and reports on them, `state.py take-handed` puts them in the bundle before the work is appended to the tickets.
 
 An agent that dies after it told something and before it said so leaves it to the next one, so you may be told of it twice.
 
