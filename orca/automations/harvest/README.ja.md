@@ -379,7 +379,7 @@ python3 scripts/harvest/jobs.py --home . take <id>...  # この仕事だけの p
 - 仕事 1 つは案件 1 つで、同じ Orca item に載るイベントをまとめたもの。`scan` はイベントを `pending.json` ではなく `untold.json` に置き、`take` がエージェントに渡すまで残す。Automation を有効に戻したときは、precheck が渡す。
 - `scan` は precheck と同じく、チケットのステータスとリンクも書く。`--look` は、その書き込みで始まるはずの `after_write` フックを示せない。
 - `take` は、もう始められない仕事が 1 つでもあれば、理由を出して終了コード 3 で終わり、何も変えない。エージェントが作業中か、仕事がもうないかのどちらか。
-- precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` をオーナーに伝える。
+- precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` の内容を Orca の項目に書く。
 
 ## shadow 実行と比較
 

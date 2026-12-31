@@ -50,13 +50,14 @@ class Work:
 
 
 def goal_subject(cfg, goal):
-    """({"repository", ...}, the goal's part of an id). A goal is pr#N, an issue OWNER/REPO#N, a ticket, or its body."""
+    """({"repository", ...}, the goal's part of an id). A goal is pr#N, an issue OWNER/REPO#N, a ticket, or its body. The
+    subject leaves out pr#N, which caused the work and which its worker may leave alone."""
     number = work_ledger.goal_pr(goal)
     issue = re.fullmatch(r".+/.+#(\d+)", goal)
     kind, value = (("pr", number) if number else ("issue", int(issue.group(1))) if issue
                    else ("ticket", goal.partition("#")[0]))
     name = goal.replace("#", "-") if kind == "ticket" else value
-    return {"repository": cfg.repository, kind: value}, f"{kind}-{name}"
+    return dict({"repository": cfg.repository}, **({} if number else {kind: value})), f"{kind}-{name}"
 
 
 def label_work(cfg, ledger):
@@ -82,8 +83,10 @@ def repair_work(cfg, ledger):
     number that `state.py route` will give that bundle."""
     out = {}
 
-    def put(goal, number, state, since, pr=None, base=None, reason=None, **part):
+    def put(goal, tasks, number, state, since, pr=None, base=None, reason=None, **part):
         subject, name = goal_subject(cfg, goal)
+        if work_ledger.goal_pr(goal):
+            subject = goal_subject(cfg, tasks[0])[0]
         if pr is not None:
             subject["pr"] = pr
         jid = f"{STATION}.{REPAIR}/{cfg.repository}/{name}/b{number}"
@@ -93,7 +96,7 @@ def repair_work(cfg, ledger):
 
     startable = {bid for bid, _ in routing.startable_bundles(ledger)}
     for bid, b in work_ledger.bundles(ledger, (work_ledger.RUNNING, work_ledger.QUEUED)):
-        at = dict(goal=b["goal"], number=bid.rpartition("-b")[2], pr=routing.pr_number(b), base=b["base"])
+        at = dict(goal=b["goal"], tasks=b["tasks"], number=bid.rpartition("-b")[2], pr=routing.pr_number(b), base=b["base"])
         if b["state"] == work_ledger.RUNNING:
             put(state=RUNNING, since=b["started_at"], **at)
         elif bid in startable:
@@ -106,7 +109,7 @@ def repair_work(cfg, ledger):
             continue
         goal, joins = plan["goal"], plan.get("bundle") if plan["to"] in NEEDS_WORKER else None
         number = joins.rpartition("-b")[2] if joins else 1 + sum(b["goal"] == goal for b in ledger["bundles"].values())
-        at = dict(goal=goal, number=number, pr=github.pr_number(plan.get("pr")), base=plan.get("base"),
+        at = dict(goal=goal, tasks=plan["tasks"], number=number, pr=github.pr_number(plan.get("pr")), base=plan.get("base"),
                   since=added(ledger, plan["tasks"]))
         if joins:
             b = ledger["bundles"][joins]

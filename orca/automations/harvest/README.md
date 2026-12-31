@@ -379,7 +379,7 @@ python3 scripts/harvest/jobs.py --home . take <id>...  # writes pending.json for
 - A job is one case: the events that share an Orca item. `scan` keeps the events in `untold.json` in place of `pending.json`, until `take` hands them to an agent, or until the precheck does when you turn the Automation back on.
 - `scan` also writes ticket statuses and links, as the precheck does. `--look` cannot tell which `after_write` hooks those writes would start.
 - `take` exits 3, says why, and changes nothing when one of the jobs cannot start any more: an agent is at work, or the job is gone.
-- A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent tells you of `stop.json`.
+- A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent puts `stop.json` on its Orca item.
 
 ## Shadow runs and comparison
 

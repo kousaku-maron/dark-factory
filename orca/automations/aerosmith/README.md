@@ -351,7 +351,7 @@ python3 scripts/aerosmith/jobs.py --home . take <id>...  # writes pending.json f
 
 - `scan` never writes `pending.json` and does not look at the load of the machine. Changes and events that it finds once stay in `state.json` (`untold`) until `take` hands them to an agent, or until the precheck does when you turn the Automation back on.
 - `take` exits 3, says why, and changes nothing when one of the jobs cannot start any more: an agent is at work, no worker slot is free, or the job is gone.
-- A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent tells you of `stop.json`.
+- A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent puts `stop.json` on its Orca item.
 - `pending.json` has no bundle ids. The agent of a batch also starts older queued bundles, as long as a slot is free and the machine has room.
 
 ## Replace the adapter

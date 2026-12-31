@@ -244,7 +244,16 @@ class FromNotion(Factory, Agent):
         self.ok("release", self.read("processing")["generated_at"])
         job = self.scan()[repair("pr-100")]
         self.assertEqual((job["state"], job["subject"], job["below"]),
-                         ("ready", {"repository": REPO, "pr": 100, "sha": "abc"}, [90]))
+                         ("ready", {"repository": REPO, "issue": 1, "pr": 100, "sha": "abc"}, [90]))
+
+    def test_a_goal_pr_that_merged_is_not_the_one_its_worker_changes(self):
+        self.edit_pr(pr(100), state="MERGED", headRefName="old", baseRefName="low")
+        self.edit_pr(pr(90), state="OPEN", isDraft=True, reviewDecision="", headRefName="low", baseRefName="main")
+        self.add_issues(1)
+        self.triage("100")
+        self.ok("release", self.read("processing")["generated_at"])
+        job = self.scan()[repair("pr-100")]
+        self.assertEqual((job["subject"], job["below"]), ({"repository": REPO, "issue": 1}, [90]))
 
     def test_a_question_is_told_and_then_waits_for_the_owner(self):
         self.edit_pr(pr(100), state="OPEN", isDraft=True, reviewDecision="", author="someone-else")

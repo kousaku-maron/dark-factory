@@ -351,7 +351,7 @@ python3 scripts/aerosmith/jobs.py --home . take <id>...  # この仕事だけの
 
 - `scan` は `pending.json` を書かず、PC の混み具合も見ない。1 回しか見つからない変更と出来事は、`take` がエージェントに渡すまで `state.json`（`untold`）に残る。Automation を有効に戻したときは、precheck が渡す。
 - `take` は、もう始められない仕事が 1 つでもあれば、理由を出して終了コード 3 で終わり、何も変えない。エージェントが作業中、worker の枠が空いていない、仕事がもうない、のどれかである。
-- precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` をオーナーに伝える。
+- precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` の内容を Orca の項目に書く。
 - `pending.json` は作業束の id を持たない。枠が空いていて PC に余裕がある限り、エージェントは先に待っていた作業束も始める。
 
 ## adapter を差し替える
