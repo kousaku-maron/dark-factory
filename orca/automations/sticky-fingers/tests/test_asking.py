@@ -135,11 +135,15 @@ class Asking(BotHome):
                     self.asked_once()
 
     def test_a_lost_state_folder_asks_nothing_again(self):
-        self.pr(41)
+        for number in range(41, 48):  # more items than Orca lists on one page
+            self.pr(number)
         self.turn()
+        before = self.questions()
+        self.assertEqual(len(before), 7)
         os.remove(os.path.join(self.state, "ledger.json"))
         self.turns()
-        self.asked_once()
+        self.assertEqual(self.questions(), before)
+        self.assertEqual(self.jobs(), {f"ask {number}": "asking" for number in range(41, 48)})
 
     def test_a_pr_that_is_over_closes_its_item(self):
         for state in ("CLOSED", "MERGED"):

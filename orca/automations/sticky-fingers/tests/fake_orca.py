@@ -20,8 +20,10 @@ def event(entry, kind, actor, **data):
 def act(w, command, args, stdin):
     if command == "list":
         given = flags(args)
-        return {"items": [e["item"] for e in w["items"].values()
-                          if e["item"]["closedAt"] is None and given["--link"][0] in e["item"]["links"]]}
+        found = [e["item"] for e in reversed(w["items"].values())
+                 if e["item"]["closedAt"] is None and given["--link"][0] in e["item"]["links"]]
+        start = int(given.get("--cursor", ["0"])[0])
+        return {"items": found[start:start + 5], "nextCursor": str(start + 5) if start + 5 < len(found) else None}
     if command == "add":
         given, number = flags(args), len(w["items"]) + 1
         w["items"][str(number)] = {"events": [], "item": {

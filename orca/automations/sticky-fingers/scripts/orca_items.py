@@ -35,19 +35,25 @@ def _orca(*args, text=None):
     return answer["result"]
 
 
+def _pages(after, *args):
+    """Each page of the answer. after is the flag that asks for the next one."""
+    result = _orca(*args)
+    yield result
+    while result.get("nextCursor"):
+        result = _orca(*args, after, result["nextCursor"])
+        yield result
+
+
 def show(number):
     """(whether the item is open, every event of it, oldest first)"""
-    result = _orca("show", number)
-    is_open, events = result["item"]["closedAt"] is None, list(result["events"])
-    while result.get("nextCursor"):
-        result = _orca("show", number, "--after", result["nextCursor"])
-        events += result["events"]
-    return is_open, events
+    pages = list(_pages("--after", "show", number))
+    return pages[0]["item"]["closedAt"] is None, [event for page in pages for event in page["events"]]
 
 
 def find(link, title):
     """The number of this bot's open item with this link and title, or None."""
-    return next((i["number"] for i in _orca("list", "--link", link, "--limit", 100)["items"] if i["title"].lower() == title.lower()), None)
+    return next((i["number"] for page in _pages("--cursor", "list", "--link", link, "--limit", 100) for i in page["items"]
+                 if i["title"].lower() == title.lower()), None)
 
 
 def add(link, title, done_means):

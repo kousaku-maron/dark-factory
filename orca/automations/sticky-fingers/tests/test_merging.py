@@ -23,6 +23,19 @@ class Merging(BotHome):
         self.assertEqual(self.item()["item"]["status"], "done")
         self.assertEqual(self.jobs(), {})
 
+    def test_a_question_of_another_station_about_the_pr_leaves_the_answer(self):
+        """The other stations take the open item that links the PR, or add one."""
+        with self.world() as w:
+            url = w["prs"][f"{REPO}#41"]["url"]
+        if not self.orca("list", "--link", url)["items"]:
+            self.orca("add", "--title", "PR 41", "--link", url)
+        theirs = self.orca("list", "--link", url)["items"][0]["number"]
+        self.orca("set", theirs, "--status", "needs-you", "--comment-file", "-", "--ask", "Which one?", "--option", "This one",
+                  text="Another question")
+        self.says(MERGE)
+        self.assertEqual(self.turns(), ["merge"])
+        self.assertEqual(self.merged, [[41, A, "merge"]])
+
     def refused(self, why):
         """The command says no and changes nothing, and no job would merge."""
         self.assertNotIn("merge 41", self.jobs(), why)

@@ -27,7 +27,7 @@ While GitHub still computes whether a pull request can be merged, the station lo
 
 ## The question
 
-Each pull request gets one Orca item, which becomes Needs you. It has the link, what changes, how it is now and after the merge, what to watch out for, the full commit, and the branch it merges into. There are two choices:
+Each pull request gets one Orca item, which becomes Needs you. It has the link, what changes, how it is now and after the merge, what to watch out for, the full commit, and the branch it merges into. The item itself is not linked to the pull request in Orca, because the other stations put their own questions on an item that is. There are two choices:
 
 | Your answer | What happens |
 |---|---|

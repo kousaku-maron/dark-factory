@@ -97,13 +97,14 @@ def ask(cfg, state, name, sha, text):
 
 
 def _item_of(state, name, pr, number):
-    """(the number, the events) of the PR's open item, which is added when there is none."""
+    """(the number, the events) of the PR's open item, which is added when there is none. It links the ledger, not the PR:
+    the other stations ask on the item that links the PR, and read_answer() looks only at the newest question."""
     if number:
         is_open, events = orca_items.show(number)
         if is_open:
             return number, events
     title = merge_question.title(pr)
-    number = orca_items.find(pr.url, title) or orca_items.add(pr.url, title, merge_question.DONE_MEANS)
+    number = orca_items.find(state.ledger, title) or orca_items.add(state.ledger, title, merge_question.DONE_MEANS)
     with ledger.editing(state, name) as entry:
         entry["item"] = number
     return number, orca_items.show(number)[1]

@@ -100,6 +100,12 @@ class BotHome(unittest.TestCase):
     def last_comment(self, item=1):
         return [e["data"]["text"] for e in self.item(item)["events"] if e["kind"] == "commented"][-1]
 
+    def orca(self, *args, text=None):
+        """What another station runs."""
+        r = subprocess.run(["orca", "bot", "item", *map(str, args), "--json"], input=text, env=self.env, capture_output=True,
+                           text=True, check=True, timeout=60)
+        return json.loads(r.stdout)["result"]
+
     # ---- the commands
 
     def run_script(self, script, *args):
