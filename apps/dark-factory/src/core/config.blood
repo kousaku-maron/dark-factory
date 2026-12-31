@@ -1,6 +1,7 @@
 namespace dark_factory
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "kebab-case")
 pub enum Station { Aerosmith, MoodyBlues, CrazyDiamond, Harvest }
 
 pub const STATIONS: [Station; 4] = [.Aerosmith, .MoodyBlues, .CrazyDiamond, .Harvest]
@@ -38,6 +39,11 @@ pub fn Repository.parse(text: str) -> Repository fails { BadValue } {
 }
 
 pub fn Repository.full_name(r: Repository) -> str { "${r.owner}/${r.name}" }
+
+/// GitHub does not tell upper from lower case in a name, and aerosmith saves lower case.
+pub fn Repository.is_named(r: Repository, full_name: str) -> bool {
+    std.text.ascii_lower_str(r.full_name()) == std.text.ascii_lower_str(full_name)
+}
 
 @derive(Eq)
 pub struct Bot { pub id: str }

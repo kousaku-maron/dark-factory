@@ -25,6 +25,9 @@ export HOME="$SANDBOX/home" XDG_CACHE_HOME="$SANDBOX/cache" XDG_CONFIG_HOME="$SA
 mkdir -p "$HOME" "$TMPDIR" "$SANDBOX/bin"
 unset DARK_FACTORY_BLOOD DARK_FACTORY_HOME DARK_FACTORY_SERVICE
 
+# shellcheck source=bot-fixtures.sh
+. "$SCRIPT_DIR/bot-fixtures.sh"
+
 fail() { echo "FAIL: $*" >&2; exit 1; }
 equal() { [[ "$2" == "$3" ]] || fail "$1: expected '$3', got '$2'"; }
 exits() {
@@ -59,6 +62,7 @@ cat >"$SANDBOX/bin/gh" <<'FAKE'
 #!/bin/sh
 echo "gh $*" >>"$SANDBOX/calls"
 if [ -e "$SANDBOX/logged-out" ]; then echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4; fi
+if [ -e "$SANDBOX/remove-gone" ]; then mv "$HOME/.dark-factory/factories/gone" "$SANDBOX/removed"; rm "$SANDBOX/remove-gone"; fi
 case "$*" in *repos/OWNER/gone*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; esac
 echo "OWNER/my-app"
 FAKE
@@ -124,8 +128,10 @@ run_one_turn() {
   stop_server
 }
 config() { echo "$HOME_FOLDER/factories/$1/config.yaml"; }
+jobs() { echo "$HOME_FOLDER/factories/$1/jobs.json"; }
 asks() { called "gh api --method GET repos/$1 --jq .full_name"; }
 
+make_bot
 exits 0 "$COMMAND" status
 says "The server never ran."
 says "Fix: $COMMAND setup"
@@ -137,11 +143,13 @@ says "$(config my-app)"
 cmp "$(config my-app)" "$SANDBOX/right" || fail "a second factory add changed the config"
 exits 0 "$COMMAND" status
 says "OWNER/my-app (not checked yet)"
+says "  jobs: not read yet"
 run_one_turn
 asks OWNER/my-app
 exits 0 "$COMMAND" status my-app
 says "OWNER/my-app (can be read)"
 says "moody-blues    bot:abc"
+grep -q '^  jobs, read [0-9]* s ago: none$' "$SANDBOX/said" || fail "a box without jobs does not say so: $(cat "$SANDBOX/said")"
 silent_on "Problems"
 exits 1 "$COMMAND" status other
 says "my-app"
@@ -155,6 +163,16 @@ exits 0 "$COMMAND" status
 says "OWNER/my-app (can be read)"
 says "OWNER/gone (not found on GitHub)"
 says "Fix: check the name in config.yaml"
+touch "$SANDBOX/remove-gone"
+run_one_turn
+[[ -e "$SANDBOX/removed/config.yaml" ]] || fail "the box was not removed during the turn"
+[[ ! -e "$HOME_FOLDER/factories/gone" ]] || fail "the server made the folder of a removed box again"
+mv "$SANDBOX/removed" "$HOME_FOLDER/factories/gone"
+rm -f "$HOME_FOLDER/factories/gone/jobs.json" "$(jobs my-app)"
+mkdir "$HOME_FOLDER/factories/gone/jobs.json"
+run_one_turn
+grep -q "the jobs of gone: " "$SANDBOX/serve.log" || fail "jobs that cannot be written are not said: $(cat "$SANDBOX/serve.log")"
+[[ -s "$(jobs my-app)" ]] || fail "one box that failed stopped the jobs of another"
 exits 0 "$COMMAND" factory remove gone
 [[ ! -e "$HOME_FOLDER/factories/gone" ]] || fail "factory remove left the box"
 touch "$SANDBOX/logged-out"
@@ -186,6 +204,55 @@ run_one_turn
 asks OWNER/never
 exits 0 "$COMMAND" status
 silent_on "Problems"
+
+lists() {
+  tr -s ' ' <"$SANDBOX/said" | grep -qE "^ $1 $2 $3 $4( [0-9]+ days)? ?$5\$" || fail "expected the job '$*' in: $(cat "$SANDBOX/said")"
+}
+give_the_bot_work
+before="$(bot_files)"
+run_one_turn
+equal "the homes of the bots after a turn" "$(bot_files)" "$before"
+exits 0 "$COMMAND" status my-app
+lists aerosmith repair "issue #5" running ""
+lists aerosmith repair "issue #6" waiting "queued for a worker"
+lists moody-blues verify "PR #41" running ""
+lists moody-blues verify "PR #42" waiting "its checks still run"
+lists crazy-diamond fix "PR #41" running ""
+lists crazy-diamond fix "PR #42" waiting "queued for a worker"
+lists crazy-diamond fix "PR #44" asking "1 question to you"
+lists harvest settle "issue #8" running ""
+lists harvest settle "issue #9" waiting "- issue left open"
+says "harvest        1 job names only a ticket"
+silent_on "#7"
+silent_on "#43"
+silent_on "Problems"
+
+echo '{"prs": ' >"$STATES/crazy-diamond/heads.json"
+rm "$STATES/crazy-diamond/outlook.json" "$STATES/aerosmith/state.json"
+sed 's/^  harvest:/  harvest: {bot: "bot:other"}/' "$SANDBOX/right" >"$(config my-app)"
+before="$(bot_files)"
+run_one_turn
+equal "the homes of the bots after a turn with broken files" "$(bot_files)" "$before"
+exits 0 "$COMMAND" status my-app
+says "aerosmith      cannot be read"
+says "my-app: the jobs of aerosmith cannot be read: $STATES/aerosmith/state.json: it is not there."
+says "Fix: see whether the Automation aerosmith of bot:abc runs"
+lists moody-blues verify "PR #41" running ""
+lists crazy-diamond fix "PR #41" running ""
+says "crazy-diamond  cannot be read in part"
+says "$STATES/crazy-diamond/heads.json: it is not JSON."
+says "$STATES/crazy-diamond/outlook.json: it is not there; crazy-diamond takes it away while it works"
+says "my-app: the jobs of harvest cannot be read: $BOTS: no bot there has the ID bot:other."
+says "Fix: check the bot ID in config.yaml"
+rm "$BOT_HOME/config/automations/moody-blues.yaml"
+echo '{"ran_at"' >"$(jobs never)"
+exits 0 "$COMMAND" status never
+says "  jobs: not read yet"
+run_one_turn
+exits 0 "$COMMAND" status my-app
+says "moody-blues    cannot be read"
+says "$BOT_HOME/config/automations/moody-blues.yaml: it is not there."
+echo "test-dark-factory: the jobs passed."
 
 if [[ "$(id -u)" -ne 0 ]]; then
   before="$(cat "$HOME_FOLDER/state.json")"

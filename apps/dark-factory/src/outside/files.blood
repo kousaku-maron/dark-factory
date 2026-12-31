@@ -60,6 +60,23 @@ pub fn Home.write_state(h: Home, state: State) needs { std.sys.Fs } fails { std.
     std.sys.Fs.write_durable(h.state_path(), std.bytes.of_str(std.json.encode(state)), .Ordered)?
 }
 
+priv fn Home.jobs_path(h: Home, name: str) -> str { "${h.box_folder(name)}/jobs.json" }
+
+pub fn Home.read_jobs(h: Home, name: str) -> Option<Jobs> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.sys.Fs.read_text(h.jobs_path(name)) catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => return .None,
+        std.Malformed { .. } => return .None,
+        e => fail e,
+    }
+    Jobs.parse(text)
+}
+
+/// Writes nothing when the folder of the box is gone, because then somebody removed the box a moment ago.
+pub fn Home.write_jobs(h: Home, name: str, jobs: Jobs) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(h.box_folder(name))? { return }
+    std.sys.Fs.write_durable(h.jobs_path(name), std.bytes.of_str(std.json.encode(jobs)), .Ordered)?
+}
+
 pub fn Home.config_file(h: Home, name: str) -> ConfigFile needs { std.sys.Fs } fails { std.sys.IoError, CouldNot } {
     let files = h.config_files()?
     for file in files { if file.name == name { return file.clone() } }

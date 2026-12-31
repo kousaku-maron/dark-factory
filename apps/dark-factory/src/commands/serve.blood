@@ -14,17 +14,22 @@ pub fn serve() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, 
     }
 }
 
-priv fn turn() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+priv fn turn() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
     let home = Home.find()?
     let last = home.read_state()?
     let factories: Vec<Factory> = []
     for file in home.config_files()? {
         let name = file.name.clone()
-        factories.push(if Reading.of(file, last).in_force is .Some(right) {
-            Factory { name, last_right_config: .Some(right.text.clone()), access: .Some(ask_gh(right.config.repository)) }
-        } else {
-            Factory { name, last_right_config: .None, access: .None }
-        })
+        let .Some(right) = Reading.of(file, last).in_force else {
+            factories.push(Factory { name, last_right_config: .None, access: .None })
+            continue
+        }
+        let access = ask_gh(right.config.repository)
+        try { home.write_jobs(name, jobs_of(name, right.config, seconds_of(std.sys.Clock.wall()))?)? } catch {
+            CouldNot { why } => std.sys.Stdio.eprintln("dark-factory: the jobs of $name: $why"),
+            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the jobs of $name: $path: ${kind.message()}"),
+        }
+        factories.push(Factory { name, last_right_config: .Some(right.text.clone()), access: .Some(access) })
     }
     home.write_state(State { ran_at_seconds: seconds_of(std.sys.Clock.wall()), factories })?
 }

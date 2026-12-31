@@ -1,0 +1,117 @@
+/// The questions about findings that crazy-diamond asked and that nobody answered or settled, as fold in
+/// verifier_questions.py of crazy-diamond finds them.
+namespace dark_factory
+
+@derive(Copy)
+pub struct OpenQuestions {
+    pub count: i64
+    pub since: i64
+}
+
+pub struct AskedQuestion {
+    number: i64
+    id: str
+    at: Moment
+    findings: Vec<str>
+    answered: bool
+}
+
+pub struct TriageDecision {
+    number: i64
+    finding: str
+    disposition: str
+    at: Moment
+}
+
+priv struct Moment {
+    text: str
+    seconds: i64
+}
+
+priv fn moment(item: Item) -> Moment fails { Why } { Moment { text: item.text()?, seconds: item.seconds()? } }
+
+pub fn asked_questions(box: ForBox, evidence: Evidence) -> Vec<AskedQuestion> fails { Why } {
+    let questions: Vec<AskedQuestion> = []
+    for line in Item.parse_lines(evidence.text("verifier-questions.jsonl")?)? {
+        let kind = line.get("type")?
+        let number = line.get("pr_number")?.whole_number()?
+        let id = line.get("id")?.text()?
+        let ours = box.repository.is_named(line.get("repo")?.text()?)
+        match kind.text()? {
+            "asked" => {
+                let findings: Vec<str> = []
+                for example in line.get("examples")?.elements()? {
+                    for finding in example.get("findings")?.elements()? { findings.push(std.text.ascii_lower_str(finding.text()?)) }
+                }
+                let at = moment(line.get("recorded_at")?)?
+                if ours { questions.push(AskedQuestion { number, id, at, findings, answered: false }) }
+            }
+            "answered" => if ours {
+                for q in mut questions { if q.number == number && q.id == id { q.answered = true } }
+            },
+            _ => fail kind.unknown(),
+        }
+    }
+    questions
+}
+
+pub fn triage_decisions(box: ForBox, evidence: Evidence) -> Vec<TriageDecision> fails { Why } {
+    let decisions: Vec<TriageDecision> = []
+    for line in Item.parse_lines(evidence.text("verifier-triage.jsonl")?)? {
+        let decision = TriageDecision {
+            number: line.get("pr_number")?.whole_number()?
+            finding: std.text.ascii_lower_str(line.get("fingerprint")?.text()?)
+            disposition: line.get("disposition")?.text()?
+            at: moment(line.get("recorded_at")?)?
+        }
+        if box.repository.is_named(line.get("repo")?.text()?) { decisions.push(decision) }
+    }
+    decisions
+}
+
+pub fn open_questions(asked: Vec<AskedQuestion>, decisions: Vec<TriageDecision>) -> Map<i64, OpenQuestions> {
+    let open: Map<i64, OpenQuestions> = Map.new()
+    for n in 0..asked.len() {
+        if !is_open(asked, n, decisions) { continue }
+        let number = asked[n].number
+        let at = asked[n].at.seconds
+        let all = if open.get_view(number) is .Some(before) {
+            OpenQuestions { count: before.count + 1, since: std.num.min(before.since, at) }
+        } else {
+            OpenQuestions { count: 1, since: at }
+        }
+        open.insert(number, all)
+    }
+    open
+}
+
+priv fn is_open(asked: Vec<AskedQuestion>, n: u64, decisions: Vec<TriageDecision>) -> bool {
+    if asked[n].answered { return false }
+    for finding in asked[n].findings {
+        let again = false
+        for later in n + 1..asked.len() {
+            if asked[later].number == asked[n].number && asked[later].findings.contains(finding) { again = true }
+        }
+        if !again && !decided_after(asked[n], finding, decisions) { return true }
+    }
+    false
+}
+
+/// As _decided_after in verifier_questions.py: recorded_at counts whole seconds, so it cannot order two lines of one
+/// second. The question's own needs_human line has the same recorded_at, and every line after it is later.
+priv fn decided_after(question: AskedQuestion, finding: str, decisions: Vec<TriageDecision>) -> bool {
+    let has_own = false
+    let decided = false
+    let decided_later = false
+    for d in decisions {
+        if d.number != question.number || d.finding != finding { continue }
+        if d.disposition == "needs_human" && d.at.text == question.at.text {
+            has_own = true
+            decided = false
+        } else if d.disposition != "needs_human" && d.disposition != "not_triaged" {
+            decided = true
+            if d.at.seconds > question.at.seconds { decided_later = true }
+        }
+    }
+    if has_own { decided } else { decided_later }
+}

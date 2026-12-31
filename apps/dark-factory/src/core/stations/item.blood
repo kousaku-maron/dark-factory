@@ -1,0 +1,89 @@
+namespace dark_factory
+
+pub struct Item {
+    line: str
+    path: str
+    value: std.json.Value
+}
+
+pub fn Item.parse(text: str) -> Item fails { Why } {
+    let value = std.json.Value.parse(text) catch { std.json.Bad { .. } => fail Why.BadFile("it is not JSON") }
+    Item { line: "", path: "", value }
+}
+
+pub fn Item.parse_lines(text: str) -> Vec<Item> fails { Why } {
+    let items: Vec<Item> = []
+    let number = 0u64
+    for line in text.lines() {
+        number += 1
+        if line.trim().is_empty() { continue }
+        let value = std.json.Value.parse(line) catch { std.json.Bad { .. } => fail Why.BadFile("line $number is not JSON") }
+        items.push(Item { line: "in line $number, ", path: "", value })
+    }
+    items
+}
+
+pub fn Item.unknown(i: Item) -> Why {
+    let what = if i.path.is_empty() { "the whole" } else { "the item ${i.path}" }
+    .UnknownShape("${i.line}$what is not what this program knows")
+}
+
+priv fn Item.below(i: Item, key: str, value: std.json.Value) -> Item {
+    Item { line: i.line.clone(), path: if i.path.is_empty() { key.clone() } else { "${i.path}.$key" }, value: value.clone() }
+}
+
+/// None when the key is not there or its value is null.
+pub fn Item.maybe(i: Item, key: str) -> Option<Item> fails { Why } {
+    if !i.value.is_object() { fail i.unknown() }
+    if i.value.get_view(key) is .Some(value) && !value.is_null() { return .Some(i.below(key, value)) }
+    .None
+}
+
+/// None when the value is null. The key has to be there.
+pub fn Item.nullable(i: Item, key: str) -> Option<Item> fails { Why } {
+    let .Some(value) = i.value.get_view(key) else { fail i.below(key, std.json.Value.Null).unknown() }
+    if value.is_null() { .None } else { .Some(i.below(key, value)) }
+}
+
+pub fn Item.maybe_text(i: Item, key: str) -> Option<str> fails { Why } {
+    let .Some(value) = i.value.get_view(key) else { return .None }
+    if value.is_null() { return .None }
+    if value.as_str() is .Some(text) { return .Some(text) }
+    fail i.below(key, value).unknown()
+}
+
+pub fn Item.get(i: Item, key: str) -> Item fails { Why } {
+    if i.maybe(key)? is .Some(item) { return item }
+    fail i.below(key, std.json.Value.Null).unknown()
+}
+
+pub fn Item.entries(i: Item) -> Vec<(str, Item)> fails { Why } {
+    let .Object { keys, values } = i.value else { fail i.unknown() }
+    [(keys[n].clone(), i.below(keys[n], values[n])) for n in 0..keys.len()]
+}
+
+pub fn Item.elements(i: Item) -> Vec<Item> fails { Why } {
+    let .List(items) = i.value else { fail i.unknown() }
+    [i.below("$n", items[n]) for n in 0..items.len()]
+}
+
+pub fn Item.text(i: Item) -> str fails { Why } {
+    let .Some(text) = i.value.as_str() else { fail i.unknown() }
+    text
+}
+
+pub fn Item.whole_number(i: Item) -> i64 fails { Why } {
+    let .Some(number) = i.value.as_i64() else { fail i.unknown() }
+    number
+}
+
+pub fn Item.is_yes(i: Item) -> bool fails { Why } {
+    let .Some(yes) = i.value.as_bool() else { fail i.unknown() }
+    yes
+}
+
+pub fn Item.seconds(i: Item) -> i64 fails { Why } {
+    let text = i.text()?
+    let time = std.time.parse_rfc3339(text) catch { std.Malformed { .. } => fail i.unknown() }
+    seconds_of(time)
+}

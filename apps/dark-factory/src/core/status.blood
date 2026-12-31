@@ -1,5 +1,6 @@
 namespace dark_factory
 
+pub const STATION_WIDTH: u64 = 15
 const STOPPED_AFTER: i64 = 5 * 60
 
 @derive(Copy)
@@ -8,16 +9,20 @@ pub struct Now {
     pub zone_seconds: i64
 }
 
-priv struct Problem {
-    what: str
-    fix: str
+pub struct Problem {
+    pub what: str
+    pub fix: str
 }
 
-pub fn status_text(files: Vec<ConfigFile>, last: Option<State>, now: Now, program: str, service: str) -> str {
+pub fn status_text(files: Vec<ConfigFile>, last: Option<State>, jobs: Map<str, Jobs>, now: Now, program: str, service: str) -> str {
     let problems: Vec<Problem> = []
     let text = server_text(last, now, program, service, mut problems)
     if files.is_empty() { text.push("\nThere is no box yet. Add one: $program factory add OWNER/REPO --bot ID\n") }
-    for file in files { text.push(box_text(file, Reading.of(file, last), program, mut problems)) }
+    for file in files {
+        let reading = Reading.of(file, last)
+        text.push(box_text(file, reading, program, mut problems))
+        if reading.in_force is .Some(right) { text.push(jobs_text(file.name, right.config, jobs.lookup(file.name), now, mut problems)) }
+    }
     if problems.is_empty() { return text }
     text.push("\nProblems:\n")
     for problem in problems { text.push("- ${problem.what}\n  Fix: ${problem.fix}\n") }
@@ -36,7 +41,7 @@ priv fn server_text(last: Option<State>, now: Now, program: str, service: str, m
     "Server: last ran at ${std.time.format_civil(local, "%F %T")}, ${duration(ago)} ago\n"
 }
 
-priv fn duration(seconds: i64) -> str {
+pub fn duration(seconds: i64) -> str {
     if seconds < 120 { return "$seconds s" }
     if seconds < 2 * 3600 { return "${seconds / 60} min" }
     if seconds < 48 * 3600 { "${seconds / 3600} h" } else { "${seconds / 86400} days" }
@@ -62,13 +67,13 @@ priv fn box_text(file: ConfigFile, reading: Reading, program: str, mut problems:
         "not checked yet"
     }
     let text = "\n${file.name}\n  repository     $repository ($access)\n"
-    for a in in_force.config.assignments { text.push("  ${pad(a.station.name())}${a.bot.id}\n") }
+    for a in in_force.config.assignments { text.push("  ${pad(a.station.name(), STATION_WIDTH)}${a.bot.id}\n") }
     text
 }
 
-priv fn pad(name: str) -> str {
+pub fn pad(name: str, width: u64) -> str {
     let text = name.clone()
-    while text.len() < 15 { text.push(" ") }
+    while text.len() < width { text.push(" ") }
     text
 }
 
