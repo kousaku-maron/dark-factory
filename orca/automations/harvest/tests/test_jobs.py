@@ -4,16 +4,23 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 
 from test_harvest import (MERGED, OTHER, REPO, T1, BotHome, FixStatusHome, HookHome, HookSteps, gh_url, issue, pr,
-                          ticket, tracker_url, write_skills)
+                          stamp, ticket, tracker_url, write_skills)
 
 STOP = "harvest.tell/stop"
+SECOND = "example-org/another-app"  # the config names it after REPO; its item keys sort before those of REPO
 
 
-def settle(name):
-    return f"harvest.settle/{REPO}/{name}"
+def settle(name, repo=REPO):
+    return f"harvest.settle/{repo}/{name}"
+
+
+def in_second(node):
+    """This issue or PR, or this URL, in SECOND."""
+    return json.loads(json.dumps(node).replace(REPO, SECOND))
 
 
 class Factory:
@@ -289,6 +296,126 @@ class Status(Factory, HookSteps, FixStatusHome):
         self.assert_gone(job)
         self.edit("In review", OTHER)
         self.assertEqual(self.states(), {job: "ready"})
+
+
+class TwoRepositories(Factory, HookSteps, FixStatusHome):
+    """T1 is linked to the draft PR 2 of the second repository in the config."""
+
+    def setUp(self):
+        super().setUp()
+        self.config["repositories"][SECOND] = self.config["repositories"][REPO]
+        self.write_config()
+        self.gh["repos"].append(SECOND)
+        self.gh["items"] = [in_second(pr(2, draft=True))]
+        self.set_urls(in_second(gh_url(2)))
+        self.assertEqual(self.states(), {})
+
+    def set_urls(self, *urls):
+        """T1 names these URLs, in an edit that makes harvest read its body again."""
+        self.tracker["tickets"][0].update(urls=list(urls), updated_at=stamp())
+
+    def assert_one_job_until_answered(self, repo):
+        """A status that somebody else sets is one job of this repository from when it is found until the owner answers.
+        Returns the key of the drift."""
+        job = settle(f"ticket-{T1}", repo)
+        self.edit("In review", OTHER)
+        self.assertEqual({jid: (j["state"], j["subject"]) for jid, j in self.scan().items()},
+                         {job: ("ready", {"repository": repo, "ticket": T1})})
+        self.take(job)
+        self.assertEqual(self.states(), {job: "running"})
+        [key] = self.claim()
+        self.assertEqual(self.states(), {job: "running"})
+        self.release()
+        self.assertEqual({jid: (j["state"], j["subject"]) for jid, j in self.scan().items()},
+                         {job: ("asking", {"repository": repo, "ticket": T1})})
+        return key
+
+    def test_a_ticket_is_one_job_of_the_repository_of_its_pr(self):
+        self.assert_one_job_until_answered(SECOND)
+
+    def test_a_ticket_with_prs_in_both_is_one_job_of_the_first_in_the_config(self):
+        self.gh["items"].append(pr(2, draft=True))
+        self.set_urls(gh_url(2), in_second(gh_url(2)))
+        self.assert_one_job_until_answered(REPO)
+
+    def test_a_link_of_the_owner_counts_and_a_url_link_it_replaces_does_not(self):
+        self.gh["items"].append(pr(2, draft=True))
+        self.set_urls(gh_url(2), in_second(gh_url(2)))
+        self.assertEqual(self.ledger("link", in_second(gh_url(2)), T1).returncode, 0)
+        self.assertEqual(self.ledger("none", gh_url(2)).returncode, 0)
+        self.assertEqual(self.states(), {settle("pr-2"): "ready"}, "the ticket still names the PR")
+        self.take(settle("pr-2"))
+        self.claim()
+        self.release()
+        self.assert_one_job_until_answered(SECOND)
+
+    def test_events_about_prs_in_both_are_one_job(self):
+        self.set_urls()
+        self.gh["items"] = [pr(2, draft=True, body=tracker_url(T1)),
+                            in_second(pr(2, draft=True, body=tracker_url(T1)))]
+        job = settle(f"ticket-{T1}")
+        self.assertEqual(self.states(), {job: "ready"})
+        self.take(job)
+        self.assertEqual(set(self.claim()), {f"pr_link_missing:{T1}:{REPO}#2", f"pr_link_missing:{T1}:{SECOND}#2"})
+
+    def test_an_event_about_one_pr_is_a_job_of_the_repository_of_all_of_them(self):
+        self.set_urls(gh_url(2))
+        self.gh["items"] = [pr(2, draft=True), in_second(pr(2, draft=True, body=tracker_url(T1)))]
+        self.assertEqual(self.states(), {settle(f"ticket-{T1}"): "ready"})
+        self.take(settle(f"ticket-{T1}"))
+        self.assertEqual(set(self.claim()), {f"pr_link_missing:{T1}:{SECOND}#2"})
+
+    def test_the_job_of_an_agent_at_work_stays_when_a_link_changes(self):
+        first, second = pr(2, draft=True), in_second(pr(2, draft=True))
+        with self.subTest("one of two that URLs make"):
+            self.set_urls()
+            first["body"] = second["body"] = tracker_url(T1)
+            self.gh["items"] = [first, second]
+            self.assert_stays_at_work(REPO, "none", first["url"])
+        self.setUp()
+        with self.subTest("the only one, which the owner made"):
+            self.set_urls()
+            self.assertEqual(self.ledger("link", second["url"], T1).returncode, 0)
+            self.assert_stays_at_work(SECOND, "unlink", second["url"])
+        self.setUp()
+        with self.subTest("a new one, to an issue of the first repository"):
+            self.gh["items"].append(issue(5))
+            self.scan()
+            self.edit("In review", OTHER)
+            self.assert_stays_at_work(SECOND, "ai-link", gh_url(5, "issues"), T1, "same change")
+            self.release()
+            self.assertIn(settle(f"ticket-{T1}"), self.states(), "the next scan counts it")
+
+    def assert_stays_at_work(self, repo, *decision):
+        job = settle(f"ticket-{T1}", repo)
+        def of_ticket():
+            return {jid: state for jid, state in self.states().items() if "/ticket-" in jid}
+        self.assertEqual(of_ticket(), {job: "ready"})
+        self.take(job)
+        self.claim()
+        time.sleep(1)  # decisions.json has the time of a link to the second
+        self.assertEqual(self.ledger(*decision).returncode, 0)
+        self.assertEqual(of_ticket(), {job: "running"})
+
+    def test_a_hook_that_is_due_or_outdated_is_a_job_of_the_same_case(self):
+        write_skills(self.home, "example-note")
+        self.config["hooks"] = {"note": {"when": "answer", "kinds": ["status_mismatch"], "option": "Leave a note",
+                                         "skill": "example-note"}}
+        self.write_config()
+        job = settle(f"ticket-{T1}", SECOND)
+        run = self.answer(self.assert_one_job_until_answered(SECOND), "note")
+        self.assertEqual(self.states(), {job: "ready"})
+        self.take(job)
+        self.assertEqual(list(self.claim()), [f"hook_due:{run}"])
+        self.release()
+
+        self.edit("In progress", OTHER)
+        self.assertEqual(self.states(), {})
+        run = self.answer(self.assert_one_job_until_answered(SECOND), "note")
+        self.edit("In progress", OTHER)
+        self.assertEqual(self.states(), {job: "ready"})
+        self.take(job)
+        self.assertEqual(list(self.claim()), [f"hook_outdated:{run}"])
 
 
 class Answered(Factory, HookHome):
