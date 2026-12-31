@@ -83,6 +83,11 @@ class FakeMachine:
             f.truncate()
             json.dump(turn, f)
 
+    def another_starts(self):
+        """Somebody else starts a worker."""
+        subprocess.run([sys.executable, os.path.join(LIB, "machine_gate.py"), "worker"], stdout=subprocess.DEVNULL,
+                       check=True, timeout=60)
+
     def breaks(self):
         """The gate cannot use its file any more."""
         shutil.rmtree(self.gate, ignore_errors=True)
