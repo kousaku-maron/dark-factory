@@ -276,16 +276,67 @@ class LeftSuggestions(MergedHome):
         texts = {"title": "名前", "situation": "開いたとき", "impact": "迷う", "cause": "古い", "proposed_fix": "変える"}
         self.assertEqual(self.left(), {"sha": SHA1, "artifact": f"state/verifications/{ARTIFACT}", "suggestions": [
             {"number": 1, "fingerprint": fp(RENAME), "file": "src/cart.py", "line": 1, "summary": RENAME,
-             "failure_path": "開く -> 見る", **texts, "question": None},
+             "failure_path": "開く -> 見る", **texts, "question": None, "answer": None},
             {"number": 2, "fingerprint": fp(SPLIT), "file": "src/cart.py", "line": 2, "summary": SPLIT, "failure_path": None,
-             **dict.fromkeys(texts), "question": None}]})
+             **dict.fromkeys(texts), "question": None, "answer": None}]})
 
     def test_the_open_question_that_has_one(self):
         self.merge(*IDEAS)
         self.record_merged([to_issue(SPLIT)], [question(RENAME)])
         self.assertEqual([(s["summary"], s["question"]) for s in self.left()["suggestions"]], [(RENAME, "Q1")])
         self.answer("Q1", "--option", "A")
-        self.assertEqual([(s["summary"], s["question"]) for s in self.left()["suggestions"]], [(RENAME, None)])
+        [(summary, asked, answer)] = self.left_answers()
+        self.assertEqual((summary, asked, answer["question"]), (RENAME, None, "Q1"))
+
+    def asked_before_the_merge(self):
+        """A blocking finding woke the worker, which asked the owner about RENAME and declined SPLIT."""
+        self.at(SHA1, (CRASH, "blocking"), *IDEAS)
+        self.events()
+        self.round([question(RENAME)], [record(CRASH, commit_sha=SHA2), record(SPLIT, "wontfix")])
+
+    def left_answers(self):
+        return [(s["summary"], s["question"], s["answer"]) for s in self.left()["suggestions"]]
+
+    def test_the_owners_answer_from_before_the_merge(self):
+        ask = "空のカートの注文は、どう断りますか？"
+        for args, chosen in (
+                (("--answer", "直す"), {"option": None, "spec_after": None, "text": "直す"}),
+                (("--option", "A"), {"option": "A. ボタンを押せなくする", "spec_after": "空なら押せない", "text": None})):
+            with self.subTest(args=args):
+                self.setUp()
+                self.asked_before_the_merge()
+                self.answer("Q1", *args)
+                self.close()
+                self.assert_event_and_left(RENAME)
+                self.assertEqual(self.left_answers(), [(RENAME, None, {"question": "Q1", "ask": ask, **chosen})])
+
+    def test_the_owners_answer_stays_when_the_fix_did_not_hold(self):
+        self.asked_before_the_merge()
+        self.answer("Q1", "--answer", "直す")
+        self.record_as_owner(RENAME, "fixed")
+        self.open_with(sha=SHA2, created_at="2100-01-01T00:00:00Z", past_findings=[
+            {"fingerprint": fp(RENAME), "status": "remains", "checked_by": "verifier"}])
+        self.close(sha=SHA2)
+        [(summary, asked, answer)] = self.left_answers()
+        self.assertEqual((summary, asked, answer["text"]), (RENAME, None, "直す"))
+
+    def test_the_newest_answer_counts_and_a_question_a_worker_closed_has_none(self):
+        self.merge((RENAME, "suggestion"))
+        self.record_merged([], [question(RENAME)])
+        self.answer("Q1", "--actor", "worker", "--answer", "もう聞かなくてよい")
+        self.assertEqual(self.left_answers(), [(RENAME, None, None)])
+        for qid, text in (("Q2", "直す"), ("Q3", "別の形で直す")):
+            self.record_merged([], [question(RENAME)])
+            self.answer(qid, "--answer", text)
+            [(_, asked, answer)] = self.left_answers()
+            self.assertEqual((asked, answer["question"], answer["text"]), (None, qid, text))
+
+    def test_what_the_owner_answered_to_leave_can_be_recorded_as_the_owners_decision(self):
+        self.asked_before_the_merge()
+        self.answer("Q1", "--answer", "このままでよい")
+        self.close()
+        self.record_as_owner(RENAME, "wontfix")
+        self.assert_event_and_left()
 
     def test_a_pr_that_was_never_verified(self):
         self.close()
