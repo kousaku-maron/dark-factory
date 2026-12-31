@@ -378,6 +378,7 @@ python3 scripts/harvest/jobs.py --home . take <id>...  # writes pending.json for
 
 - A job is one case: the events that share an Orca item. `scan` keeps the events in `untold.json` in place of `pending.json`, until `take` hands them to an agent, or until the precheck does when you turn the Automation back on.
 - An event of a drift also goes away when a `scan` that read the whole view no longer finds the drift, so the agent does not ask you about it. This holds for the events of an agent that died, too. A drift that comes back is a new job. The events of hooks (`hook_due`, `hook_outdated`) stay until an agent has them.
+- With more than one repository in the config, the job of a ticket names the first one, in the config's order, that has an issue or PR linked to the ticket. It stays the same while the job waits, while an agent works on it, and while it waits for your answer, as long as the links do.
 - `scan` also writes ticket statuses and links, as the precheck does. `--look` cannot tell which `after_write` hooks those writes would start.
 - `take` exits 3, says why, and changes nothing when one of the jobs cannot start any more: an agent is at work, or the job is gone.
 - A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent puts `stop.json` on its Orca item.

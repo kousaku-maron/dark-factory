@@ -39,17 +39,40 @@ class Case:
     keys: list   # of its events
 
 
-def case_of(cfg, link, event_key, items, observed):
+def ticket_of(link, event_key):
+    return harvest.ticket_ref(link) if link else event_key
+
+
+def ticket_repositories(cfg, decisions, observed, seen, events):
+    """{ticket: the repository of its job}, the first in the config with an issue or PR that was linked to the ticket when
+    seen.json was saved: a link that changes while an agent works moves its job only with the next scan. A ticket with no
+    link, as when that change took its last one, has the repository of the items of its events, or None when the config
+    names none of theirs. One with neither is left out."""
+    saved_at = (seen or {}).get("saved_at", "")
+    linked = {key.lower(): link["ticket"] for key, link in (decisions.get("links") or {}).items() if link["at"] <= saved_at}
+    linked.update({key.lower(): link["ticket"] for key, link in (observed.get("links") or {}).items()})
+    by_link, by_event = {}, {}
+    for key, ticket in linked.items():
+        repo = cfg.repo(key.rpartition("#")[0])
+        if ticket and repo:
+            by_link.setdefault(ticket, []).append(repo)
+    for ev in events:
+        for item in ev.get("items") or (ev.get("drift") or {}).get("items") or []:
+            by_event.setdefault(ticket_of(link_of(ev), ev["key"]), []).append(cfg.repo(item["key"].rpartition("#")[0]))
+    return {ticket: next((r for r in cfg.repositories if r in repos), None)
+            for ticket, repos in {**by_event, **by_link}.items()}
+
+
+def case_of(cfg, link, event_key, observed, of_ticket):
     """(the id, the subject) of the case that an Orca item with this link is about, or None for a repository that the
-    config does not name."""
+    config does not name. of_ticket is what ticket_repositories returns."""
     key = harvest.parse_item_ref(link)
-    name = key.rpartition("#")[0] if key else next((i["key"].rpartition("#")[0] for i in items), "")
-    repo = cfg.repo(name) if name else cfg.repositories[0]
+    ticket = None if key else ticket_of(link, event_key)
+    repo = cfg.repo(key.rpartition("#")[0]) if key else of_ticket.get(ticket, cfg.repositories[0])
     if repo is None:
         return None
     subject = {"repository": repo.name}
     if key is None:
-        ticket = harvest.ticket_ref(link) if link else event_key
         return f"{STATION}.{SETTLE}/{repo.name}/ticket-{ticket}", dict(subject, ticket=ticket)
     number = int(key.rpartition("#")[2])
     kind = "pr" if re.search(r"/pull/\d+", link) else "issue"
@@ -73,6 +96,7 @@ def open_cases(cfg, state, events, since, seen, observed):
     when each event was found, by its key."""
     cases, batch = {}, detection.at_hand(state)
     in_hand = {e["key"] for e in (batch or {}).get("events", [])}
+    of_ticket = ticket_repositories(cfg, harvest.read_json(state.decisions) or {}, observed, seen, events)
 
     def put(case, state, at, reason=None, keys=()):
         if case is None:
@@ -85,12 +109,11 @@ def open_cases(cfg, state, events, since, seen, observed):
                                     since=min(at, c.job.since))
 
     for ev in events:
-        items = ev.get("items") or (ev.get("drift") or {}).get("items") or []
-        put(case_of(cfg, link_of(ev), ev["key"], items, observed), RUNNING if ev["key"] in in_hand else READY,
+        put(case_of(cfg, link_of(ev), ev["key"], observed, of_ticket), RUNNING if ev["key"] in in_hand else READY,
             since[ev["key"]], keys=[ev["key"]])
     with_events = set(cases)
     for key, drift in unanswered(state, seen, observed):
-        case = case_of(cfg, drift["subject"], key, [], observed)
+        case = case_of(cfg, drift["subject"], key, observed, of_ticket)
         if case and case[0] not in with_events:
             put(case, ASKING, drift["fix"]["since"] or seen["saved_at"], NOT_ANSWERED)
     if batch is not None:
