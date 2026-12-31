@@ -502,6 +502,22 @@ moody-blues only verifies. Either verdict adds a comment to the PR's item, for a
 
 It never asks what to do about a finding. crazy-diamond decides that when its [`verifier_artifacts_dir`](../crazy-diamond/README.md#configuration) names the folder of the results; without it, the finding waits for you. moody-blues asks you something only when it cannot verify or cannot write the [commit status](#the-commit-status-on-a-pr): the precheck stopped on an error, a [`pstack` skill is missing](#pstack-skill-availability-precheck), or [the state of crazy-diamond cannot be read](#when-the-state-of-crazy-diamond-cannot-be-read).
 
+## Let the factory start the work
+
+`scripts/moody-blues/jobs.py` does the precheck's part for a factory that decides when each job starts. Do not run it beside the Automation; use one or the other. Only `scan --look` may run beside it.
+
+```bash
+python3 scripts/moody-blues/jobs.py --home . scan          # all the work there is now, as JSON
+python3 scripts/moody-blues/jobs.py --home . scan --look   # the same JSON, and writes nothing in state/
+python3 scripts/moody-blues/jobs.py --home . take <id>...  # writes pending.json with these jobs for the next run of the agent
+```
+
+- `scan` reads and saves what a precheck does, the artifact of a PR that needs no worker and the commit statuses too.
+- No PR waits for the work of crazy-diamond here, because the factory sees the jobs of both. From `crazy_diamond_outlook` it reads only which findings somebody decided on. When it cannot, a worker looks at the PR.
+- `take` exits 3 and writes nothing when one of the jobs cannot start any more.
+- A precheck stop and wrong columns in Notion are jobs too. After `take` for them alone there is no `pending.json`, so the agent looks at `stop.json` and `columns.json`. Taken together with other jobs, they stay for a later run.
+- What `automation-precheck.sh` notes of a crash is no job. When `jobs.py` itself crashes, it exits 1 with the traceback on stderr.
+
 ## Tests
 
 ```bash

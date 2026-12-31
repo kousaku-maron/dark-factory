@@ -20,9 +20,13 @@ REPLIES_LOCK_SECONDS = 5 * 60
 
 
 @contextlib.contextmanager
-def locked(state):
+def locked(state, *, dry_run=False):
     """Holds <state>/state.lock exclusively and gives the writer of every file but replies.json. Do nothing in the block
-    that waits for a network or another process, and do not take the lock a second time in it: that waits for itself."""
+    that waits for a network or another process, and do not take the lock a second time in it: that waits for itself.
+    With dry_run there is no lock, which would be a file, and no writer."""
+    if dry_run:
+        yield None
+        return
     with holding(state.lock, _Writer(state), LOCK_SECONDS) as writer:
         yield writer
 
@@ -89,6 +93,10 @@ class _Writer(Writer):
         self._check_lock(self._state.processing)
         os.replace(self._state.pending, self._state.processing)
         os.utime(self._state.processing)
+
+    def write_chosen(self, data):
+        """The PRs that dark-factory lets `state.py next` start a worker on, or none for a bot that decides itself."""
+        self._put(self._state.chosen, data)
 
     def write_stop(self, data):
         self._put(self._state.stop, data)

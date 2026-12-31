@@ -189,15 +189,16 @@ def track_unreadable(state, outlook, path, now, *, dry_run):
     return {**outlook, "since": known["since"], "reported": known["reported"]}
 
 
-def try_carry_over(cfg, pr, decided, stop_at) -> turns.Compared:
+def try_carry_over(cfg, pr, decided, stop_at, dry_run) -> turns.Compared:
     try:
-        why = carry_over.carry_over(cfg, pr, decided, stop_at)
+        why = carry_over.carry_over(cfg, pr, decided, stop_at, dry_run=dry_run)
     except carry_over.MaybeDecided as e:
         return {"key": pr.key, "needs_worker": None, "maybe_decided": e.findings}
     return {"key": pr.key, "needs_worker": why, "maybe_decided": None}
 
 
-def look_and_carry_over(cfg, prs, known, decided, decide) -> tuple[turns.Facts, turns.AskMemory | turns.Finish]:
+def look_and_carry_over(cfg, prs, known, decided, decide, *,
+                        dry_run) -> tuple[turns.Facts, turns.AskMemory | turns.Finish]:
     """Does what turns.decide answers, until only the room on this machine is open. Returns the facts it knows by then,
     and the answer to them. prs is {key: model.PR}, decided comes from facts.read_outlook, and decide is
     turns.decide or one that does the same."""
@@ -212,7 +213,8 @@ def look_and_carry_over(cfg, prs, known, decided, decide) -> tuple[turns.Facts, 
             known = {**known, "comparing": "over"}
         else:
             key = answer["key"]
-            result = try_carry_over(cfg, prs[key], None if decided is None else decided.get(key) or {}, stop_at)
+            result = try_carry_over(cfg, prs[key], None if decided is None else decided.get(key) or {}, stop_at,
+                                    dry_run)
             why = result["needs_worker"]
             if why and known["compared"] and time.monotonic() > stop_at:
                 known = {**known, "comparing": "over"}  # it got no fair share of the time, and is the first in the next run
@@ -222,46 +224,46 @@ def look_and_carry_over(cfg, prs, known, decided, decide) -> tuple[turns.Facts, 
                 print(f"{key}: {f'needs a worker: {why}' if why else 'carried over to the new head'}", file=sys.stderr)
 
 
-def check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=False):
-    """Returns None to proceed, 0 if pending.json was written with missing_skills, or 1 if already reported."""
+def pending_data(cfg, prs, worker_launch, **more):
+    return {"generated_at": state_files.now_iso(), "prs": prs, "checks": dict(cfg.checks),
+            "skills": list(cfg.enabled_skills()), "artifacts_dir": cfg.artifacts_dir,
+            "max_parallel_workers": cfg.max_parallel_workers, **more, **worker_launch}
+
+
+def find_missing_skills(cfg, worker_launch, skills_home):
+    """The missing_skills of pending.json, or None when every skill is there or nobody knows the Coding Agent."""
     agent = (worker_launch.get("worker_model") or {}).get("agent")
     if not agent:
         return None
-    effective_home = installed_skills.resolve_skills_home(skills_home)
-    missing, searched = installed_skills.find_missing_skills(agent, cfg.pstack_skills(), effective_home)
+    missing, searched = installed_skills.find_missing_skills(
+        agent, cfg.pstack_skills(), installed_skills.resolve_skills_home(skills_home))
+    return {"agent": agent, "skills": missing, "searched": searched} if missing else None
+
+
+def missing_skills_record(state, missing):
+    """What missing_skills.json says about them. The same ones keep their time, and whether the owner has heard of them."""
+    prev = state_files.read_json(state.missing_skills) or {}
+    same = prev.get("agent") == missing["agent"] and sorted(prev.get("skills") or []) == sorted(missing["skills"])
+    return {"agent": missing["agent"], "skills": sorted(missing["skills"]), "searched": missing["searched"],
+            "since": prev["since"] if same and prev.get("since") else state_files.now_iso(),
+            "reported": bool(same and prev.get("reported"))}
+
+
+def check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=False):
+    """Returns None to proceed, 0 if pending.json was written with missing_skills, or 1 if already reported."""
+    missing = find_missing_skills(cfg, worker_launch, skills_home)
     if not missing:
         with state_writer.locked(state, dry_run=dry_run) as writer:
             writer.write_missing_skills(None)
         return None
-    sorted_missing = sorted(missing)
-    payload = {
-        "generated_at": state_files.now_iso(),
-        "prs": [],
-        "checks": dict(cfg.checks),
-        "skills": list(cfg.enabled_skills()),
-        "artifacts_dir": cfg.artifacts_dir,
-        "max_parallel_workers": cfg.max_parallel_workers,
-        "missing_skills": {
-            "agent": agent,
-            "skills": missing,
-            "searched": searched,
-        },
-        **worker_launch,
-    }
+    payload = pending_data(cfg, [], worker_launch, missing_skills=missing)
     with state_writer.locked(state, dry_run=dry_run) as writer:
-        prev = state_files.read_json(state.missing_skills) or {}
-        same = prev.get("agent") == agent and sorted(prev.get("skills") or []) == sorted_missing
-        if same and prev.get("reported"):
+        record = missing_skills_record(state, missing)
+        if record["reported"]:
             writer.write_pending(None)
-            print(f"missing skills already reported for {agent}: {', '.join(missing)}")
+            print(f"missing skills already reported for {missing['agent']}: {', '.join(missing['skills'])}")
             return 1
-        writer.write_missing_skills({
-            "agent": agent,
-            "skills": sorted_missing,
-            "searched": searched,
-            "since": prev["since"] if same and prev.get("since") else state_files.now_iso(),
-            "reported": False,
-        })
+        writer.write_missing_skills(record)
         writer.write_pending(payload)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
@@ -337,9 +339,10 @@ class Judged:
 
 
 @github_stops()
-def judge(cfg, state, seen_prs, decide, *, dry_run):
-    """The Judged of now. A PR that can do without a worker got its artifact, and workers.json and outlook_unreadable.json
-    are up to date. With dry_run nothing is saved or compared."""
+def judge(cfg, state, seen_prs, decide, *, dry_run, compare=None, outlook_of=None):
+    """The Judged of now. A PR that can do without a worker got its artifact, and workers.json is up to date. With dry_run
+    nothing is saved. compare: whether PRs are compared with their verified head, by default without dry_run.
+    outlook_of(now) gives what facts.read_outlook does, by default that and outlook_unreadable.json is up to date."""
     now = state_files.utcnow()
     running = [r for r in (state_files.read_json(state.workers) or {}).values() if r["state"] == state_files.RUNNING]
     answers = worker_runs.ask_orca(running, now)
@@ -351,11 +354,14 @@ def judge(cfg, state, seen_prs, decide, *, dry_run):
             by_key[key].head_sha == r["head_sha"] if key in by_key else not complete)}
         writer.write_workers(workers)
     heads = (state_files.read_json(state.heads) or {}).get("prs") or {}
-    outlook, decided = facts.read_outlook(cfg.crazy_diamond_outlook, now)
-    outlook = track_unreadable(state, outlook, cfg.crazy_diamond_outlook, now, dry_run=dry_run)
+    if outlook_of:
+        outlook, decided = outlook_of(now)
+    else:
+        outlook, decided = facts.read_outlook(cfg.crazy_diamond_outlook, now)
+        outlook = track_unreadable(state, outlook, cfg.crazy_diamond_outlook, now, dry_run=dry_run)
     known, answer = look_and_carry_over(cfg, by_key, facts.gather(
         cfg, by_key, complete=complete, seen=seen_prs, heads=heads, workers=workers, outlook=outlook,
-        now=now, compare=not dry_run), decided, decide)
+        now=now, compare=not dry_run if compare is None else compare), decided, decide, dry_run=dry_run)
     return Judged(by_key, workers, heads, known, answer)
 
 
@@ -412,15 +418,41 @@ class Outcome:
     busy: bool = False
 
 
+def check_config(cfg, home, agent=None):
+    """How to start a worker, without a look at the quota, or raises Stop."""
+    public = report_to.public_problem(cfg.report_to, cfg.repositories)
+    if public:
+        raise Stop("config", public, cannot_start=True)
+    return resolve_launch(cfg, home, agent, check_quota=False)
+
+
+def save_heads(writer, judged, answer, seen):
+    """Saves what the run found out about the heads. seen is from read_seen."""
+    baseline_at, seen_prs = seen
+    writer.write_heads({"checked_at": judged.facts["now"], "prs": heads_to_save(judged, answer["heads"])})
+    if answer["forget_seen"]:
+        writer.write_seen({"baseline_at": baseline_at, "prs": {
+            key: sha for key, sha in seen_prs.items() if key not in answer["forget_seen"]}})
+
+
+def pending_prs(cfg, judged, answer, keys):
+    """The prs of pending.json."""
+    prs = []
+    for pr in (judged.prs[key] for key in keys):
+        review_mode, previous_sha = artifact_store.resolve_review_mode(
+            cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha
+        )
+        prs.append(dict(pr.to_dict(review_mode=review_mode, previous_sha=previous_sha),
+                        needs_worker=answer["heads"][pr.key]["needs_worker"]))
+    return prs
+
+
 def run(cfg, state, home, decide, agent=None, skills_home=None, dry_run=False):
     """Returns the Outcome, or raises Stop."""
     if busy(state):
         print("busy: a run is about to start workers")
         return Outcome(1, busy=True)
-    public = report_to.public_problem(cfg.report_to, cfg.repositories)
-    if public:
-        raise Stop("config", public, cannot_start=True)
-    worker_launch = resolve_launch(cfg, home, agent, check_quota=False)
+    worker_launch = check_config(cfg, home, agent)
     skill_rc = check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=dry_run)
     if skill_rc is not None:
         return Outcome(skill_rc, cannot_start=True)
@@ -429,9 +461,8 @@ def run(cfg, state, home, decide, agent=None, skills_home=None, dry_run=False):
     if seen is None:
         record_baseline(cfg, state, dry_run=dry_run)
         return Outcome(1)
-    baseline_at, seen_prs = seen
 
-    judged = judge(cfg, state, seen_prs, decide, dry_run=dry_run)
+    judged = judge(cfg, state, seen[1], decide, dry_run=dry_run)
     answer, memory_waits = judged.answer, None
     if answer["do"] == "ask_memory":
         gate = machine_gate.ask_for_worker(machine_gate.LOOK if dry_run else machine_gate.RESERVE, cfg.state_dir,
@@ -439,10 +470,7 @@ def run(cfg, state, home, decide, agent=None, skills_home=None, dry_run=False):
         memory_waits = None if gate.start else str(gate)
         answer = decide({**judged.facts, "memory": {"waits": memory_waits}})
     with state_writer.locked(state, dry_run=dry_run) as writer:
-        writer.write_heads({"checked_at": judged.facts["now"], "prs": heads_to_save(judged, answer["heads"])})
-        if answer["forget_seen"]:
-            writer.write_seen({"baseline_at": baseline_at, "prs": {
-                key: sha for key, sha in seen_prs.items() if key not in answer["forget_seen"]}})
+        save_heads(writer, judged, answer, seen)
         if not answer["wake"]:
             writer.write_pending(None)
     if not answer["wake"]:
@@ -450,44 +478,46 @@ def run(cfg, state, home, decide, agent=None, skills_home=None, dry_run=False):
               + (f", but {memory_waits}" if memory_waits else ""))
         return Outcome(1, judged)
 
-    prs_payload = []
-    for pr in (judged.prs[key] for key in answer["start"]):
-        review_mode, previous_sha = artifact_store.resolve_review_mode(
-            cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha
-        )
-        prs_payload.append(dict(pr.to_dict(review_mode=review_mode, previous_sha=previous_sha),
-                                needs_worker=answer["heads"][pr.key]["needs_worker"]))
-
+    prs = pending_prs(cfg, judged, answer, answer["start"])
     worker_launch = resolve_launch(cfg, home, agent, check_quota=True)
     outlook = judged.facts["outlook"]
-    payload = {
-        "generated_at": state_files.now_iso(),
-        "prs": prs_payload,
-        "checks": dict(cfg.checks),
-        "skills": list(cfg.enabled_skills()),
-        "artifacts_dir": cfg.artifacts_dir,
-        "max_parallel_workers": cfg.max_parallel_workers,
-        **({"outlook_unreadable": {"since": outlook["since"], "why": outlook["why"], "path": cfg.crazy_diamond_outlook}}
-           if answer["tell_unreadable"] else {}),
-        **worker_launch,
-    }
+    payload = pending_data(cfg, prs, worker_launch, **(
+        {"outlook_unreadable": {"since": outlook["since"], "why": outlook["why"], "path": cfg.crazy_diamond_outlook}}
+        if answer["tell_unreadable"] else {}))
     with state_writer.locked(state, dry_run=dry_run) as writer:
         writer.write_pending(payload)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return Outcome(0, judged)
 
 
+def stop_record(state, stop):
+    """What stop.json says about the Stop. One that goes on keeps its time, whether the owner has heard of it, and when
+    jobs.py handed it to an agent."""
+    previous = state_files.read_json(state.stop) or {}
+    same = previous.get("code") == stop.code and previous.get("message") == stop.message
+    return {
+        "code": stop.code,
+        "kind": stop.kind,
+        "message": stop.message,
+        "since": previous["since"] if same else state_files.now_iso(),
+        "reported": bool(previous.get("reported")) if same else False,
+        **({"taken_at": previous["taken_at"]} if same and "taken_at" in previous else {}),
+    }
+
+
 def record_stop(state, stop):
     with state_writer.locked(state) as writer:
-        previous = state_files.read_json(state.stop) or {}
-        same = previous.get("code") == stop.code and previous.get("message") == stop.message
-        writer.write_stop({
-            "code": stop.code,
-            "kind": stop.kind,
-            "message": stop.message,
-            "since": previous["since"] if same else state_files.now_iso(),
-            "reported": bool(previous.get("reported")) if same else False,
-        })
+        writer.write_stop(stop_record(state, stop))
+
+
+def stop_of(state, look):
+    """What stop.json would say after look(), which saves nothing, or None."""
+    try:
+        look()
+    except Stop as e:
+        return stop_record(state, e)
+    saved = state_files.read_json(state.stop)
+    return saved if saved and saved["kind"] == "status" else None  # only a run that writes the statuses knows better
 
 
 def report_stop(state, stop, *, dry_run):
@@ -545,8 +575,9 @@ def main(argv):
         )
     trial = blood_trial.Trial(started)
     try:
-        code = run_and_record(home, started, turns.decide if dry_run else trial.decide, agent=agent,
-                              skills_home=skills_home, dry_run=dry_run)
+        decide = turns.decide if dry_run else trial.decide
+        code = run_and_record(home, started, lambda cfg, state: run(
+            cfg, state, home, decide, agent=agent, skills_home=skills_home, dry_run=dry_run), dry_run=dry_run)
     except state_writer.LockBusy as e:
         print(f"busy: {e}")
         code = 1
@@ -554,19 +585,24 @@ def main(argv):
     return code
 
 
-def run_and_record(home, started, decide, *, agent, skills_home, dry_run):
-    """The exit code of the run. A Stop is in stop.json, which goes away with the next run that has none. The commit
-    statuses come last, so that nothing waits for them."""
+def load(home):
+    """(the config, the State), or raises Stop."""
+    try:
+        cfg = moody_blues.load_config(home)
+    except moody_blues.ConfigError as e:
+        raise Stop("config", str(e)) from None
+    return cfg, state_files.State.from_dir(cfg.state_dir)
+
+
+def run_and_record(home, started, run, *, dry_run=False):
+    """The exit code of run(cfg, state), which returns an Outcome. A Stop is in stop.json, which goes away with the next run
+    that has none. The commit statuses come last, so that nothing waits for them."""
     state = state_files.State.from_dir(os.path.join(home, moody_blues.DEFAULT_STATE_DIR))
     try:
-        try:
-            cfg = moody_blues.load_config(home)
-        except moody_blues.ConfigError as e:
-            raise Stop("config", str(e)) from None
-        state = state_files.State.from_dir(cfg.state_dir)
+        cfg, state = load(home)
         if not dry_run:
             start_sender(cfg, state, home)
-        outcome = run(cfg, state, home, decide, agent=agent, skills_home=skills_home, dry_run=dry_run)
+        outcome = run(cfg, state)
     except Stop as e:
         code = report_stop(state, e, dry_run=dry_run)
         if e.cannot_start and cfg.publish_commit_status:

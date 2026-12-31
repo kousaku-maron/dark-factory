@@ -31,15 +31,29 @@ class Job:
     pr_access: str = "none"   # changes | reads | none
     below: tuple = ()         # the open PRs that the one of the job is stacked on
     reason: str = None
+    waits_for_owner: bool = False  # an asking job always does
 
     def to_dict(self):
         out = dataclasses.asdict(self)
         out["since_seconds"] = int(datetime.datetime.fromisoformat(out.pop("since").replace("Z", "+00:00")).timestamp())
-        return dict(out, below=list(self.below), waits_for_owner=self.state == ASKING)
+        return dict(out, below=list(self.below), waits_for_owner=self.waits_for_owner or self.state == ASKING)
 
 
 class Refused(Exception):
     """A job of `take` cannot start any more. Nothing was written."""
+
+
+def pr_job_id(station, action, pr):
+    return f"{station}.{action}/{pr.replace('#', '/pr-')}"
+
+
+def pr_job(station, action, pr, state, since, priority, *, sha=None, part="", below=(), **more):
+    """The job of a PR "OWNER/REPO#N". part ends the id when the PR has two jobs of the action, below are PRs written in the
+    same way, and without a sha nobody knows the head."""
+    repository, number = pr.rsplit("#", 1)
+    return Job(pr_job_id(station, action, pr) + part, action,
+               {"repository": repository, "pr": int(number), **({"sha": sha} if sha else {})}, state, since, priority,
+               below=tuple(sorted(int(key.rsplit("#", 1)[1]) for key in below)), **more)
 
 
 def hold(jobs, reason):
@@ -58,22 +72,30 @@ def check_ready(jobs, ids):
             raise Refused(f"{wanted} is {job.state}" + (f": {job.reason}" if job.reason else ""))
 
 
+def file_id(station, what):
+    return f"{station}.{TELL}/{what}"
+
+
 def stop_id(station):
-    return f"{station}.{TELL}/stop"
+    return file_id(station, "stop")
 
 
 def stop_job(station, stop, repository, pending_waits):
-    """The job to tell the owner of stop.json. The agent looks at it only when there is no pending.json, so it waits for
-    one that another agent is about to claim. repository is None when the config cannot be read."""
-    taken = stop.get("taken_at")
-    if stop["reported"]:
+    return file_job(station, "stop", stop, repository, pending_waits)
+
+
+def file_job(station, what, told, repository, pending_waits):
+    """The job to tell the owner of a file such as stop.json. The agent looks at it only when there is no pending.json, so it
+    waits for one that another agent is about to claim. repository is None when the config cannot be read."""
+    taken = told.get("taken_at")
+    if told["reported"]:
         state = ASKING
     elif taken and datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(taken) < STOP_TOLD_WITHIN:
         state = RUNNING
     else:
         state = BLOCKED if pending_waits else READY
-    return Job(stop_id(station), TELL, {"repository": repository} if repository else {}, state, stop["since"], 0,
-               reason=stop["message"])
+    return Job(file_id(station, what), TELL, {"repository": repository} if repository else {}, state, told["since"], 0,
+               reason=told["message"])
 
 
 def main(argv, usage, home_arg, scan, take):

@@ -43,9 +43,9 @@ PR_FIELDS = f"""
       reviews(last: {MAX_REVIEWS}) {{ {OLDER} nodes {{ {TALK["reviews"]} }} }}
       reviewThreads(last: {MAX_THREADS}) {{ {OLDER} nodes {{ {TALK["reviewThreads"]} }} }}"""
 
-# What model.parse_pr and merged_suggestions.events read of a merged PR
+# What model.parse_pr, merged_suggestions.events, and jobs.py read of a merged PR
 MERGED_FIELDS = ("number url title isDraft isCrossRepository headRefName headRefOid baseRefName "
-                 "repository { nameWithOwner } labels(first: 20) { nodes { name } } mergeCommit { oid }")
+                 "repository { nameWithOwner } labels(first: 20) { nodes { name } } mergeCommit { oid } mergedAt")
 
 
 def split_repo(repo):

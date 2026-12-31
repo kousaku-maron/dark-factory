@@ -63,11 +63,11 @@ def _check(pr, previous, stop_at):
         raise Differs("the PR's own diff changed")
 
 
-def carry_over(cfg, pr, decided, stop_at):
+def carry_over(cfg, pr, decided, stop_at, *, dry_run=False):
     """Saves the artifact for the PR's head, with its report on the way to where reports go, and returns None. Returns why
     not when a worker must look. decided is {fingerprint: severity} of the findings somebody declined or asked the owner
     about, or None when nobody can say now: then MaybeDecided is raised when only that is left to know. stop_at is the
-    time.monotonic() at which GitHub no longer gets time to answer."""
+    time.monotonic() at which GitHub no longer gets time to answer. With dry_run nothing is saved."""
     previous = artifact_store.resolve_previous_artifact(cfg.artifacts_dir, pr.repo, pr.number, pr.head_sha)
     if previous is None:
         return "no earlier artifact"
@@ -80,6 +80,8 @@ def carry_over(cfg, pr, decided, stop_at):
         _check(pr, previous, stop_at)
         if undecided:
             raise MaybeDecided(undecided)
+        if dry_run:
+            return None
         state = state_files.State.from_dir(cfg.state_dir)
         with state_writer.locked(state) as writer:
             artifact = artifact_store.save_artifact(writer, state, cfg.artifacts_dir, cfg.originals_dir, {
