@@ -457,6 +457,20 @@ class VerificationTriageTests(unittest.TestCase):
                       "- **確かめたチームの決まり**: <_b>.md、b.md\n- **直す場所**: 今 1 か所、後で直すと 1 か所。<_/details>\n", triage)
         self.assertEqual((triage.count("<details>"), triage.count("</details>")), (3, 3))
 
+    def test_what_became_of_a_suggestion_after_the_merge(self):
+        triage = self.render([
+            {"fingerprint": "a", "disposition": "issue", "reason": "計算を 1 か所にまとめる"},
+            {"fingerprint": "b", "disposition": "already_fixed", "reason": "もう 1 か所にある。"},
+            {"fingerprint": "c", "grounds": {"step": "not_wrong", "seen": "同じだった。", "users": "u", "operators": "o",
+                                             "other_code": "c", "team_rules": ["a.md"]}},
+            {"fingerprint": "d", "grounds": {
+                "step": "leaves_no_trace", "seen": "戻った。", "returns": "by_release", "no_trace_yet": "<b> の行は 0 件",
+                "run": {"command": "x", "wrong": "1", "right": "2"}}}])
+        self.assertIn("もう直っていた 1 件（指摘2）、issue にした 1 件（指摘1）、見送り 2 件（指摘3、指摘4）。どれも AI の判断。", triage)
+        self.assertIn("- **対応**: **issue にした**（AI の判断）。計算を 1 か所にまとめる\n", triage)
+        self.assertIn("- **確かめたチームの決まり**: a.md\n\n</details>", triage)
+        self.assertIn("- **すでに跡が残っていないか**: <\u200bb> の行は 0 件\n- **動かしたもの**:", triage)
+
     def test_what_the_runs_saw_comes_next_to_what_was_decided(self):
         """Everything the verification-report leaves out about a past finding."""
         found = artifact(target_sha=SHA1, created_at="2026-12-19T10:00:00Z", findings=[finding("a")])

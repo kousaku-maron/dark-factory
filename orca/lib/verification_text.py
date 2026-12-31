@@ -60,6 +60,8 @@ _REVIEW_MODE = {"full": "PR 全体", "incremental": "前回からの差分"}
 _VERDICT = {"pass": "合格", "fail": "不合格"}
 _DISPOSITION = {
     "fixed": "直した",
+    "already_fixed": "もう直っていた",
+    "issue": "issue にした",
     "wontfix": "見送り",
     "follow_up": "別の PR で直す",
     "false_positive": "誤検知",
@@ -75,7 +77,8 @@ _NO_RECORD = "扱いの記録がない"
 # a worker closed its question and the newest run still has it.
 _BLOCKS_NOW = "決めた後にマージを止める指摘になった"
 _STILL_THERE = "質問を取り下げたがまだある"
-_DECIDED = tuple(_DISPOSITION[key] for key in ("fixed", "wontfix", "follow_up", "false_positive"))
+_DECIDED = tuple(_DISPOSITION[key] for key in
+                 ("fixed", "already_fixed", "issue", "wontfix", "follow_up", "false_positive"))
 _NOT_TRIAGED = _DISPOSITION["not_triaged"]
 # In the order the triage counts them.
 _STATES = (*_DECIDED, _WAITING, _UNRECORDED, _MOOT, _BLOCKS_NOW, _STILL_THERE, _NOT_TRIAGED, _NO_RECORD)
@@ -569,18 +572,21 @@ def _code_lines(label, text):
 def _grounds_lines(grounds):
     """(what the owner reads of why a worker could decline, the evidence, folded)."""
     if grounds["step"] == "not_wrong":
-        why, places = "動きに間違いはない", grounds["fix_places"]
+        why, places = "動きに間違いはない", grounds.get("fix_places")
         evidence = [
             f"- **利用者**: {_line(grounds['users'])}",
             f"- **運営**: {_line(grounds['operators'])}",
             f"- **ほかのコード**: {_line(grounds['other_code'])}",
             f"- **確かめたチームの決まり**: {'、'.join(map(_line, grounds['team_rules']))}",
-            f"- **直す場所**: 今 {places['now']} か所、後で直すと {places['later']} か所。{_line(places['why'])}",
+            *([f"- **直す場所**: 今 {places['now']} か所、後で直すと {places['later']} か所。{_line(places['why'])}"]
+              if places else []),
         ]
     else:
         why, run = f"間違いの跡が残らない（{_RETURNS[grounds['returns']]}）", grounds["run"]
-        evidence = [*_code_lines("動かしたもの", run["command"]), *_code_lines("間違っていたときの出力", run["wrong"]),
-                    *_code_lines("戻ったときの出力", run["right"])]
+        no_trace_yet = grounds.get("no_trace_yet")
+        evidence = [*([f"- **すでに跡が残っていないか**: {_line(no_trace_yet)}"] if no_trace_yet else []),
+                    *_code_lines("動かしたもの", run["command"]),
+                    *_code_lines("間違っていたときの出力", run["wrong"]), *_code_lines("戻ったときの出力", run["right"])]
     return [f"- **見送った理由**: {why}。{_line(grounds['seen'])}"], _details("見送りの証拠", evidence)
 
 
@@ -770,7 +776,7 @@ def render_verification_triage(repo, pr_number, title, entries, questions, label
         elif state == _STILL_THERE:
             what = f"{_bold(state)}。上の「決まったこと」で取り下げた質問の指摘が、最新の検証に残っている。"
         elif state == _NOT_TRIAGED:
-            why_not = ("提案だけが残ったときは直さず、マージの後に issue に残す設定なので" if entry["reason"] == LEFT_FOR_ISSUE else
+            why_not = ("提案だけが残ったときは直さず、マージの後に AI が仕分ける設定なので" if entry["reason"] == LEFT_FOR_ISSUE else
                        "AI が指摘に対応できる回数の上限に先に達したので")
             what = f"{_bold(state)}。{why_not}、AI はこの指摘をまだ見ていない。"
         elif state == _NO_RECORD:
