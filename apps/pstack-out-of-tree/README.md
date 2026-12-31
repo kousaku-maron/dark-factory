@@ -159,6 +159,8 @@ claude plugin update pstack@pstack-claude
 
 If an upstream playbook wording changes, `check-playbooks.mjs` fails loudly with the exact unanchored line so you can update the matching `playbooks/wrapper-*.md` file without guessing.
 
-When `--check-only` finds no `check-playbooks.mjs`, or the wrapper you pass with `--wrapper` has no playbooks, it checks nothing. It then says on stderr what is missing and what to run, and exits 1.
+`--check-only` also reads the files in which `pstack-claude` names the skill folders for Codex, Antigravity, Grok Build and OpenCode. If one names a project folder that the runner's cleanliness check would let into the team repository, it names the folder on stderr and exits 1. Add that folder to `CLEANLINESS_FORBIDDEN_REGEX` in `scripts/lib/cleanliness.sh`.
+
+When `--check-only` finds no `check-playbooks.mjs`, or the wrapper you pass with `--wrapper` has no playbooks, it checks no playbooks. It then says on stderr what is missing and what to run, and exits 1.
 
 See [`CUSTOMIZATION_POLICY.md`](./CUSTOMIZATION_POLICY.md) for the governing constraints (A–D) and parallel worktree rules.
