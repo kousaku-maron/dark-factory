@@ -4,7 +4,6 @@ Runs the real scripts on a made-up machine (orca/lib/tests/fake_machine.py).
 """
 import json
 import os
-import subprocess
 import sys
 import time
 import unittest
@@ -16,6 +15,7 @@ sys.path.insert(0, SCRIPTS)
 import state as state_command  # noqa: E402  (puts orca/lib on sys.path)
 import machine_gate  # noqa: E402
 import state_files  # noqa: E402
+import worker_turn  # noqa: E402
 
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "lib", "tests"))
 import fake_machine  # noqa: E402
@@ -52,11 +52,6 @@ class Memory(BotHome):
         self.assertEqual(self.agent_run()[1], [])
         return self.start_all()
 
-    def another_starts(self):
-        code = subprocess.run([sys.executable, os.path.join(fake_machine.LIB, "machine_gate.py"), "worker"],
-                              stdout=subprocess.DEVNULL, timeout=60).returncode
-        self.assertEqual(code, 0)
-
     def test_with_room_one_agent_run_starts_them_a_minute_apart_up_to_the_limit(self):
         self.write_config(dict(base_config(), max_parallel_workers="2"))
         self.assertEqual(self.start_all(), [A[0], D[0]])
@@ -65,14 +60,14 @@ class Memory(BotHome):
         self.assertIsNone(self.tick())
 
     def test_a_worker_that_another_automation_just_started_does_not_cost_half_an_hour(self):
-        self.another_starts()
+        self.machine.another_starts()
         self.assertEqual(self.precheck().returncode, 0)
         self.agent_run()
         self.assertEqual(self.start_all(), [A[0], D[0], E[0]])
 
     def test_the_wait_for_the_turn_of_another_ends(self):
-        self.another_starts()
-        with mock.patch.object(state_command, "TURN_SECONDS", 2), \
+        self.machine.another_starts()
+        with mock.patch.object(worker_turn, "TURN_SECONDS", 2), \
                 mock.patch.object(machine_gate, "PROC", self.machine.proc):
             began = time.monotonic()
             self.assertEqual(state_command.next_bundle(self.home, state_files.State(self.state)), 1)

@@ -72,7 +72,6 @@ import json
 import os
 import re
 import sys
-import time
 
 import aerosmith
 import github
@@ -83,11 +82,11 @@ import routing
 import state_files
 import state_writer
 import work_ledger
+import worker_turn
 from ledger_args import bundle_of, emit, fail, task_of
 from notion_codex import normalize_id  # aerosmith puts orca/lib on sys.path
 
 USAGE = __doc__.split("\n\n", 1)[1]
-TURN_SECONDS = 90  # for wait_for_turn. An agent may stop a command after 2 minutes
 
 
 def claim(state):
@@ -437,15 +436,12 @@ def own_work_on_first(cfg, ledger, chosen):
 
 
 def wait_for_turn(cfg, state):
-    """While a worker that another Automation or this one started keeps the turn, and there is room. The next precheck
-    comes only after half an hour, so that a bundle that waited for it would hardly ever run beside another one."""
+    """When a bundle may start. The next precheck comes only after half an hour, so that a bundle that waited for it would
+    hardly ever run beside another one."""
     ledger = work_ledger.read_ledger(state)
     running = len(work_ledger.bundles(ledger, (work_ledger.RUNNING,)))
-    if not routing.startable_bundles(ledger) or running >= cfg.max_parallel_workers:
-        return
-    stop_at = time.monotonic() + TURN_SECONDS
-    while time.monotonic() < stop_at and machine_gate.ask_for_worker(machine_gate.LOOK, cfg.state_dir).soon:
-        time.sleep(1)
+    if routing.startable_bundles(ledger) and running < cfg.max_parallel_workers:
+        worker_turn.wait_for_turn(cfg.state_dir)
 
 
 def next_cmd(home, state, args):
