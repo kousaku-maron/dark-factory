@@ -150,6 +150,62 @@ class Cases(Factory, HookSteps, BotHome):
         self.take(settle("issue-3"))
         self.assertEqual(list(self.claim()), [f"ticket_missing:{REPO}#3"])
 
+    def test_a_merged_pr_past_its_window_is_a_job_until_an_agent_has_it(self):
+        self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED), pr(4, state="MERGED", merged_at=MERGED)]
+        jobs = {settle("pr-2"): "ready", settle("pr-4"): "ready"}
+        self.assertEqual(self.states(), jobs)
+        self.gh["hidden"] = [f"{REPO}#2", f"{REPO}#4"]
+        for _ in range(2):
+            self.assertEqual(self.states("--look"), jobs)
+            self.assertEqual(self.states(), jobs)
+        self.take(settle("pr-2"))
+        self.assertEqual(list(self.claim()), [f"merged_without_ticket:{REPO}#2"])
+        self.release()
+        self.assertEqual(self.states(), {settle("pr-4"): "ready"})
+
+    def test_a_merged_pr_past_its_window_that_gets_a_ticket_is_no_job(self):
+        for named_by in ("the ticket", "the PR"):
+            with self.subTest(named_by=named_by):
+                self.setUp()
+                self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED)]
+                self.scan()
+                self.gh["hidden"] = [f"{REPO}#2"]
+                self.assertEqual(self.states(), {settle("pr-2"): "ready"})
+                self.tracker["tickets"] = [ticket(T1, "Done", urls=[gh_url(2)])]
+                if named_by == "the PR":
+                    self.tracker["tickets"][0]["in_view"] = False
+                    self.gh["items"][0]["body"] = tracker_url(T1)
+                self.assert_gone(settle("pr-2"))
+
+    def test_an_issue_past_githubs_result_cap_is_a_job_until_it_is_deleted(self):
+        self.gh["items"] = [issue(3)]
+        self.scan()
+        self.gh.update(hidden=[f"{REPO}#3"], issue_count=1001)
+        self.assertEqual(self.states("--look"), {settle("issue-3"): "ready"})
+        self.assertEqual(self.states(), {settle("issue-3"): "ready"})
+        self.gh["items"] = []
+        self.assert_gone(settle("issue-3"))
+
+    def test_what_the_searches_no_longer_match_is_no_job(self):
+        items = {settle("issue-3"): issue(3), settle("pr-4"): pr(4, state="MERGED", merged_at=stamp())}
+        for job, item in items.items():
+            with self.subTest(job=job):
+                self.setUp()
+                self.gh["items"] = [item]
+                self.scan()
+                self.gh["hidden"] = [f"{REPO}#{item['number']}"]
+                self.assert_gone(job)
+
+    def test_an_issue_the_search_no_longer_matches_is_no_job_while_there_are_more_than_the_cap(self):
+        self.gh["items"] = [dict(issue(3), updatedAt="2026-12-10T00:00:00Z"),
+                            dict(issue(4), updatedAt="2026-12-11T00:00:00Z")]
+        self.scan()
+        self.gh.update(hidden=[f"{REPO}#3"], issue_count=1001)
+        self.assertEqual(self.states(), {settle("issue-3"): "ready", settle("issue-4"): "ready"})
+        self.gh["items"][0]["updatedAt"] = "2026-12-12T00:00:00Z"  # as an edit of its assignee does
+        self.assert_gone(settle("issue-3"))
+        self.assertEqual(self.states(), {settle("issue-4"): "ready"})
+
     def test_a_drift_that_goes_away_after_its_agent_died_is_no_job(self):
         for batch in ("processing", "pending"):
             with self.subTest(left_in=batch):
@@ -259,6 +315,18 @@ class NoTracker(Factory, HookSteps, BotHome):
         self.gh["items"][0] = issue(9, state="CLOSED", reason="COMPLETED")
         self.assertEqual(self.states(), {})
         self.assertEqual(self.calls(self.tr_log), [])
+
+    def test_an_issue_left_open_stays_a_job_past_the_window_of_its_pr_until_it_is_closed(self):
+        del self.config["tracker"], self.config["status_map"]
+        self.write_config()
+        self.baseline()
+        self.gh["items"] = [issue(9), pr(10, state="MERGED", merged_at=MERGED, body="Closes #9")]
+        self.assertEqual(self.states(), {settle("issue-9"): "ready"})
+        self.gh["hidden"] = [f"{REPO}#10"]
+        self.assertEqual(self.states("--look"), {settle("issue-9"): "ready"})
+        self.assertEqual(self.states(), {settle("issue-9"): "ready"})
+        self.gh["items"][0] = issue(9, state="CLOSED", reason="COMPLETED")
+        self.assert_gone(settle("issue-9"))
 
 
 class Status(Factory, HookSteps, FixStatusHome):
