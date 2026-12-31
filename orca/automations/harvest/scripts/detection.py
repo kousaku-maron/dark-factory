@@ -91,10 +91,23 @@ def items_of(events):
     return out
 
 
+def tickets_of(events):
+    """The ids of the tickets these events name and the view may leave out: a link_conflict or ticket_gone lasts only while
+    a run reads them. A run that reads any other ticket for a waiting event could move its item to that ticket."""
+    out = set()
+    for ev in events:
+        if ev["kind"] == "link_conflict":
+            out.update(ev["candidates"])
+        elif ev["kind"] == "ticket_gone":
+            out.add(ev["ticket"]["id"])
+    return out
+
+
 def detect(home, cfg, state, mode, seen, told, waiting=()):
     """The Result of one run, or raises Stop. Writes to the tracker, and the pending writes of observed.json, only when mode
     is LIVE. told holds the events that earlier runs told. waiting holds the events that the caller drops when this run
-    does not find their drift, so their items are read also when they are too old for the searches."""
+    does not find their drift, so their items are read also when they are too old for the searches, and the tickets
+    of tickets_of also when they are outside the view."""
     started = time.time()
     reader = reading.Reader(home, cfg)
     if cfg.has_tracker:
@@ -106,8 +119,8 @@ def detect(home, cfg, state, mode, seen, told, waiting=()):
     now = harvest.now_iso()
     read_at = status_fixes.stamp()  # before the tracker is read: the next run reads the version history from here
 
-    found = findings.plan(reader, cfg, decisions, observed, today, items_of(waiting)) if cfg.has_tracker \
-        else findings.plan_without_tracker(reader, cfg, today, items_of(waiting))
+    found = findings.plan(reader, cfg, decisions, observed, today, items_of(waiting), tickets_of(waiting)) \
+        if cfg.has_tracker else findings.plan_without_tracker(reader, cfg, today, items_of(waiting))
     read_by = status_fixes.stamp()  # after the tracker is read, and before its version history is
     drifts = found["drifts"]
     new_observed = found["observed"]

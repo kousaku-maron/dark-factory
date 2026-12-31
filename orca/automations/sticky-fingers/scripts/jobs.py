@@ -41,7 +41,7 @@ PRIORITY = {MERGE: 1, ASK: 2, CLOSE: 3}
 PR_ACCESS = {MERGE: "changes", ASK: "reads", CLOSE: "none"}
 MAX_AGENTS = 1
 READERS = 8
-ITEMS_WITHIN_SECONDS = 10  # no read of an item begins later, because the factory stops a scan after 60 seconds
+ITEMS_WITHIN_SECONDS = 10  # no read of an item begins later, because the factory stops a scan after 60 seconds by default
 BUSY_PENDING_SECONDS = 15 * 60
 BUSY_PROCESSING_SECONDS = 60 * 60
 RETRY_AFTER = datetime.timedelta(minutes=10)

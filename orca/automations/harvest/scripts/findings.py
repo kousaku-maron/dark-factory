@@ -43,9 +43,9 @@ def read_github(reader, cfg, decisions, observed, tickets, today, waiting):
     return items, bodies, {k: model.pr_state(cfg, it, parents) for k, it in items.items() if it.is_pr}
 
 
-def plan(reader, cfg, decisions, observed, today, waiting):
+def plan(reader, cfg, decisions, observed, today, waiting, waiting_tickets):
     """Reads GitHub and the tracker and returns what the run found. Only reads; writes nothing. waiting: see
-    github_reads.read_waiting."""
+    github_reads.read_waiting. waiting_tickets: see detection.tickets_of."""
     reread, reread_runs = hook_runs.hook_rechecks(decisions, observed)
     reread |= set(observed.get("reread_tickets") or ())
     tickets, complete = tracker_reads.list_tickets(reader, cfg, observed, reread)
@@ -57,7 +57,8 @@ def plan(reader, cfg, decisions, observed, today, waiting):
     named = {k.lower(): set(it.ticket_ids) for k, it in items.items()}  # tickets each item names now
     for key, ids in [(k, [d["ticket"]]) for k, d in decided.items() if d.get("ticket")] + list(found.items()):
         named.setdefault(key.lower(), set()).update(ids)
-    wanted = set()  # tickets `list` left out that an item needs, or the item that closes it or that it closes
+    # tickets `list` left out that a waiting event names, or that an item needs, or the item that closes it or that it closes
+    wanted = set(waiting_tickets)
     for it in items.values():
         if it.in_scope or not it.terminal:
             for k in (it.key,) + it.closes + it.closers:
@@ -103,7 +104,9 @@ def plan(reader, cfg, decisions, observed, today, waiting):
         there |= {d.key for d in model.detect(cfg, items, pr_states, {
             tid: dataclasses.replace(t, listed=True) for tid, t in tickets.items()}, links, conflicts)}
         drifts = [d for d in drifts if d.kind not in tracker_reads.UNREAD_SCOPE_KINDS]
-    kept = {k: it for k, it in items.items() if it.in_scope or (links.get(k) and links[k].ticket) or k in unread}
+    waits = {k.lower() for k in waiting}
+    kept = {k: it for k, it in items.items()
+            if it.in_scope or (links.get(k) and links[k].ticket) or k in unread or k.lower() in waits}
     new_observed = {
         "links": dict({k: {"ticket": link.ticket, "route": link.route} for k, link in sorted(links.items())
                        if link.by == model.URL}, **unread),

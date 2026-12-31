@@ -47,13 +47,23 @@ priv fn as_state(job: Job, state: JobState) -> Job {
 }
 
 priv fn read_of(station: Station, jobs: Vec<Job>) -> StationJobs {
-    let assignment = Assignment { station, bot: Bot { id: "bot:abc" } }
-    StationJobs.of(assignment, Repository { owner: "owner", name: "my-app" }, Scan { max_workers: 4, jobs: [j.clone() for j in jobs] }, AT_NOON - 12)
+    let assignment = assigned(station, "bot:abc")
+    let answer = Answer { assignment: assignment.clone(), read_at_seconds: AT_NOON - 12, scan: .Ok(Scan { max_workers: 4, jobs: [j.clone() for j in jobs] }) }
+    StationJobs.unread(assignment).after(answer, Repository { owner: "owner", name: "my-app" })
 }
 
+priv fn assigned(station: Station, bot: str) -> Assignment { Assignment { station, bot: Bot { id: bot.clone() }, pace: Pace.usual(station) } }
+
 priv fn box_of(name: str, stations: Vec<StationJobs>) -> BoxView {
-    BoxView { name: name.clone(), paused: false, stations: [s.clone() for s in stations] }
+    BoxView {
+        name: name.clone()
+        paused: false
+        assignments: [assigned(s.station, s.bot) for s in stations]
+        stations: [s.clone() for s in stations]
+    }
 }
+
+priv fn a_failure(waited_seconds: Option<i64>) -> Failure { Failure { why: "x", fix: "y", waited_seconds } }
 
 priv fn roomy(gigabytes: f64) -> Machine {
     Machine { open: false, memory: .Some(Memory { free: gigabytes * 1_073_741_824.0, pressure: .Some(0.0) }), cpu: .Some(50.0) }
@@ -94,16 +104,16 @@ test "a box lists its repository and what has none, and counts the workers of al
 test "what was read of another repository, bot, or station does not count" {
     let repository = Repository { owner: "OWNER", name: "my-app" }
     let saved: Option<BoxJobs> = BoxJobs.parse(std.json.encode(BoxJobs { repository: "owner/my-app", stations: [read_of(.Harvest, [tell()])] }))
-    let harvest = Assignment { station: .Harvest, bot: Bot { id: "bot:abc" } }
+    let harvest = assigned(.Harvest, "bot:abc")
     assert BoxJobs.before(saved, harvest, repository).jobs == [tell()]
     assert BoxJobs.before(saved, harvest, Repository { owner: "OTHER", name: "my-app" }) == StationJobs.unread(harvest)
-    let other_bot = Assignment { station: .Harvest, bot: Bot { id: "bot:other" } }
+    let other_bot = assigned(.Harvest, "bot:other")
     assert BoxJobs.before(saved, other_bot, repository) == StationJobs.unread(other_bot)
 }
 
 test "an answer changes the jobs of its own station and bot only" {
-    let config = Config.parse("repository: OWNER/my-app\nbot: \"bot:abc\"\nstations:\n  crazy-diamond:\n  harvest:\n")?
-    let harvest = Assignment { station: .Harvest, bot: Bot { id: "bot:abc" } }
+    let config = Config.parse("repository: OWNER/my-app\nbot: \"bot:abc\"\nstations:\n  crazy-diamond:\n  harvest: {every: 2m}\n")?
+    let harvest = assigned(.Harvest, "bot:abc")
     let saved: Option<BoxJobs> = .Some(BoxJobs { repository: HERE, stations: [read_of(.CrazyDiamond, [fix_of_pr(41)]), read_of(.Harvest, [tell()])] })
     let other = fix_of_pr(7)
     other.subject.repository = .Some("OWNER/other")
@@ -120,11 +130,30 @@ test "an answer changes the jobs of its own station and bot only" {
 
 test "a station that failed keeps its last jobs, with the reason" {
     let config = Config.parse("repository: OWNER/my-app\nbot: \"bot:abc\"\nstations:\n  harvest:\n")?
-    let harvest = Assignment { station: .Harvest, bot: Bot { id: "bot:abc" } }
+    let harvest = assigned(.Harvest, "bot:abc")
     let saved: Option<BoxJobs> = .Some(BoxJobs { repository: HERE, stations: [read_of(.Harvest, [tell()])] })
-    let failure = Failure { why: "x", fix: "y" }
+    let failure = a_failure(.None)
     let failed = BoxJobs.with(saved, config, Answer { assignment: harvest, read_at_seconds: AT_NOON, scan: .Err(failure.clone()) })
     let kept = read_of(.Harvest, [tell()])
+    kept.asked_at_seconds = AT_NOON
     kept.failure = .Some(failure)
     assert failed.stations == [kept]
+}
+
+/// What stays of a timeout after the harvest of a box was asked again `later` seconds later.
+priv fn timed_out_after(told: bool, waited_seconds: Option<i64>, later: i64) -> Option<TimedOut> {
+    let read = read_of(.Harvest, [])
+    read.timed_out = .Some(TimedOut { at_seconds: AT_NOON, waited_seconds: 60, told })
+    let found: Result<Scan, Failure> = if waited_seconds.is_some() { .Err(a_failure(waited_seconds)) } else { .Ok(Scan { max_workers: 1, jobs: [] }) }
+    read.after(Answer { assignment: assigned(.Harvest, "bot:abc"), read_at_seconds: AT_NOON + later, scan: found }, Repository { owner: "OWNER", name: "my-app" }).timed_out
+}
+
+test "the same timeout stays told, a longer one that is still too short does not, and a day later it is new" {
+    let day: i64 = 24 * 3600
+    assert timed_out_after(true, .Some(60), 60) == .Some(TimedOut { at_seconds: AT_NOON + 60, waited_seconds: 60, told: true })
+    assert timed_out_after(true, .Some(120), 60) == .Some(TimedOut { at_seconds: AT_NOON + 60, waited_seconds: 120, told: false })
+    assert timed_out_after(true, .None, 60) == .Some(TimedOut { at_seconds: AT_NOON, waited_seconds: 60, told: true })
+    assert timed_out_after(false, .None, 60) == .Some(TimedOut { at_seconds: AT_NOON, waited_seconds: 60, told: false })
+    assert timed_out_after(true, .None, day).is_none()
+    assert timed_out_after(true, .Some(60), day) == .Some(TimedOut { at_seconds: AT_NOON + day, waited_seconds: 60, told: false })
 }

@@ -47,7 +47,7 @@ Then go on. When a `python3` command of this skill prints a traceback instead of
 
 ## 1. Start the workers
 
-Repeat `python3 S/state.py next` until its exit code is 1. Do not choose or reorder PRs yourself, and do not wait for one worker before you start the next: the precheck has already left out every PR that has to wait for one below it in its stack. `next` also exits 1 while memory is short or another worker has only just started. Those PRs start on a later run, so do not try again in this one.
+Repeat `python3 S/state.py next` until its exit code is 1. Do not choose or reorder PRs yourself, and do not wait for one worker before you start the next: the precheck has already left out every PR that has to wait for one below it in its stack. `next` takes up to 90 seconds when another worker has only just started, so let it finish. It also exits 1 when a worker has to wait longer than that, or waits for room on the machine. Those PRs start on a later run, so do not try again in this one.
 
 Each time it exits 0, it marks one PR as running and prints what its worker needs: the PR (`key`, `repo`, `number`, `url`, `title`, `head_ref`, `base_ref`, `head_sha`, `base_sha`, `review_mode`, `previous_sha`, and `needs_worker`, why the precheck could not carry the previous result over), `run` (the name of this start), `skills` (the enabled checks: read-only reviews such as `codex-review`, and skills of `pstack`), and, when `<bot home>/bot.json` exists or `--agent` was passed, `worker_model` and `worker_start_args`. For each PR:
 

@@ -472,7 +472,7 @@ python3 scripts/moody-blues/state.py --home . earlier-findings <OWNER/REPO> <PR_
 python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUMBER> <SHA>
 ```
 
-`next` は、`pending.json` の先頭の PR を `workers.json` で実行中にし、worker に渡す内容を出力する。PR が残っていないか、枠がないか、マシンの空きを待つときは `1` で終わる。`pending.json` に `outlook_unreadable` があれば、`ack-outlook-unreadable` で伝えたことを記録するまで、それだけを出力する。`started` は worker の dispatch を記録し、`done` は記録を消す。`<run>` がもうその PR の worker でなければ、どちらも何も変えずに `1` で終わる。
+`next` は、`pending.json` の先頭の PR を `workers.json` で実行中にし、worker に渡す内容を出力する。PR が残っていないか、枠がないか、マシンの空きを待つときは `1` で終わる。ほかの worker が始まったばかりなら、その前に 90 秒まで待つ。`pending.json` に `outlook_unreadable` があれば、`ack-outlook-unreadable` で伝えたことを記録するまで、それだけを出力する。`started` は worker の dispatch を記録し、`done` は記録を消す。`<run>` がもうその PR の worker でなければ、どちらも何も変えずに `1` で終わる。
 
 `write-original` は `--input-file` または stdin から [原本](#原本) を保存し、そのパスを出力する。成功は `0`、その原本がすでにあれば `3`、入力が JSON でないとき、レビューのフォルダがないとき、`<run>` がもうその PR の worker でないときは `1`、使い方エラーは `2`。
 

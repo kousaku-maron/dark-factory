@@ -91,11 +91,17 @@ pub fn Home.set_paused(h: Home, name: str, paused: bool) needs { std.sys.Fs } fa
 
 pub fn Home.boxes(h: Home, files: Vec<ConfigFile>, last: Option<State>) -> Vec<BoxView> needs { std.sys.Fs } {
     let boxes: Vec<BoxView> = []
-    for file in files {
-        let config: Option<Config> = if Reading.of(file, last).in_force is .Some(right) { .Some(right.config.clone()) } else { .None }
-        boxes.push(BoxView.of(file.name, h.is_paused(file.name), config, h.read_jobs(file.name)))
-    }
+    for file in files { boxes.push(BoxView.of(file.name, h.is_paused(file.name), config_in_force(file, last), h.read_jobs(file.name))) }
     boxes
+}
+
+/// The boxes as Home.boxes gives them, but as if no station had answered yet.
+pub fn Home.boxes_without_jobs(h: Home, files: Vec<ConfigFile>, last: Option<State>) -> Vec<BoxView> needs { std.sys.Fs } {
+    [BoxView.of(file.name, h.is_paused(file.name), config_in_force(file, last), .None) for file in files]
+}
+
+priv fn config_in_force(file: ConfigFile, last: Option<State>) -> Option<Config> {
+    if Reading.of(file, last).in_force is .Some(right) { .Some(right.config.clone()) } else { .None }
 }
 
 priv fn Home.handed_path(h: Home) -> str { "${h.path}/handed.json" }

@@ -1,4 +1,6 @@
 """What the agent is told about a drift in pending.json. No I/O. Python standard library only."""
+import re
+
 import harvest
 
 BODY_CHARS = 4000  # body copied into an event the agent judges (ai_try)
@@ -23,7 +25,20 @@ def drift_view(found, drift):
 
 
 # Kinds whose case is about a ticket: their Orca item links the ticket. Every other kind's links its first item.
-TICKET_SUBJECT_KINDS = ("issue_missing", "ticket_gone", "status_mismatch", "all_prs_closed", "pr_link_missing")
+# Each with what model.detect writes after the kind in the drift's key. A tracker may put any character in an id.
+TICKET_SUBJECT_KINDS = {
+    "issue_missing": r"(?P<ticket>.+)",
+    "ticket_gone": r"[^:]+:(?P<ticket>.+)",
+    "status_mismatch": rf"(?P<ticket>.+?):(?:{'|'.join(harvest.TICKET_STATES)}):.*",
+    "all_prs_closed": r"(?P<ticket>.+):[0-9a-f]+",
+    "pr_link_missing": r"(?P<ticket>.+):[^:]+",
+}
+
+
+def case_ticket(key):
+    """The id of the ticket that the case of the drift with this key is about, or None when it is about an item."""
+    kind, _, rest = key.partition(":")
+    return re.fullmatch(TICKET_SUBJECT_KINDS[kind], rest)["ticket"] if kind in TICKET_SUBJECT_KINDS else None
 
 
 def subject(found, drift):

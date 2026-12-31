@@ -7,8 +7,8 @@ import tempfile
 import time
 import unittest
 
-from test_harvest import (MERGED, OTHER, REPO, T1, BotHome, FixStatusHome, HookHome, HookSteps, gh_url, issue, pr,
-                          stamp, ticket, tracker_url, write_skills)
+from test_harvest import (MERGED, OTHER, OWNER, REPO, T1, T2, T3, BotHome, FixStatusHome, HookHome, HookSteps, gh_url,
+                          issue, pr, stamp, ticket, tracker_url, write_skills)
 
 STOP = "harvest.tell/stop"
 SECOND = "example-org/another-app"  # the config names it after REPO; its item keys sort before those of REPO
@@ -176,6 +176,54 @@ class Cases(Factory, HookSteps, BotHome):
                     self.tracker["tickets"][0]["in_view"] = False
                     self.gh["items"][0]["body"] = tracker_url(T1)
                 self.assert_gone(settle("pr-2"))
+
+    def test_a_merged_pr_past_its_window_whose_ticket_is_gone_is_a_job_until_an_agent_has_it(self):
+        for reason, tickets in (("missing", []),
+                                ("left the data source", [ticket(T3, in_view=False, in_data_source=False)])):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.tracker["tickets"] = tickets
+                self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED)]
+                self.assertEqual(self.ledger("link", f"{REPO}#2", T3).returncode, 0)
+                self.assert_waits_past_its_window(f"ticket_gone:{REPO}#2:{T3}")
+
+    def test_a_merged_pr_past_its_window_with_a_ticket_outside_the_view_and_another_is_a_job_until_an_agent_has_it(self):
+        self.tracker["tickets"] = [ticket(T1, "Done", urls=[gh_url(2)]), ticket(T2, "Done", in_view=False)]
+        self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED, body=tracker_url(T2))]
+        self.assert_waits_past_its_window(f"link_conflict:{REPO}#2:{T1},{T2}")
+
+    def test_a_merged_pr_past_its_window_that_the_owner_gave_no_ticket_and_a_ticket_names_is_a_job(self):
+        self.tracker.update(tickets=[ticket(T1, "Done", in_view=False)], find={gh_url(2): [T1]})
+        self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED)]
+        self.assertEqual(self.states(), {}, "the PR has a ticket")
+        self.assertEqual(self.ledger("none", f"{REPO}#2").returncode, 0)
+        self.assert_waits_past_its_window(f"link_conflict:{REPO}#2:{T1}")
+
+    def assert_waits_past_its_window(self, key):
+        """The event `key` of PR 2, the only one, stays a job after the searches stop returning the PR, until an agent has
+        it."""
+        [(jid, found)] = self.scan().items()
+        self.gh["hidden"] = [f"{REPO}#2"]
+        for args in (["--look"], []) * 2:
+            [(waits, job)] = self.scan(*args).items()
+            self.assertEqual((waits, job["state"], job["subject"]), (jid, "ready", found["subject"]))
+        self.take(jid)
+        self.assertEqual(list(self.claim()), [key])
+        self.release()
+        self.assertEqual(self.states(), {})
+
+    def test_a_merged_pr_past_its_window_linked_to_another_ticket_is_no_job(self):
+        for in_view in (True, False):
+            with self.subTest(in_view=in_view):
+                self.setUp()
+                self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED)]
+                self.assertEqual(self.ledger("link", f"{REPO}#2", T3).returncode, 0)
+                [jid] = self.scan()
+                self.gh["hidden"] = [f"{REPO}#2"]
+                self.assertEqual(self.states(), {jid: "ready"})
+                self.tracker["tickets"] = [ticket(T1, "Done", urls=[gh_url(2)], in_view=in_view)]
+                self.assertEqual(self.ledger("link", f"{REPO}#2", T1).returncode, 0)
+                self.assert_gone(jid)
 
     def test_an_issue_past_githubs_result_cap_is_a_job_until_it_is_deleted(self):
         self.gh["items"] = [issue(3)]
@@ -410,12 +458,55 @@ class Status(Factory, HookSteps, FixStatusHome):
         self.edit("In review", OTHER)
         self.assertEqual(self.states(), {job: "ready"})
 
+    def past_its_window(self, *tickets, **modes):
+        """PR 2 merged, too long ago for the searches. Its body names T2, which is outside the view, and T1 has its URL."""
+        self.setUp()
+        self.set_fix(owner_changed="ask", other_changed="ask", **modes)
+        self.gh.update(items=[pr(2, state="MERGED", merged_at=MERGED, body=tracker_url(T2))], hidden=[f"{REPO}#2"])
+        self.tracker["tickets"] = [ticket(T1, "Done", urls=[gh_url(2)]), ticket(T2, "Done", in_view=False), *tickets]
+
+    def assert_asks_about_the_owners_edit(self, jid):
+        """The owner's edit of T1 waits for an agent as the owner's, and nothing writes over it before the owner answers."""
+        key = f"status_mismatch:{T1}:landed:In progress"
+        for args in (["--look"], []) * 2:
+            self.assertEqual(self.states(*args).get(jid), "ready")
+        self.take(jid)
+        ev = self.claim()[key]
+        self.assertEqual((ev["action"], ev["cause"]), ("ask", "owner_changed"))
+        self.release()
+        for _ in range(2):
+            self.assertEqual(self.states(), {jid: "asking"})
+        self.assertEqual(self.written(), [])
+
+    def test_a_status_the_owner_set_back_keeps_its_cause_past_the_window_of_its_pr(self):
+        for github_moved in ("auto", "ask"):
+            with self.subTest(github_moved=github_moved):
+                self.past_its_window(github_moved=github_moved)
+                self.assertEqual(self.states(), {})
+                self.edit("In progress", OWNER)
+                self.assertEqual(self.states(), {settle(f"ticket-{T1}"): "ready"})
+                self.assert_asks_about_the_owners_edit(settle(f"ticket-{T1}"))
+
+    def test_a_status_the_owner_set_back_keeps_its_cause_while_a_conflict_of_the_same_pr_waits(self):
+        for github_moved in ("auto", "ask"):
+            with self.subTest(github_moved=github_moved):
+                self.past_its_window(ticket(T3, "Done", urls=[gh_url(2)]), github_moved=github_moved)
+                self.assertEqual(self.states(), {settle("pr-2"): "ready"})
+                self.edit("In progress", OWNER)
+                for _ in range(2):
+                    self.assertEqual(self.states(), {settle("pr-2"): "ready", settle(f"ticket-{T1}"): "ready"})
+                self.take(settle("pr-2"))
+                self.assertEqual(list(self.claim()), [f"link_conflict:{REPO}#2:{T1},{T3}"])
+                self.release()
+                self.assert_asks_about_the_owners_edit(settle(f"ticket-{T1}"))
+
 
 class TwoRepositories(Factory, HookSteps, FixStatusHome):
-    """T1 is linked to the draft PR 2 of the second repository in the config."""
+    """The ticket is linked to the draft PR 2 of the second repository in the config."""
 
     def setUp(self):
         super().setUp()
+        self.tid = self.TICKET.replace("-", "")  # as harvest writes it
         self.config["repositories"][SECOND] = self.config["repositories"][REPO]
         self.write_config()
         self.gh["repos"].append(SECOND)
@@ -424,23 +515,23 @@ class TwoRepositories(Factory, HookSteps, FixStatusHome):
         self.assertEqual(self.states(), {})
 
     def set_urls(self, *urls):
-        """T1 names these URLs, in an edit that makes harvest read its body again."""
+        """The ticket names these URLs, in an edit that makes harvest read its body again."""
         self.tracker["tickets"][0].update(urls=list(urls), updated_at=stamp())
 
     def assert_one_job_until_answered(self, repo):
         """A status that somebody else sets is one job of this repository from when it is found until the owner answers.
         Returns the key of the drift."""
-        job = settle(f"ticket-{T1}", repo)
+        job = settle(f"ticket-{self.tid}", repo)
         self.edit("In review", OTHER)
         self.assertEqual({jid: (j["state"], j["subject"]) for jid, j in self.scan().items()},
-                         {job: ("ready", {"repository": repo, "ticket": T1})})
+                         {job: ("ready", {"repository": repo, "ticket": self.tid})})
         self.take(job)
         self.assertEqual(self.states(), {job: "running"})
         [key] = self.claim()
         self.assertEqual(self.states(), {job: "running"})
         self.release()
         self.assertEqual({jid: (j["state"], j["subject"]) for jid, j in self.scan().items()},
-                         {job: ("asking", {"repository": repo, "ticket": T1})})
+                         {job: ("asking", {"repository": repo, "ticket": self.tid})})
         return key
 
     def test_a_ticket_is_one_job_of_the_repository_of_its_pr(self):
@@ -454,7 +545,7 @@ class TwoRepositories(Factory, HookSteps, FixStatusHome):
     def test_a_link_of_the_owner_counts_and_a_url_link_it_replaces_does_not(self):
         self.gh["items"].append(pr(2, draft=True))
         self.set_urls(gh_url(2), in_second(gh_url(2)))
-        self.assertEqual(self.ledger("link", in_second(gh_url(2)), T1).returncode, 0)
+        self.assertEqual(self.ledger("link", in_second(gh_url(2)), self.TICKET).returncode, 0)
         self.assertEqual(self.ledger("none", gh_url(2)).returncode, 0)
         self.assertEqual(self.states(), {settle("pr-2"): "ready"}, "the ticket still names the PR")
         self.take(settle("pr-2"))
@@ -464,43 +555,103 @@ class TwoRepositories(Factory, HookSteps, FixStatusHome):
 
     def test_events_about_prs_in_both_are_one_job(self):
         self.set_urls()
-        self.gh["items"] = [pr(2, draft=True, body=tracker_url(T1)),
-                            in_second(pr(2, draft=True, body=tracker_url(T1)))]
-        job = settle(f"ticket-{T1}")
+        self.gh["items"] = [pr(2, draft=True, body=tracker_url(self.TICKET)),
+                            in_second(pr(2, draft=True, body=tracker_url(self.TICKET)))]
+        job = settle(f"ticket-{self.tid}")
         self.assertEqual(self.states(), {job: "ready"})
         self.take(job)
-        self.assertEqual(set(self.claim()), {f"pr_link_missing:{T1}:{REPO}#2", f"pr_link_missing:{T1}:{SECOND}#2"})
+        self.assertEqual(set(self.claim()), {f"pr_link_missing:{self.tid}:{REPO}#2",
+                                              f"pr_link_missing:{self.tid}:{SECOND}#2"})
 
     def test_an_event_about_one_pr_is_a_job_of_the_repository_of_all_of_them(self):
         self.set_urls(gh_url(2))
-        self.gh["items"] = [pr(2, draft=True), in_second(pr(2, draft=True, body=tracker_url(T1)))]
-        self.assertEqual(self.states(), {settle(f"ticket-{T1}"): "ready"})
-        self.take(settle(f"ticket-{T1}"))
-        self.assertEqual(set(self.claim()), {f"pr_link_missing:{T1}:{SECOND}#2"})
+        self.gh["items"] = [pr(2, draft=True), in_second(pr(2, draft=True, body=tracker_url(self.TICKET)))]
+        self.assertEqual(self.states(), {settle(f"ticket-{self.tid}"): "ready"})
+        self.take(settle(f"ticket-{self.tid}"))
+        self.assertEqual(set(self.claim()), {f"pr_link_missing:{self.tid}:{SECOND}#2"})
 
     def test_the_job_of_an_agent_at_work_stays_when_a_link_changes(self):
         first, second = pr(2, draft=True), in_second(pr(2, draft=True))
         with self.subTest("one of two that URLs make"):
             self.set_urls()
-            first["body"] = second["body"] = tracker_url(T1)
+            first["body"] = second["body"] = tracker_url(self.TICKET)
             self.gh["items"] = [first, second]
             self.assert_stays_at_work(REPO, "none", first["url"])
         self.setUp()
         with self.subTest("the only one, which the owner made"):
             self.set_urls()
-            self.assertEqual(self.ledger("link", second["url"], T1).returncode, 0)
+            self.assertEqual(self.ledger("link", second["url"], self.TICKET).returncode, 0)
             self.assert_stays_at_work(SECOND, "unlink", second["url"])
         self.setUp()
         with self.subTest("a new one, to an issue of the first repository"):
             self.gh["items"].append(issue(5))
             self.scan()
             self.edit("In review", OTHER)
-            self.assert_stays_at_work(SECOND, "ai-link", gh_url(5, "issues"), T1, "same change")
+            self.assert_stays_at_work(SECOND, "ai-link", gh_url(5, "issues"), self.TICKET, "same change")
             self.release()
-            self.assertIn(settle(f"ticket-{T1}"), self.states(), "the next scan counts it")
+            self.assertIn(settle(f"ticket-{self.tid}"), self.states(), "the next scan counts it")
+        self.setUp()
+        with self.subTest("one to an issue of the first repository, which had another ticket"):
+            self.gh["items"].append(issue(5))
+            self.tracker["tickets"].append(ticket(T2))
+            self.assertEqual(self.ledger("link", gh_url(5, "issues"), T2).returncode, 0)
+            self.scan()
+            self.edit("In review", OTHER)
+            self.assert_stays_at_work(SECOND, "link", gh_url(5, "issues"), self.TICKET)
+            self.release()
+            self.assertIn(settle(f"ticket-{self.tid}"), self.states(), "the next scan counts it")
+
+    def test_the_job_of_an_agent_at_work_stays_when_a_link_is_recorded_again(self):
+        link = {"type": "link", "item": f"{REPO}#5", "ticket": self.tid, "by": "owner"}
+        path = os.path.join(self.home, "links.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps(link) + "\n")
+        for decision in (("link", gh_url(5, "issues"), self.TICKET),
+                         ("ai-link", gh_url(5, "issues"), self.TICKET, "same change"),
+                         ("import", path)):
+            with self.subTest(decision[0]):
+                self.setUp()
+                self.gh["items"].append(issue(5))
+                self.assertEqual(self.ledger("ai-link", gh_url(5, "issues"), self.TICKET, "same change").returncode, 0)
+                self.scan()
+                self.edit("In review", OTHER)
+                self.assert_stays_at_work(REPO, *decision)
+
+    def test_a_question_stays_when_the_owner_confirms_its_ai_link_while_an_agent_works_on_another_case(self):
+        self.set_urls()
+        self.assertEqual(self.ledger("ai-link", in_second(gh_url(2)), self.TICKET, "same change").returncode, 0)
+        self.take(*self.scan())
+        self.claim()
+        self.release()
+        self.assert_one_job_until_answered(SECOND)
+        self.gh["items"].append(issue(7))
+        self.assertEqual(self.states()[settle("issue-7")], "ready")
+        self.take(settle("issue-7"))
+        self.claim()
+        before = self.scan()
+        self.assertEqual(before[settle(f"ticket-{self.tid}", SECOND)]["state"], "asking")
+        time.sleep(1)  # decisions.json has the time of a link to the second
+        self.assertEqual(self.ledger("link", in_second(gh_url(2)), self.TICKET).returncode, 0)
+        self.assertEqual(self.scan(), before)
+
+    def test_the_job_of_a_hook_stays_when_its_result_has_the_link_there_is(self):
+        self.offer_note()
+        self.gh["items"].append(issue(5))
+        self.assertEqual(self.ledger("ai-link", gh_url(5, "issues"), self.TICKET, "same change").returncode, 0)
+        self.take(*self.scan())
+        self.claim()
+        self.release()
+        run = self.answer(self.assert_one_job_until_answered(REPO), "note")
+        job = settle(f"ticket-{self.tid}")
+        self.assertEqual(self.states(), {job: "ready"})
+        self.take(job)
+        self.claim()
+        time.sleep(1)  # decisions.json has the time of a link to the second
+        self.run_hook(run, ok=True, link={"item": gh_url(5, "issues"), "ticket": self.tid})
+        self.assertEqual(self.states(), {job: "running"})
 
     def assert_stays_at_work(self, repo, *decision):
-        job = settle(f"ticket-{T1}", repo)
+        job = settle(f"ticket-{self.tid}", repo)
         def of_ticket():
             return {jid: state for jid, state in self.states().items() if "/ticket-" in jid}
         self.assertEqual(of_ticket(), {job: "ready"})
@@ -510,12 +661,15 @@ class TwoRepositories(Factory, HookSteps, FixStatusHome):
         self.assertEqual(self.ledger(*decision).returncode, 0)
         self.assertEqual(of_ticket(), {job: "running"})
 
-    def test_a_hook_that_is_due_or_outdated_is_a_job_of_the_same_case(self):
+    def offer_note(self):
         write_skills(self.home, "example-note")
         self.config["hooks"] = {"note": {"when": "answer", "kinds": ["status_mismatch"], "option": "Leave a note",
                                          "skill": "example-note"}}
         self.write_config()
-        job = settle(f"ticket-{T1}", SECOND)
+
+    def test_a_hook_that_is_due_or_outdated_is_a_job_of_the_same_case(self):
+        self.offer_note()
+        job = settle(f"ticket-{self.tid}", SECOND)
         run = self.answer(self.assert_one_job_until_answered(SECOND), "note")
         self.assertEqual(self.states(), {job: "ready"})
         self.take(job)
@@ -529,6 +683,23 @@ class TwoRepositories(Factory, HookSteps, FixStatusHome):
         self.assertEqual(self.states(), {job: "ready"})
         self.take(job)
         self.assertEqual(list(self.claim()), [f"hook_outdated:{run}"])
+
+    def test_a_hook_after_a_write_is_a_job_of_the_same_case(self):
+        write_skills(self.home, "example-tell")
+        self.config["hooks"] = {"tell": {"when": "after_write", "kinds": ["status_mismatch"], "skill": "example-tell"}}
+        self.write_config()
+        self.gh["items"] = [in_second(pr(2, state="MERGED", merged_at=MERGED))]
+        job = settle(f"ticket-{self.tid}", SECOND)
+        self.assertEqual(self.states(), {job: "ready"})
+        self.assertEqual(self.written(), [{"id": self.tid, "status": "Done"}])
+        self.take(job)
+        self.assertEqual([e["kind"] for e in self.claim().values()], ["hook_due"])
+
+
+class TwoRepositoriesOtherTracker(TwoRepositories):
+    """The same with a ticket id that is not Notion's."""
+
+    TICKET = "eng-123"
 
 
 class Answered(Factory, HookHome):

@@ -54,33 +54,65 @@ pub fn Scan.parse(text: str) -> Scan fails { BadValue } {
 pub struct Failure {
     pub why: str
     pub fix: str
+    /// How long the server waited, when no answer came in that time.
+    pub waited_seconds: Option<i64> = .None
 }
 
-/// When the last scan failed, everything but `failure` is from the last one that did not.
+/// The last time that a station did not answer in time.
+@derive(Copy, Eq, std.Json)
+pub struct TimedOut {
+    pub at_seconds: i64
+    pub waited_seconds: i64
+    /// Whether its bot was told, so that the owner hears of it once.
+    pub told: bool
+}
+
+/// A station that answers in time only now and then is one case, and not a new one each time.
+const TIMED_OUT_FOR: i64 = 24 * 3600
+
+priv fn TimedOut.after(before: Option<TimedOut>, waited_seconds: Option<i64>, at_seconds: i64) -> Option<TimedOut> {
+    let recent = before is .Some(b) && at_seconds - b.at_seconds < TIMED_OUT_FOR
+    let .Some(waited) = waited_seconds else { return if recent { before } else { .None } }
+    let told = recent && before is .Some(b) && b.told && b.waited_seconds == waited
+    .Some(TimedOut { at_seconds, waited_seconds: waited, told })
+}
+
+/// When the last scan failed, everything but `asked_at_seconds`, `failure`, and `timed_out` is from the last one that did not.
 @derive(Eq, std.Json)
 pub struct StationJobs {
     pub station: Station
     pub bot: str
-    /// When the scan started. 0: there was none yet.
+    /// When the last scan started. 0: there was none yet.
+    pub asked_at_seconds: i64
+    /// The same for the last one that did not fail.
     pub read_at_seconds: i64
     pub max_workers: i64
     /// The workers that run for this station of this bot, also for other repositories.
     pub running: i64
     pub jobs: Vec<Job>
     pub failure: Option<Failure>
+    pub timed_out: Option<TimedOut>
 }
 
-pub fn StationJobs.of(assignment: Assignment, repository: Repository, scan: Scan, read_at_seconds: i64) -> StationJobs {
-    let running = [j.id.clone() for j in scan.jobs if j.state == .Running && j.needs_worker]
-    StationJobs {
-        station: assignment.station
-        bot: assignment.bot.id.clone()
-        read_at_seconds
-        max_workers: scan.max_workers
-        running: running.len().to_i64()
-        jobs: [j.clone() for j in scan.jobs if belongs_to(j, repository)]
-        failure: .None
+/// What is known of the station after the answer, for the box with this repository.
+pub fn StationJobs.after(before: StationJobs, answer: Answer, repository: Repository) -> StationJobs {
+    let now = before.clone()
+    now.asked_at_seconds = answer.read_at_seconds
+    match answer.scan {
+        .Ok(scan) => {
+            now.read_at_seconds = answer.read_at_seconds
+            now.max_workers = scan.max_workers
+            now.running = [j.id.clone() for j in scan.jobs if j.state == .Running && j.needs_worker].len().to_i64()
+            now.jobs = [j.clone() for j in scan.jobs if belongs_to(j, repository)]
+            now.failure = .None
+            now.timed_out = TimedOut.after(before.timed_out, .None, answer.read_at_seconds)
+        }
+        .Err(failure) => {
+            now.failure = .Some(failure.clone())
+            now.timed_out = TimedOut.after(before.timed_out, failure.waited_seconds, answer.read_at_seconds)
+        }
     }
+    now
 }
 
 /// A job without a repository belongs to every box of its station and bot, so that none is lost.
@@ -90,7 +122,17 @@ priv fn belongs_to(job: Job, repository: Repository) -> bool {
 
 pub fn StationJobs.unread(assignment: Assignment) -> StationJobs {
     let bot = assignment.bot.id.clone()
-    StationJobs { station: assignment.station, bot, read_at_seconds: 0, max_workers: 0, running: 0, jobs: [], failure: .None }
+    StationJobs {
+        station: assignment.station
+        bot
+        asked_at_seconds: 0
+        read_at_seconds: 0
+        max_workers: 0
+        running: 0
+        jobs: []
+        failure: .None
+        timed_out: .None
+    }
 }
 
 @derive(Eq, std.Json)
@@ -124,27 +166,25 @@ pub struct Answer {
 pub fn BoxJobs.with(saved: Option<BoxJobs>, config: Config, answer: Answer) -> BoxJobs {
     let stations: Vec<StationJobs> = []
     for a in config.assignments {
-        let jobs = BoxJobs.before(saved, a, config.repository)
-        if a == answer.assignment {
-            match answer.scan {
-                .Ok(found) => jobs = StationJobs.of(a, config.repository, found, answer.read_at_seconds),
-                .Err(failure) => jobs.failure = .Some(failure.clone()),
-            }
-        }
-        stations.push(jobs)
+        let before = BoxJobs.before(saved, a, config.repository)
+        stations.push(if a.is_same(answer.assignment) { before.after(answer, config.repository) } else { before })
     }
     BoxJobs { repository: config.repository.full_name(), stations }
 }
 
-/// A box as the order sees it: one entry in `stations` for each station of the config in force.
+/// A box as the order sees it: one entry in `assignments` and in `stations` for each station of the config in force.
 pub struct BoxView {
     pub name: str
     pub paused: bool
+    pub assignments: Vec<Assignment>
     pub stations: Vec<StationJobs>
 }
 
 pub fn BoxView.of(name: str, paused: bool, config: Option<Config>, saved: Option<BoxJobs>) -> BoxView {
-    let view = BoxView { name: name.clone(), paused, stations: [] }
-    if config is .Some(right) { view.stations = [BoxJobs.before(saved, a, right.repository) for a in right.assignments] }
+    let view = BoxView { name: name.clone(), paused, assignments: [], stations: [] }
+    if config is .Some(right) {
+        view.assignments = right.assignments.clone()
+        view.stations = [BoxJobs.before(saved, a, right.repository) for a in right.assignments]
+    }
     view
 }

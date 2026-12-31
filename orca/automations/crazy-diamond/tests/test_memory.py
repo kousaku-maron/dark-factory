@@ -25,7 +25,8 @@ class Memory(BotHome):
         self.assertEqual([r["to"] for r in self.route_all()], ["queue"] * 3)
 
     def start(self):
-        return [int(record["key"].split("#")[1]) for record in self.start_all()]
+        with self.machine.time_flies():
+            return [int(record["key"].split("#")[1]) for record in self.start_all()]
 
     def tick(self, minutes=1):
         """That much later: the precheck, and the agent when it wakes. Returns the PRs that got a worker, or None when
@@ -42,15 +43,19 @@ class Memory(BotHome):
     def states(self):
         return [self.state_file("workers.json")[f"{REPO}#{n}"]["state"] for n in (1, 2, 3)]
 
-    def test_with_room_they_start_one_by_one_up_to_the_limit(self):
+    def test_with_room_one_agent_run_starts_them_a_minute_apart_up_to_the_limit(self):
         self.write_config(dict(base_config(), max_parallel_workers="2"))
-        self.assertEqual(self.start(), [1])
-        self.assertEqual(self.tick(), [2])
+        self.assertEqual(self.start(), [1, 2])
         self.assertIsNone(self.tick())
         self.assertEqual(self.states(), ["running", "running", "queued"])
 
+    def test_a_worker_that_another_automation_just_started_does_not_cost_the_run(self):
+        self.machine.later(120)  # the turn that the precheck kept is over
+        self.machine.another_starts()
+        self.assertEqual(self.start(), [1, 2, 3])
+
     def test_without_room_they_stay_queued_and_wake_no_agent_until_there_is_room(self):
-        self.assertEqual(self.start(), [1])
+        self.assertEqual(self.run_script("state.py", "next").returncode, 0)
         self.machine.memory(2.9)
         for _ in range(3):  # its worker still runs, so no time makes it start another one
             self.assertIsNone(self.tick(minutes=20))
@@ -61,7 +66,7 @@ class Memory(BotHome):
         self.machine.memory(8, pressure=20)
         self.assertIsNone(self.tick())
         self.machine.memory(3.1)
-        self.assertEqual(self.tick(), [2])
+        self.assertEqual(self.tick(), [2, 3])
         self.assertIn("less than 3 GB of memory is free 3", self.machine.report())
 
     def test_next_says_why_it_starts_none(self):
@@ -79,7 +84,7 @@ class Memory(BotHome):
 
     def test_when_none_runs_one_starts_after_half_an_hour_also_without_room(self):
         self.machine.memory(1)
-        self.assertEqual(self.start(), [])
+        self.assertEqual(self.start_all(), [])
         self.assertIsNone(self.tick(minutes=29))
         self.assertEqual(self.tick(), [1])
         self.assertIsNone(self.tick(minutes=60))

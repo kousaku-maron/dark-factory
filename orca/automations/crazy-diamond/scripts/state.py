@@ -15,8 +15,9 @@
                                                                   worker's record is gone by now: route it again
     state.py [--home DIR] next [--agent ID]                        starts the oldest queued PR that may start, if a
                                                                   slot is free and machine_gate.py says that a worker
-                                                                  may start; outlook.py says which PR may, and
-                                                                  chosen.json, when there is one, which of them does
+                                                                  may start; waits up to 90 seconds while another one
+                                                                  has only just started; outlook.py says which PR may,
+                                                                  and chosen.json, when there is one, which of them does
     state.py [--home DIR] started <pr key> --run R --dispatch D [--item N]
                                                                   records a running worker's dispatch and item;
                                                                   exit 1 when run R is no longer the PR's worker,
@@ -137,6 +138,7 @@ import verifier_questions
 import verifier_triage
 import worker_queue
 import worker_runs
+import worker_turn
 
 USAGE = __doc__.split("\n\n", 1)[1]
 DURATION_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
@@ -256,6 +258,18 @@ def read_quota_before_lock(cfg, home, agent):
         raise SystemExit(10) from None
 
 
+def ready_prs(queue, chosen):
+    """The PRs of Outlook.queue() that may start, oldest first. chosen: chosen.json, or None when there is none."""
+    return [k for k, blocker in queue if blocker is None and (chosen is None or k in chosen["prs"])]
+
+
+def wait_for_turn(cfg, state):
+    """When a PR may start. dark-factory gives it to no other run for 15 minutes."""
+    board = outlook.load(cfg, state, state_files.utcnow())
+    if ready_prs(board.queue(), state_files.read_json(state.chosen)) and board.running() < cfg.max_parallel_workers:
+        worker_turn.wait_for_turn(cfg.state_dir)
+
+
 def next_worker(cfg, state, writer, home, agent=None):
     """Marks the oldest queued PR that may start running and prints its record, with the head and base the precheck
     last read; exit 1 when none is queued, no slot is free, no queued PR may start, or machine_gate.py says to wait. While
@@ -268,7 +282,7 @@ def next_worker(cfg, state, writer, home, agent=None):
         print("no PR is queued", file=sys.stderr)
         return 1
     chosen = state_files.read_json(state.chosen)
-    ready = [k for k, blocker in queue if blocker is None and (chosen is None or k in chosen["prs"])]
+    ready = ready_prs(queue, chosen)
     if not ready or board.running() >= cfg.max_parallel_workers:
         waits = {**board.waiting(), **{k: "ready: waits until dark-factory chooses it" for k, blocker in queue
                                        if blocker is None and k not in ready}}
@@ -502,6 +516,7 @@ def run_command(argv):
             cfg = load_config(home)
             state = state_files.State(cfg.state_dir)
             read_quota_before_lock(cfg, home, agent)
+            wait_for_turn(cfg, state)
             with outlook.recording(home, state) as writer:
                 return next_worker(cfg, state, writer, home, agent=agent)
     if cmd == "hold":

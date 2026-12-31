@@ -907,7 +907,9 @@ def stamp():
 
 
 class FixStatusHome(BotHome):
-    """A baseline with T1 linked to a draft PR, and the steps the status tests take."""
+    """A baseline with a ticket linked to a draft PR, and the steps the status tests take."""
+
+    TICKET = T1  # its id as the tracker writes it
 
     def setUp(self):
         super().setUp()
@@ -915,7 +917,7 @@ class FixStatusHome(BotHome):
         self.write_config()
         self.tracker["self"] = "AAAAAAAA-" + "a" * 24  # get-self spells it with dashes and capitals
         self.gh["items"] = [pr(2, draft=True)]
-        self.tracker["tickets"] = [ticket(T1, "In progress", urls=[gh_url(2)])]
+        self.tracker["tickets"] = [ticket(self.TICKET, "In progress", urls=[gh_url(2)])]
         self.baseline()  # the run records the status it saw: In progress
 
     def set_fix(self, **modes):
@@ -934,14 +936,14 @@ class FixStatusHome(BotHome):
         """A person sets the status: the ticket shows it, and the version history has the edit. With OWNER and not by
         hand, it is a write of harvest's that landed."""
         t = self.tracker["tickets"][0]
-        self.tracker.setdefault("edits", []).append({"id": T1, "at": stamp(), "by": by, "from": t["status"],
+        self.tracker.setdefault("edits", []).append({"id": self.TICKET, "at": stamp(), "by": by, "from": t["status"],
                                                      "status": status, "by_hand": by_hand})
         t["status"] = status
 
     def edit_title(self, by, by_hand=True):
         """A person edits another property: the version history has the edit, with no status change. A hook's skill
         edits as the owner through an MCP client: not by hand."""
-        self.tracker.setdefault("edits", []).append({"id": T1, "at": stamp(), "by": by, "by_hand": by_hand})
+        self.tracker.setdefault("edits", []).append({"id": self.TICKET, "at": stamp(), "by": by, "by_hand": by_hand})
 
     def landed(self, status):
         """harvest's write shows on the ticket; the fake's version history already has it as the owner's edit."""

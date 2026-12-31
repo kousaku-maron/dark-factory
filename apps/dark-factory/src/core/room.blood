@@ -70,7 +70,8 @@ pub struct Line {
     place: Waiting
     no_room: Waiting
     first_answer: Option<bool>
-    refused: bool
+    /// A bot has a job for a worker that it has not started yet.
+    outstanding: bool
     short: bool
 }
 
@@ -88,7 +89,7 @@ pub fn Line.of(turn: Turn, machine: Machine, boxes: Vec<BoxView>, handed: Vec<Ha
         place: our_place(turn.waiting, now)
         no_room: our_place(turn.no_room, now)
         first_answer: .None
-        refused: false
+        outstanding: ![h.id.clone() for h in handed if h.needs_worker && h.is_outstanding()].is_empty()
         short: false
     }
 }
@@ -102,7 +103,6 @@ pub fn Line.ask(mut l: Line) -> Verdict {
     let answer = l.decide()
     let yes = answer is .Start(_)
     if l.first_answer.is_none() { l.first_answer = .Some(yes) }
-    l.refused = !yes
     if yes {
         l.expected += 1
         l.idle = false
@@ -145,6 +145,7 @@ priv fn Line.is_first(l: Line) -> bool {
 
 /// What the file has to hold after the pass, or None when it stays as it is.
 pub fn Line.left(l: Line, asker: Asker) -> Option<Turn> {
+    // The worker of a job that went out still has to ask machine_gate.py, which would refuse it while we wait in front of it.
     let enters = match (asker, l.first_answer) {
         (.Look, _) => return .None,
         // The bot comes for the job later. Until it does, our last ask gets older and holds the others up no longer than 5 minutes.
@@ -152,8 +153,8 @@ pub fn Line.left(l: Line, asker: Asker) -> Option<Turn> {
         // Another bot may still want the room that this one does not ask for.
         (.Bot, .None) => return .None,
         (.Server, .None) => false,
-        (.Server, .Some(false)) => true,
-        (.Bot, .Some(_)) => l.refused,
+        (.Bot, .Some(true)) => false,
+        (_, .Some(false)) => !l.outstanding,
     }
     let was_there = l.turn.waiting.contains(OUR_NAME) || l.turn.no_room.contains(OUR_NAME)
     if !enters && !was_there { return .None }

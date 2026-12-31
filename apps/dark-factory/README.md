@@ -62,11 +62,11 @@ Run `setup.sh` again after you pull a change, or whenever something is missing. 
 | `status [name]` | Shows when the server last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
 | `resume <name>` | Lets the box hand out jobs |
 | `pause <name>` | Stops that. Jobs that a bot already has go on |
-| `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. With `--peek` it only looks and changes nothing |
+| `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). With `--peek` it only looks and changes nothing |
 | `setup` | Installs the running program, registers the service, and starts it. `setup.sh` builds the program and then calls this |
 | `serve` | The server. systemd runs it, not you |
 
-The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when no job may start now, so `job next --peek` works as the precheck of an Automation.
+The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation.
 
 ## The settings of a box
 
@@ -79,21 +79,25 @@ stations:
   aerosmith:
   moody-blues: {bot: "bot:other"}
   crazy-diamond:
+  harvest: {every: 15m, timeout: 10m}
 ```
 
 | Item | What it is |
 |---|---|
 | `repository` | The repository on GitHub |
 | `bot` | The bot in charge of every station that names no other |
-| `stations` | The stations of the box: `aerosmith`, `moody-blues`, `crazy-diamond`, `harvest`, `sticky-fingers`. A station you leave out does not run. `bot` under a station puts another bot in charge of it |
+| `stations` | The stations of the box: `aerosmith`, `moody-blues`, `crazy-diamond`, `harvest`, `sticky-fingers`. A station you leave out does not run |
+| `bot` under a station | Another bot that is in charge of it |
+| `every` under a station | How often the server asks it for its jobs. `1m` when you write none |
+| `timeout` under a station | How long the server waits for its answer. When you write none, `5m` for harvest, `2m` for aerosmith, and `1m` for the others |
 
-There are no other items yet, and one that the server does not know counts as a mistake.
+`every` and `timeout` take a whole number and `s`, `m`, or `h`, from `1s` to `24h`. There are no other items yet, and one that the server does not know counts as a mistake.
 
 The server reads the file again every minute. **When the file has a mistake, the server goes on with the last right settings**, also after a restart, and `status` shows the file, the line, and what to write. A box that never had right settings does not run.
 
 ## The jobs of a box
 
-Once a minute the server asks each station of the box for its jobs, and `status` shows them:
+The server asks each station of the box for its jobs, once a minute unless you [set another interval](#the-settings-of-a-box), and `status` shows them:
 
 ```text
 my-app
@@ -112,7 +116,7 @@ my-app
         crazy-diamond  fix     PR #41      waiting  12 min  crazy-diamond fix of PR #40 goes first
         moody-blues    verify  PR #40      waiting  5 min   crazy-diamond fix of PR #40 goes first
         moody-blues    verify  PR #51      waiting  5 min   its checks still run
-        harvest        cannot be read, last read 88 s ago
+        harvest        cannot be read, asked 5 s ago, last read 88 s ago
 
 Problems:
 - my-app: the jobs of harvest cannot be read: scripts/harvest/jobs.py ended with exit code 1: the settings cannot be read.
@@ -128,9 +132,19 @@ Problems:
 
 The time is since when the job is in this state. Jobs that ended are not in the list.
 
-The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan` in the home of the bot in charge, `~/.orca/bots/<name>/`, which it finds by the `id` in `bot.json`. It asks a station of a bot once a minute, also when several boxes have it, and the answer goes to all of them. While all these boxes are paused, it adds `--look`, and then the station writes nothing.
+The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan` in the home of the bot in charge, `~/.orca/bots/<name>/`, which it finds by the `id` in `bot.json`. When several boxes have the same station of the same bot, it asks once, and the answer goes to all of them. While all these boxes are paused, it adds `--look`, and then the station writes nothing.
 
-**When a station fails, `status` shows its reason, and none of its jobs start until it answers again.** The other stations go on. The server asks them one after the other, waits up to 60 seconds for each, and saves each answer at once. When many do not answer, a round takes longer than a minute, and the next one starts right after it. A job does not start from an answer that is 5 minutes old, so after such a long round it waits until its station answers again.
+**When a station fails, `status` shows its reason, and none of its jobs start until it answers again.** The other stations go on.
+
+### How often and how long
+
+The server asks the stations side by side and saves each answer at once, so a slow one holds up no other. It never asks a station of a bot again before the last question has ended. For boxes that share a station of a bot, the shortest `every` and the longest `timeout` that they set count. After a start it asks every station at once.
+
+**When a station does not answer within its `timeout`, you get an Orca item that needs you, with a longer `timeout` to set.** The bot in charge writes it, because `job next` hands it that message, also when no job may start. You hear of the same `timeout` once. You hear of it again when a new `timeout` is too short too, or when the station was in time for a day in between. A paused box sends no message, and `status` shows the problem in any case.
+
+With a longer `every`, the server also learns later that a job started or ended, so the next job of that station starts later.
+
+An answer counts until the next one must be there: `every`, twice the `timeout`, and 2 minutes after the question. That is 5 minutes for `1m` and `1m`. No job starts from an older answer.
 
 ## Which job starts next
 
@@ -143,9 +157,9 @@ These rules look only at what a station says about a job, never at which station
 5. Of the jobs that are left, the one with the smaller priority number goes first, then the one that has waited longer. The station sets the priority: repair a broken pull request or merge one that you allowed, then verify or ask you about a merge, then sort what is left after a merge, then fix new issues.
 6. A job that needs a worker also waits for a free place at its station and for room on the PC.
 
-There is one line for the room on the PC, for all boxes and for the workers that you start by hand with [`machine_gate.py`](../../orca/README.md). The limits are the same as there. The memory of a new worker shows only after a while, so each job that was just handed out counts as 3 GB.
+There is one line for the room on the PC, for all boxes and for the workers that you start by hand with [`machine_gate.py`](../../orca/README.md). The limits are the same as there. The memory of a new worker shows only after a while, so each job that was just handed out counts as 3 GB. While a bot has not started a job that it got, `dark-factory` keeps no place in the line for the jobs that are left, because that place would hold up the worker of that job. They line up again once the station shows that it started.
 
-**A job goes out once.** `job next` notes the job before it hands it over, and it does not offer it again until the station shows that the job ended. If the command dies before the bot gets the job, the next call offers the job again. If the bot does not start a job within 15 minutes, it goes back in the line. Until a bot has started the last jobs of a station, it gets no more of that station.
+**A job goes out once.** `job next` notes the job before it hands it over, and it does not offer it again until the station shows that the job ended. If the command dies before the bot gets the job, the next call offers the job again. If the bot does not start a job within 15 minutes, it goes back in the line. That takes as much longer as [an answer of the station counts](#how-often-and-how-long), so 20 minutes for `1m` and `1m`, because only a later answer can show that the job did not start. Until a bot has started the last jobs of a station, it gets no more of that station.
 
 `~/.dark-factory/factories/<name>/log.jsonl` has a line for each job that went out, with the reason, and for each that a station refused or that went back in the line.
 
@@ -153,10 +167,10 @@ There is one line for the room on the PC, for all boxes and for the workers that
 
 1. Look at `status` for a while. The box is paused, so its order is only what it would do.
 2. Turn off the Automations of the stations, so that no job starts twice.
-3. Give each bot of the box one Automation that asks for work: its precheck is `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek`, and its agent runs the same command without `--peek` and follows the line that it prints.
+3. Give each bot of the box one Automation that asks for work: its precheck is `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek`, and its agent runs the same command without `--peek` and does what it prints.
 4. Run `~/.dark-factory/bin/dark-factory resume <name>`.
 
-To go back, run `pause <name>`, wait two minutes, and then turn the Automations of the stations on again. A look at the stations that began before the pause can still write their records until it ends.
+To go back, run `pause <name>`, wait as long as the longest `timeout` of its stations, which is 5 minutes when you set none, and then turn the Automations of the stations on again. A look at the stations that began before the pause can still write their records until it ends.
 
 ## What is on the PC
 
@@ -165,14 +179,14 @@ To go back, run `pause <name>`, wait two minutes, and then turn the Automations 
 | `~/.dark-factory/bin/dark-factory` | `setup` |
 | `~/.dark-factory/factories/<name>/config.yaml` | You |
 | `~/.dark-factory/state.json` | The server, after each answer: when it last ran, the last right settings of each box, and whether it could read the repository |
-| `~/.dark-factory/factories/<name>/jobs.json` | The server, after each answer: what each station said |
+| `~/.dark-factory/factories/<name>/jobs.json` | The server, each time a station answers or fails to: what it said. `job next`: that the bot was told of a late station |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
 | `~/.dark-factory/handed.json` | `job next` and the server: the jobs that went out and do not show at their station yet |
 | `/tmp/dark-factory-gate-<user ID>/worker-turn` | The line for workers, which `machine_gate.py` uses too |
 | `~/.config/systemd/user/dark-factory.service` | `setup` |
 
-- The server keeps nothing in memory from one minute to the next, so you can stop it at any time. systemd starts it again when it dies.
+- The server keeps in memory only when it asked which station, and asks them all after a start, so you can stop it at any time. systemd starts it again when it dies.
 - It opens no port. It only reads from GitHub, through `gh`. In the homes of the bots, only the `jobs.py` of the stations writes.
 - The server finds `python3`, `gh`, `git`, and `orca` on the `PATH` that you had when you ran `setup`.
 - `setup` turns on [lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) for your user, so that the server starts with the PC and not when you log in. On WSL2, it starts with the Linux distribution, which Windows starts only when something uses it.

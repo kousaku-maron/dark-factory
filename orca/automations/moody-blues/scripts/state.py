@@ -2,7 +2,9 @@
 """The state and immutable verification artifacts of moody-blues.
 
     state.py [--home DIR] next                                     starts the next PR of pending.json if a slot is free
-                                                                   and machine_gate.py says that a worker may start
+                                                                   and machine_gate.py says that a worker may start;
+                                                                   waits up to 90 seconds while another one has only
+                                                                   just started
     state.py [--home DIR] started <pr key> --run R --dispatch D [--item N]
                                                                    records a running worker's dispatch and item; exit 1
                                                                    when run R is no longer the PR's worker, which must
@@ -49,6 +51,7 @@ import state_files
 import state_writer
 import verification_artifacts
 import worker_runs
+import worker_turn
 from report_to import GITHUB
 
 USAGE = __doc__.split("\n\n", 1)[1]
@@ -57,6 +60,26 @@ USAGE = __doc__.split("\n\n", 1)[1]
 def emit(data):
     print(json.dumps(data, ensure_ascii=False, indent=2))
     return 0
+
+
+def running_count(workers):
+    return sum(r["state"] == state_files.RUNNING for r in workers.values())
+
+
+def to_start(pending, workers, artifacts_dir):
+    """The PRs of pending.json that still need a worker, in its order."""
+    return [pr for pr in pending["prs"]
+            if (workers.get(pr["key"]) or {}).get("state") != state_files.RUNNING and not os.path.lexists(
+                artifact_store.artifact_path(artifacts_dir, pr["repo"], pr["number"], pr["head_sha"]))]
+
+
+def wait_for_turn(state, artifacts_dir):
+    """When a PR may start. dark-factory gives it to no other run for 15 minutes."""
+    pending, workers = state_files.read_json(state.pending), state_files.read_json(state.workers) or {}
+    if pending is None or pending.get("missing_skills") or pending.get("outlook_unreadable"):
+        return
+    if to_start(pending, workers, artifacts_dir) and running_count(workers) < pending["max_parallel_workers"]:
+        worker_turn.wait_for_turn(state.dir)
 
 
 def next_worker(state, writer, artifacts_dir):
@@ -71,34 +94,30 @@ def next_worker(state, writer, artifacts_dir):
     if pending.get("outlook_unreadable"):
         return emit({"outlook_unreadable": pending["outlook_unreadable"]})
     workers = state_files.read_json(state.workers) or {}
-    running = sum(r["state"] == state_files.RUNNING for r in workers.values())
-    prs, why = pending["prs"], "every pending PR has a worker or an artifact"
-    while prs:
-        pr, record = prs[0], workers.get(prs[0]["key"]) or {}
-        artifact = artifact_store.artifact_path(artifacts_dir, pr["repo"], pr["number"], pr["head_sha"])
-        if record.get("state") == state_files.RUNNING or os.path.lexists(artifact):
-            prs.pop(0)
-            continue
-        if running >= pending["max_parallel_workers"]:
-            why = f"all {running} worker slots are busy; {len(prs)} PRs wait for the next precheck"
-            break
+    running, prs, why = running_count(workers), to_start(pending, workers, artifacts_dir), None
+    if not prs:
+        why = "every pending PR has a worker or an artifact"
+    elif running >= pending["max_parallel_workers"]:
+        why = f"all {running} worker slots are busy; {len(prs)} PRs wait for the next precheck"
+    else:
         gate = machine_gate.ask_for_worker(machine_gate.START, state.dir, idle=not running)
         if not gate.start:
             why = f"{gate}; {len(prs)} PRs wait for the next precheck"
-            break
-        prs.pop(0)
-        failures = record.get("failures", 0) if record.get("head_sha") == pr["head_sha"] else 0
-        run = worker_runs.new_run()
-        workers[pr["key"]] = {
-            "state": state_files.RUNNING, "run": run, "head_sha": pr["head_sha"], "base_sha": pr["base_sha"],
-            "url": pr["url"], "item": None, "dispatch": None, "failures": failures, "started_at": state_files.now_iso()}
-        writer.write_workers(workers)
-        writer.write_pending(pending)
-        return emit({**pr, "run": run, **{k: pending[k] for k in ("skills", "worker_model", "worker_start_args")
-                                          if k in pending}})
-    writer.write_pending(None)
-    print(why, file=sys.stderr)
-    return 1
+    if why:
+        writer.write_pending(None)
+        print(why, file=sys.stderr)
+        return 1
+    pr, pending["prs"] = prs[0], prs[1:]
+    record = workers.get(pr["key"]) or {}
+    failures = record.get("failures", 0) if record.get("head_sha") == pr["head_sha"] else 0
+    run = worker_runs.new_run()
+    workers[pr["key"]] = {
+        "state": state_files.RUNNING, "run": run, "head_sha": pr["head_sha"], "base_sha": pr["base_sha"],
+        "url": pr["url"], "item": None, "dispatch": None, "failures": failures, "started_at": state_files.now_iso()}
+    writer.write_workers(workers)
+    writer.write_pending(pending)
+    return emit({**pr, "run": run, **{k: pending[k] for k in ("skills", "worker_model", "worker_start_args")
+                                      if k in pending}})
 
 
 def started(state, writer, key, run, dispatch, item):
@@ -432,6 +451,7 @@ def run_command(argv):
     originals_dir = os.path.join(home, moody_blues.ORIGINALS_DIR)
 
     if cmd == "next" and not args:
+        wait_for_turn(state, artifacts_dir)
         with state_writer.locked(state) as writer:
             return next_worker(state, writer, artifacts_dir)
     if cmd == "started" and args:
