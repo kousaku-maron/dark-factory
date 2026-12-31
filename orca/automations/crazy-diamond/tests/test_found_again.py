@@ -1,0 +1,145 @@
+"""A finding that was recorded as fixed and that a later verification raises again: it goes to a worker once more, with
+what was recorded, until the round limit stops it.
+"""
+import json
+import unittest
+
+from test_crazy_diamond import REPO, check, pr_node
+from test_verifier_questions import CRASH, RENAME, SHA1, SHA2, SHA3, SPLIT, QuestionHome, fp, record
+
+KEY = f"{REPO}#1"
+SHA4 = "4" * 40
+# Of the verifications, by commit. The tests record right now, which is between the first and the others.
+CREATED = {SHA1: "2026-12-20T10:00:00Z", SHA2: "2100-01-01T00:00:00Z", SHA3: "2100-01-02T00:00:00Z",
+           SHA4: "2100-01-03T00:00:00Z"}
+
+
+class FoundAgain(QuestionHome):
+    def setUp(self):
+        super().setUp()
+        self.configure(publish_commit_status="true")
+
+    def at(self, sha, *findings, **fields):
+        """PR 1 is at sha, and its verification has these findings, each a summary of a suggestion or (summary, severity)."""
+        self.verify(sha, *((f, "suggestion") if isinstance(f, str) else f for f in findings),
+                    **{"created_at": CREATED[sha], **fields})
+        self.set_prs(pr_node(1, sha=sha, checks=[check("ci", "SUCCESS")]))
+
+    def worker(self, sha, *records, pushes):
+        """The precheck wakes the agent for the verification of sha, and its worker records this and pushes that commit.
+        Returns the detail of the event the worker got."""
+        r = self.precheck()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.route_all()
+        [rec] = self.start_all()
+        self.round(records=records, sha=sha)
+        self.state_py("done", KEY, "--head-sha", pushes)
+        [event] = rec["events"]
+        self.assertEqual((event["kind"], event["detail"]["sha"]), ("verifier", sha))
+        return event["detail"]
+
+    def fixed_once(self, *findings):
+        """A worker fixed these findings of SHA1 with SHA2."""
+        self.at(SHA1, *findings)
+        summaries = [f if isinstance(f, str) else f[0] for f in findings]
+        self.worker(SHA1, *(record(s, commit_sha=SHA2, reason="名前を直した") for s in summaries), pushes=SHA2)
+
+    def before(self, finding):
+        found = finding["fixed_before"]
+        return finding["summary"], found["commit_sha"], found["reason"]
+
+    def status(self):
+        self.precheck()
+        self.precheck()
+        with open(self.fixture) as f:
+            [node] = [n for n in json.load(f)["prs"] if n["number"] == 1]
+        return next((c["state"].lower(), c["description"])
+                    for c in node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"]
+                    if c.get("context") == "crazy-diamond")
+
+    def test_it_goes_to_a_worker_again_with_what_was_recorded(self):
+        self.fixed_once(RENAME, SPLIT)
+        self.at(SHA2, RENAME, SPLIT, CRASH)
+        [event] = self.events()
+        *again, new = event["detail"]["suggestions"]
+        self.assertEqual([self.before(f) for f in again], [(s, SHA2, "名前を直した") for s in (RENAME, SPLIT)])
+        self.assertEqual(new["summary"], CRASH)
+        self.assertNotIn("fixed_before", new)
+        self.assert_quiet()
+
+    def test_a_blocking_one_says_the_same(self):
+        self.fixed_once((CRASH, "blocking"))
+        self.at(SHA2, (CRASH, "blocking"))
+        [event] = self.events()
+        self.assertEqual([self.before(f) for f in event["detail"]["blocking"]], [(CRASH, SHA2, "名前を直した")])
+
+    def test_a_later_commit_counts_when_the_one_of_the_fix_was_not_verified(self):
+        self.fixed_once(RENAME)
+        self.at(SHA3, RENAME)
+        [event] = self.events()
+        self.assertEqual([self.before(f) for f in event["detail"]["suggestions"]], [(RENAME, SHA2, "名前を直した")])
+
+    def test_a_verification_from_before_the_fix_does_not_count(self):
+        """The owner's answer brought the fix, and the PR was verified in between."""
+        self.fixed_once(RENAME)
+        self.at(SHA3, RENAME, created_at="2026-12-21T10:00:00Z")
+        self.assert_quiet()
+
+    def test_a_declined_one_stays_declined(self):
+        self.at(SHA1, RENAME, SPLIT)
+        self.worker(SHA1, record(RENAME, "wontfix"), record(SPLIT, "false_positive"), pushes=SHA2)
+        self.at(SHA2, RENAME, SPLIT)
+        self.assert_quiet()
+
+    def test_a_worker_that_declines_it_settles_it_for_both_bots(self):
+        self.fixed_once(RENAME)
+        self.at(SHA2, RENAME)
+        self.assertEqual([self.before(f) for f in self.worker(SHA2, record(RENAME, "wontfix"), pushes=SHA2)["suggestions"]],
+                         [(RENAME, SHA2, "名前を直した")])
+        self.assert_quiet()
+        self.assertEqual(self.state_file("outlook.json")["decided"], {KEY: {fp(RENAME): "suggestion"}})
+        self.at(SHA3, RENAME)
+        self.assert_quiet()
+        self.assertEqual(self.status()[0], "success")
+
+    def test_a_round_has_to_say_what_became_of_it(self):
+        self.fixed_once(RENAME)
+        self.at(SHA2, RENAME)
+        self.events()
+        self.assertIn(RENAME, self.round(sha=SHA2, code=2).stderr)
+
+    def test_the_same_fix_is_no_answer(self):
+        self.fixed_once(RENAME)
+        self.at(SHA3, RENAME)
+        self.events()
+        logs = self.logs()
+        for commit in (SHA2, SHA3):
+            with self.subTest(commit=commit):
+                self.assertIn("still found it", self.round(records=[record(RENAME, commit_sha=commit)], sha=SHA3, code=2).stderr)
+        self.assertEqual(self.logs(), logs)
+        self.round(records=[record(RENAME, commit_sha=SHA4)], sha=SHA3)
+
+    def test_the_round_limit_stops_it_as_any_suggestion(self):
+        self.fixed_once(RENAME)
+        self.at(SHA2, RENAME)
+        self.worker(SHA2, record(RENAME, commit_sha=SHA3), pushes=SHA3)
+        self.at(SHA3, RENAME)
+        self.assert_quiet()
+        self.assert_quiet()
+        self.assertEqual([e["disposition"] for e in self.triage()], ["fixed", "fixed", "not_triaged"])
+        self.assertIn("AI は、直した後にまた見つかったこの指摘をまだ見ていない。", self.reports()[-1]["body"])
+        self.assertEqual(self.status(), ("success", "残っているものはありません（対応していない提案 1 件）"))
+        self.state_py("reset-rounds", KEY)
+        [event] = self.events()
+        self.assertEqual([self.before(f)[:2] for f in event["detail"]["suggestions"]], [(RENAME, SHA3)])
+
+    def test_only_suggestions_issue_leaves_it_for_the_issue(self):
+        self.fixed_once(RENAME)
+        self.configure(publish_commit_status="true", only_suggestions="issue")
+        self.at(SHA2, RENAME)
+        self.assert_quiet()
+        self.assertEqual([e["disposition"] for e in self.triage()], ["fixed", "not_triaged"])
+
+
+if __name__ == "__main__":
+    unittest.main()
