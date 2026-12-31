@@ -43,6 +43,22 @@ def read_github(reader, cfg, decisions, observed, tickets, today, waiting):
     return items, bodies, {k: model.pr_state(cfg, it, parents) for k, it in items.items() if it.is_pr}
 
 
+def claimed_still(items, named, claimed):
+    """The tickets of `claimed` (detection.tickets_of) that the items of the conflict still point to, as model.resolve_links
+    goes from item to item: itself, what it closes or what closes it, and what else closes the issue a PR closes. A ticket
+    that only has the item's URL is left to the view: once it is out of there, the conflict is settled.
+    named: {item key lowercased: the tickets it names}."""
+    index = {k.lower(): it for k, it in items.items()}
+    out = set()
+    for key, ids in claimed.items():
+        it = index.get(key.lower())
+        if it:
+            others = [c for ref in it.closes if ref.lower() in index for c in index[ref.lower()].closers]
+            for k in (it.key, *it.closes, *it.closers, *others):
+                out |= ids & named.get(k.lower(), set())
+    return out
+
+
 def plan(reader, cfg, decisions, observed, today, waiting, waiting_tickets):
     """Reads GitHub and the tracker and returns what the run found. Only reads; writes nothing. waiting: see
     github_reads.read_waiting. waiting_tickets: see detection.tickets_of."""
@@ -57,8 +73,9 @@ def plan(reader, cfg, decisions, observed, today, waiting, waiting_tickets):
     named = {k.lower(): set(it.ticket_ids) for k, it in items.items()}  # tickets each item names now
     for key, ids in [(k, [d["ticket"]]) for k, d in decided.items() if d.get("ticket")] + list(found.items()):
         named.setdefault(key.lower(), set()).update(ids)
-    # tickets `list` left out that a waiting event names, or that an item needs, or the item that closes it or that it closes
-    wanted = set(waiting_tickets)
+    gone, claimed = waiting_tickets
+    # tickets `list` left out that a waiting event needs, or that an item needs, or the item that closes it or that it closes
+    wanted = gone | claimed_still(items, named, claimed)
     for it in items.values():
         if it.in_scope or not it.terminal:
             for k in (it.key,) + it.closes + it.closers:
