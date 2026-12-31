@@ -39,6 +39,15 @@ class Factory:
         self.assertIn(why, r.stderr)
         self.assertEqual(self.files(), before)
 
+    def assert_gone(self, *ids):
+        """No scan names these jobs any more, --look says so before one that writes, and none can start."""
+        before = self.files()
+        self.assertFalse(set(ids) & set(self.states("--look")))
+        self.assertEqual(self.files(), before)
+        self.assertFalse(set(ids) & set(self.states()))
+        for jid in ids:
+            self.assert_refused("is no job any more", jid)
+
     def files(self):
         """{path: (content, when it was written)} of the state dir."""
         out = {}
@@ -116,10 +125,46 @@ class Cases(Factory, HookSteps, BotHome):
         self.scan()
         self.take(settle("issue-3"))
         first = self.claim()
-        self.age_processing()
+        self.age("processing")
         self.assertEqual(self.states(), {settle("issue-3"): "ready"})
         self.take(settle("issue-3"))
         self.assertEqual(self.claim(), first)
+
+    def test_a_drift_that_goes_away_before_an_agent_has_it_is_no_job(self):
+        self.gh["items"] = [issue(3), issue(4)]
+        self.scan()
+        self.gh["items"] = [issue(4)]
+        self.assert_gone(settle("issue-3"))
+        self.assertEqual(self.states(), {settle("issue-4"): "ready"})
+        self.gh["items"] = []
+        self.assert_gone(settle("issue-4"))
+        self.gh["items"] = [issue(3)]
+        self.assertEqual(self.states(), {settle("issue-3"): "ready"}, "a drift that comes back is a new job")
+        self.take(settle("issue-3"))
+        self.assertEqual(list(self.claim()), [f"ticket_missing:{REPO}#3"])
+
+    def test_a_drift_that_goes_away_after_its_agent_died_is_no_job(self):
+        for batch in ("processing", "pending"):
+            with self.subTest(left_in=batch):
+                self.setUp()
+                self.gh["items"] = [issue(3), issue(4)]
+                self.take(*self.scan())
+                if batch == "processing":
+                    self.claim()
+                self.age(batch)
+                self.gh["items"] = [issue(4)]
+                self.assert_gone(settle("issue-3"))
+                self.assertEqual(self.states(), {settle("issue-4"): "ready"})
+                self.take(settle("issue-4"))
+                self.assertEqual(list(self.claim()), [f"ticket_missing:{REPO}#4"])
+
+    def test_a_drift_that_goes_away_while_its_agent_works_stays_with_the_agent(self):
+        self.gh["items"] = [issue(3)]
+        self.take(*self.scan())
+        batch = self.claim()
+        self.gh["items"] = []
+        self.assertEqual(self.states(), {settle("issue-3"): "running"})
+        self.assertEqual({e["key"]: e for e in self.read("processing")["events"]}, batch)
 
     def test_what_is_no_job_is_refused_as_a_whole(self):
         self.gh["items"] = [issue(3)]
@@ -138,6 +183,20 @@ class Cases(Factory, HookSteps, BotHome):
                 self.assertEqual(self.states(), {settle("issue-3"): "ready"})
                 self.take(settle("issue-3"))
                 self.assertEqual(list(self.claim()), [f"ticket_missing:{REPO}#3"])
+
+    def test_a_drift_that_comes_back_after_a_scan_that_died_is_a_job(self):
+        for name in ("seen.json", "untold.json", "seen.json:2"):
+            with self.subTest(after=name):
+                self.setUp()
+                self.gh["items"] = [issue(3), issue(4)]
+                self.scan()
+                self.gh["items"] = [issue(4)]
+                self.extra_env = {"PYTHONPATH": os.path.join(os.path.dirname(__file__), "crash_hook"),
+                                  "HARVEST_DIE_AFTER": name}
+                self.assertLess(self.script("jobs.py", "scan").returncode, 0)
+                self.extra_env = {}
+                self.gh["items"] = [issue(3), issue(4)]
+                self.assertEqual(self.states(), {settle("issue-3"): "ready", settle("issue-4"): "ready"})
 
     def test_a_stop_is_told_once_and_the_rest_waits(self):
         self.gh["items"] = [issue(3)]
@@ -218,6 +277,19 @@ class Status(Factory, HookSteps, FixStatusHome):
         self.assertEqual(self.states(), {})
         self.assertEqual(self.written(), [{"id": T1, "status": "In progress"}])
 
+    def test_a_question_goes_away_once_a_scan_of_the_whole_view_finds_the_status_right(self):
+        self.edit("In review", OTHER)
+        job = settle(f"ticket-{T1}")
+        self.assertEqual(self.states(), {job: "ready"})
+        self.edit("In progress", OTHER)
+        for reads_t1 in (False, True):
+            with self.subTest(reads_t1=reads_t1), self.view_read_in_part(reads_t1):
+                self.assertEqual(self.states("--look"), {job: "ready"})
+                self.assertEqual(self.states(), {job: "ready"})
+        self.assert_gone(job)
+        self.edit("In review", OTHER)
+        self.assertEqual(self.states(), {job: "ready"})
+
 
 class Answered(Factory, HookHome):
     def test_a_hook_the_owner_chose_is_a_job_of_its_case(self):
@@ -229,6 +301,23 @@ class Answered(Factory, HookHome):
         self.assertEqual(self.states(), {settle("issue-3"): "ready"})
         self.take(settle("issue-3"))
         self.assertEqual(list(self.claim()), [f"hook_due:{run}"])
+
+    def test_what_the_owner_answered_stays_a_job_when_its_drift_goes_away(self):
+        for kind in ("hook_due", "hook_outdated"):
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.take(*self.scan())
+                self.claim()
+                self.release()
+                run = self.answer(self.key, "create-ticket")
+                if kind == "hook_due":
+                    self.scan()
+                self.gh["items"] = []
+                self.scan()
+                self.assertEqual(self.states("--look"), {settle("issue-3"): "ready"})
+                self.assertEqual(self.states(), {settle("issue-3"): "ready"})
+                self.take(settle("issue-3"))
+                self.assertEqual(list(self.claim()), [f"{kind}:{run}"])
 
 
 if __name__ == "__main__":

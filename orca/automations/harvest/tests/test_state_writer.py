@@ -18,6 +18,7 @@ sys.path.insert(0, SCRIPTS)
 import detection  # noqa: E402
 import findings  # noqa: E402
 import harvest  # noqa: E402
+import jobs  # noqa: E402
 import ledger  # noqa: E402
 import precheck  # noqa: E402
 import state as state_command  # noqa: E402
@@ -65,15 +66,18 @@ class Race(BotHome):
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             return script.main(["--home", self.home, *args]), out.getvalue(), err.getvalue()
 
-    def precheck_while(self, act):
-        """main(precheck), where act runs while the precheck reads GitHub and the tracker."""
+    def main_while(self, act, script, *args):
+        """main(script, *args), where act runs while the script reads GitHub and the tracker."""
         plan = findings.plan
 
-        def slow_plan(*args):
+        def slow_plan(*given):
             act()
-            return plan(*args)
+            return plan(*given)
         with mock.patch.object(findings, "plan", slow_plan):
-            return self.main(precheck)
+            return self.main(script, *args)
+
+    def precheck_while(self, act):
+        return self.main_while(act, precheck)
 
 
 class Decisions(Race):
@@ -105,6 +109,20 @@ class HookDecisions(HookHome, Race):
         self.assertEqual((code, out.split(":")[0]), (1, "busy"))
         self.assertEqual([e["key"] for e in self.read("processing")["events"]], [f"hook_due:{run}"])
         self.assertEqual([e["key"] for e in self.read("pending")["events"]], [missing(4)])
+
+    def test_a_scan_leaves_the_events_of_an_agent_that_goes_on_while_it_reads(self):
+        self.events()
+        run = self.answer(self.key, "create-ticket")
+        self.precheck()
+        self.claim()
+        self.age("processing")
+        batch = self.read("processing")
+        self.gh["items"].append(issue(4))
+        code, out, _ = self.main_while(lambda: self.ledger("hook-start", run), jobs, "scan")
+        self.assertEqual((code, {j["id"]: j["state"] for j in json.loads(out)["jobs"]}), (0, {
+            f"harvest.settle/{REPO}/issue-3": "running", f"harvest.settle/{REPO}/issue-4": "blocked"}))
+        self.assertEqual(self.read("processing"), batch)
+        self.assertEqual([e["key"] for e in self.read("untold")["events"]], [missing(4)])
 
 
 class Stops(Race):
