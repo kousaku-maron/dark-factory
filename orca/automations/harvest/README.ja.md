@@ -366,6 +366,21 @@ orca automations edit <id> --enabled
 
 `--results-to none` で実行結果を bot の home にもチャットにも残さないので、エージェントの最後のメッセージは誰にも届かない。エージェントはどの実行も `NO_REPLY` で終える。オーナーに伝えることは Orca の item にだけ書き、item はずれの subject（[正規化 JSONL](#正規化-jsonl) の `subject` のとおり、チケットか issue・PR）ごとに1つにする。ずれの種類が変わっても、同じものの item は1つのまま。item を足す前に `orca bot item list --link <subject の URL>` で同じものの item を探すので、同じものについての次の実行も同じ item に書く。オーナーの確認や判断が要るとき（`notify` と `ask` のずれすべて、precheck の停止）は、item を質問と選択肢つきの Needs you にする。オーナーにすることがない実行は何も書かない。
 
+## 仕事を始める時を基盤に任せる
+
+`scripts/harvest/jobs.py` は、いつ何を始めるかを決める基盤のために、precheck の代わりをする。Automation と同時には動かさず、どちらか一方を使う。
+
+```bash
+python3 scripts/harvest/jobs.py --home . scan          # precheck と同じことをし、仕事を全部 JSON で出す
+python3 scripts/harvest/jobs.py --home . scan --look   # 同じものを読み、state/ にもトラッカーにも何も書かない
+python3 scripts/harvest/jobs.py --home . take <id>...  # この仕事だけの pending.json を書く。その後のエージェントの動きは同じ
+```
+
+- 仕事 1 つは案件 1 つで、同じ Orca item に載るイベントをまとめたもの。`scan` はイベントを `pending.json` ではなく `untold.json` に置き、`take` がエージェントに渡すまで残す。Automation を有効に戻したときは、precheck が渡す。
+- `scan` は precheck と同じく、チケットのステータスとリンクも書く。`--look` は、その書き込みで始まるはずの `after_write` フックを示せない。
+- `take` は、もう始められない仕事が 1 つでもあれば、理由を出して終了コード 3 で終わり、何も変えない。エージェントが作業中か、仕事がもうないかのどちらか。
+- precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` の内容を Orca の項目に書く。
+
 ## shadow 実行と比較
 
 同じ仕事をする別の bot と harvest を比べるには、その bot の横で harvest を shadow モードで走らせ、毎日 2 つを比べる。
@@ -493,7 +508,8 @@ UTF-8 で、1 行に 1 つの JSON オブジェクト。空行は飛ばし、知
 | `state.lock` | `state.py`、`ledger.py`、precheck | ここにあるすべてのファイルのロック。読んで書く間だけ持つ |
 | `precheck.lock` | precheck だけ | 2 本目の precheck を動かさないためのロック。実行の間ずっと持つ |
 | `seen.json` | precheck だけ | 最後に書いた実行が読み始めた時刻（`saved_at`）、今あるずれと、それぞれの `occurrence`（ずれが現れるたびに新しくなる id）、案件の Orca item がリンクするもの（`subject`）、ステータスのずれの原因と、見つけたときのステータスと `set_to`、書くにはステータスが変わっていてはいけない時刻（`since`）、ビューを途中までしか読めなかった実行が見つけられなかったずれの `gone`（見た時刻 `at` と、`status_mismatch` がステータスの変化で消えたか `moved`） |
-| `pending.json` | precheck | エージェントを待っている 1 回分のイベント |
+| `pending.json` | precheck、`jobs.py take` | エージェントを待っている 1 回分のイベント |
+| `untold.json` | `jobs.py`。precheck は中のイベントを引き取る | `jobs.py scan` が見つけ、まだどのエージェントにも渡していないイベント（`events`）と、それぞれを見つけた時刻（`since`） |
 | `processing.json` | `state.py claim`。残っているものは上書きしない。消すのは `state.py release <generated_at>` で、受け取ったエージェントのものだけを消す | エージェントが処理中のイベント |
 | `stop.json` | precheck。伝えた印は `state.py ack-stop <since>` が、その `since` の停止だけに付ける | 止まった理由と、エージェントが伝えたか |
 | `last-run.json` | precheck | 直近の実行の件数・API 回数・時間・`notes` |

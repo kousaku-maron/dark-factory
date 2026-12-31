@@ -15,6 +15,7 @@ FILE_NAMES = {
     "rounds": "rounds.json",
     "pending": "pending.json",
     "processing": "processing.json",
+    "chosen": "chosen.json",
     "stop": "stop.json",
     "verifier_triage": "verifier-triage.jsonl",
     "verifier_questions": "verifier-questions.jsonl",
