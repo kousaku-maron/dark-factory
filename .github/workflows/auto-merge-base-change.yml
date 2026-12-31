@@ -10,7 +10,10 @@ name: auto-merge-base-change
 # replace the gate's result, and a skipped job counts as passed. The check from
 # here is "Decide again for the new base / Auto-merge gate", which nothing
 # requires: the required "Auto-merge gate" keeps the result of auto-merge.yml's
-# last run, and this run only turns Auto-merge on or off.
+# last run, and this run only turns Auto-merge on or off. For the same reason a
+# later run of auto-merge.yml does not replace this check, so nothing may cancel
+# it: it would keep the pull request open. The concurrency groups in
+# auto-merge.yml see to that.
 on:
   pull_request:
     types: [edited]
@@ -21,14 +24,6 @@ jobs:
   decide:
     name: Decide again for the new base
     if: github.event.changes.base
-    # The group of auto-merge.yml's runs for this pull request. This run waits
-    # for one of those and cancels none, because the required check is theirs. A
-    # later one, such as for a push, cancels this run and decides for the new
-    # base itself.
-    concurrency:
-      group: auto-merge-${{ github.event.pull_request.number }}
-      cancel-in-progress: false
-      queue: max
     # What the gate job of auto-merge.yml takes.
     permissions:
       contents: write # to turn Auto-merge on or off
