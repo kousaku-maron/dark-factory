@@ -144,7 +144,7 @@ The server asks the stations side by side and saves each answer at once, so a sl
 
 With a longer `every`, the server also learns later that a job started or ended, so the next job of that station starts later.
 
-An answer counts until the next one must be there: `every`, twice the `timeout`, and 2 minutes after the question. That is 5 minutes for `1m` and `1m`. No job starts from an older answer.
+An answer counts until the next one must be there: `every`, twice the `timeout`, and 2 minutes after the question. That is 5 minutes for `1m` and `1m`. No job starts from an older answer, but one that waits for room on the PC keeps its place in [the line](#which-job-starts-next).
 
 ## Which job starts next
 

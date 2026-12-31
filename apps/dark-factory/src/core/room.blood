@@ -73,6 +73,7 @@ pub struct Line {
     /// A bot has a job for a worker that it has not started yet.
     outstanding: bool
     short: bool
+    keeps: bool
 }
 
 pub fn Line.of(turn: Turn, machine: Machine, boxes: Vec<BoxView>, handed: Vec<Handed>, now: f64) -> Line {
@@ -91,6 +92,7 @@ pub fn Line.of(turn: Turn, machine: Machine, boxes: Vec<BoxView>, handed: Vec<Ha
         first_answer: .None
         outstanding: ![h.id.clone() for h in handed if h.needs_worker && h.is_outstanding()].is_empty()
         short: false
+        keeps: false
     }
 }
 
@@ -111,6 +113,10 @@ pub fn Line.ask(mut l: Line) -> Verdict {
     }
     answer
 }
+
+/// For a job that would ask if the answer of its station were newer. Our place stays, but gets no newer ask, which would
+/// hold the others up.
+pub fn Line.keep_place(mut l: Line) { l.keeps = true }
 
 priv fn Line.decide(mut l: Line) -> Verdict {
     l.short = false
@@ -152,6 +158,7 @@ pub fn Line.left(l: Line, asker: Asker) -> Option<Turn> {
         (.Server, .Some(true)) => return .None,
         // Another bot may still want the room that this one does not ask for.
         (.Bot, .None) => return .None,
+        (.Server, .None) if l.keeps && !l.outstanding => return .None,
         (.Server, .None) => false,
         (.Bot, .Some(true)) => false,
         (_, .Some(false)) => !l.outstanding,
