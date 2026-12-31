@@ -44,6 +44,33 @@ priv fn half(
     .Some(n / 2)
 }
 BLOOD
+flags question-in-impl '#5452' <<'BLOOD'
+impl<T> Box<T> {
+    fn half(r: Result<u64, Bad>) -> Result<u64, Bad> {
+        let n = r?
+        .Ok(n / 2)
+    }
+}
+BLOOD
+flags one-line-in-impl '#5452' <<'BLOOD'
+impl Halve for Pair {
+    fn half(r: Result<u64, Bad>) -> Result<u64, Bad> { .Ok(r? / 2) }
+    fn first(p: Self) -> Self fails { Bad } { parse(p)? }
+}
+BLOOD
+flags try-after-a-block-in-impl '#5452' <<'BLOOD'
+impl Halve for Pair {
+    pub fn half(
+        text: str,
+    ) -> Option<u64> needs { std.sys.Fs } {
+        if text.is_empty() {
+            return .None
+        }
+        let n = try { std.num.parse_u64(text) ?? 0 } catch { _ => 0 }
+        .Some(n / 2)
+    }
+}
+BLOOD
 flags failing-closure '#9078' <<'BLOOD'
 fn work(mut d: Depth) fails { Bad } {
     nested(mut d) { => fail .Bad }
@@ -72,6 +99,27 @@ fn work(xs: Vec<u64>) -> u64 needs { std.sys.Fs } fails { Bad } {
 }
 fn maybe(xs: Vec<u64>) -> Option<u64> { .Some(xs.first() ?? 0) }
 fn after(text: str) -> u64 fails { Bad } { parse(text)? }
+fn again(xs: Vec<u64>) -> Option<u64> { .Some(xs.first() ?? 0) }
+fn keep<T: ?Discard>(
+    x: T,
+) -> T { x }
+impl std.Json for Pair {
+    fn from_json(text: str) -> Self fails { Bad } {
+        let n = parse(text)?
+        Pair { n }
+    }
+    fn maybe(p: Self) -> Option<u64> {
+        .Some(p.n)
+    }
+    fn first(p: Self) -> Option<u64> { .Some(p.n) }
+    fn from_json_at(
+        text: str,
+    ) -> Self fails { Bad } { Pair.from_json(text)? }
+    fn keep<T: ?Discard>(p: Self, x: T) -> Option<T> { .Some(x) }
+}
+impl<T: ?Discard> std.Json for Box<T> {
+    fn absent() -> Self fails { Bad } { fail Bad {} }
+}
 BLOOD
 style "$SANDBOX/good.blood" || fail "the style check flags good code"
 style "$PACKAGE"/src/*.blood || fail "src/ has a shape that Blood compiles into something else"
