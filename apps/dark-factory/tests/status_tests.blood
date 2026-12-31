@@ -13,8 +13,10 @@ priv fn state(ago: i64, access: Access) -> Option<State> {
     })
 }
 
+priv fn nothing() -> Seen { Seen { boxes: [], handed: [], turn: Turn.empty(), machine: roomy(16.0) } }
+
 test "all is well" {
-    assert status_text([file(config("OWNER/my-app"))], state(12, .Readable), Map.new(), NOW, "/f/bin/dark-factory", "dark-factory") == """
+    assert status_text([file(config("OWNER/my-app"))], state(12, .Readable), nothing(), NOW, "/f/bin/dark-factory", "dark-factory") == """
 Server: last ran at 2026-01-01 08:59:48, 12 s ago
 
 my-app
@@ -27,7 +29,7 @@ my-app
 }
 
 test "a wrong config: the server goes on with the last right one" {
-    assert status_text([file("repository: OWNER/other\nbots: x\n")], state(0, .Readable), Map.new(), NOW, "/f/bin/dark-factory", "dark-factory") == """
+    assert status_text([file("repository: OWNER/other\nbots: x\n")], state(0, .Readable), nothing(), NOW, "/f/bin/dark-factory", "dark-factory") == """
 Server: last ran at 2026-01-01 09:00:00, 0 s ago
 
 my-app
@@ -44,13 +46,13 @@ Problems:
 }
 
 test "a box that never had a right config does not run" {
-    let text = status_text([file("")], .Some(State { ran_at_seconds: NOW.seconds, factories: [] }), Map.new(), NOW, "/f/bin/dark-factory", "dark-factory")
+    let text = status_text([file("")], .Some(State { ran_at_seconds: NOW.seconds, factories: [] }), nothing(), NOW, "/f/bin/dark-factory", "dark-factory")
     assert text.contains("my-app: does not run")
     assert text.contains("there was never a right config")
 }
 
 test "the access of another repository does not count" {
-    let text = status_text([file(config("OWNER/other"))], state(0, .NotFound), Map.new(), NOW, "/f/bin/dark-factory", "dark-factory")
+    let text = status_text([file(config("OWNER/other"))], state(0, .NotFound), nothing(), NOW, "/f/bin/dark-factory", "dark-factory")
     assert text.contains("OWNER/other (not checked yet)")
     assert !text.contains("Problems")
 }
@@ -59,13 +61,13 @@ test "each failure of gh has a fix" {
     for (access, fix) in [
         (Access.NoGh, "install gh"), (.NotLoggedIn, "gh auth login"), (.NotFound, "check the name"), (.TimedOut, "check the network"),
         (.Other("no space"), "see what this says: gh repo view OWNER/my-app"),
-    ] { assert status_text([file(config("OWNER/my-app"))], state(0, access), Map.new(), NOW, "/f/bin/dark-factory", "dark-factory").contains("  Fix: $fix") }
+    ] { assert status_text([file(config("OWNER/my-app"))], state(0, access), nothing(), NOW, "/f/bin/dark-factory", "dark-factory").contains("  Fix: $fix") }
 }
 
 test "a server that never ran or stopped is a problem" {
-    assert status_text([], .None, Map.new(), NOW, "/f/bin/dark-factory", "trial").contains("The server never ran.\n  Fix: /f/bin/dark-factory setup")
-    assert !status_text([], state(300, .Readable), Map.new(), NOW, "/f/bin/dark-factory", "trial").contains("Problems")
-    assert status_text([], state(301, .Readable), Map.new(), NOW, "/f/bin/dark-factory", "trial").contains("The server does not run")
+    assert status_text([], .None, nothing(), NOW, "/f/bin/dark-factory", "trial").contains("The server never ran.\n  Fix: /f/bin/dark-factory setup")
+    assert !status_text([], state(300, .Readable), nothing(), NOW, "/f/bin/dark-factory", "trial").contains("Problems")
+    assert status_text([], state(301, .Readable), nothing(), NOW, "/f/bin/dark-factory", "trial").contains("The server does not run")
 }
 
 test "a state that is not whole is no state" {

@@ -1,0 +1,117 @@
+namespace dark_factory
+
+const LOCK_TRIES: i64 = 20
+const LOCK_PAUSE: std.time.Duration = std.time.Duration { ns: 100_000_000 }
+
+/// The plan, with the line for workers locked from reading it to writing what the plan leaves in it.
+pub fn plan_in_line(asker: Asker, boxes: Vec<BoxView>, handed: Vec<Handed>, bot: Option<str>, now_seconds: i64) -> Vec<Planned>
+    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let machine = read_machine()
+    try {
+        let fd = open_turn(asker)?
+        defer std.sys.Fs.close_quiet(move fd)
+        lock_soon(fd)?
+        let line = Line.of(read_turn(fd)?, machine, boxes, handed, precise_now())
+        let planned = plan(boxes, handed, bot, now_seconds, mut line)
+        if line.left(asker) is .Some(turn) {
+            std.sys.Fs.truncate(fd, 0)?
+            std.sys.Fs.write_all(fd, std.bytes.of_str(std.json.encode(turn)))?
+        }
+        planned
+    } catch {
+        CouldNot { why } => plan_alone(why, machine, boxes, handed, bot, now_seconds),
+        std.sys.IoError { kind, path } => plan_alone("$path: ${kind.message()}", machine, boxes, handed, bot, now_seconds),
+    }
+}
+
+priv fn plan_alone(why: str, machine: Machine, boxes: Vec<BoxView>, handed: Vec<Handed>, bot: Option<str>, now_seconds: i64) -> Vec<Planned>
+    needs { std.sys.Stdio, std.sys.Clock } {
+    say_alone(why)
+    let line = Line.of(Turn.empty(), machine, boxes, handed, precise_now())
+    plan(boxes, handed, bot, now_seconds, mut line)
+}
+
+priv fn say_alone(why: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("dark-factory: the line for workers cannot be used, so only the memory and the CPU count: $why")
+}
+
+/// Who waits for room now. Changes nothing.
+pub fn look_at_turn() -> Turn needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    try {
+        let fd = open_turn(.Look)?
+        defer std.sys.Fs.close_quiet(move fd)
+        lock_soon(fd)?
+        read_turn(fd)?
+    } catch {
+        CouldNot { why } => {
+            say_alone(why)
+            Turn.empty()
+        }
+        std.sys.IoError { kind, path } => {
+            if !(kind is .NotFound) { say_alone("$path: ${kind.message()}") }
+            Turn.empty()
+        }
+    }
+}
+
+priv fn precise_now() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0 }
+
+priv fn open_turn(asker: Asker) -> std.os.Fd needs { std.sys.Env, std.sys.Fs, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+    let uid = std.os.current_euid() ?? 0
+    let folder = std.sys.Env.var_non_empty("DARK_FACTORY_GATE_DIR") ?? "/tmp/dark-factory-gate-$uid"
+    let path = "$folder/worker-turn"
+    if asker != .Look {
+        if (try std.sys.Fs.create_dir_mode(folder, 0o700)) is .Err(e) && !(e.kind is .Exists) { fail e }
+    } else if !std.sys.Fs.exists(path)? {
+        fail std.sys.IoError { kind: .NotFound, path }
+    }
+    let found = std.os.lstat(folder) catch { std.os.Errno { code } => fail std.sys.IoError { kind: .Other { code }, path: folder } }
+    if std.sys.Fs.lstat(folder)?.kind != .Dir || std.sys.stat_uid(found) != uid {
+        fail CouldNot { why: "$folder is not a folder of this user" }
+    }
+    std.sys.Fs.open(path, if asker == .Look { .ReadNonBlockNoFollow } else { .ReadWriteCreateNoFollow })?
+}
+
+/// The others hold this lock for milliseconds, so one that keeps it hangs.
+priv fn lock_soon(fd: std.os.Fd) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    for _ in 0..LOCK_TRIES {
+        let locked = try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?; true } catch {
+            std.sys.IoError { kind, .. } if kind is .WouldBlock => false
+            e => fail e
+        }
+        if locked { return }
+        std.sys.Clock.sleep(LOCK_PAUSE)
+    }
+    fail CouldNot { why: "its file worker-turn stays locked" }
+}
+
+priv fn read_turn(fd: std.os.Fd) -> Turn needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_exact_at(fd, 0, std.sys.Fs.size(fd)?)?
+    Turn.parse(std.text.from_utf8(bytes) ?? "")
+}
+
+pub fn read_machine() -> Machine needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let proc = std.sys.Env.var_non_empty("DARK_FACTORY_GATE_PROC") ?? "/proc"
+    let free = number_after(std.sys.Fs.read_text("$proc/meminfo") ?? "", "MemAvailable:")
+    let pressure = number_after(std.sys.Fs.read_text("$proc/pressure/memory") ?? "", "some avg10=")
+    let load = (std.sys.Fs.read_text("$proc/loadavg") ?? "").split(" ")
+    Machine {
+        open: std.sys.Env.var_non_empty("DARK_FACTORY_GATE").is_some()
+        memory: if free is .Some(kb) { .Some(Memory { free: kb * 1024.0, pressure }) } else { .None }
+        cpu: if number(load.get_cloned(1) ?? "") is .Some(five_minutes) { .Some(five_minutes / std.os.cpu_count().to_f64() * 100.0) } else { .None }
+    }
+}
+
+priv fn number_after(text: str, name: str) -> Option<f64> {
+    for line in text.lines() {
+        if !line.starts_with(name) { continue }
+        let rest = line[name.len()..line.len()].clone().trim().split(" ")
+        return number(rest.get_cloned(0) ?? "")
+    }
+    .None
+}
+
+priv fn number(text: str) -> Option<f64> {
+    let found = std.num.parse_f64(text) catch { std.Malformed { .. } => return .None }
+    .Some(found)
+}

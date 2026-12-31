@@ -1,0 +1,227 @@
+namespace dark_factory
+
+const STALE_AFTER: i64 = 5 * 60
+const HOLDS_A_PR: i64 = 6 * 3600
+
+pub struct Planned {
+    pub box_name: str
+    pub station: Station
+    pub bot: str
+    pub job: Job
+    pub verdict: Verdict
+}
+
+priv fn Planned.starts(p: Planned) -> bool { p.verdict is .Start(_) }
+
+pub fn starting(planned: Vec<Planned>) -> Vec<Planned> { [p.clone() for p in planned if p.starts()] }
+
+/// Which of the ready jobs may start now, in the order in which they start, and why the others wait. Only jobs of boxes
+/// that are not paused, and of `bot` when there is one. All others still count as at work.
+pub fn plan(boxes: Vec<BoxView>, handed: Vec<Handed>, bot: Option<str>, now_seconds: i64, mut line: Line) -> Vec<Planned> {
+    let candidates: Vec<Candidate> = []
+    for box in 0..boxes.len() {
+        if boxes[box].paused { continue }
+        for station in 0..boxes[box].stations.len() {
+            let read = boxes[box].stations[station]
+            if bot is .Some(one) && one != read.bot { continue }
+            for job in 0..read.jobs.len() { if read.jobs[job].state == .Ready { candidates.push(Candidate { box, station, job }) } }
+        }
+    }
+    candidates.sort_by { x, y => x.compare(y, boxes) }
+
+    let pass = Pass { now: now_seconds, claims: claims_of(boxes, handed, now_seconds), planned: [] }
+    for c in candidates {
+        let read = boxes[c.box].stations[c.station]
+        let job = read.jobs[c.job]
+        let verdict = if pass.obstacle(boxes, handed, read, job) is .Some(why) {
+            Verdict.Wait(why)
+        } else if job.needs_worker {
+            match line.ask() {
+                .Start(why) => Verdict.Start("${order_text(job, now_seconds)}, $why"),
+                .Wait(why) => Verdict.Wait(why),
+            }
+        } else {
+            Verdict.Start(order_text(job, now_seconds))
+        }
+        if verdict is .Start(_) { pass.start(read, job) }
+        pass.planned.push(Planned { box_name: boxes[c.box].name.clone(), station: read.station, bot: read.bot.clone(), job: job.clone(), verdict })
+    }
+    pass.planned
+}
+
+@derive(Copy)
+priv struct Candidate {
+    box: u64
+    station: u64
+    job: u64
+}
+
+priv fn Candidate.compare(x: Candidate, y: Candidate, boxes: Vec<BoxView>) -> Ordering {
+    let a = boxes[x.box].stations[x.station].jobs[x.job]
+    let b = boxes[y.box].stations[y.station].jobs[y.job]
+    let order = compare_jobs(a, b)
+    if order == .Equal { x.box.cmp(y.box) } else { order }
+}
+
+pub fn compare_jobs(a: Job, b: Job) -> Ordering {
+    let order = a.priority.cmp(b.priority)
+    if order == .Equal { order = (a.since_seconds ?? std.i64.MAX).cmp(b.since_seconds ?? std.i64.MAX) }
+    if order == .Equal { a.id.cmp(b.id) } else { order }
+}
+
+priv fn order_text(job: Job, now: i64) -> str {
+    let text = "priority ${job.priority}"
+    if job.since_seconds is .Some(since) { text.push(", ready for ${duration(std.num.max(now - since, 0))}") }
+    text
+}
+
+/// A job that changes a pull request, and what that means for the others.
+priv struct Claim {
+    bot: str
+    station: Station
+    id: str
+    repository: str
+    pr: i64
+    action: str
+    at_work: bool
+    /// Whether the jobs on top of it wait for it.
+    goes_first: bool
+    since_seconds: i64
+}
+
+priv fn Claim.text(c: Claim) -> str { if c.action.is_empty() { c.station.name() } else { "${c.station.name()} ${c.action}" } }
+priv fn Claim.is_on(c: Claim, repository: str, pr: i64) -> bool { c.pr == pr && c.repository == repository }
+
+priv fn repository_key(name: str) -> str { std.text.ascii_lower_str(name) }
+
+priv fn is_outstanding(handed: Vec<Handed>, bot: str, station: Station, id: str) -> bool { find_outstanding(handed, bot, station, id).is_some() }
+
+priv fn find_outstanding(handed: Vec<Handed>, bot: str, station: Station, id: str) -> Option<Handed> {
+    for h in handed { if h.is_outstanding() && h.is_for(bot, station, id) { return .Some(h.clone()) } }
+    .None
+}
+
+priv fn claims_of(boxes: Vec<BoxView>, handed: Vec<Handed>, now: i64) -> Vec<Claim> {
+    let claims: Vec<Claim> = []
+    for box in boxes {
+        for read in box.stations {
+            for job in read.jobs {
+                if job.pr_access != .Changes { continue }
+                if job.subject.repository is .Some(repository) && job.subject.pr is .Some(pr) {
+                    let running = job.state == .Running
+                    let handed_out = is_outstanding(handed, read.bot, read.station, job.id)
+                    if read.failure.is_some() && !handed_out && !(running && now - read.read_at_seconds < HOLDS_A_PR) { continue }
+                    claims.push(Claim {
+                        bot: read.bot.clone()
+                        station: read.station
+                        id: job.id.clone()
+                        repository: repository_key(repository)
+                        pr
+                        action: job.action.clone()
+                        at_work: running || handed_out
+                        goes_first: job.state != .Asking && !job.waits_for_owner
+                        since_seconds: job.since_seconds ?? now
+                    })
+                }
+            }
+        }
+    }
+    for h in handed {
+        if !h.is_outstanding() || h.pr_access != .Changes || has_claim(claims, h) { continue }
+        if h.repository is .Some(repository) && h.pr is .Some(pr) {
+            claims.push(Claim {
+                bot: h.bot.clone()
+                station: h.station
+                id: h.id.clone()
+                repository: repository_key(repository)
+                pr
+                action: ""
+                at_work: true
+                goes_first: true
+                since_seconds: h.at_seconds
+            })
+        }
+    }
+    claims
+}
+
+priv fn has_claim(claims: Vec<Claim>, h: Handed) -> bool {
+    for c in claims { if h.is_for(c.bot, c.station, c.id) { return true } }
+    false
+}
+
+priv struct Pass {
+    now: i64
+    claims: Vec<Claim>
+    planned: Vec<Planned>
+}
+
+priv fn Pass.start(mut p: Pass, read: StationJobs, job: Job) {
+    for i in 0..p.claims.len() {
+        if p.claims[i].bot == read.bot && p.claims[i].station == read.station && p.claims[i].id == job.id { p.claims[i].at_work = true }
+    }
+}
+
+/// The first reason why the job may not start, other than the room on this PC.
+priv fn Pass.obstacle(p: Pass, boxes: Vec<BoxView>, handed: Vec<Handed>, read: StationJobs, job: Job) -> Option<str> {
+    let station = read.station.name()
+    if find_outstanding(handed, read.bot, read.station, job.id) is .Some(h) {
+        return .Some("handed to ${h.bot} ${duration(std.num.max(p.now - h.at_seconds, 0))} ago, not started yet")
+    }
+    for other in p.planned {
+        if other.starts() && other.bot == read.bot && other.station == read.station && other.job.id == job.id {
+            return .Some("it starts for the box ${other.box_name}")
+        }
+    }
+    if read.failure.is_some() { return .Some("the jobs of $station cannot be read now") }
+    let age = p.now - read.read_at_seconds
+    if age >= STALE_AFTER { return .Some("the jobs of $station were last read ${duration(age)} ago") }
+    if p.pr_obstacle(read, job) is .Some(why) { return .Some(why) }
+    for h in handed {
+        if h.is_outstanding() && h.bot == read.bot && h.station == read.station { return .Some("${read.bot} has not started the last jobs of $station yet") }
+    }
+    if job.needs_worker {
+        let workers = p.workers(boxes, read)
+        if workers >= read.max_workers { return .Some("$station has $workers of ${read.max_workers} workers") }
+    }
+    .None
+}
+
+/// Those that run by the newest read, and those that start in this pass. None is outstanding here, or the job would wait
+/// for that one.
+priv fn Pass.workers(p: Pass, boxes: Vec<BoxView>, read: StationJobs) -> i64 {
+    let running = read.running
+    let newest = read.read_at_seconds
+    for box in boxes {
+        for other in box.stations {
+            if other.bot == read.bot && other.station == read.station && other.read_at_seconds > newest {
+                newest = other.read_at_seconds
+                running = other.running
+            }
+        }
+    }
+    for other in p.planned {
+        if other.starts() && other.job.needs_worker && other.bot == read.bot && other.station == read.station { running += 1 }
+    }
+    running
+}
+
+priv fn Pass.pr_obstacle(p: Pass, read: StationJobs, job: Job) -> Option<str> {
+    if job.pr_access == .None { return .None }
+    let .Some(name) = job.subject.repository.clone() else { return .None }
+    let .Some(pr) = job.subject.pr else { return .None }
+    let repository = repository_key(name)
+    let others = [c.clone() for c in p.claims if !(c.bot == read.bot && c.station == read.station && c.id == job.id)]
+    let waits_for: Vec<i64> = job.below.clone()
+    if job.pr_access == .Changes {
+        for c in others { if c.at_work && c.is_on(repository, pr) { return .Some("${c.text()} is at work on PR #$pr") } }
+    } else {
+        waits_for.push(pr)
+    }
+    let since = job.since_seconds ?? p.now
+    for c in others {
+        if !c.goes_first || p.now - std.num.max(since, c.since_seconds) >= HOLDS_A_PR { continue }
+        for number in waits_for { if c.is_on(repository, number) { return .Some("${c.text()} of PR #$number goes first") } }
+    }
+    .None
+}

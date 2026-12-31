@@ -1,59 +1,86 @@
 namespace dark_factory
 
-pub fn jobs_text(name: str, config: Config, read: Option<Jobs>, now: Now, mut problems: Vec<Problem>) -> str {
-    let .Some(saved) = read else { return "  jobs: not read yet\n" }
-    if !config.repository.is_named(saved.repository) { return "  jobs: not read yet\n" }
-    let widths = Widths.of(saved.jobs, now)
+pub struct Seen {
+    pub boxes: Vec<BoxView>
+    pub handed: Vec<Handed>
+    pub turn: Turn
+    pub machine: Machine
+}
+
+/// The jobs of one box. A paused one is shown as if it were resumed.
+pub fn jobs_text(name: str, seen: Seen, now: Now, program: str, mut problems: Vec<Problem>) -> str {
+    let boxes: Vec<BoxView> = []
+    let found: Option<BoxView> = .None
+    for box in seen.boxes {
+        let view = box.clone()
+        if view.name == name {
+            found = .Some(box.clone())
+            view.paused = false
+        }
+        boxes.push(view)
+    }
+    let .Some(shown) = found else { return "  jobs: not read yet\n" }
+    let text = if shown.paused {
+        "  paused: no job is handed out. This is the order it would choose. Start it with: $program resume $name\n"
+    } else {
+        ""
+    }
+
+    let line = Line.of(seen.turn, seen.machine, boxes, seen.handed, now.seconds.to_f64())
+    let rows = rows_of(shown, plan(boxes, seen.handed, .None, now.seconds, mut line))
+    let widths = Widths.of(rows, now)
     let lines = ""
-    for station in STATIONS {
-        for a in config.assignments {
-            if a.station != station { continue }
-            let jobs = [j.clone() for j in saved.jobs if j.station == station]
-            jobs.sort_by { x, y => (x.since_seconds ?? std.i64.MAX).cmp(y.since_seconds ?? std.i64.MAX) }
-            for state in JOB_STATES { for job in jobs { if job.state == state { lines.push("    ${widths.line(job, now)}\n") } } }
-            let unreadable = [u.clone() for u in saved.unreadable if u.station == station]
-            if !unreadable.is_empty() {
-                let part = if is_whole(station, jobs, unreadable) { "" } else { " in part" }
-                lines.push("    ${pad(station.name(), STATION_WIDTH)}cannot be read$part\n")
-            }
-            for u in unreadable {
-                problems.push(Problem { what: "$name: the jobs of ${station.name()} cannot be read: ${u.path}: ${u.why.text()}.", fix: fix_of(u.why, a) })
-            }
-            if station == .Harvest && saved.unplaced > 0 {
-                let rest = if saved.unplaced == 1 { "job names only a ticket, and the bot has several repositories, so it is not shown" } else {
-                    "jobs name only a ticket, and the bot has several repositories, so they are not shown"
-                }
-                lines.push("    ${pad(station.name(), STATION_WIDTH)}${saved.unplaced} $rest\n")
-            }
+    for row in rows { lines.push("    ${widths.line(row, now)}\n") }
+    let oldest: Option<i64> = .None
+    for read in shown.stations {
+        if read.failure is .Some(failure) {
+            let last = if read.read_at_seconds == 0 { "" } else { ", last read ${ago(now, read.read_at_seconds)}" }
+            lines.push("    ${pad("", NUMBER_WIDTH)}${pad(read.station.name(), STATION_WIDTH)}cannot be read$last\n")
+            problems.push(Problem { what: "$name: the jobs of ${read.station.name()} cannot be read: ${failure.why}.", fix: failure.fix.clone() })
+        } else if read.read_at_seconds > 0 {
+            oldest = .Some(std.num.min(oldest ?? std.i64.MAX, read.read_at_seconds))
         }
     }
-    let ago = duration(std.num.max(now.seconds - saved.made_at_seconds, 0))
-    if lines.is_empty() { "  jobs, read $ago ago: none\n" } else { "  jobs, read $ago ago:\n$lines" }
+    let read = if oldest is .Some(at) { ", read ${ago(now, at)}" } else { "" }
+    if !lines.is_empty() { return "$text  jobs$read:\n$lines" }
+    if oldest.is_none() { "$text  jobs: not read yet\n" } else { "$text  jobs$read: none\n" }
 }
 
-priv fn fix_of(why: Why, assignment: Assignment) -> str {
-    match why {
-        .NoBot(_) => "check the bot ID in config.yaml. It is bot: and then the id in the bot.json of the bot",
-        .BadFile(_) => "see whether the Automation ${assignment.station.name()} of ${assignment.bot.id} runs",
-        .UnknownShape(_) => "run setup.sh of a newer clone",
-    }
+const NUMBER_WIDTH: u64 = 4
+
+priv fn ago(now: Now, seconds: i64) -> str { "${duration(std.num.max(now.seconds - seconds, 0))} ago" }
+
+priv struct Row {
+    number: str
+    station: Station
+    job: Job
+    state: str
+    text: str
 }
 
-/// Whether nothing is known about the jobs of the station: no job, and none of the files that have to be there.
-priv fn is_whole(station: Station, jobs: Vec<Job>, unreadable: Vec<Unreadable>) -> bool {
-    if !jobs.is_empty() { return false }
-    let files = station.files()
-    for u in unreadable {
-        let is_state = false
-        for f in files { if u.path.ends_with("/${f.name}") { is_state = true } }
-        if !is_state { return true }
+/// First those that start now, in their order. Then those that run, that ask, and that wait.
+priv fn rows_of(box: BoxView, planned: Vec<Planned>) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let waiting: Vec<Row> = []
+    for p in planned {
+        if p.box_name != box.name { continue }
+        match p.verdict {
+            .Start(_) => rows.push(Row { number: "${rows.len() + 1}", station: p.station, job: p.job.clone(), state: "next", text: "" }),
+            .Wait(why) => waiting.push(Row { number: "", station: p.station, job: p.job.clone(), state: "waiting", text: why.clone() }),
+        }
     }
-    for f in files {
-        let read = f.absent is .Wrong(_)
-        for u in unreadable { if u.path.ends_with("/${f.name}") { read = false } }
-        if read { return false }
+    for (state, word) in [(JobState.Running, "running"), (.Asking, "asking"), (.Blocked, "waiting")] {
+        if state == .Blocked { for row in waiting { rows.push(row.clone()) } }
+        let some: Vec<Row> = []
+        for read in box.stations {
+            for job in read.jobs {
+                if job.state == state { some.push(Row { number: "", station: read.station, job: job.clone(), state: word.clone(), text: job.reason.clone() ?? "" }) }
+            }
+        }
+        some.sort_by { x, y => compare_jobs(x.job, y.job) }
+        for row in some { rows.push(row.clone()) }
     }
-    true
+    rows
 }
 
 @derive(Copy)
@@ -63,19 +90,26 @@ priv struct Widths {
     since: u64
 }
 
-priv fn Widths.of(jobs: Vec<Job>, now: Now) -> Widths {
+priv fn Widths.of(rows: Vec<Row>, now: Now) -> Widths {
     let w = Widths { action: 0, subject: 0, since: 0 }
-    for job in jobs {
-        w.action = std.num.max(w.action, job.action.len() + 2)
-        w.subject = std.num.max(w.subject, job.subject.text().len() + 2)
-        w.since = std.num.max(w.since, since_text(job, now).len() + 2)
+    for row in rows {
+        w.action = std.num.max(w.action, row.job.action.len() + 2)
+        w.subject = std.num.max(w.subject, row.job.subject.text().len() + 2)
+        w.since = std.num.max(w.since, since_text(row.job, now).len() + 2)
     }
     w
 }
 
-priv fn Widths.line(w: Widths, job: Job, now: Now) -> str {
-    let start = "${pad(job.station.name(), STATION_WIDTH)}${pad(job.action, w.action)}${pad(job.subject.text(), w.subject)}"
-    "$start${pad(job.state.name(), 9)}${pad(since_text(job, now), w.since)}${job.reason ?? ""}".trim()
+priv fn Widths.line(w: Widths, row: Row, now: Now) -> str {
+    let start = "${pad(row.number, NUMBER_WIDTH)}${pad(row.station.name(), STATION_WIDTH)}${pad(row.job.action, w.action)}"
+    let line = "$start${pad(row.job.subject.text(), w.subject)}${pad(row.state, 9)}${pad(since_text(row.job, now), w.since)}${row.text}"
+    line[0..line.len() - trailing_spaces(line)].clone()
+}
+
+priv fn trailing_spaces(line: str) -> u64 {
+    let count = 0u64
+    while count < line.len() && line.byte(line.len() - 1 - count) == ' ' { count += 1 }
+    count
 }
 
 priv fn since_text(job: Job, now: Now) -> str {

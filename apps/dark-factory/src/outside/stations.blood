@@ -1,0 +1,75 @@
+namespace dark_factory
+
+const STATION_TIMEOUT_NS: u64 = 60_000_000_000
+
+/// Which jobs the station has for this box. When that cannot be told, `before` with the reason.
+pub fn scan(assignment: Assignment, repository: Repository, look: bool, before: StationJobs) -> StationJobs needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let read_at_seconds = seconds_of(std.sys.Clock.wall())
+    let args: Vec<str> = if look { ["scan", "--look"] } else { ["scan"] }
+    try {
+        let output = run_station(assignment.station, assignment.bot.id, args)?
+        let found = Scan.parse(output) catch { BadValue { why } => fail Failure { why, fix: "run setup.sh of a newer clone, and update the bot ${assignment.bot.id}" } }
+        StationJobs.of(assignment, repository, found, read_at_seconds)
+    } catch {
+        failure => {
+            let kept = before.clone()
+            kept.failure = .Some(failure)
+            kept
+        }
+    }
+}
+
+/// Tells the station which jobs its bot starts next. It forgets those of the last call.
+pub fn take(station: Station, bot: str, ids: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failure } {
+    let args: Vec<str> = ["take"]
+    for id in ids { args.push(id.clone()) }
+    let _ = run_station(station, bot, args)?
+}
+
+priv fn run_station(station: Station, bot: str, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failure } {
+    let home = home_of(bot)?
+    let script = "scripts/${station.name()}/jobs.py"
+    let all: Vec<str> = [script.clone(), "--home", home.clone()]
+    for a in args { all.push(a.clone()) }
+    let fix = "see what this says: cd $home && python3 $script --home $home scan --look"
+    let command = std.sys.command("python3")
+    for a in all { std.sys.arg(mut command, a) }
+    std.sys.in_dir(mut command, home)
+    std.sys.timeout(mut command, STATION_TIMEOUT_NS)
+    let output = std.sys.Process.run_status(command) catch {
+        std.sys.IoError { kind, .. } if kind is .TimedOut => fail Failure { why: "$script did not end within 60 s", fix },
+        std.sys.IoError { kind, .. } => fail Failure { why: "python3 $script could not be run (${kind.message()})", fix },
+    }
+    match output.status {
+        .Code(0) => output.stdout.clone(),
+        .Code(code) => fail Failure { why: "$script ended with exit code $code: ${last_line(output.stderr)}", fix },
+        _ => fail Failure { why: "$script was killed", fix },
+    }
+}
+
+/// Of a Python traceback, the last line says what went wrong.
+priv fn last_line(text: str) -> str {
+    let lines = text.trim().lines()
+    if lines.is_empty() || lines[lines.len() - 1].trim().is_empty() { "it says nothing" } else { lines[lines.len() - 1].trim() }
+}
+
+@derive(std.Json)
+priv struct BotFile { id: str }
+
+/// Orca saves the ID without the "bot:", and there can be folders without a bot.json.
+priv fn home_of(bot: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Failure } {
+    let fix = "check the bot ID in config.yaml. It is bot: and then the id in the bot.json of the bot"
+    let home = user_home() catch { CouldNot { why } => fail Failure { why, fix: "set HOME" } }
+    let bots = std.path.join(home, ".orca/bots")
+    let entries = std.sys.Fs.list(bots) catch {
+        std.sys.IoError { kind, .. } => fail Failure { why: "$bots cannot be read (${kind.message()})", fix }
+    }
+    let names = [e.name.clone() for e in entries]
+    names.sort()
+    for name in names {
+        let folder = std.path.join(bots, name)
+        let text = std.sys.Fs.read_text("$folder/bot.json") ?? ""
+        if (try std.json.decode<BotFile>(text)) is .Ok(file) && "bot:${file.id}" == bot { return folder }
+    }
+    fail Failure { why: "no bot in $bots has the ID $bot", fix }
+}

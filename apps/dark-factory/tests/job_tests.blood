@@ -1,0 +1,102 @@
+namespace dark_factory
+
+const AT_NOON: i64 = 1_767_225_600
+const HERE: str = "OWNER/my-app"
+
+/// A ready job of priority 1 that changes the PR and needs a worker.
+priv fn fix_of_pr(pr: i64) -> Job {
+    Job {
+        id: "fix-$pr"
+        action: "fix"
+        subject: Subject { repository: .Some(HERE), pr: .Some(pr), sha: .None, issue: .None, ticket: .None }
+        state: .Ready
+        reason: .None
+        since_seconds: .Some(AT_NOON - 600)
+        priority: 1
+        needs_worker: true
+        pr_access: .Changes
+        below: []
+        waits_for_owner: false
+    }
+}
+
+priv fn verify_of_pr(pr: i64) -> Job {
+    let job = fix_of_pr(pr)
+    job.id = "verify-$pr"
+    job.action = "verify"
+    job.priority = 2
+    job.pr_access = .Reads
+    job
+}
+
+priv fn tell() -> Job {
+    let job = fix_of_pr(1)
+    job.id = "tell"
+    job.action = "tell"
+    job.priority = 0
+    job.needs_worker = false
+    job.pr_access = .None
+    job.subject = Subject { repository: .None, pr: .None, sha: .None, issue: .None, ticket: .None }
+    job
+}
+
+priv fn as_state(job: Job, state: JobState) -> Job {
+    let changed = job.clone()
+    changed.state = state
+    changed
+}
+
+priv fn read_of(station: Station, jobs: Vec<Job>) -> StationJobs {
+    let assignment = Assignment { station, bot: Bot { id: "bot:abc" } }
+    StationJobs.of(assignment, Repository { owner: "owner", name: "my-app" }, Scan { max_workers: 4, jobs: [j.clone() for j in jobs] }, AT_NOON - 12)
+}
+
+priv fn box_of(name: str, stations: Vec<StationJobs>) -> BoxView {
+    BoxView { name: name.clone(), paused: false, stations: [s.clone() for s in stations] }
+}
+
+priv fn roomy(gigabytes: f64) -> Machine {
+    Machine { open: false, memory: .Some(Memory { free: gigabytes * 1_073_741_824.0, pressure: .Some(0.0) }), cpu: .Some(50.0) }
+}
+
+priv fn handed_job(job: Job, station: Station, ago: i64, phase: Phase) -> Handed {
+    let planned = Planned { box_name: "my-app", station, bot: "bot:abc", job: job.clone(), verdict: .Start("") }
+    let h = Handed.taking(planned, AT_NOON - ago)
+    h.phase = phase
+    h
+}
+
+test "a scan of the contract" {
+    let scan = Scan.parse("""
+{"max_workers": 4, "new": 1, "jobs": [
+  {"id": "a", "action": "fix", "subject": {"repository": "OWNER/my-app", "pr": 41, "sha": "1e85841", "new": []}, "state": "ready",
+   "reason": null, "since_seconds": 1798720110, "priority": 1, "needs_worker": true, "pr_access": "changes", "below": [40], "waits_for_owner": false},
+  {"id": "b", "action": "tell", "subject": {}, "state": "blocked", "priority": 0, "needs_worker": false, "pr_access": "none", "waits_for_owner": true}]}
+""")?
+    assert scan.max_workers == 4
+    assert scan.jobs[0].subject.text() == "PR #41"
+    assert scan.jobs[0].below == [40]
+    assert scan.jobs[1].subject.text() == "-"
+    assert scan.jobs[1].below.is_empty() && scan.jobs[1].since_seconds.is_none() && scan.jobs[1].reason.is_none()
+    for text in ["", "[]", "{\"max_workers\": 4}", "{\"max_workers\": 4, \"jobs\": [{\"id\": \"a\"}]}"] {
+        assert (try Scan.parse(text)) is .Err(bad) && bad.why.starts_with("what it prints is not a list of jobs: ")
+    }
+}
+
+test "a box lists its repository and what has none, and counts the workers of all" {
+    let other = as_state(fix_of_pr(7), .Running)
+    other.subject.repository = .Some("OWNER/other")
+    let read = read_of(.CrazyDiamond, [fix_of_pr(41), other, tell(), as_state(fix_of_pr(42), .Running)])
+    assert [j.id.clone() for j in read.jobs] == ["fix-41", "tell", "fix-42"]
+    assert read.running == 2
+}
+
+test "what was read of another repository, bot, or station does not count" {
+    let repository = Repository { owner: "OWNER", name: "my-app" }
+    let saved: Option<BoxJobs> = BoxJobs.parse(std.json.encode(BoxJobs { repository: "owner/my-app", stations: [read_of(.Harvest, [tell()])] }))
+    let harvest = Assignment { station: .Harvest, bot: Bot { id: "bot:abc" } }
+    assert BoxJobs.before(saved, harvest, repository).jobs == [tell()]
+    assert BoxJobs.before(saved, harvest, Repository { owner: "OTHER", name: "my-app" }) == StationJobs.unread(harvest)
+    let other_bot = Assignment { station: .Harvest, bot: Bot { id: "bot:other" } }
+    assert BoxJobs.before(saved, other_bot, repository) == StationJobs.unread(other_bot)
+}

@@ -1,70 +1,64 @@
 namespace dark_factory
 
-priv const EACH: str = "repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: , crazy-diamond: , aerosmith: , moody-blues: }\n"
+const EACH: str = "repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: , crazy-diamond: , aerosmith: , moody-blues: }\n"
 
-priv fn a_job(station: Station, action: str, subject: Subject, state: JobState, ago: Option<i64>, reason: Option<str>) -> Job {
-    let since_seconds: Option<i64> = if ago is .Some(n) { .Some(AT_NOON - n) } else { .None }
-    Job { id: "x", station, bot: "bot:abc", subject: subject.clone(), action: action.clone(), state, since_seconds, reason: reason.clone() }
-}
-
-priv fn unread(station: Station, path: str, why: Why) -> Unreadable { Unreadable { station, path: path.clone(), why: why.clone() } }
-
-priv fn list_text(jobs: Vec<Job>, unreadable: Vec<Unreadable>, unplaced: i64) -> str {
-    let saved: Map<str, Jobs> = Map.new()
-    saved.insert("my-app", Jobs {
-        repository: "owner/my-app"
-        made_at_seconds: AT_NOON - 12
-        jobs: [j.clone() for j in jobs]
-        unreadable: [u.clone() for u in unreadable]
-        unplaced
-    })
+priv fn list_text(box: BoxView, handed: Vec<Handed>) -> str {
     let file = ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(EACH) }
     let state = State { ran_at_seconds: AT_NOON, factories: [] }
-    let text = status_text([file], .Some(state), saved, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory", "dark-factory")
-    text[text.find("  jobs") ?? 0..text.len()].clone()
+    let seen = Seen { boxes: [box.clone()], handed: handed.clone(), turn: Turn.empty(), machine: roomy(7.0) }
+    let text = status_text([file], .Some(state), seen, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory", "dark-factory")
+    let blocks = text.split("  moody-blues    bot:abc\n")
+    blocks[1].clone()
 }
 
-test "the list of jobs, and what could not be read" {
-    let text = list_text([
-        a_job(.Harvest, "settle", .Issue(7), .Waiting, .None, .Some("issue left open")),
-        a_job(.CrazyDiamond, "fix", .Pr { number: 40, sha: .None }, .Waiting, .None, .Some("a check failed")),
-        a_job(.CrazyDiamond, "fix", .Pr { number: 43, sha: .None }, .Waiting, .Some(60), .Some("queued for a worker")),
-        a_job(.CrazyDiamond, "fix", .Pr { number: 44, sha: .None }, .Waiting, .Some(300), .Some("queued for a worker")),
-        a_job(.CrazyDiamond, "fix", .Pr { number: 42, sha: .None }, .Asking, .Some(7200), .Some("1 question to you")),
-        a_job(.CrazyDiamond, "fix", .Pr { number: 41, sha: .None }, .Running, .Some(720), .None),
-    ], [
-        unread(.Harvest, "/b/state/decisions.json", .UnknownShape("the item hooks is not what this program knows")),
-        unread(.Aerosmith, "/b/state/state.json", .BadFile("it is not there")),
-        unread(.MoodyBlues, "/bots", .NoBot("bot:abc")),
-    ], 2)
-    assert text == """
+test "the order, what waits and why, and what could not be read" {
+    let asking = as_state(fix_of_pr(39), .Asking)
+    asking.reason = .Some("1 question to you")
+    let blocked = as_state(fix_of_pr(38), .Blocked)
+    blocked.reason = .Some("its checks still run")
+    blocked.since_seconds = .None
+    let above = fix_of_pr(141)
+    above.below = [41]
+    let failed = StationJobs.unread(Assignment { station: .Harvest, bot: Bot { id: "bot:other" } })
+    failed.failure = .Some(Failure { why: "no bot has the ID bot:other", fix: "check the bot ID" })
+    let box = box_of("my-app", [
+        failed,
+        read_of(.CrazyDiamond, [blocked, asking, above, fix_of_pr(41), as_state(fix_of_pr(40), .Running)]),
+        read_of(.MoodyBlues, [verify_of_pr(7), verify_of_pr(8)]),
+        read_of(.Aerosmith, [tell()]),
+    ])
+    assert list_text(box, []) == """
   jobs, read 12 s ago:
-    aerosmith      cannot be read
-    moody-blues    cannot be read
-    crazy-diamond  fix     PR #41    running  12 min
-    crazy-diamond  fix     PR #42    asking   2 h     1 question to you
-    crazy-diamond  fix     PR #44    waiting  5 min   queued for a worker
-    crazy-diamond  fix     PR #43    waiting  60 s    queued for a worker
-    crazy-diamond  fix     PR #40    waiting  -       a check failed
-    harvest        settle  issue #7  waiting  -       issue left open
-    harvest        cannot be read in part
-    harvest        2 jobs name only a ticket, and the bot has several repositories, so they are not shown
+    1   aerosmith      tell    -        next     10 min
+    2   crazy-diamond  fix     PR #41   next     10 min
+    3   moody-blues    verify  PR #7    next     10 min
+        crazy-diamond  fix     PR #40   running  10 min
+        crazy-diamond  fix     PR #39   asking   10 min  1 question to you
+        crazy-diamond  fix     PR #141  waiting  10 min  crazy-diamond fix of PR #41 goes first
+        moody-blues    verify  PR #8    waiting  10 min  less than 3 GB of memory is free for one more worker (7.0 GB of memory free, 2 workers expected)
+        crazy-diamond  fix     PR #38   waiting  -       its checks still run
+        harvest        cannot be read
 
 Problems:
-- my-app: the jobs of aerosmith cannot be read: /b/state/state.json: it is not there.
-  Fix: see whether the Automation aerosmith of bot:abc runs
-- my-app: the jobs of moody-blues cannot be read: /bots: no bot there has the ID bot:abc.
-  Fix: check the bot ID in config.yaml. It is bot: and then the id in the bot.json of the bot
-- my-app: the jobs of harvest cannot be read: /b/state/decisions.json: the item hooks is not what this program knows.
-  Fix: run setup.sh of a newer clone
+- my-app: the jobs of harvest cannot be read: no bot has the ID bot:other.
+  Fix: check the bot ID
 
 """
 }
 
-test "a box without jobs" {
-    assert list_text([], [], 0) == "  jobs, read 12 s ago: none\n"
-    let crazy: Vec<Unreadable> = [unread(.CrazyDiamond, "/b/state/outlook.json", .BadFile("it is not there"))]
-    assert list_text([], crazy, 0).starts_with("  jobs, read 12 s ago:\n    crazy-diamond  cannot be read in part\n")
-    for name in ["workers.json", "heads.json"] { crazy.push(unread(.CrazyDiamond, "/b/state/$name", .BadFile("it is not there"))) }
-    assert list_text([], crazy, 0).starts_with("  jobs, read 12 s ago:\n    crazy-diamond  cannot be read\n")
+test "a paused box shows what it would choose" {
+    let box = box_of("my-app", [read_of(.Harvest, [tell()])])
+    box.paused = true
+    assert list_text(box, []) == """
+  paused: no job is handed out. This is the order it would choose. Start it with: /f/bin/dark-factory resume my-app
+  jobs, read 12 s ago:
+    1   harvest        tell  -  next     10 min
+
+"""
+}
+
+test "a box without jobs, and one that was not read yet" {
+    assert list_text(box_of("my-app", [read_of(.Harvest, [])]), []) == "  jobs, read 12 s ago: none\n"
+    let unread = StationJobs.unread(Assignment { station: .Harvest, bot: Bot { id: "bot:abc" } })
+    assert list_text(box_of("my-app", [unread]), []) == "  jobs: not read yet\n"
 }
