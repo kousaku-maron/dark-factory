@@ -1,0 +1,70 @@
+namespace dark_factory
+
+priv const EACH: str = "repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: , crazy-diamond: , aerosmith: , moody-blues: }\n"
+
+priv fn a_job(station: Station, action: str, subject: Subject, state: JobState, ago: Option<i64>, reason: Option<str>) -> Job {
+    let since_seconds: Option<i64> = if ago is .Some(n) { .Some(AT_NOON - n) } else { .None }
+    Job { id: "x", station, bot: "bot:abc", subject: subject.clone(), action: action.clone(), state, since_seconds, reason: reason.clone() }
+}
+
+priv fn unread(station: Station, path: str, why: Why) -> Unreadable { Unreadable { station, path: path.clone(), why: why.clone() } }
+
+priv fn list_text(jobs: Vec<Job>, unreadable: Vec<Unreadable>, unplaced: i64) -> str {
+    let saved: Map<str, Jobs> = Map.new()
+    saved.insert("my-app", Jobs {
+        repository: "owner/my-app"
+        made_at_seconds: AT_NOON - 12
+        jobs: [j.clone() for j in jobs]
+        unreadable: [u.clone() for u in unreadable]
+        unplaced
+    })
+    let file = ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(EACH) }
+    let state = State { ran_at_seconds: AT_NOON, factories: [] }
+    let text = status_text([file], .Some(state), saved, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory", "dark-factory")
+    text[text.find("  jobs") ?? 0..text.len()].clone()
+}
+
+test "the list of jobs, and what could not be read" {
+    let text = list_text([
+        a_job(.Harvest, "settle", .Issue(7), .Waiting, .None, .Some("issue left open")),
+        a_job(.CrazyDiamond, "fix", .Pr { number: 40, sha: .None }, .Waiting, .None, .Some("a check failed")),
+        a_job(.CrazyDiamond, "fix", .Pr { number: 43, sha: .None }, .Waiting, .Some(60), .Some("queued for a worker")),
+        a_job(.CrazyDiamond, "fix", .Pr { number: 44, sha: .None }, .Waiting, .Some(300), .Some("queued for a worker")),
+        a_job(.CrazyDiamond, "fix", .Pr { number: 42, sha: .None }, .Asking, .Some(7200), .Some("1 question to you")),
+        a_job(.CrazyDiamond, "fix", .Pr { number: 41, sha: .None }, .Running, .Some(720), .None),
+    ], [
+        unread(.Harvest, "/b/state/decisions.json", .UnknownShape("the item hooks is not what this program knows")),
+        unread(.Aerosmith, "/b/state/state.json", .BadFile("it is not there")),
+        unread(.MoodyBlues, "/bots", .NoBot("bot:abc")),
+    ], 2)
+    assert text == """
+  jobs, read 12 s ago:
+    aerosmith      cannot be read
+    moody-blues    cannot be read
+    crazy-diamond  fix     PR #41    running  12 min
+    crazy-diamond  fix     PR #42    asking   2 h     1 question to you
+    crazy-diamond  fix     PR #44    waiting  5 min   queued for a worker
+    crazy-diamond  fix     PR #43    waiting  60 s    queued for a worker
+    crazy-diamond  fix     PR #40    waiting  -       a check failed
+    harvest        settle  issue #7  waiting  -       issue left open
+    harvest        cannot be read in part
+    harvest        2 jobs name only a ticket, and the bot has several repositories, so they are not shown
+
+Problems:
+- my-app: the jobs of aerosmith cannot be read: /b/state/state.json: it is not there.
+  Fix: see whether the Automation aerosmith of bot:abc runs
+- my-app: the jobs of moody-blues cannot be read: /bots: no bot there has the ID bot:abc.
+  Fix: check the bot ID in config.yaml. It is bot: and then the id in the bot.json of the bot
+- my-app: the jobs of harvest cannot be read: /b/state/decisions.json: the item hooks is not what this program knows.
+  Fix: run setup.sh of a newer clone
+
+"""
+}
+
+test "a box without jobs" {
+    assert list_text([], [], 0) == "  jobs, read 12 s ago: none\n"
+    let crazy: Vec<Unreadable> = [unread(.CrazyDiamond, "/b/state/outlook.json", .BadFile("it is not there"))]
+    assert list_text([], crazy, 0).starts_with("  jobs, read 12 s ago:\n    crazy-diamond  cannot be read in part\n")
+    for name in ["workers.json", "heads.json"] { crazy.push(unread(.CrazyDiamond, "/b/state/$name", .BadFile("it is not there"))) }
+    assert list_text([], crazy, 0).starts_with("  jobs, read 12 s ago:\n    crazy-diamond  cannot be read\n")
+}

@@ -1,0 +1,73 @@
+namespace dark_factory
+
+pub const MOODY_BLUES_FILES: [StateFile; 2] = [
+    StateFile { name: "heads.json", absent: .Wrong(NOT_THERE) },
+    StateFile { name: "workers.json", absent: .Wrong(NOT_THERE) },
+]
+
+priv const VERIFY: str = "verify"
+
+priv struct VerifyHead {
+    sha: str
+    waiting: str
+    since: i64
+}
+
+priv enum Verifier {
+    Running { sha: str, since: i64 }
+    Failed { failures: i64, since: i64 }
+}
+
+pub fn moody_blues_jobs(mut report: Report, evidence: Evidence) {
+    let heads = report.take(evidence, "heads.json", try verify_heads(report.box, evidence)) ?? Map.new()
+    let workers = report.take(evidence, "workers.json", try verifiers(report.box, evidence)) ?? Map.new()
+    for number in workers.keys_view() {
+        if workers.get_view(number) is .Some(.Running { sha, since }) {
+            report.running(VERIFY, .Pr { number, sha: .Some(sha.clone()) }, .Some(since))
+        }
+    }
+    for number in heads.keys_view() {
+        let .Some(head) = heads.get_view(number) else { continue }
+        let subject = Subject.Pr { number, sha: .Some(head.sha.clone()) }
+        match workers.get_view(number) {
+            .Some(.Running { .. }) => continue,
+            .Some(.Failed { failures, since }) if head.waiting == "it is being verified" => {
+                report.waiting(VERIFY, subject, .Some(since), "${counted(failures, "worker")} ended without a result")
+                continue
+            }
+            _ => {}
+        }
+        if head.waiting == "it is being verified" || head.waiting == "verified at this head" { continue }
+        if head.waiting.starts_with("never verified at this head") { continue }
+        report.waiting(VERIFY, subject, .Some(head.since), head.waiting)
+    }
+}
+
+pub fn counted(n: i64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+priv fn verify_heads(box: ForBox, evidence: Evidence) -> Map<i64, VerifyHead> fails { Why } {
+    let heads: Map<i64, VerifyHead> = Map.new()
+    for (key, item) in evidence.json("heads.json")?.get("prs")?.entries()? {
+        let head = VerifyHead {
+            sha: item.get("head_sha")?.text()?
+            waiting: item.get("waiting")?.text()?
+            since: if item.nullable("moves")? is .Some(moves) { moves.get("since")?.seconds()? } else { item.get("seen_at")?.seconds()? }
+        }
+        if box.number_of(key, item)? is .Some(number) { heads.insert(number, head) }
+    }
+    heads
+}
+
+priv fn verifiers(box: ForBox, evidence: Evidence) -> Map<i64, Verifier> fails { Why } {
+    let workers: Map<i64, Verifier> = Map.new()
+    for (key, item) in evidence.json("workers.json")?.entries()? {
+        let state = item.get("state")?
+        let worker: Verifier = match state.text()? {
+            "running" => .Running { sha: item.get("head_sha")?.text()?, since: item.get("started_at")?.seconds()? },
+            "failed" => .Failed { failures: item.get("failures")?.whole_number()?, since: item.get("failed_at")?.seconds()? },
+            _ => fail state.unknown(),
+        }
+        if box.number_of(key, item)? is .Some(number) { workers.insert(number, worker) }
+    }
+    workers
+}
