@@ -4,13 +4,15 @@ name: main-tests
 # GitHub merges once the required checks pass and starts no workflow for that
 # merge (.github/scripts/start-main-tests.sh says why), so this runs whenever a
 # required check may have passed: a workflow that has one completes, or a commit
-# status turns to success. It asks for no status by name, so the ruleset may
-# require any. A status written with GITHUB_TOKEN starts no workflow.
+# status turns to success. It also runs when auto-merge-base-change completes,
+# which may turn Auto-merge on after every check has passed. It asks for no
+# status by name, so the ruleset may require any. A status written with
+# GITHUB_TOKEN starts no workflow.
 on:
   # It runs main's copy of this file and of the scripts, and checks out nothing
   # of the pull request.
   workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: [check, security, review-desk, auto-merge]
+    workflows: [check, security, review-desk, auto-merge, auto-merge-base-change]
     types: [completed]
   status:
 
