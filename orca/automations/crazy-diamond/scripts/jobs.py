@@ -13,6 +13,9 @@ take finds the work once more and writes pending.json with all changes of the PR
 that died left there stays in it. chosen.json says which PRs `state.py next` may start, each once: a PR whose work comes
 back waits for another take. The next precheck that runs deletes it, and decides itself again.
 
+For a stop or wrong columns alone, take reads no GitHub, which may be what stopped, and leaves no pending.json. What an
+agent run that died left waits in processing.json for the next take.
+
     fix       a worker is to change the PR. ".../pr-41/more" is news for the worker that runs on it
     triage    a worker is to sort the suggestions left on a merged PR
     tell      only the owner has to hear of something
@@ -281,7 +284,7 @@ def take(home, ids):
     station_jobs.check_ready(_tells(None, state, state_files.read_json(state.stop), state_files.read_json(state.columns)),
                              files)
     try:
-        if not asked and not outlook.unrouted_events(state):
+        if not asked:
             with state_writer.locked(state) as writer:
                 return _take_files(writer, state, files)
         cfg, state = precheck.load(home)
@@ -301,11 +304,13 @@ def take(home, ids):
 
 
 def _take_files(writer, state, files):
-    """An agent without a pending.json tells the owner of these."""
+    """An agent without a pending.json tells the owner of these. The events that an earlier agent left wait for the next
+    take: nobody would find them again."""
     if precheck.busy(state):
         raise Refused(AT_WORK)
-    writer.write_pending(None)
-    writer.write_processing(None)
+    left = outlook.unrouted_events(state)
+    writer.write_abandoned({"generated_at": state_files.now_iso(), "events": left} if left else None)
+    writer.write_pending(None)  # after processing.json: a crash in between repeats events, never loses them
     for what, path, write in ((STOP, state.stop, writer.write_stop), (COLUMNS, state.columns, writer.write_columns)):
         told = state_files.read_json(path)
         if told and station_jobs.file_id(STATION, what) in files:
