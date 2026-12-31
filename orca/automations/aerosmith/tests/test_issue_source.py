@@ -37,6 +37,13 @@ class Repository(GitHubHome):
         return subprocess.run([sys.executable, os.path.join(SCRIPTS, "issues.py"), "read", str(number), "--home", self.home,
                                *more], capture_output=True, text=True, env=self.env(), timeout=120)
 
+    def list_issues(self):
+        """The lines of what the owner sees, the total last."""
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "issues.py"), "list", "--home", self.home],
+                           capture_output=True, text=True, env=self.env(), timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.splitlines()
+
     def ready_pr(self, url, name, body):
         self.open_pr(url, name, isDraft=False, reviewDecision="REVIEW_REQUIRED", body=body)
 
@@ -137,15 +144,22 @@ class WhichIssues(Repository):
         self.agent_run(default="feature")
         self.assertIsNone(self.tick())
         self.assertEqual(self.tasks(), {ONE: "skipped"})
+        self.assertEqual(self.list_issues(), [
+            "#1 拾わない（記録だけ: ラベル feature） | owner | Title 1",
+            "拾う 0 件、待つ 0 件、拾わない 1 件。ほかに、作者が一覧にない issue が 0 件"])
 
     def test_one_that_the_owner_stops_by_hand_stays_out(self):
         self.open_issue()
         self.tick()
         self.assertIn("stop its bundle", self.run_script("state.py", "stop-task", ONE, "I fix it myself").stderr)
-        self.ok("stop", BUNDLE, "I fix it myself")
+        self.ok("stop", BUNDLE, "I fix it\nmyself")
         self.assertIsNone(self.tick())
         self.assertEqual(self.tasks(), {ONE: "stopped"})
+        self.assertEqual(self.list_issues(), [
+            "#1 拾わない（止まっている: I fix it myself） | github-actions[bot] | Title 1",
+            "拾う 0 件、待つ 0 件、拾わない 1 件。ほかに、作者が一覧にない issue が 0 件"])
         self.ok("reopen-task", ONE)
+        self.assertIn("#1 拾う", self.list_issues()[0])
         self.assertEqual(self.tick()["route"], [ONE])
 
     def test_one_that_waits_leaves_the_queue_and_comes_back(self):
@@ -224,12 +238,10 @@ class WhichIssues(Repository):
         self.open_issue(3, author=STRANGER, title=STRANGE)
         self.tick()
         self.ready_pr(pr(101), self.begin("w1")["branch"], "Part of #1\nPart of #2\n")
-        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "issues.py"), "list", "--home", self.home],
-                           capture_output=True, text=True, env=self.env(), timeout=120)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("#1 拾う", r.stdout)
-        self.assertIn("#2 待つ（開いた PR がある", r.stdout, "the PR for issue 1 fixes issue 2 too")
-        self.assertNotIn(STRANGE, r.stdout)
+        listed = "\n".join(self.list_issues())
+        self.assertIn("#1 拾う", listed)
+        self.assertIn("#2 待つ（開いた PR がある", listed, "the PR for issue 1 fixes issue 2 too")
+        self.assertNotIn(STRANGE, listed)
 
 
 class TheConfig(Repository):
