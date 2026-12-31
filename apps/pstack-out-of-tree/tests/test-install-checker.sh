@@ -5,9 +5,10 @@ set -euo pipefail
 # `scripts/install.sh --check-only` runs: the installed version first, the
 # numerically newest cache/ version next, a marketplaces/ clone after that,
 # then Codex's plugin cache, OpenCode's package cache, and the copy
-# open-pstack stages under the XDG data directory last. Runs
-# under mktemp -d with an isolated HOME, so it never touches the developer's
-# real configuration.
+# open-pstack stages under the XDG data directory last. Also tests that it
+# reports a project skill folder in that copy's mapping files that the
+# cleanliness check lets into the team repository. Runs under mktemp -d with an
+# isolated HOME, so it never touches the developer's real configuration.
 #
 #   ./apps/pstack-out-of-tree/tests/test-install-checker.sh
 
@@ -25,10 +26,25 @@ REL="skills/poteto-mode/scripts/check-playbooks.mjs"
 FAILURES=0
 CASE=0
 
-# fake_plugin <plugin dir>: a checker that only reports which copy ran.
+# fake_plugin <plugin dir>: a checker that only reports which copy ran, and
+# mapping files that name skill folders the way pstack-claude 1.0.4 does.
 fake_plugin() {
-  mkdir -p "$1/$(dirname "$REL")"
+  local refs="$1/skills/poteto-mode/references"
+  mkdir -p "$1/$(dirname "$REL")" "$refs"
   printf 'console.log("ran checker in %s");\n' "$1" > "$1/$REL"
+  cat > "$refs/codex-tools.md" <<'EOF'
+Codex does not discover `.claude/skills/`. Copy it to the repository's `.agents/skills/<skill>/`, or `${CODEX_HOME:-~/.codex}/skills/<skill>/` for a personal one. `~/.agents/skills/<skill>` is a link.
+EOF
+  cat > "$refs/agy-tools.md" <<'EOF'
+| `automate-me` | Write the mode skill under `.agents/skills/` or `~/.gemini/config/skills/`. |
+EOF
+  cat > "$refs/grok.md" <<'EOF'
+| Project skills (`.claude/skills/`) | Use `.grok/skills/`, see https://example.invalid/docs/skills/ and [how](../how/SKILL.md). `skills/poteto-mode/scripts/` ships `watch-pr`. |
+| `reflect` | `.grok/skills/<skill>/` for the project or `${GROK_HOME:-~/.grok}/skills/<skill>/` for personal use. |
+EOF
+  cat > "$refs/opencode-tools.md" <<'EOF'
+| `automate-me` | Search `.opencode/skills/` and `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/`. |
+EOF
 }
 
 installed_json() {
@@ -146,6 +162,48 @@ check "a wrapper install links the playbooks and exits 0" test "$INSTALL_RC" -eq
 run_install --wrapper "$WRAPPER" --check-only
 check "a wrapper with playbooks: --check-only runs the checker" grep -qx "ran checker in $CACHE/0.9.146" "$INSTALL_OUT"
 check "a wrapper with playbooks: --check-only exits 0" test "$INSTALL_RC" -eq 0
+
+NEWEST="$CACHE/0.9.146"
+REFS="$NEWEST/skills/poteto-mode/references"
+
+run_install --check-only
+check "skill folders the cleanliness check knows, and personal ones, are not reported" test ! -s "$INSTALL_ERR"
+
+# unknown_case <description> <folder it must name> <line for grok.md>
+unknown_case() {
+  fake_plugin "$NEWEST"
+  printf '%s\n' "$3" >> "$REFS/grok.md"
+  run_install --check-only
+  check "$1: --check-only exits 1" test "$INSTALL_RC" -eq 1
+  check "$1: stderr names the folder and the mapping file" grep -Fq "$REFS/grok.md names the project skill folder $2," "$INSTALL_ERR"
+  check "$1: one line reports it" test "$(grep -c '^FAIL' "$INSTALL_ERR")" -eq 1
+}
+unknown_case "a new skill folder" .new-tool/skills/ "| \`reflect\` | Put a copy in \`.new-tool/skills/<skill>/\`, or edit \`.new-tool/skills/\` in place. |"
+check "a new skill folder: the playbooks are still checked" grep -qx "ran checker in $NEWEST" "$INSTALL_OUT"
+run_install --wrapper "$WRAPPER" --check-only
+check "a new skill folder: --wrapper --check-only reports it too" grep -Fq ".new-tool/skills/" "$INSTALL_ERR"
+run_install
+check "a new skill folder: a plain install exits 0" test "$INSTALL_RC" -eq 0
+check "a new skill folder: a plain install does not mention it" test ! -s "$INSTALL_ERR"
+
+echo 'process.exit(1);' >> "$NEWEST/$REL"
+run_install --check-only
+check "a new skill folder beside a playbook mismatch: both are reported" grep -Fq ".new-tool/skills/" "$INSTALL_ERR"
+check "a new skill folder beside a playbook mismatch: exits 1" test "$INSTALL_RC" -eq 1
+
+unknown_case "a new skill folder without a trailing slash" .new-tool/skills/ 'Skills live in `.new-tool/skills`.'
+unknown_case "a new skill folder below another one" .new-tool/config/skills/ 'Skills live in `<repo>/.new-tool/config/skills/`.'
+
+fake_plugin "$NEWEST"
+echo 'process.exit(1);' >> "$NEWEST/$REL"
+run_install --check-only
+check "a playbook mismatch alone still exits 1" test "$INSTALL_RC" -eq 1
+
+fake_plugin "$NEWEST"
+rm "$REFS/grok.md"
+run_install --check-only
+check "a missing mapping file: --check-only exits 1" test "$INSTALL_RC" -eq 1
+check "a missing mapping file: stderr names it" grep -Fq "$REFS/grok.md was not found" "$INSTALL_ERR"
 
 if [[ "$FAILURES" -gt 0 ]]; then
   for f in "$SANDBOX"/out*.txt; do echo "--- ${f##*/}"; cat "$f"; done

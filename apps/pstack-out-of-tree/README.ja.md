@@ -159,6 +159,8 @@ claude plugin update pstack@pstack-claude
 
 上流の playbook 文言が変わっていた場合、`check-playbooks.mjs` がアンカー不一致の行を明示してエラー終了するので、該当する `playbooks/wrapper-*.md` だけ修正すれば安全に追従できます。
 
-`check-playbooks.mjs` が見つからないときや、`--wrapper` で渡した wrapper に playbook が1つもないとき、`--check-only` は何も検証できません。そのときは、足りないものと次に実行するコマンドを stderr に出し、終了コード 1 で終わります。
+`--check-only` は、`pstack-claude` が Codex・Antigravity・Grok Build・OpenCode でのスキルの置き場所を書いているファイルも読みます。ランナーの cleanliness チェックがチームのリポジトリに通してしまうプロジェクト用のフォルダがあれば、そのフォルダ名を stderr に出し、終了コード 1 で終わります。そのフォルダを `scripts/lib/cleanliness.sh` の `CLEANLINESS_FORBIDDEN_REGEX` に足してください。
+
+`check-playbooks.mjs` が見つからないときや、`--wrapper` で渡した wrapper に playbook が1つもないとき、`--check-only` は playbook を検証できません。そのときは、足りないものと次に実行するコマンドを stderr に出し、終了コード 1 で終わります。
 
 設計方針（制約 A〜D・4スコープガードレール・並列 worktree 時の共有状態ルール）の詳細は [`CUSTOMIZATION_POLICY.md`](./CUSTOMIZATION_POLICY.md) を参照してください。
