@@ -1,0 +1,24 @@
+namespace dark_factory
+
+pub const WINDOW_SECONDS: i64 = 15 * 60
+pub const FAILURES_TO_GIVE_UP: u64 = 6
+
+@derive(Copy, Eq)
+pub enum Next {
+    WaitSeconds { seconds: i64 }
+    GiveUp
+}
+
+/// What the supervisor does after the last of these failures. There is one or more, in seconds and in their order.
+pub fn after_failures(failed_at: Vec<i64>) -> Next {
+    let now = failed_at[failed_at.len() - 1]
+    let recent = [t for t in failed_at if t > now - WINDOW_SECONDS].len()
+    if recent >= FAILURES_TO_GIVE_UP { return .GiveUp }
+    .WaitSeconds(1i64 << (recent.to_i64() - 1))
+}
+
+@derive(std.Json)
+pub struct GaveUp {
+    pub at_seconds: i64
+    pub why: str
+}

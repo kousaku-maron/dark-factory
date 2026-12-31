@@ -16,7 +16,16 @@ test "status takes one name or none" {
     assert refused(["status", "my-app", "other"])
 }
 
+test "serve is started by a person, by a service manager, or by the supervisor" {
+    assert Order.parse(["serve"])? is .Serve(supervised) && !supervised
+    assert Order.parse(["serve", "--supervise"])? is .Supervise
+    assert Order.parse(["serve", "--supervised"])? is .Serve(supervised) && supervised
+    assert !USAGE.contains("--supervised")
+}
+
 test "anything else is refused" {
+    assert refused(["setup"])
+    assert refused(["update", "now"])
     assert Order.parse(["--help"])? is .Help
     assert refused([])
     assert refused(["serve", "now"])

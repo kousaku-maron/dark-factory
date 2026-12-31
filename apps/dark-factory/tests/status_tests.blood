@@ -6,16 +6,21 @@ priv fn config(repository: str) -> str { "repository: $repository\nbot: bot:abc\
 
 priv fn file(text: str) -> ConfigFile { ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(text.clone()) } }
 
-priv fn state(ago: i64, access: Access) -> Option<State> {
-    .Some(State {
+priv fn state(ago: i64, access: Access) -> State {
+    State {
+        version: "12"
         ran_at_seconds: NOW.seconds - ago
         factories: [Factory { name: "my-app", last_right_config: .Some(config("OWNER/my-app")), access: .Some(access.clone()) }]
-    })
+    }
 }
 
+priv fn server(last: State) -> Server { Server { last: .Some(last.clone()), gave_up: .None, installed: .Some("12") } }
+
+priv fn status_of(files: Vec<ConfigFile>, server: Server) -> str { status_text(files, server, Map.new(), NOW, "/f/bin/dark-factory") }
+
 test "all is well" {
-    assert status_text([file(config("OWNER/my-app"))], state(12, .Readable), Map.new(), NOW, "/f/bin/dark-factory", "dark-factory") == """
-Server: last ran at 2026-01-01 08:59:48, 12 s ago
+    assert status_of([file(config("OWNER/my-app"))], server(state(12, .Readable))) == """
+Server: version 12, last ran at 2026-01-01 08:59:48, 12 s ago
 
 my-app
   repository     OWNER/my-app (can be read)
@@ -27,8 +32,8 @@ my-app
 }
 
 test "a wrong config: the server goes on with the last right one" {
-    assert status_text([file("repository: OWNER/other\nbots: x\n")], state(0, .Readable), Map.new(), NOW, "/f/bin/dark-factory", "dark-factory") == """
-Server: last ran at 2026-01-01 09:00:00, 0 s ago
+    assert status_of([file("repository: OWNER/other\nbots: x\n")], server(state(0, .Readable))) == """
+Server: version 12, last ran at 2026-01-01 09:00:00, 0 s ago
 
 my-app
   repository     OWNER/my-app (can be read)
@@ -44,13 +49,13 @@ Problems:
 }
 
 test "a box that never had a right config does not run" {
-    let text = status_text([file("")], .Some(State { ran_at_seconds: NOW.seconds, factories: [] }), Map.new(), NOW, "/f/bin/dark-factory", "dark-factory")
+    let text = status_of([file("")], server(State { version: "12", ran_at_seconds: NOW.seconds, factories: [] }))
     assert text.contains("my-app: does not run")
     assert text.contains("there was never a right config")
 }
 
 test "the access of another repository does not count" {
-    let text = status_text([file(config("OWNER/other"))], state(0, .NotFound), Map.new(), NOW, "/f/bin/dark-factory", "dark-factory")
+    let text = status_of([file(config("OWNER/other"))], server(state(0, .NotFound)))
     assert text.contains("OWNER/other (not checked yet)")
     assert !text.contains("Problems")
 }
@@ -59,13 +64,29 @@ test "each failure of gh has a fix" {
     for (access, fix) in [
         (Access.NoGh, "install gh"), (.NotLoggedIn, "gh auth login"), (.NotFound, "check the name"), (.TimedOut, "check the network"),
         (.Other("no space"), "see what this says: gh repo view OWNER/my-app"),
-    ] { assert status_text([file(config("OWNER/my-app"))], state(0, access), Map.new(), NOW, "/f/bin/dark-factory", "dark-factory").contains("  Fix: $fix") }
+    ] { assert status_of([file(config("OWNER/my-app"))], server(state(0, access))).contains("  Fix: $fix") }
 }
 
 test "a server that never ran or stopped is a problem" {
-    assert status_text([], .None, Map.new(), NOW, "/f/bin/dark-factory", "trial").contains("The server never ran.\n  Fix: /f/bin/dark-factory setup")
-    assert !status_text([], state(300, .Readable), Map.new(), NOW, "/f/bin/dark-factory", "trial").contains("Problems")
-    assert status_text([], state(301, .Readable), Map.new(), NOW, "/f/bin/dark-factory", "trial").contains("The server does not run")
+    let never = status_of([], Server { last: .None, gave_up: .None, installed: .None })
+    assert never.contains("The server never ran.\n  Fix: /f/bin/dark-factory serve, or start the service that runs it")
+    assert !status_of([], server(state(300, .Readable))).contains("Problems")
+    assert status_of([], server(state(301, .Readable))).contains("The server does not run")
+}
+
+test "a server that gave up says when and why, and nothing else is said about it" {
+    let end = GaveUp { at_seconds: NOW.seconds - 60, why: "it failed 6 times" }
+    let text = status_of([], Server { gave_up: .Some(end), installed: .Some("13"), ..server(state(301, .Readable)) })
+    assert text.contains("- The server gave up at 2026-01-01 08:59:00: it failed 6 times.\n  Fix: /f/bin/dark-factory serve")
+    assert !text.contains("does not run")
+    assert !text.contains("is installed")
+}
+
+test "a server of another version than the installed one is a problem while it runs" {
+    let old = "The server still runs version 12, and 13 is installed.\n  Fix: stop it and start it again: /f/bin/dark-factory serve"
+    assert status_of([], Server { installed: .Some("13"), ..server(state(0, .Readable)) }).contains(old)
+    assert !status_of([], Server { installed: .Some("13"), ..server(state(301, .Readable)) }).contains(old)
+    assert !status_of([], Server { installed: .None, ..server(state(0, .Readable)) }).contains("Problems")
 }
 
 test "a state that is not whole is no state" {

@@ -1,0 +1,85 @@
+namespace dark_factory
+
+const LOCK_PATIENCE: std.time.Duration = std.time.Duration { ns: 1_000_000_000 }
+
+@derive(std.Json)
+priv struct ServerFile {
+    pid: u32
+    supervised: bool
+}
+
+pub enum Running { Nothing, ByHand, Supervised }
+
+priv fn Home.server_path(h: Home) -> str { "${h.path}/server.json" }
+priv fn Home.supervisor_path(h: Home) -> str { "${h.path}/supervisor" }
+priv fn Home.gave_up_path(h: Home) -> str { "${h.path}/gave-up.json" }
+
+/// Fails with IoKind.TimedOut when another process holds the lock. It waits a second, because others look at a lock by
+/// taking it for a moment. The kernel frees it when the process ends, however it ends.
+pub fn Home.lock_server(h: Home) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(h.path)?
+    std.sys.Fs.lock_path_within(h.server_path(), LOCK_PATIENCE)?
+}
+
+pub fn Home.lock_supervisor(h: Home) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(h.path)?
+    std.sys.Fs.lock_path_within(h.supervisor_path(), LOCK_PATIENCE)?
+}
+
+pub fn Home.supervisor_runs(h: Home) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { is_locked(h.supervisor_path())? }
+
+priv fn is_locked(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    match std.sys.Fs.try_lock_path(path, .Shared)? {
+        .Some(lock) => {
+            lock.release()
+            false
+        }
+        .None => true,
+    }
+}
+
+/// Only for the process that holds the lock of the server.
+pub fn Home.write_server(h: Home, supervised: bool) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let text = std.json.encode(ServerFile { pid: std.sys.Process.pid(), supervised })
+    std.sys.Fs.write_durable(h.server_path(), std.bytes.of_str(text), .Ordered)?
+}
+
+priv fn Home.read_server(h: Home) -> Option<ServerFile> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(h.server_path()) catch { _ => return .None }
+    let file = std.json.decode<ServerFile>(text) catch { std.json.Bad { .. } => return .None }
+    .Some(file)
+}
+
+/// For the one who found the lock of the server taken.
+pub fn Home.other_server(h: Home) -> str needs { std.sys.Fs } {
+    let pid = if h.read_server() is .Some(server) { " (pid ${server.pid})" } else { "" }
+    "another server$pid runs already for ${h.path}"
+}
+
+pub fn Home.running(h: Home) -> Running needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_locked(h.server_path())? {
+        return if h.read_server() is .Some(server) && server.supervised { .Supervised } else { .ByHand }
+    }
+    if h.supervisor_runs()? { .Supervised } else { .Nothing }
+}
+
+pub fn Home.read_gave_up(h: Home) -> Option<GaveUp> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.sys.Fs.read_text(h.gave_up_path()) catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => return .None,
+        std.Malformed { .. } => return .None,
+        e => fail e,
+    }
+    let end = std.json.decode<GaveUp>(text) catch { std.json.Bad { .. } => return .None }
+    .Some(end)
+}
+
+pub fn Home.write_gave_up(h: Home, end: GaveUp) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_durable(h.gave_up_path(), std.bytes.of_str(std.json.encode(end)), .Ordered)?
+}
+
+pub fn Home.remove_gave_up(h: Home) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove(h.gave_up_path()) catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => {}
+        e => fail e,
+    }
+}

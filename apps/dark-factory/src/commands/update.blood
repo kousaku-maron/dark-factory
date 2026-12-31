@@ -1,0 +1,31 @@
+namespace dark_factory
+
+const INSTALL: str = "curl -fsSL https://github.com/kousaku-maron/dark-factory/releases/latest/download/install.sh | sh"
+
+pub fn update() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find()?
+    if !std.sys.Fs.exists(home.installer())? {
+        fail CouldNot { why: "nothing is installed in ${home.path}, so there is nothing to update. Install it: $INSTALL" }
+    }
+    let current = "${home.path}/current"
+    let before = std.sys.Fs.resolve(current)?
+
+    let script = std.sys.command("sh")
+    std.sys.arg(mut script, home.installer())
+    script.stdout = .Inherit
+    script.stderr = .Inherit
+    let own: Vec<str> = ["DARK_FACTORY_HOME", "DARK_FACTORY_UPDATE"]
+    let environment = ["$name=$value" for (name, value) in std.sys.Env.vars() if !own.contains(name)]
+    environment.push("DARK_FACTORY_HOME=${home.path}")
+    environment.push("DARK_FACTORY_UPDATE=1")
+    script.env = .Some(environment)
+    if std.sys.Process.run_status(script)?.status is .Code(0) {
+        if std.sys.Fs.resolve(current)? == before { return "" }
+        return match home.running()? {
+            .Supervised => "The server changes to the new version by itself within seconds.",
+            .ByHand => "The server you started by hand still runs the old version. Stop it with Ctrl+C, then run: ${home.program()} serve",
+            .Nothing => "No server runs. Start it with: ${home.program()} serve",
+        }
+    }
+    fail CouldNot { why: "the update failed, and the installed version stays" }
+}

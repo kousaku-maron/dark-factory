@@ -1,0 +1,22 @@
+namespace dark_factory
+
+pub fn Home.installer(h: Home) -> str { "${h.path}/current/install.sh" }
+
+/// The file that runs when somebody calls the installed command, or "" when there is none.
+pub fn Home.installed_program(h: Home) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(h.program()) ?? "" }
+
+pub fn Home.is_installed(h: Home, file: str) -> bool needs { std.sys.Fs } {
+    let home = std.sys.Fs.resolve(h.path) ?? h.path.clone()
+    file.starts_with("$home/versions/")
+}
+
+pub fn Home.installed_version(h: Home) -> Option<str> needs { std.sys.Fs } { version_in("${h.path}/current") }
+
+pub fn own_version() -> str needs { std.sys.Fs, std.sys.Process } {
+    version_in(std.path.parent(std.sys.Process.self_path() ?? "") ?? "") ?? "dev"
+}
+
+priv fn version_in(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$folder/VERSION") catch { _ => return .None }
+    .Some(text.trim())
+}

@@ -85,6 +85,11 @@ pub struct Mistake {
     pub what: str
 }
 
+pub fn Mistake.text(m: Mistake, path: str) -> str {
+    let place = if m.at is .Some(at) { ":${at.line}:${at.column}" } else { "" }
+    "$path$place: ${m.what}."
+}
+
 pub fn Config.text(repository: Repository, bot: Bot) -> str {
     let text = "repository: ${repository.full_name()}\nbot: \"${bot.id}\"\nstations: # Delete the ones that shall not run.\n"
     for s in STATIONS { text.push("  ${s.name()}:\n") }

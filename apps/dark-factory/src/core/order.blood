@@ -6,8 +6,10 @@ Usage: dark-factory COMMAND
   factory add OWNER/REPO --bot ID   add a box for a repository
   factory remove NAME               delete a box
   status [NAME]                     show how the server and the boxes go, and how to fix what is wrong
-  setup                             install the command and the server that starts with this PC, again at any time
-  serve                             look at each box once a minute (the server runs this)
+  check                             read the config.yaml of each box and show what is wrong
+  update                            install the newest version
+  serve                             the server: look at each box once a minute, until Ctrl+C
+  serve --supervise                 the server for a service manager: it starts again after a failure and after an update
   help                              show this text
 """
 
@@ -15,8 +17,11 @@ pub enum Order {
     FactoryAdd { repository: Repository, bot: Bot }
     FactoryRemove { name: str }
     Status { name: Option<str> }
-    Serve
-    Setup
+    Check
+    Update
+    /// `supervised`: the supervisor started it, with the internal `serve --supervised`.
+    Serve { supervised: bool }
+    Supervise
     Help
 }
 
@@ -28,10 +33,13 @@ pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
     }
     if first == "factory" && count == 3 && args[1] == "remove" { return .FactoryRemove(args[2].clone()) }
     if first == "status" && count <= 2 { return .Status(args.get_cloned(1)) }
+    if first == "serve" && count == 2 && args[1] == "--supervise" { return .Supervise }
+    if first == "serve" && count == 2 && args[1] == "--supervised" { return .Serve(true) }
     if count == 1 {
         match first {
-            "serve" => return .Serve,
-            "setup" => return .Setup,
+            "check" => return .Check,
+            "update" => return .Update,
+            "serve" => return .Serve(false),
             "help" | "--help" | "-h" => return .Help,
             _ => {}
         }

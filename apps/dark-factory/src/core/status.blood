@@ -14,12 +14,19 @@ pub struct Problem {
     pub fix: str
 }
 
-pub fn status_text(files: Vec<ConfigFile>, last: Option<State>, jobs: Map<str, Jobs>, now: Now, program: str, service: str) -> str {
+/// What the server, its supervisor, and install.sh left in the home.
+pub struct Server {
+    pub last: Option<State>
+    pub gave_up: Option<GaveUp>
+    pub installed: Option<str>
+}
+
+pub fn status_text(files: Vec<ConfigFile>, server: Server, jobs: Map<str, Jobs>, now: Now, program: str) -> str {
     let problems: Vec<Problem> = []
-    let text = server_text(last, now, program, service, mut problems)
+    let text = server_text(server, now, program, mut problems)
     if files.is_empty() { text.push("\nThere is no box yet. Add one: $program factory add OWNER/REPO --bot ID\n") }
     for file in files {
-        let reading = Reading.of(file, last)
+        let reading = Reading.of(file, server.last)
         text.push(box_text(file, reading, program, mut problems))
         if reading.in_force is .Some(right) { text.push(jobs_text(file.name, right.config, jobs.lookup(file.name), now, mut problems)) }
     }
@@ -29,16 +36,33 @@ pub fn status_text(files: Vec<ConfigFile>, last: Option<State>, jobs: Map<str, J
     text
 }
 
-priv fn server_text(last: Option<State>, now: Now, program: str, service: str, mut problems: Vec<Problem>) -> str {
-    let fix = "$program setup. If that does not help, see why with: journalctl --user -u $service"
-    let .Some(state) = last else {
-        problems.push(Problem { what: "The server never ran.", fix })
-        return "Server: never ran\n"
+priv fn server_text(server: Server, now: Now, program: str, mut problems: Vec<Problem>) -> str {
+    if server_problem(server, now, program) is .Some(problem) { problems.push(problem) }
+    let .Some(state) = server.last else { return "Server: never ran\n" }
+    let ago = duration(seconds_since(state, now))
+    "Server: version ${state.version}, last ran at ${local_time(state.ran_at_seconds, now)}, $ago ago\n"
+}
+
+priv fn server_problem(server: Server, now: Now, program: str) -> Option<Problem> {
+    let fix = "$program serve, or start the service that runs it"
+    if server.gave_up is .Some(end) {
+        return .Some(Problem { what: "The server gave up at ${local_time(end.at_seconds, now)}: ${end.why}.", fix })
     }
-    let ago = std.num.max(now.seconds - state.ran_at_seconds, 0)
-    if ago > STOPPED_AFTER { problems.push(Problem { what: "The server does not run. It looks once a minute, and the last time was ${duration(ago)} ago.", fix }) }
-    let local = std.time.at_offset(std.time.Timestamp { ns: state.ran_at_seconds * 1_000_000_000 }, now.zone_seconds)
-    "Server: last ran at ${std.time.format_civil(local, "%F %T")}, ${duration(ago)} ago\n"
+    let .Some(state) = server.last else { return .Some(Problem { what: "The server never ran.", fix }) }
+    let ago = seconds_since(state, now)
+    if ago > STOPPED_AFTER {
+        return .Some(Problem { what: "The server does not run. It looks once a minute, and the last time was ${duration(ago)} ago.", fix })
+    }
+    if server.installed is .Some(installed) && installed != state.version {
+        return .Some(Problem { what: "The server still runs version ${state.version}, and $installed is installed.", fix: "stop it and start it again: $fix" })
+    }
+    .None
+}
+
+priv fn seconds_since(state: State, now: Now) -> i64 { std.num.max(now.seconds - state.ran_at_seconds, 0) }
+
+priv fn local_time(seconds: i64, now: Now) -> str {
+    std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: seconds * 1_000_000_000 }, now.zone_seconds), "%F %T")
 }
 
 pub fn duration(seconds: i64) -> str {
@@ -49,13 +73,12 @@ pub fn duration(seconds: i64) -> str {
 
 priv fn box_text(file: ConfigFile, reading: Reading, program: str, mut problems: Vec<Problem>) -> str {
     if reading.mistake is .Some(mistake) {
-        let place = if mistake.at is .Some(at) { ":${at.line}:${at.column}" } else { "" }
         let until = if reading.in_force.is_some() {
             "Until then the server goes on with the last right config."
         } else {
             "The box does not run until then, because there was never a right config."
         }
-        problems.push(Problem { what: "${file.path}$place: ${mistake.what}.", fix: "write it right and save the file. $until" })
+        problems.push(Problem { what: mistake.text(file.path), fix: "write it right and save the file. $until" })
     }
     let .Some(in_force) = reading.in_force else { return "\n${file.name}: does not run\n" }
     let repository = in_force.config.repository.full_name()
@@ -80,7 +103,7 @@ pub fn pad(name: str, width: u64) -> str {
 priv fn explain(access: Access, repository: str, program: str) -> (str, Option<str>) {
     match access {
         .Readable => ("can be read", .None),
-        .NoGh => ("gh was not found", .Some("install gh (https://cli.github.com), then run: $program setup")),
+        .NoGh => ("gh was not found", .Some("install gh (https://cli.github.com), then start the server again")),
         .NotLoggedIn => ("gh is not logged in", .Some("gh auth login")),
         .NotFound => ("not found on GitHub", .Some("check the name in config.yaml, and that the login of gh may see it: gh repo view $repository")),
         .TimedOut => ("gh did not answer in time", .Some("check the network. The server asks again every minute")),

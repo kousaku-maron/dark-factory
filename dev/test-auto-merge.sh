@@ -179,7 +179,7 @@ $3"
   want=$(printf '%s\n' "$3" | awk -F'\t' -v g="$1" -v only="${4:-}" 'NF {
     for (i = 2; i <= NF; i++) if (only == "" || $i == only) print g ": " $1 " " $i }')
   missing=$(printf '%s\n' "$want" | while IFS= read -r line; do grep -qxF "$line" <<< "$OUT" || echo "$line"; done)
-  extra=$(printf '%s\n' "$OUT" | grep -E '^(hook|mark|leak|deploy|github): ' | grep -vxF "$want" || true)
+  extra=$(printf '%s\n' "$OUT" | grep -E '^(hook|mark|leak|deploy|release|github): ' | grep -vxF "$want" || true)
   if [ -n "$missing" ] || [ -n "$extra" ]; then GOT="notice missing [$missing] extra [$extra]"; fi
   report off "held list ($1): $2"
 }
@@ -207,6 +207,8 @@ hold deploy "the relay's code moved into its tests" "$(f renamed apps/bot-networ
 hold deploy "the relay's code moved into its images" "$(f renamed apps/bot-network/assets/relay.ts apps/bot-network/src/relay.ts)" apps/bot-network/src/relay.ts
 hold deploy "a file moved out of the relay" "$(f renamed dev/relay.ts apps/bot-network/src/relay.ts)" apps/bot-network/src/relay.ts
 hold deploy "the workflow that deploys the relay" "$(f modified .github/workflows/deploy-bot-network.yml)"
+hold release "what people install" "$(f modified apps/dark-factory/src/main.blood; f modified apps/dark-factory/package.blood; f modified apps/dark-factory/install.sh)"
+hold release "a file of dark-factory moved out of its tests" "$(f renamed apps/dark-factory/tests/main.blood apps/dark-factory/src/main.blood)" apps/dark-factory/src/main.blood
 hold github "a workflow" "$(f modified .github/workflows/check.yml)"
 hold github "the ruleset" "$(f modified .github/rulesets/main.json)"
 hold github "the gate itself" "$(f modified .github/scripts/auto-merge-gate.sh)"

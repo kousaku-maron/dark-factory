@@ -4,23 +4,22 @@
 
 `dark-factory` is a command that will run the work of aerosmith, moody-blues, crazy-diamond, and harvest from one place, with one box for each repository. The command calls such a box a factory.
 
-**So far it only looks, and starts no work.** You can register a box, a server starts with the PC and checks each box once a minute, and `status` shows how it goes and [which jobs its four stations have](#the-jobs-of-a-box). The four [Automations](../../orca/README.md) do not read a box yet, and run as before.
+**So far it only looks, and starts no work.** You can register a box, a server checks each box once a minute, and `status` shows how it goes and [which jobs its four stations have](#the-jobs-of-a-box). The four [Automations](../../orca/README.md) do not read a box yet, and run as before.
 
-## Set it up
+## Install it
 
 You need:
 
-- Linux or WSL2 with systemd. On WSL2, `/etc/wsl.conf` needs `systemd=true` under `[boot]`. macOS does not work yet.
-- [`gh`](https://cli.github.com/), logged in with `gh auth login`. A login that exists only as `GH_TOKEN` in your shell does not reach the server.
-- The version of [Blood](https://github.com/anomalyco/blood) that [`package.blood`](./package.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer.
+- Linux or WSL2 on x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12. macOS does not work yet.
+- [`gh`](https://cli.github.com/), logged in with `gh auth login`.
 
-1. From a clone of this repository, build the command and start the server:
+1. Install the command:
 
    ```bash
-   ./apps/dark-factory/setup.sh
+   curl -fsSL https://github.com/kousaku-maron/dark-factory/releases/latest/download/install.sh | sh
    ```
 
-   The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
+   This puts the command into `~/.dark-factory/` and does nothing else. It starts no server and registers nothing. You can run it again at any time.
 
 2. Register a repository, and name the bot that is in charge of it. The ID is `bot:` and then the `id` in `~/.orca/bots/<name>/bot.json`:
 
@@ -28,16 +27,24 @@ You need:
    ~/.dark-factory/bin/dark-factory factory add OWNER/my-app --bot bot:abc
    ```
 
-3. After a minute, look at it:
+3. Start the server. It runs in this terminal until you press Ctrl+C:
+
+   ```bash
+   ~/.dark-factory/bin/dark-factory serve
+   ```
+
+4. In another terminal, look at it:
 
    ```bash
    ~/.dark-factory/bin/dark-factory status
    ```
 
+To let the server start with the PC, [register it with systemd](#start-the-server-with-the-pc).
+
 This is what a box looks like after somebody added a station and misspelled it. The path is shortened here:
 
 ```text
-Server: last ran at 2026-12-31 19:37:32, 3 s ago
+Server: version 12, last ran at 2026-12-31 19:37:32, 3 s ago
 
 my-app
   repository     OWNER/my-app (can be read)
@@ -51,7 +58,51 @@ Problems:
   Fix: write it right and save the file. Until then the server goes on with the last right config.
 ```
 
-Run `setup.sh` again after you pull a change, or whenever something is missing. It puts everything back in place and restarts the server.
+## Update it
+
+```bash
+~/.dark-factory/bin/dark-factory update
+```
+
+This takes the newest version from [GitHub Releases](https://github.com/kousaku-maron/dark-factory/releases). Your boxes and their settings stay. A server under `serve --supervise` changes to the new version by itself. One that you started by hand goes on with the old version, and `update` tells you to start it again.
+
+**When something goes wrong, the old version stays in place and goes on**, and `update` says why: the download failed, the checksum is wrong, the new version does not run on this PC, or it cannot read the settings of a box.
+
+## Start the server with the PC
+
+`serve --supervise` is for a service manager. It starts the server again when it dies, and waits longer each time when it dies again soon. After 6 times within 15 minutes it gives up and ends, and `status` says why.
+
+With systemd:
+
+1. On WSL2, write `systemd=true` under `[boot]` in `/etc/wsl.conf`, and run `wsl --shutdown` in Windows.
+
+2. Write `~/.config/systemd/user/dark-factory.service`. `PATH` has to name the folder of `gh`, which `command -v gh` shows:
+
+   ```ini
+   [Unit]
+   Description=dark-factory
+
+   [Service]
+   ExecStart=%h/.dark-factory/bin/dark-factory serve --supervise
+   Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+   Restart=on-failure
+
+   [Install]
+   WantedBy=default.target
+   ```
+
+3. Start it now and from now on, and let your services start before you log in:
+
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user enable --now dark-factory
+   loginctl enable-linger
+   ```
+
+- A login of `gh` that exists only as `GH_TOKEN` in your shell does not reach this server.
+- The log is in `journalctl --user -u dark-factory`.
+- After the server gave up, start it with `systemctl --user restart dark-factory`.
+- On WSL2 it starts with the Linux distribution, which Windows starts only when something uses it.
 
 ## Commands
 
@@ -59,11 +110,13 @@ Run `setup.sh` again after you pull a change, or whenever something is missing. 
 |---|---|
 | `factory add <OWNER/REPO> --bot <ID>` | Creates the box, named after the repository, with all four stations. It never overwrites a box |
 | `factory remove <name>` | Deletes the folder of the box, with its settings |
-| `status [name]` | Shows when the server last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
-| `setup` | Installs the running program, registers the service, and starts it. `setup.sh` builds the program and then calls this |
-| `serve` | The server. systemd runs it, not you |
+| `status [name]` | Shows the version of the server and when it last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
+| `serve` | Runs the server in this terminal. Ctrl+C stops it. It does not start when another one runs already |
+| `serve --supervise` | The same for systemd and the like: starts the server again when it dies, and changes to the new version after an update |
+| `update` | Replaces the command with the newest version |
+| `check` | Says which settings of a box cannot be read. `update` asks the new version this before it replaces the old one |
 
-The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way.
+The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `serve` ends with 3 when another server runs already.
 
 ## The settings of a box
 
@@ -128,27 +181,32 @@ The server reads this from the files in which the Automations keep their state, 
 
 | Path | Who writes it |
 |---|---|
-| `~/.dark-factory/bin/dark-factory` | `setup` |
+| `~/.dark-factory/versions/<version>/` | `install.sh` and `update`: everything that belongs to one version. Old ones stay, and you can delete them |
+| `~/.dark-factory/current` | `install.sh` and `update`: a link to the version in use |
+| `~/.dark-factory/bin/dark-factory` | `install.sh` and `update`: a link to the command in `current` |
 | `~/.dark-factory/factories/<name>/config.yaml` | You |
-| `~/.dark-factory/state.json` | The server, once a minute: when it ran, the last right settings of each box, and whether it could read the repository |
+| `~/.dark-factory/state.json` | The server, once a minute: its version, when it ran, the last right settings of each box, and whether it could read the repository |
 | `~/.dark-factory/factories/<name>/jobs.json` | The server, once a minute: the jobs of the box, and what it could not read |
-| `~/.config/systemd/user/dark-factory.service` | `setup` |
+| `~/.dark-factory/server.json`, `gave-up.json`, and the lock files | The server: which one runs, and why `serve --supervise` gave up |
+| `~/.config/systemd/user/dark-factory.service` | You, when you want it |
 
-- The server keeps nothing in memory from one minute to the next, so you can stop it at any time. systemd starts it again when it dies.
+- The server keeps nothing in memory from one minute to the next, so you can stop it at any time.
 - It opens no port. It only reads from GitHub, through `gh`, and it only reads the homes of the bots.
-- `setup` turns on [lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) for your user, so that the server starts with the PC and not when you log in. On WSL2, it starts with the Linux distribution, which Windows starts only when something uses it.
-- The log is in `journalctl --user -u dark-factory`.
 
-To remove it all, run `systemctl --user disable --now dark-factory`, then delete `~/.config/systemd/user/dark-factory.service` and `~/.dark-factory`. That deletes the settings of every box.
+To remove it all, stop the server. If you registered it, run `systemctl --user disable --now dark-factory` and delete `~/.config/systemd/user/dark-factory.service`. Then delete `~/.dark-factory`. That deletes the settings of every box.
 
 ## Development
 
-The code is in [Blood](https://github.com/anomalyco/blood): `src/core/` decides and touches no file, command, or clock, `src/outside/` talks to files, the homes of the bots, `gh`, and systemd, and `src/commands/` has the commands.
+The code is in [Blood](https://github.com/anomalyco/blood): `src/core/` decides and touches no file, command, or clock, `src/outside/` talks to files, the homes of the bots, and `gh`, and `src/commands/` has the commands.
+
+To develop it, you need the version of Blood that [`package.blood`](./package.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer.
 
 ```bash
-./apps/dark-factory/tests/test-dark-factory.sh
+./apps/dark-factory/tests/test-install.sh        # install.sh, with a stand-in for the program
+./apps/dark-factory/tests/test-dark-factory.sh   # the program
+./apps/dark-factory/setup.sh                     # builds this clone and installs it as version "dev"
 ```
 
-The tests use a temporary home and stand-ins for `gh` and systemd. Without Blood, as in CI, they check what they can, say `SKIPPED`, and pass.
+The tests use a temporary home and a stand-in for `gh`. Without Blood, as in the tests of every pull request, they check what they can, say `SKIPPED`, and pass. [`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) runs them with Blood when a pull request changes this folder. When the change reaches `main`, it builds the archive with [`build.sh`](./build.sh) and puts it on GitHub Releases. The number of the run is the version.
 
-`DARK_FACTORY_HOME` names another folder than `~/.dark-factory`, and `DARK_FACTORY_SERVICE` another service than `dark-factory`. Set both to try a change on a PC where the real server runs. `setup` then registers a second service, so remove it afterwards.
+`DARK_FACTORY_HOME` names another folder than `~/.dark-factory`. Set it to try a change on a PC where the real server runs. `DARK_FACTORY_RELEASE` names another place than GitHub Releases for `install.sh` and `update`, such as `file:///tmp/release`.

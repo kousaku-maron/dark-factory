@@ -1,21 +1,45 @@
 namespace dark_factory
 
 const TURN_NS: i64 = 60_000_000_000
+const SECOND_NS: i64 = 1_000_000_000
 
-pub fn serve() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    while true {
+/// The exit code that tells the supervisor that another server runs.
+pub const OTHER_SERVER: u8 = 3
+
+pub fn serve(supervised: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find()?
+    let lock = home.lock_server() catch {
+        std.sys.IoError { kind, .. } if kind is .TimedOut => {
+            if !supervised { std.sys.Stdio.eprintln("dark-factory: ${home.other_server()}. One is enough.") }
+            return OTHER_SERVER
+        }
+        e => fail e,
+    }
+    defer lock.release()
+    home.write_server(supervised)?
+    home.remove_gave_up()?
+    let version = own_version()
+    std.sys.Stdio.write_out("dark-factory $version looks at each box once a minute. Ctrl+C stops it.\nSee how it goes: ${home.program()} status\n")?
+
+    let looked = false
+    loop {
         let timer = std.time.Timer.start()
-        try { turn()? } catch {
+        try {
+            let count = turn(home, version)?
+            if !looked { std.sys.Stdio.write_out("Looked at ${boxes(count)}. From now on only errors are shown here.\n")? }
+            looked = true
+        } catch {
             CouldNot { why } => std.sys.Stdio.eprintln("dark-factory: this turn failed: $why"),
             std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: this turn failed: $path: ${kind.message()}"),
         }
-        let left = TURN_NS - timer.elapsed_ns().to_i64()
-        if left > 0 { std.sys.Clock.sleep(std.time.Duration { ns: left }) }
+        while timer.elapsed_ns().to_i64() < TURN_NS {
+            if supervised && !(home.supervisor_runs() ?? true) { return 0 }
+            std.sys.Clock.sleep(std.time.Duration { ns: SECOND_NS })
+        }
     }
 }
 
-priv fn turn() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
-    let home = Home.find()?
+priv fn turn(home: Home, version: str) -> u64 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
     let last = home.read_state()?
     let factories: Vec<Factory> = []
     for file in home.config_files()? {
@@ -31,5 +55,7 @@ priv fn turn() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, 
         }
         factories.push(Factory { name, last_right_config: .Some(right.text.clone()), access: .Some(access) })
     }
-    home.write_state(State { ran_at_seconds: seconds_of(std.sys.Clock.wall()), factories })?
+    let count = factories.len()
+    home.write_state(State { version: version.clone(), ran_at_seconds: seconds_of(std.sys.Clock.wall()), factories })?
+    count
 }

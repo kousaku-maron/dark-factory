@@ -19,8 +19,8 @@ priv fn list_text(jobs: Vec<Job>, unreadable: Vec<Unreadable>, unplaced: i64) ->
         unplaced
     })
     let file = ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(EACH) }
-    let state = State { ran_at_seconds: AT_NOON, factories: [] }
-    let text = status_text([file], .Some(state), saved, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory", "dark-factory")
+    let state = State { version: "12", ran_at_seconds: AT_NOON, factories: [] }
+    let text = status_text([file], Server { last: .Some(state), gave_up: .None, installed: .None }, saved, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory")
     text[text.find("  jobs") ?? 0..text.len()].clone()
 }
 

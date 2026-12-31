@@ -2,13 +2,6 @@ namespace dark_factory
 
 const GH_TIMEOUT_NS: u64 = 20_000_000_000
 
-pub fn gh_folder() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    for folder in (std.sys.Env.var("PATH") ?? "").split(":") {
-        if folder.starts_with("/") && (std.sys.Fs.exists("$folder/gh") ?? false) { return .Some(folder.clone()) }
-    }
-    .None
-}
-
 pub fn ask_gh(repository: Repository) -> Access needs { std.sys.Process, std.sys.Env } {
     let gh = std.sys.command("gh")
     for a in ["api", "--method", "GET", "repos/${repository.full_name()}", "--jq", ".full_name"] { std.sys.arg(mut gh, a) }
