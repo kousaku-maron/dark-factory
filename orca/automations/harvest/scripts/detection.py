@@ -82,9 +82,19 @@ def check_mode(state, seen, mode):
     raise reading.Stop("config", f"{state.dir} holds the state of --shadow runs; give live runs their own state_dir")
 
 
-def detect(home, cfg, state, mode, seen, told):
+def items_of(events):
+    """{item key: whether a drift of these events needs it in scope}, which only the kinds about an item with no ticket do."""
+    out = {}
+    for ev in events:
+        for item in ev.get("items") or []:
+            out[item["key"]] = out.get(item["key"], False) or ev["kind"] in drift_events.AI_KINDS
+    return out
+
+
+def detect(home, cfg, state, mode, seen, told, waiting=()):
     """The Result of one run, or raises Stop. Writes to the tracker, and the pending writes of observed.json, only when mode
-    is LIVE. told holds the events that earlier runs told."""
+    is LIVE. told holds the events that earlier runs told. waiting holds the events that the caller drops when this run
+    does not find their drift, so their items are read also when they are too old for the searches."""
     started = time.time()
     reader = reading.Reader(home, cfg)
     if cfg.has_tracker:
@@ -96,8 +106,8 @@ def detect(home, cfg, state, mode, seen, told):
     now = harvest.now_iso()
     read_at = status_fixes.stamp()  # before the tracker is read: the next run reads the version history from here
 
-    found = findings.plan(reader, cfg, decisions, observed, today) if cfg.has_tracker \
-        else findings.plan_without_tracker(reader, cfg, today)
+    found = findings.plan(reader, cfg, decisions, observed, today, items_of(waiting)) if cfg.has_tracker \
+        else findings.plan_without_tracker(reader, cfg, today, items_of(waiting))
     read_by = status_fixes.stamp()  # after the tracker is read, and before its version history is
     drifts = found["drifts"]
     new_observed = found["observed"]
