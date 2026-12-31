@@ -1,0 +1,72 @@
+namespace dark_factory
+
+@derive(std.Json, Eq)
+pub enum Access {
+    Readable
+    NoGh
+    NotLoggedIn
+    NotFound
+    TimedOut
+    Other { why: str }
+}
+
+@derive(std.Json)
+pub struct Factory {
+    pub name: str
+    pub last_right_config: Option<str>
+    pub access: Option<Access>
+}
+
+@derive(std.Json)
+pub struct State {
+    pub ran_at_seconds: i64
+    pub factories: Vec<Factory>
+}
+
+pub fn State.parse(text: str) -> Option<State> {
+    let state = std.json.decode<State>(text) catch { std.json.Bad { .. } => return .None }
+    .Some(state)
+}
+
+pub struct ConfigFile {
+    pub name: str
+    pub path: str
+    pub text: Result<str, Mistake>
+}
+
+pub struct InForce {
+    pub text: str
+    pub config: Config
+}
+
+pub struct Reading {
+    pub in_force: Option<InForce>
+    pub access: Option<Access>
+    pub mistake: Option<Mistake>
+}
+
+pub fn Reading.of(file: ConfigFile, last: Option<State>) -> Reading {
+    let before: Option<InForce> = .None
+    let access: Option<Access> = .None
+    if last is .Some(state) {
+        for factory in state.factories {
+            if factory.name == file.name && factory.last_right_config is .Some(text) {
+                before = (try in_force(text)).ok()
+                access = factory.access.clone()
+            }
+        }
+    }
+    let now: Result<InForce, Mistake> = match file.text {
+        .Ok(text) => try in_force(text),
+        .Err(mistake) => .Err(mistake.clone()),
+    }
+    match now {
+        .Ok(right) => {
+            let asked = before is .Some(b) && b.config.repository == right.config.repository
+            Reading { in_force: .Some(right), access: if asked { access } else { .None }, mistake: .None }
+        }
+        .Err(mistake) => Reading { in_force: before, access, mistake: .Some(mistake) },
+    }
+}
+
+priv fn in_force(text: str) -> InForce fails { Mistake } { InForce { config: Config.parse(text)?, text: text.clone() } }

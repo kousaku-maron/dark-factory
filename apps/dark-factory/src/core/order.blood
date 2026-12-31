@@ -1,0 +1,40 @@
+namespace dark_factory
+
+pub const USAGE: str = """
+Usage: dark-factory COMMAND
+
+  factory add OWNER/REPO --bot ID   add a box for a repository
+  factory remove NAME               delete a box
+  status [NAME]                     show how the server and the boxes go, and how to fix what is wrong
+  setup                             install the command and the server that starts with this PC, again at any time
+  serve                             look at each box once a minute (the server runs this)
+  help                              show this text
+"""
+
+pub enum Order {
+    FactoryAdd { repository: Repository, bot: Bot }
+    FactoryRemove { name: str }
+    Status { name: Option<str> }
+    Serve
+    Setup
+    Help
+}
+
+pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
+    let count = args.len()
+    let first = args.get_cloned(0) ?? ""
+    if first == "factory" && count == 5 && args[1] == "add" && args[3] == "--bot" {
+        return .FactoryAdd { repository: Repository.parse(args[2])?, bot: Bot.parse(args[4])? }
+    }
+    if first == "factory" && count == 3 && args[1] == "remove" { return .FactoryRemove(args[2].clone()) }
+    if first == "status" && count <= 2 { return .Status(args.get_cloned(1)) }
+    if count == 1 {
+        match first {
+            "serve" => return .Serve,
+            "setup" => return .Setup,
+            "help" | "--help" | "-h" => return .Help,
+            _ => {}
+        }
+    }
+    fail BadValue { why: if count == 0 { "a command is missing" } else { "there is no command \"${std.text.join(args, " ")}\"" } }
+}
