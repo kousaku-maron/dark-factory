@@ -130,14 +130,14 @@ def _verifier(cfg, facts, pr, left):
         return [{"fingerprint": e.fingerprint} for e in findings or []
                 if (e.finding.get("severity") == SUGGESTION) == is_suggestion and e.fingerprint not in asked]
 
-    blocking, suggestions = verifier_findings.left_to_handle(pr.repo, pr.number, by_severity(False), by_severity(True),
-                                                             facts.triage)
+    blocking, suggestions = verifier_findings.left_to_handle(
+        cfg.verifier_artifacts_dir, pr.repo, pr.number, pr.head_sha, by_severity(False), by_severity(True), facts.triage)
     if cfg.actions["verifier"] == crazy_diamond.NOTIFY:
         unwanted = suggestions  # nobody is told about suggestions alone
     else:
-        skipped = {e["fingerprint"] for e in facts.triage if (e["repo"], e["pr_number"]) == (pr.repo, pr.number)
-                   and e["disposition"] == verifier_triage.NOT_TRIAGED}
-        unwanted = [f for f in suggestions if f["fingerprint"] in skipped]
+        newest = {e["fingerprint"]: e["disposition"] for e in facts.triage
+                  if (e["repo"], e["pr_number"]) == (pr.repo, pr.number)}
+        unwanted = [f for f in suggestions if newest.get(f["fingerprint"]) == verifier_triage.NOT_TRIAGED]
     left.suggestions = len(unwanted)
     count = len(blocking) + len(suggestions) - len(unwanted)
     if count:

@@ -17,7 +17,7 @@ CREATED = {SHA1: "2026-12-20T10:00:00Z", SHA2: "2100-01-01T00:00:00Z", SHA3: "21
 class FoundAgain(QuestionHome):
     def setUp(self):
         super().setUp()
-        self.configure(publish_commit_status="true")
+        self.configure(publish_commit_status="true", report_to="github")
 
     def at(self, sha, *findings, **fields):
         """PR 1 is at sha, and its verification has these findings, each a summary of a suggestion or (summary, severity)."""
@@ -127,7 +127,7 @@ class FoundAgain(QuestionHome):
         self.assert_quiet()
         self.assert_quiet()
         self.assertEqual([e["disposition"] for e in self.triage()], ["fixed", "fixed", "not_triaged"])
-        self.assertIn("AI は、直した後にまた見つかったこの指摘をまだ見ていない。", self.reports()[-1]["body"])
+        self.assertIn("AI は、直した後にまた見つかったこの指摘をまだ見ていない。", [r["body"] for r in self.reports() if "body" in r][-1])
         self.assertEqual(self.status(), ("success", "残っているものはありません（対応していない提案 1 件）"))
         self.state_py("reset-rounds", KEY)
         [event] = self.events()

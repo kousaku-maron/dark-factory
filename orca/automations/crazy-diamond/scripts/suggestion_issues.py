@@ -30,9 +30,7 @@ import state_writer
 import verifier_triage
 from report_to import NOTION
 from repo_visibility import is_private, read_visibility
-from verification_artifacts import (
-    earlier_findings, list_pr_artifacts, parse_iso_timestamp, said_about, standing_findings,
-)
+from verification_artifacts import earlier_findings, list_pr_artifacts, said_about, standing_findings
 from verifier_log import SUGGESTION
 
 WAIT = datetime.timedelta(minutes=10)  # for a write with no known end, and for a report on its way to Notion
@@ -76,14 +74,12 @@ def left_over(artifacts, triage):
 
 def _settled(record, said, artifacts):
     """Whether the newest record of a finding settles it. One that says it is fixed does not, once a verification with the
-    fix saw it again: that of the commit of the fix or of a later one, or without the former, one made after the record."""
+    fix saw it again."""
     if record is None:
         return False
     if record["disposition"] != verifier_triage.FIXED:
         return record["disposition"] in verifier_triage.SUPPRESSING_DISPOSITIONS
-    fix = next((a for a in artifacts if a["target_sha"].lower().startswith(record["commit_sha"].lower())), None)
-    since = parse_iso_timestamp(fix["created_at"] if fix else record["recorded_at"])
-    return not any(parse_iso_timestamp(a["created_at"]) >= since and entry.get("status") != "not_checked"
+    return not any(entry.get("status") != "not_checked" and verifier_triage.has_fix(a, record, artifacts)
                    for a, entry in said)
 
 

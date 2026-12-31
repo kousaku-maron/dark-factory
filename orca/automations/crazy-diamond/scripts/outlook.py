@@ -107,7 +107,8 @@ class Outlook:
         found = verifier_findings.read_verifier_artifact(cfg.verifier_artifacts_dir, repo, int(number), head["head_sha"])
         if found is None:
             return False
-        blocking, suggestions = verifier_findings.left_to_handle(repo, int(number), found[2], found[3], self.triage)
+        blocking, suggestions = verifier_findings.left_to_handle(cfg.verifier_artifacts_dir, repo, int(number),
+                                                                 head["head_sha"], found[2], found[3], self.triage)
         return bool(blocking or (suggestions and cfg.only_suggestions != crazy_diamond.ISSUE))
 
     def coming_work(self, key):

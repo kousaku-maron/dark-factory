@@ -772,7 +772,8 @@ def render_verification_triage(repo, pr_number, title, entries, questions, label
         elif state == _NOT_TRIAGED:
             why_not = ("提案だけが残ったときは直さず、マージの後に issue に残す設定なので" if entry["reason"] == LEFT_FOR_ISSUE else
                        "AI が指摘に対応できる回数の上限に先に達したので")
-            what = f"{_bold(state)}。{why_not}、AI はこの指摘をまだ見ていない。"
+            fixed = any(e["fingerprint"] == fingerprint and e["disposition"] == "fixed" for e in entries)
+            what = f"{_bold(state)}。{why_not}、AI は{'、直した後にまた見つかった' if fixed else ''}この指摘をまだ見ていない。"
         elif state == _NO_RECORD:
             what = f"{_bold(state)}。直すか見送るかを、誰かが決めた記録がない。"
         elif fingerprint in past and fingerprint not in unasked:

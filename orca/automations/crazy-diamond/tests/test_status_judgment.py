@@ -94,9 +94,9 @@ FAIL = {"skill": "s", "severity": "blocking", "file": "a.py", "line": 1, "summar
 IDEA = {"skill": "s", "severity": "suggestion", "file": "a.py", "line": 2, "summary": "name"}
 
 
-def triaged(finding, disposition, actor):
+def triaged(finding, disposition, actor, commit_sha=None):
     return {"repo": REPO, "pr_number": 1, "fingerprint": fingerprint(finding), "disposition": disposition, "actor": actor,
-            "severity": finding["severity"]}
+            "severity": finding["severity"], "commit_sha": commit_sha, "recorded_at": NOW.isoformat(), "reason": "why"}
 
 
 def fingerprint(finding):
@@ -113,7 +113,7 @@ VERIFIER = {  # name -> ({head: artifact fields}, triage, questions, what is lef
     "only an older head is verified": ({OLD_HEAD: {"verdict": "pass", "findings": []}}, [], [], {TIME}),
     "passed": ({HEAD: {"verdict": "pass", "findings": []}}, [], [], {DONE}),
     "blocking": ({HEAD: {"findings": [FAIL]}}, [], [], {NOBODY}),
-    "blocking, a worker says fixed": ({HEAD: {"findings": [FAIL]}}, [triaged(FAIL, "fixed", "worker")], [], {NOBODY}),
+    "blocking, a worker says fixed": ({HEAD: {"findings": [FAIL]}}, [triaged(FAIL, "fixed", "worker", HEAD)], [], {NOBODY}),
     "blocking, declined by the owner": ({HEAD: {"findings": [FAIL]}}, [triaged(FAIL, "wontfix", "owner")], [], {DONE}),
     "blocking, sent to another PR": ({HEAD: {"findings": [FAIL]}}, [triaged(FAIL, "follow_up", "owner")], [], {DONE}),
     "blocking, asked": ({HEAD: {"findings": [FAIL]}}, [], [asked(FAIL)], {OWNER}),
@@ -135,6 +135,13 @@ VERIFIER = {  # name -> ({head: artifact fields}, triage, questions, what is lef
         {HEAD: {"verdict": "pass", "findings": [IDEA]}}, [triaged(IDEA, "wontfix", "worker")], [], {DONE}),
     "a suggestion, past the round limit": (
         {HEAD: {"verdict": "pass", "findings": [IDEA]}}, [triaged(IDEA, "not_triaged", "precheck")], [], {DONE}),
+    "a suggestion, fixed after this verification": (
+        {HEAD: {"verdict": "pass", "findings": [IDEA]}}, [triaged(IDEA, "fixed", "worker", NEXT_HEAD)], [], {DONE}),
+    "a suggestion, found again after the fix": (
+        {HEAD: {"verdict": "pass", "findings": [IDEA]}}, [triaged(IDEA, "fixed", "worker", HEAD)], [], {NOBODY}),
+    "a suggestion, found again after the fix and past the round limit": (
+        {HEAD: {"verdict": "pass", "findings": [IDEA]}},
+        [triaged(IDEA, "fixed", "worker", HEAD), triaged(IDEA, "not_triaged", "precheck")], [], {DONE}),
 }
 
 QUEUED = {"state": "queued", "seq": 1, "queued_at": minutes_ago(1), "head_ref": "feature/1", "base_ref": "main", "events": []}
@@ -218,7 +225,7 @@ class Judge(unittest.TestCase):
             action = actions.get(kind)
             if action == "ignore":
                 continue
-            if kind == "verifier" and verifier == "a suggestion" and action == "notify":
+            if kind == "verifier" and verifier in ("a suggestion", "a suggestion, found again after the fix") and action == "notify":
                 continue
             whole |= {OWNER if one == NOBODY and action == "notify" else one for one in left}
         return whole

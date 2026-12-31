@@ -46,12 +46,13 @@ def _why_nothing(artifacts_dir, repo, pr_number, sha, entries, trust_records):
     if not artifacts or artifacts[0]["target_sha"] != sha:
         return f"the verifier artifact of {sha} is not the newest of the PR"
     _, _, blocking, suggestions = verifier_findings.read_verifier_artifact(artifacts_dir, repo, pr_number, sha)
-    blocking, suggestions = verifier_findings.left_to_handle(repo, pr_number, blocking, suggestions, entries)
-    recorded = {e["fingerprint"] for e in entries}
+    blocking, suggestions = verifier_findings.left_to_handle(artifacts_dir, repo, pr_number, sha, blocking, suggestions,
+                                                             entries)
+    newest = {e["fingerprint"]: e["disposition"] for e in entries}
     recorded_here = {e["fingerprint"] for e in entries
                      if e["target_sha"] == sha and e["disposition"] != verifier_triage.NOT_TRIAGED}
     waiting = [f for f in blocking if f["fingerprint"] not in recorded_here] + [
-        f for f in suggestions if f["fingerprint"] not in recorded]
+        f for f in suggestions if newest.get(f["fingerprint"]) != verifier_triage.NOT_TRIAGED]
     # Past findings do not wait for the worker: at a round limit none starts, and no other report says what became of them.
     if waiting and not past_findings(data):
         return f"{len(waiting)} finding(s) wait for a worker, and record-round publishes the report then"
