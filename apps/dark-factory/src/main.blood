@@ -28,7 +28,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 line
             }
             .Setup => setup()?,
-            .Serve => { serve(); "" }
+            .Serve => { provide { std.tasks.PoolTasks } { serve()? }; "" }
             .Help => USAGE,
         }
         std.sys.Stdio.write_out("${text.trim()}\n")?

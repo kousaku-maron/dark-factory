@@ -11,6 +11,10 @@ stations:
 
 priv fn bot_of(id: str) -> Bot { Bot { id: id.clone() } }
 
+priv fn paced(station: Station, every_seconds: i64, timeout_seconds: i64) -> Assignment {
+    Assignment { station, bot: bot_of("bot:abc"), pace: Pace { every_seconds, timeout_seconds } }
+}
+
 priv fn place_of(text: str) -> str {
     try { Config.parse(text)?; "right" } catch {
         Mistake { at, .. } => if at is .Some(p) { "${p.line}:${p.column}" } else { "-" }
@@ -23,8 +27,8 @@ test "a station has its own bot or the one of the box, and a station that is not
     let config = Config.parse(RIGHT)?
     assert config.repository.full_name() == "OWNER/my-app"
     assert config.assignments == [
-        Assignment { station: .Aerosmith, bot: bot_of("bot:abc") },
-        Assignment { station: .MoodyBlues, bot: bot_of("bot:other") },
+        Assignment { station: .Aerosmith, bot: bot_of("bot:abc"), pace: Pace.usual(.Aerosmith) },
+        Assignment { station: .MoodyBlues, bot: bot_of("bot:other"), pace: Pace.usual(.MoodyBlues) },
     ]
 }
 
@@ -32,7 +36,7 @@ test "what factory add writes is right and has every station" {
     let repository = Repository.parse("OWNER/my-app")?
     let config = Config.parse(Config.text(repository, bot_of("bot:abc")))?
     assert config.repository == repository
-    assert config.assignments == [Assignment { station: s, bot: bot_of("bot:abc") } for s in STATIONS]
+    assert config.assignments == [Assignment { station: s, bot: bot_of("bot:abc"), pace: Pace.usual(s) } for s in STATIONS]
 }
 
 test "a mistake is shown where it is" {
@@ -53,8 +57,23 @@ test "a mistake is shown where it is" {
     assert place_of("${head}stations: [harvest]\n") == "3:1"
     assert place_of("${head}stations:\n  harvest:\n  aero-smith:\n") == "5:3"
     assert place_of("${head}stations:\n  harvest: bot:abc\n") == "4:3"
-    assert place_of("${head}stations:\n  harvest: {bot: bot:abc, every: 5}\n") == "4:27"
+    assert place_of("${head}stations:\n  harvest: {bot: bot:abc, often: 5m}\n") == "4:27"
+    assert place_of("${head}stations:\n  harvest: {every: 5}\n") == "4:20"
+    assert place_of("${head}stations:\n  harvest: {every: 5m, timeout: }\n") == "4:24"
     assert place_of("${head}stations:\n  harvest: {bot: }\n") == "4:13"
+}
+
+test "each station has its own interval and time to answer" {
+    let head = "repository: OWNER/my-app\nbot: bot:abc\nstations:\n"
+    assert Config.parse("${head}  aerosmith:\n  moody-blues:\n  crazy-diamond:\n  harvest:\n")?.assignments ==
+        [paced(.Aerosmith, 60, 120), paced(.MoodyBlues, 60, 60), paced(.CrazyDiamond, 60, 60), paced(.Harvest, 60, 300)]
+    assert Config.parse("${head}  harvest: {every: 15m, timeout: 90s}\n  aerosmith: {every: 24h}\n")?.assignments ==
+        [paced(.Harvest, 900, 90), paced(.Aerosmith, 86400, 120)]
+    for time in ["5", "0m", "-5m", "1.5h", "5 m", "5min", "m", "25h", "86401s", "99999999999999999999s", "分"] {
+        assert what_of("${head}  harvest: {timeout: \"$time\"}\n") ==
+            "\"$time\" is not a time. Write a whole number and s, m, or h, from 1s to 24h, as in 5m"
+    }
+    assert [time_text(s) for s in [90i64, 120, 5400, 7200]] == ["90s", "2m", "90m", "2h"]
 }
 
 test "a mistake says how to write it right" {
