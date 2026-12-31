@@ -7,8 +7,8 @@ import tempfile
 import time
 import unittest
 
-from test_harvest import (MERGED, OTHER, REPO, T1, T2, T3, BotHome, FixStatusHome, HookHome, HookSteps, gh_url, issue,
-                          pr, stamp, ticket, tracker_url, write_skills)
+from test_harvest import (MERGED, OTHER, OWNER, REPO, T1, T2, T3, BotHome, FixStatusHome, HookHome, HookSteps, gh_url,
+                          issue, pr, stamp, ticket, tracker_url, write_skills)
 
 STOP = "harvest.tell/stop"
 SECOND = "example-org/another-app"  # the config names it after REPO; its item keys sort before those of REPO
@@ -457,6 +457,48 @@ class Status(Factory, HookSteps, FixStatusHome):
         self.assert_gone(job)
         self.edit("In review", OTHER)
         self.assertEqual(self.states(), {job: "ready"})
+
+    def past_its_window(self, *tickets, **modes):
+        """PR 2 merged, too long ago for the searches. Its body names T2, which is outside the view, and T1 has its URL."""
+        self.setUp()
+        self.set_fix(owner_changed="ask", other_changed="ask", **modes)
+        self.gh.update(items=[pr(2, state="MERGED", merged_at=MERGED, body=tracker_url(T2))], hidden=[f"{REPO}#2"])
+        self.tracker["tickets"] = [ticket(T1, "Done", urls=[gh_url(2)]), ticket(T2, "Done", in_view=False), *tickets]
+
+    def assert_asks_about_the_owners_edit(self, jid):
+        """The owner's edit of T1 waits for an agent as the owner's, and nothing writes over it before the owner answers."""
+        key = f"status_mismatch:{T1}:landed:In progress"
+        for args in (["--look"], []) * 2:
+            self.assertEqual(self.states(*args).get(jid), "ready")
+        self.take(jid)
+        ev = self.claim()[key]
+        self.assertEqual((ev["action"], ev["cause"]), ("ask", "owner_changed"))
+        self.release()
+        for _ in range(2):
+            self.assertEqual(self.states(), {jid: "asking"})
+        self.assertEqual(self.written(), [])
+
+    def test_a_status_the_owner_set_back_keeps_its_cause_past_the_window_of_its_pr(self):
+        for github_moved in ("auto", "ask"):
+            with self.subTest(github_moved=github_moved):
+                self.past_its_window(github_moved=github_moved)
+                self.assertEqual(self.states(), {})
+                self.edit("In progress", OWNER)
+                self.assertEqual(self.states(), {settle(f"ticket-{T1}"): "ready"})
+                self.assert_asks_about_the_owners_edit(settle(f"ticket-{T1}"))
+
+    def test_a_status_the_owner_set_back_keeps_its_cause_while_a_conflict_of_the_same_pr_waits(self):
+        for github_moved in ("auto", "ask"):
+            with self.subTest(github_moved=github_moved):
+                self.past_its_window(ticket(T3, "Done", urls=[gh_url(2)]), github_moved=github_moved)
+                self.assertEqual(self.states(), {settle("pr-2"): "ready"})
+                self.edit("In progress", OWNER)
+                for _ in range(2):
+                    self.assertEqual(self.states(), {settle("pr-2"): "ready", settle(f"ticket-{T1}"): "ready"})
+                self.take(settle("pr-2"))
+                self.assertEqual(list(self.claim()), [f"link_conflict:{REPO}#2:{T1},{T3}"])
+                self.release()
+                self.assert_asks_about_the_owners_edit(settle(f"ticket-{T1}"))
 
 
 class TwoRepositories(Factory, HookSteps, FixStatusHome):
