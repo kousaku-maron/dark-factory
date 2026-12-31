@@ -3,8 +3,9 @@
 
     jobs.py [--home DIR] scan [--look]   reads and records what precheck.py does, and prints every job there is now, but
                                          writes no pending.json and does not ask machine_gate.py. --look writes nothing
-    jobs.py [--home DIR] take <id>...    writes the pending.json that precheck.py would write for these jobs alone; exit 3
-                                         and no change when one of them cannot start any more
+    jobs.py [--home DIR] take <id>...    writes the pending.json that precheck.py would write for these jobs alone, and names
+                                         the bundles that start before older ones; exit 3 and no change when one of them
+                                         cannot start any more
 
 The jobs: label, a ticket whose tasks need a label or a goal; repair, a goal whose tasks need a worker; tell, everything
 that the owner or a running worker has to hear of, as one job, and a stop as another. An agent does one batch at a time,
@@ -45,6 +46,7 @@ class Work:
     idle: tuple = ()       # ticket ids
     untold: bool = False   # the `changed` and `events` entries
     startable: int = 0     # queued bundles
+    bundle: str = None     # the id of the repair's bundle, also before `state.py route` makes it
     pr: int = None         # the PR its worker adds to
     base: str = None       # or the branch its worker opens one on; None is the default branch
 
@@ -92,7 +94,7 @@ def repair_work(cfg, ledger):
         jid = f"{STATION}.{REPAIR}/{cfg.repository}/{name}/b{number}"
         part["startable"] = max(part.get("startable", 0), out[jid].startable if jid in out else 0)
         out[jid] = Work(Job(jid, REPAIR, subject, state, since, PRIORITY[REPAIR], needs_worker=True, pr_access="changes",
-                            reason=reason), pr=pr, base=base, **part)
+                            reason=reason), pr=pr, base=base, bundle=f"{goal}-b{number}", **part)
 
     startable = {bid for bid, _ in routing.startable_bundles(ledger)}
     for bid, b in work_ledger.bundles(ledger, (work_ledger.RUNNING, work_ledger.QUEUED)):
@@ -148,12 +150,13 @@ def open_work(cfg, state, ledger):
     batch = survey.at_hand(state)
     if batch is None:
         return found
-    # `state.py next` starts the oldest bundles first
-    starts = [w for w in found if w.startable][:batch.get("workers", {}).get("startable", 0)]
+    # `state.py next` starts the bundles that `take` chose, and after a precheck, which chooses none, the oldest
+    oldest = [w.bundle for w in found if w.startable][:batch.get("workers", {}).get("startable", 0)]
+    starts = batch.get("first") or oldest
     told = batch.get("changed", []) + batch.get("events", [])
 
     def in_hand(w):
-        return (w in starts or bool(set(w.route) & set(batch.get("route", [])))
+        return (w.bundle in starts or bool(set(w.route) & set(batch.get("route", [])))
                 or bool(set(w.triage) & {t["ticket"]["id"] for t in batch.get("triage", [])})
                 or bool(set(w.idle) & {e["ticket"] for e in batch.get("idle", [])}) or w.untold and bool(told))
 
@@ -266,7 +269,8 @@ def write_batch(writer, cfg, state, ledger, launch, chosen):
         cfg, ledger, now, launch, triage=[t for t in survey.triage_view(ledger) if t["ticket"]["id"] in triage],
         route=[p["goal"] for p in routing.route_plans(cfg, ledger) if p.get("goal") in route],
         changed=changed if tells else [], events=events if tells else [],
-        idle=[e for e in survey.idle_view(ledger) if e["ticket"] in idle], startable=sum(w.startable for w in chosen)))
+        idle=[e for e in survey.idle_view(ledger) if e["ticket"] in idle], startable=sum(w.startable for w in chosen),
+        first=[w.bundle for w in chosen if w.bundle]))
     if tells:
         survey.keep_untold(ledger, [], [], now)
         writer.write_ledger(ledger)

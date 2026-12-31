@@ -83,12 +83,13 @@ def survey(home, cfg, setup, saved, now):
     return ledger, changed, events, given_up
 
 
-def batch(cfg, ledger, now, launch, *, triage, route, changed, events, idle, startable):
-    """pending.json: what one agent run is woken for."""
+def batch(cfg, ledger, now, launch, *, triage, route, changed, events, idle, startable, first=()):
+    """pending.json: what one agent run is woken for. first: the ids of the bundles that start before older ones, also of
+    those that `route` makes in that run."""
     counts = {name: len(work_ledger.bundles(ledger, (name,))) for name in (work_ledger.RUNNING, work_ledger.QUEUED)}
     return {"generated_at": now, "triage": triage, "route": route, "changed": changed, "events": events, "idle": idle,
             "labels": [{"name": lab.name, "description": lab.description, "action": lab.action} for lab in cfg.labels],
-            "workers": dict(counts, max=cfg.max_parallel_workers, startable=startable), **launch}
+            "workers": dict(counts, max=cfg.max_parallel_workers, startable=startable), "first": list(first), **launch}
 
 
 def gh(args):

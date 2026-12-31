@@ -9,7 +9,7 @@ import unittest
 from github_home import ONE, branch, github_config
 from test_aerosmith import A, D, REPO, base_config, base_fixture, key, pr, row
 from test_issue_source import OWNER, Repository
-from test_told import Agent
+from test_told import BUNDLE, WORKER, Agent
 
 TELL, STOP = f"aerosmith.tell/{REPO}", "aerosmith.tell/stop"
 
@@ -47,6 +47,10 @@ class Factory:
         self.assertIn(why, r.stderr)
         self.assertEqual(self.files(), before)
 
+    def start_all(self):
+        """What the agent does after its route: `next` until none can start. Returns the ids of the bundles."""
+        return [b["bundle"] for b in iter(self.start, None)]
+
     def files(self):
         """{path: (content, when it was written)} of the state dir."""
         out = {}
@@ -73,7 +77,8 @@ class Factory:
                 return json.load(f)
 
     def take_all(self):
-        """Takes every job that can start, and checks that the batch is the one of precheck.py. Returns their ids."""
+        """Takes every job that can start, and checks that the batch is the one of precheck.py, which chooses no bundle to
+        start first. Returns their ids."""
         expected = self.batch_of_precheck()
         ready = [jid for jid, state in self.states().items() if state == "ready"]
         if not ready:
@@ -84,6 +89,7 @@ class Factory:
         got = self.state_file("pending.json")
         for batch in (got, expected):
             batch["generated_at"] = None
+        self.assertEqual((len(got.pop("first")), expected.pop("first")), (sum("repair" in jid for jid in ready), []))
         self.assertEqual(got, expected)
         return ready
 
@@ -130,6 +136,52 @@ class FromGitHub(Factory, Repository):
                          ([key(2)], [], 0))
         self.assertEqual(self.states(), {label("issue-2"): "running", repair("issue-1"): "blocked"})
         self.assert_refused("an agent of aerosmith is at work", repair("issue-1"))
+
+    def test_a_chosen_repair_starts_before_an_older_one_that_is_in_no_bundle_yet_either(self):
+        self.open_issue(1)
+        self.open_issue(2)
+        self.scan()
+        self.take(repair("issue-2"))
+        chosen = {repair("issue-1"): "blocked", repair("issue-2"): "running"}
+        self.assertEqual(self.states(), chosen)
+        batch = self.ok("claim")
+        self.assertEqual(self.states(), chosen)
+        self.ok("route")
+        self.assertEqual(self.states(), chosen)
+        self.assertEqual(self.start_all(), [f"{key(2)}-b1"])
+        self.ok("release", batch["generated_at"])
+
+    def test_a_chosen_repair_starts_before_an_older_one_in_the_queue_which_starts_when_it_is_chosen(self):
+        self.open_issue(1)
+        self.open_issue(2)
+        self.scan()
+        self.take(repair("issue-1"))
+        self.agent_run()
+        self.assertEqual({b["state"] for b in self.ledger()["bundles"].values()}, {"queued"})
+        self.assertEqual(self.states(), {repair("issue-1"): "ready", repair("issue-2"): "ready"})
+        self.take(repair("issue-2"))
+        chosen = {repair("issue-1"): "blocked", repair("issue-2"): "running"}
+        self.assertEqual(self.states(), chosen)
+        batch = self.ok("claim")
+        self.assertEqual(self.states(), chosen)
+        self.assertEqual(self.start_all(), [f"{key(2)}-b1"])
+        self.ok("release", batch["generated_at"])
+        self.ready_pr(pr(102), branch(2, 1), "Part of #2\n")
+        self.assertEqual(self.done(f"{key(2)}-b1", pr=pr(102), handled=[key(2)]).returncode, 0)
+        self.assertEqual(self.states(), {repair("issue-1"): "ready"})
+        self.take(repair("issue-1"))
+        self.ok("claim")
+        self.assertEqual(self.start_all(), [f"{ONE}-b1"])
+
+    def test_an_older_repair_starts_in_a_slot_that_the_chosen_one_leaves(self):
+        self.at_once(2)
+        for n in (1, 2, 3):
+            self.open_issue(n)
+        self.scan()
+        self.take(repair("issue-2"))
+        self.ok("claim")
+        self.ok("route")
+        self.assertEqual(self.start_all(), [f"{key(2)}-b1", f"{ONE}-b1"])
 
     def test_what_cannot_start_any_more_is_refused_as_a_whole(self):
         self.open_issue(1)
@@ -268,6 +320,27 @@ class FromNotion(Factory, Agent):
         self.assertEqual((jobs[repair("pr-100")]["state"], jobs[repair("pr-100")]["waits_for_owner"]), ("asking", True))
         self.ok("answer", "pr#100", "merge")
         self.assertEqual(self.states()[repair("pr-100")], "ready")
+
+    def test_a_chosen_repair_starts_before_an_older_one_of_the_same_goal(self):
+        """The owner wants issue 1 in a second PR, and the first worker of A ended without a report."""
+        self.write_config(dict(base_config(), max_parallel_workers="1", merge={"draft": "ask"}))
+        self.add_issues(1)
+        self.triage("none")
+        self.assertEqual(self.route(A)["to"], "ask")
+        self.ok("ack-ask", A, key(1))
+        self.ok("release", self.read("processing")["generated_at"])
+        self.ok("answer", A, "new")
+        self.ok("done", BUNDLE, "--run", "1", "--dispatch", WORKER)
+        ledger = self.ledger()
+        ledger["bundles"][BUNDLE]["ended_at"] = "2026-12-01T00:00:00+00:00"
+        self.save("state", ledger)
+        jobs = self.states()
+        self.assertEqual((jobs[repair(f"ticket-{A}")], jobs[repair(f"ticket-{A}", 2)]), ("ready", "ready"))
+        self.take(repair(f"ticket-{A}", 2))
+        self.ok("claim")
+        self.assertEqual(self.route(A)["bundle"], f"{A}-b2")
+        self.assertEqual(self.states()[repair(f"ticket-{A}", 2)], "running")
+        self.assertEqual(self.start_all(), [f"{A}-b2"])
 
     def test_the_entries_of_an_agent_that_died_go_to_the_next_one(self):
         self.edit_rows(**{A: {"status": "Done"}})
