@@ -36,7 +36,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from notion_codex import QUERY, Failure, NotionSession, emit_error  # noqa: E402
 
 DATA_SOURCE = "Example DB"
-URL_PATTERN = r"https://tracker\.example/t/(?P<id>[0-9a-f]{32})"
+URL_PATTERN = r"https://tracker\.example/t/(?P<id>[0-9a-z]+(?:-[0-9a-z]+)*)"
+
+
+def same_id(tid):
+    """Ticket ids compare without case or dashes, and harvest asks for them written that way."""
+    return tid.replace("-", "").lower()
 
 
 def ticket(t):
@@ -86,7 +91,7 @@ def when(value):
 
 def all_edits(fx):
     """Every property edit, oldest first: the fixture's, and those in the log, harvest's writes among them."""
-    edits = list(fx.get("edits", []))
+    edits = [dict(e, id=same_id(e["id"])) for e in fx.get("edits", [])]
     with open(os.environ["FAKE_TRACKER_LOG"], encoding="utf-8") as f:
         calls = [json.loads(line) for line in f]
     for call in calls:
@@ -95,7 +100,8 @@ def all_edits(fx):
             edits.append({"id": p["id"], "at": call["at"], "by": fx.get("self", ""), "from": p["from"],
                           "status": p["status"], "by_hand": False})
         elif call["op"] == "edited":
-            edits.append({"id": p["id"], "at": call["at"], "by": p["by"], "from": p["from"], "status": p["status"]})
+            edits.append({"id": same_id(p["id"]), "at": call["at"], "by": p["by"], "from": p["from"],
+                          "status": p["status"]})
     return sorted(edits, key=lambda e: when(e["at"]))
 
 
@@ -154,7 +160,7 @@ def main(argv):
     if fail:
         print(json.dumps({"error": fail}))
         return 1
-    tickets = {t["id"]: t for t in fx.get("tickets", [])}
+    tickets = {same_id(t["id"]): t for t in fx.get("tickets", [])}
     if op == "accounts":
         out = {"accounts": fx.get("accounts", [])}
     elif op == "schema":

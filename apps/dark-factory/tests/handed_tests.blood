@@ -25,7 +25,7 @@ test "a newer read tells what became of a job" {
 test "an older or failed read tells nothing" {
     assert after(.Taken, 12, [shows([])]) == "taken"
     let failed = shows([])
-    failed.stations[0].failure = .Some(Failure { why: "x", fix: "y" })
+    failed.stations[0].failure = .Some(a_failure(.None))
     assert after(.Taken, 30, [failed]) == "taken"
     let old = shows([fix_of_pr(41)])
     old.name = "other"
@@ -33,9 +33,31 @@ test "an older or failed read tells nothing" {
     assert after(.Taken, 30, [shows([]), old]) == "taken"
 }
 
-test "a bot that does not start a job loses it after 15 minutes" {
-    assert after(.Taken, 15 * 60 - 1, [shows([fix_of_pr(41)])]) == "taken"
-    assert after(.Taken, 15 * 60, [shows([fix_of_pr(41)])]) == "bot:abc did not start it in 15 min"
+test "a bot that does not start a job loses it once an answer of 15 minutes later must be there" {
+    assert after(.Taken, 20 * 60 - 1, [shows([fix_of_pr(41)])]) == "taken"
+    assert after(.Taken, 20 * 60, [shows([fix_of_pr(41)])]) == "bot:abc did not start it in 20 min"
+    let seldom = shows([fix_of_pr(41)])
+    seldom.assignments[0].pace = Pace { every_seconds: 900, timeout_seconds: 300 }
+    assert after(.Taken, 42 * 60 - 1, [seldom.clone()]) == "taken"
+    assert after(.Taken, 42 * 60, [seldom]) == "bot:abc did not start it in 42 min"
+}
+
+/// Every second of an hour after a job went out, with the last answer at its oldest: the job never comes back while an
+/// answer is fresh enough to hand it out again and is of before the bot had its 15 minutes.
+test "a job does not come back by an answer that is too old to tell" {
+    for (every_seconds, timeout_seconds) in [(60i64, 60i64), (60, 300), (900, 60), (1, 600)] {
+        for ago in 15 * 60..3600i64 {
+            let box = shows([fix_of_pr(41)])
+            box.assignments[0].pace = Pace { every_seconds, timeout_seconds }
+            box.stations[0].read_at_seconds = AT_NOON - ago + 15 * 60 - 1
+            let boxes: Vec<BoxView> = [box]
+            let old = handed_job(fix_of_pr(41), .CrazyDiamond, ago, .Taken)
+            let settled = settle([old], boxes, AT_NOON)
+            if settled.given_back.is_empty() { continue }
+            let line = Line.of(Turn.empty(), roomy(64.0), boxes, [], AT_NOON.to_f64())
+            assert starting(plan(boxes, [], .None, AT_NOON, mut line)).is_empty()
+        }
+    }
 }
 
 test "what a dead command left, a worker whose memory shows, and a box that is gone" {

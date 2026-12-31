@@ -84,7 +84,7 @@ pub fn Line.of(turn: Turn, machine: Machine, boxes: Vec<BoxView>, handed: Vec<Ha
         for read in box.stations {
             if read.running > 0 { running = true }
             // What a station said long ago must not keep us out of the line.
-            if now - read.read_at_seconds.to_f64() >= STALE_AFTER.to_f64() { continue }
+            if now - read.read_at_seconds.to_f64() >= pace_of(boxes, read.station, read.bot).good_for().to_f64() { continue }
             for job in read.jobs { if job.lacks_its_worker() { outstanding = true } }
         }
     }

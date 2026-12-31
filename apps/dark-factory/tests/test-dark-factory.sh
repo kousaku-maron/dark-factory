@@ -110,10 +110,64 @@ rm "$SANDBOX/no-manager"
 exits 0 "$SANDBOX/built" help
 echo "test-dark-factory: setup passed."
 
+# Waits until the server has asked GitHub about every box, and every station, and has saved it all. Then it kills the server
+# while that writes nothing.
+cat >"$SANDBOX/one-turn.py" <<'WAIT'
+import fcntl, json, os, re, signal, sys, time
+
+home, calls, log, server, start = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except (FileNotFoundError, IsADirectoryError):
+        return ""
+
+
+def is_done():
+    state, asked = read(home + "/state.json"), read(calls)
+    if not state:
+        return False
+    saved_at = os.stat(home + "/state.json").st_mtime_ns
+    if saved_at <= os.stat(calls).st_mtime_ns:
+        return False
+    for box in json.loads(state)["factories"]:
+        if box["last_right_config"] is None:
+            continue
+        if re.search(r"^repository: (.*)$", box["last_right_config"], re.M)[1] not in asked:
+            return False
+        folder = f"{home}/factories/{box['name']}"
+        if not os.path.exists(folder):
+            continue
+        if os.path.isdir(folder + "/jobs.json"):
+            if f"the jobs of {box['name']}: " not in read(log):
+                return False
+            continue
+        jobs = read(folder + "/jobs.json")
+        if not jobs or any(s["asked_at_seconds"] < start for s in json.loads(jobs)["stations"]):
+            return False
+        if saved_at <= os.stat(folder + "/jobs.json").st_mtime_ns:
+            return False
+    return True
+
+
+until = time.monotonic() + 20
+while time.monotonic() < until:
+    if is_done():
+        with open(home + "/.lock.lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            os.kill(server, signal.SIGKILL)
+        sys.exit()
+    time.sleep(0.05)
+sys.exit("the server made no turn in 20 s: " + read(log))
+WAIT
 ran_at() { sed -n 's/^{"ran_at_seconds":\([0-9]*\).*/\1/p' "$HOME_FOLDER/state.json" 2>/dev/null || true; }
 start_server() {
   : >"$CALLS"
   sleep 1
+  started="$(date +%s)"
   "$COMMAND" serve 2>"$SANDBOX/serve.log" &
   server=$!
 }
@@ -122,18 +176,13 @@ wait_for() { # wait_for WHAT COMMAND...
   shift
   until "$@"; do
     tries=$((tries + 1))
-    [[ "$tries" -le 100 ]] || fail "not in 10 s: $what: $(cat "$SANDBOX/serve.log")"
+    [[ "$tries" -le 200 ]] || fail "not in 20 s: $what: $(cat "$SANDBOX/serve.log")"
     sleep 0.1
   done
 }
-# The server asks the boxes by name, so a turn is over when it has saved the one station of the box zz-last.
-last_read() { sed -n 's/.*"read_at_seconds":\([0-9]*\).*/\1/p' "$HOME_FOLDER/factories/zz-last/jobs.json" 2>/dev/null || true; }
-turn_is_over() { [[ "$(last_read)" != "$1" ]]; }
 run_one_turn() {
-  local before
-  before="$(last_read)"
   start_server
-  wait_for "a whole turn of the server" turn_is_over "$before"
+  python3 "$SANDBOX/one-turn.py" "$HOME_FOLDER" "$CALLS" "$SANDBOX/serve.log" "$server" "$started" || fail "see above"
   stop_server
 }
 config() { echo "$HOME_FOLDER/factories/$1/config.yaml"; }
@@ -184,17 +233,18 @@ elif is_set("hangs"):
     while is_set("hangs"):
         time.sleep(0.05)
 else:
+    if is_set("seconds"):
+        if is_set("asking"):
+            open(os.path.join(here, "asked-twice"), "w").close()
+        open(os.path.join(here, "asking"), "w").close()
+        time.sleep(float(open(os.path.join(here, "seconds")).read()))
+        os.unlink(os.path.join(here, "asking"))
     print(open(os.path.join(here, "jobs.json")).read())
 FAKE
 done
-mkdir -p "$HOME/.orca/bots/last/scripts/harvest"
-echo '{"id": "last"}' >"$HOME/.orca/bots/last/bot.json"
-echo "print('{\"max_workers\": 4, \"jobs\": []}')" >"$HOME/.orca/bots/last/scripts/harvest/jobs.py"
 exits 0 "$COMMAND" status
 says "The server never ran."
 says "Fix: $COMMAND setup"
-exits 0 "$COMMAND" factory add OWNER/zz-last --bot bot:last
-printf 'repository: OWNER/zz-last\nbot: "bot:last"\nstations:\n  harvest:\n' >"$(config zz-last)"
 exits 0 "$COMMAND" factory add OWNER/my-app --bot bot:abc
 says "$(config my-app)"
 says "It is paused: no job is handed out."
@@ -377,7 +427,7 @@ write_jobs moody-blues "$(job verify 61 ready)"
 touch "$SCRIPTS/crazy-diamond/broken"
 run_one_turn
 exits 0 "$COMMAND" status my-app
-says "crazy-diamond  cannot be read, last read "
+grep -qE '  crazy-diamond  cannot be read, asked [0-9]+ s ago, last read [0-9]+ s ago$' "$SANDBOX/said" || fail "a station that failed is not shown: $(cat "$SANDBOX/said")"
 says "my-app: the jobs of crazy-diamond cannot be read: scripts/crazy-diamond/jobs.py ended with exit code 1: the state is broken."
 says "Fix: see what this says: cd $BOT_HOME && python3 scripts/crazy-diamond/jobs.py --home $BOT_HOME scan --look"
 lists "1 moody-blues verify PR #61 next 10 min"
@@ -458,7 +508,7 @@ equal "the scans of a station when both its boxes are paused" "$(grep '^harvest 
 exits 0 "$COMMAND" resume my-app
 exits 0 "$COMMAND" factory remove second
 
-# aerosmith is asked first and answers. crazy-diamond, two stations later, does not.
+# aerosmith answers, and crazy-diamond does not.
 write_jobs harvest
 run_one_turn
 write_jobs aerosmith "$(job fix 70 ready)"
@@ -468,6 +518,7 @@ before="$(ran_at)"
 is_asked() { grep -q "^$1 .* scan" "$BOT_HOME/calls" 2>/dev/null; }
 start_server
 wait_for "a question to the station that does not answer" is_asked crazy-diamond
+wait_for "the answer of the other station" grep -q '"id":"fix-70"' "$(jobs my-app)"
 [[ "$(ran_at)" -gt "$before" ]] || fail "status does not see that the server runs while a station does not answer: $before, then $(ran_at)"
 next 0
 says "in this order: /aerosmith"
@@ -476,6 +527,54 @@ stop_server
 write_jobs aerosmith
 run_one_turn
 echo "test-dark-factory: a station that does not answer holds up no other passed."
+
+# A harvest that takes 3 s, and what its bot hears of it.
+set_harvest() { sed "s/^  harvest:/  harvest: {$1}/; s/^  crazy-diamond:/  crazy-diamond: {every: 1s}/" "$SANDBOX/right" >"$(config my-app)"; }
+write_jobs harvest "$TELL"
+write_jobs crazy-diamond "$(job fix 70 ready)"
+rm "$HOME_FOLDER/handed.json"
+echo 3 >"$SCRIPTS/harvest/seconds"
+set_harvest "timeout: 1s"
+run_one_turn
+exits 0 "$COMMAND" status my-app
+says "my-app: the jobs of harvest cannot be read: scripts/harvest/jobs.py did not end within 1 s."
+says "Fix: give it more time in config.yaml, as in \`harvest: {timeout: 2s}\`. If that does not help, see what this says: cd $BOT_HOME"
+before="$(files)"
+exits 0 "$COMMAND" job next --bot bot:abc --peek
+says "harvest did not answer within 1 s"
+equal "the files after a peek at a late station" "$(files)" "$before"
+exits 1 "$COMMAND" job next --bot bot:other --peek
+next 0
+says "orca bot item list --link '$(config my-app)'"
+says "Recommend \`timeout: 2s\` for harvest in $(config my-app)"
+says "in this order: /crazy-diamond"
+write_jobs crazy-diamond
+run_one_turn
+exits 1 "$COMMAND" job next --bot bot:abc --peek
+next 1
+set_harvest "timeout: 2s"
+run_one_turn
+exits 0 "$COMMAND" job next --bot bot:abc --peek
+next 0
+says "Recommend \`timeout: 4s\` for harvest"
+silent_on "Run these skills"
+next 1
+
+rm -f "$SCRIPTS/harvest/asking" "$SCRIPTS/harvest/asked-twice" "$BOT_HOME/calls"
+set_harvest "every: 1s, timeout: 20s"
+start_server
+is_asked_thrice() { [[ "$(grep -c "^$1 " "$BOT_HOME/calls" 2>/dev/null || true)" == 3 ]]; }
+wait_for "the third question to harvest" is_asked_thrice harvest
+stop_server
+[[ ! -e "$SCRIPTS/harvest/asked-twice" ]] || fail "a station was asked while it still answered"
+quick="$(grep -c '^crazy-diamond ' "$BOT_HOME/calls")"
+[[ "$quick" -ge 5 ]] || fail "a slow harvest held up crazy-diamond, which was asked $quick times in 6 s: $(cat "$BOT_HOME/calls")"
+equal "the questions to a station that is asked once a minute" "$(grep -c '^aerosmith ' "$BOT_HOME/calls")" 1
+next 0
+says "in this order: /harvest"
+rm "$SCRIPTS/harvest/seconds"
+cp "$SANDBOX/right" "$(config my-app)"
+echo "test-dark-factory: a slow station passed."
 
 echo '[{"bot": ' >"$HOME_FOLDER/handed.json"
 next 1
@@ -487,9 +586,7 @@ echo "test-dark-factory: a job without a repository and a broken handed.json pas
 if [[ "$(id -u)" -ne 0 ]]; then
   before="$(cat "$HOME_FOLDER/state.json")"
   chmod 000 "$HOME_FOLDER/state.json"
-  : >"$CALLS"
-  "$COMMAND" serve 2>"$SANDBOX/serve.log" &
-  server=$!
+  start_server
   for _ in $(seq 100); do [[ ! -s "$SANDBOX/serve.log" ]] || break; sleep 0.1; done
   stop_server
   grep -q "this turn failed" "$SANDBOX/serve.log" || fail "a state that cannot be read is not said: $(cat "$SANDBOX/serve.log")"

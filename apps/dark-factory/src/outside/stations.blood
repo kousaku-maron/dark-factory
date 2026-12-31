@@ -1,27 +1,39 @@
 namespace dark_factory
 
-const STATION_TIMEOUT_NS: u64 = 60_000_000_000
+const TAKE_TIMEOUT_SECONDS: i64 = 60
+
+/// The folder with the homes of the bots.
+pub fn bots_folder() -> str needs { std.sys.Env } fails { CouldNot } { std.path.join(user_home()?, ".orca/bots") }
 
 /// Which jobs the station of this bot has, for all repositories.
-pub fn scan(assignment: Assignment, look: bool) -> Answer needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn scan(bots: str, ask: Ask) -> Answer needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let assignment = ask.assignment.clone()
     let read_at_seconds = seconds_of(std.sys.Clock.wall())
-    let args: Vec<str> = if look { ["scan", "--look"] } else { ["scan"] }
+    let args: Vec<str> = if ask.look { ["scan", "--look"] } else { ["scan"] }
     let found: Result<Scan, Failure> = try {
-        let output = run_station(assignment.station, assignment.bot.id, args)?
-        Scan.parse(output) catch { BadValue { why } => fail Failure { why, fix: "run setup.sh of a newer clone, and update the bot ${assignment.bot.id}" } }
+        let output = run_station(bots, assignment.station, assignment.bot.id, args, assignment.pace.timeout_seconds)?
+        .Ok(Scan.parse(output) catch { BadValue { why } => fail Failure { why, fix: "run setup.sh of a newer clone, and update the bot ${assignment.bot.id}" } })
+    } catch {
+        failure => .Err(with_longer_timeout(failure, assignment.station))
     }
-    Answer { assignment: assignment.clone(), read_at_seconds, scan: found }
+    Answer { assignment, read_at_seconds, scan: found }
+}
+
+priv fn with_longer_timeout(failure: Failure, station: Station) -> Failure {
+    let .Some(waited) = failure.waited_seconds else { return failure.clone() }
+    let fix = "give it more time in config.yaml, as in `${station.name()}: {${longer_than(waited)}}`. If that does not help, ${failure.fix}"
+    Failure { why: failure.why.clone(), fix, waited_seconds: .Some(waited) }
 }
 
 /// Tells the station which jobs its bot starts next. It forgets those of the last call.
-pub fn take(station: Station, bot: str, ids: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failure } {
+pub fn take(bots: str, station: Station, bot: str, ids: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { Failure } {
     let args: Vec<str> = ["take"]
     for id in ids { args.push(id.clone()) }
-    let _ = run_station(station, bot, args)?
+    let _ = run_station(bots, station, bot, args, TAKE_TIMEOUT_SECONDS)?
 }
 
-priv fn run_station(station: Station, bot: str, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failure } {
-    let home = home_of(bot)?
+priv fn run_station(bots: str, station: Station, bot: str, args: Vec<str>, timeout_seconds: i64) -> str needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+    let home = home_of(bots, bot)?
     let script = "scripts/${station.name()}/jobs.py"
     let all: Vec<str> = [script.clone(), "--home", home.clone()]
     for a in args { all.push(a.clone()) }
@@ -29,9 +41,13 @@ priv fn run_station(station: Station, bot: str, args: Vec<str>) -> str needs { s
     let command = std.sys.command("python3")
     for a in all { std.sys.arg(mut command, a) }
     std.sys.in_dir(mut command, home)
-    std.sys.timeout(mut command, STATION_TIMEOUT_NS)
+    std.sys.timeout(mut command, timeout_seconds.to_u64() * 1_000_000_000)
     let output = std.sys.Process.run_status(command) catch {
-        std.sys.IoError { kind, .. } if kind is .TimedOut => fail Failure { why: "$script did not end within 60 s", fix },
+        std.sys.IoError { kind, .. } if kind is .TimedOut => fail Failure {
+            why: "$script did not end within ${duration(timeout_seconds)}"
+            fix
+            waited_seconds: .Some(timeout_seconds)
+        }
         std.sys.IoError { kind, .. } => fail Failure { why: "python3 $script could not be run (${kind.message()})", fix },
     }
     match output.status {
@@ -51,10 +67,8 @@ priv fn last_line(text: str) -> str {
 priv struct BotFile { id: str }
 
 /// Orca saves the ID without the "bot:", and there can be folders without a bot.json.
-priv fn home_of(bot: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Failure } {
+priv fn home_of(bots: str, bot: str) -> str needs { std.sys.Fs } fails { Failure } {
     let fix = "check the bot ID in config.yaml. It is bot: and then the id in the bot.json of the bot"
-    let home = user_home() catch { CouldNot { why } => fail Failure { why, fix: "set HOME" } }
-    let bots = std.path.join(home, ".orca/bots")
     let entries = std.sys.Fs.list(bots) catch {
         std.sys.IoError { kind, .. } => fail Failure { why: "$bots cannot be read (${kind.message()})", fix }
     }

@@ -67,7 +67,7 @@ test "a job holds the ones on top of it for 6 hours at most" {
 
 test "a station whose scan failed or is old starts nothing, and only its running jobs hold others up" {
     let failed = read_of(.CrazyDiamond, [as_state(fix_of_pr(40), .Running), fix_of_pr(41)])
-    failed.failure = .Some(Failure { why: "x", fix: "y" })
+    failed.failure = .Some(a_failure(.None))
     let reviews = read_of(.MoodyBlues, [verify_of_pr(40), verify_of_pr(41)])
     let running = "crazy-diamond fix of PR #40 goes first"
     assert planned([box_of("my-app", [failed.clone(), reviews.clone()])], [], 64.0) ==
@@ -76,6 +76,17 @@ test "a station whose scan failed or is old starts nothing, and only its running
     assert planned([box_of("my-app", [failed.clone(), reviews.clone()])], [], 64.0)[1] == "verify-40"
     reviews.read_at_seconds = AT_NOON - 300
     assert planned([box_of("my-app", [reviews])], [], 64.0)[0] == "verify-40: the jobs of moody-blues were last read 5 min ago"
+}
+
+test "a station that is slow or asked seldom may have older answers" {
+    let read = read_of(.Harvest, [tell()])
+    read.read_at_seconds = AT_NOON - 13 * 60 + 1
+    assert planned([box_of("my-app", [read.clone()])], [], 64.0) == ["tell"]
+    read.read_at_seconds = AT_NOON - 13 * 60
+    assert planned([box_of("my-app", [read.clone()])], [], 64.0) == ["tell: the jobs of harvest were last read 13 min ago"]
+    let box = box_of("my-app", [read])
+    box.assignments[0].pace.every_seconds = 900
+    assert planned([box], [], 64.0) == ["tell"]
 }
 
 test "what a bot has not started yet is not handed out again, and holds up its station" {

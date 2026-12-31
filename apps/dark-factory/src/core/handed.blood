@@ -1,5 +1,7 @@
 namespace dark_factory
 
+/// How long a bot may take to start a job. Only an answer to a later question shows that it did not. So the job comes back
+/// after Pace.good_for() more, when either that answer is there or the last one is too old to hand the job out again.
 const START_WITHIN: i64 = 15 * 60
 const MEMORY_SHOWS_AFTER: i64 = 2 * 60
 
@@ -123,6 +125,7 @@ priv fn Handed.next_of_taken(h: Handed, boxes: Vec<BoxView>, now_seconds: i64) -
         if blocked is .Some(why) { return .GivenBack("${h.station.name()} says now: $why") }
         return .Ends
     }
-    if now_seconds - h.at_seconds >= START_WITHIN { return .GivenBack("${h.bot} did not start it in ${duration(START_WITHIN)}") }
+    let start_within = START_WITHIN + pace_of(boxes, h.station, h.bot).good_for()
+    if now_seconds - h.at_seconds >= start_within { return .GivenBack("${h.bot} did not start it in ${duration(start_within)}") }
     .Stays(h.phase)
 }

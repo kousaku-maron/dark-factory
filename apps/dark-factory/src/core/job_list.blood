@@ -34,8 +34,9 @@ pub fn jobs_text(name: str, seen: Seen, now: Now, program: str, mut problems: Ve
     let oldest: Option<i64> = .None
     for read in shown.stations {
         if read.failure is .Some(failure) {
+            let asked = if read.asked_at_seconds == 0 { "" } else { ", asked ${ago(now, read.asked_at_seconds)}" }
             let last = if read.read_at_seconds == 0 { "" } else { ", last read ${ago(now, read.read_at_seconds)}" }
-            lines.push("    ${pad("", NUMBER_WIDTH)}${pad(read.station.name(), STATION_WIDTH)}cannot be read$last\n")
+            lines.push("    ${pad("", NUMBER_WIDTH)}${pad(read.station.name(), STATION_WIDTH)}cannot be read$asked$last\n")
             problems.push(Problem { what: "$name: the jobs of ${read.station.name()} cannot be read: ${failure.why}.", fix: failure.fix.clone() })
         } else if read.read_at_seconds > 0 {
             oldest = .Some(std.num.min(oldest ?? std.i64.MAX, read.read_at_seconds))

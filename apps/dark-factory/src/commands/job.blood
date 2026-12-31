@@ -1,23 +1,33 @@
 namespace dark_factory
 
-/// The line that a bot reads, or "" when it has nothing to start.
-pub fn job_next(bot: Bot, peek: bool) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
-    let home = Home.find()?
-    let stations = if peek { peek_at(home, bot)? } else { hand_out(home, bot)? }
-    if stations.is_empty() { return "" }
-    "Run these skills one at a time, in this order: ${std.text.join(["/${s.name()}" for s in stations], ", ")}"
+/// What a bot has to do, in the order in which it does it.
+priv struct Todo {
+    late: Vec<Late>
+    stations: Vec<Station>
 }
 
-priv fn peek_at(home: Home, bot: Bot) -> Vec<Station> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+/// The text that a bot reads, or "" when it has nothing to do.
+pub fn job_next(bot: Bot, peek: bool) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find()?
+    let todo = if peek { peek_at(home, bot)? } else { hand_out(home, bot)? }
+    let text = ""
+    for name in box_names_of(todo.late) { text.push(late_text([l.clone() for l in todo.late if l.box_name == name], home.config_path(name))) }
+    if todo.stations.is_empty() { return text }
+    "${text}Run these skills one at a time, in this order: ${std.text.join(["/${s.name()}" for s in todo.stations], ", ")}"
+}
+
+priv fn peek_at(home: Home, bot: Bot) -> Todo needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let now = seconds_of(std.sys.Clock.wall())
     let boxes = home.boxes(home.config_files()?, home.read_state()?)
-    stations_of(starting(plan_in_line(.Look, boxes, home.read_handed()?, .Some(bot.id.clone()), now)))
+    let stations = stations_of(starting(plan_in_line(.Look, boxes, home.read_handed()?, .Some(bot.id.clone()), now)))
+    Todo { late: late_of(boxes, bot.id), stations }
 }
 
 /// Writes down each step before the next one starts. When this dies before `Taken`, the next call offers the job again.
 /// When it dies after that, the bot may already have the job, so it comes back only when settle() gives it back.
-priv fn hand_out(home: Home, bot: Bot) -> Vec<Station>
+priv fn hand_out(home: Home, bot: Bot) -> Todo
     needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+    let bots = bots_folder()?
     let lock = home.lock()?
     defer lock.release()
     let now = seconds_of(std.sys.Clock.wall())
@@ -33,7 +43,7 @@ priv fn hand_out(home: Home, bot: Bot) -> Vec<Station>
     let started: Vec<Station> = []
     for station in stations_of(chosen) {
         let jobs = [p.clone() for p in chosen if p.station == station]
-        let refused: Option<str> = try { take(station, bot.id, [p.job.id.clone() for p in jobs])?; .None } catch { Failure { why, .. } => .Some(why) }
+        let refused: Option<str> = try { take(bots, station, bot.id, [p.job.id.clone() for p in jobs])?; .None } catch { Failure { why, .. } => .Some(why) }
         let after = seconds_of(std.sys.Clock.wall())
         let left: Vec<Handed> = []
         for h in handed {
@@ -53,7 +63,29 @@ priv fn hand_out(home: Home, bot: Bot) -> Vec<Station>
         }
         if refused.is_none() { started.push(station) }
     }
-    started
+    Todo { late: tell_once(home, boxes, bot), stations: started }
+}
+
+/// A box whose file cannot be written comes up again with the next call. The bot has its jobs by now and must hear of them.
+priv fn tell_once(home: Home, boxes: Vec<BoxView>, bot: Bot) -> Vec<Late> needs { std.sys.Stdio, std.sys.Fs } {
+    let told: Vec<Late> = []
+    for l in late_of(boxes, bot.id) {
+        let .Some(jobs) = home.read_jobs(l.box_name) else { continue }
+        try {
+            home.write_jobs(l.box_name, jobs.with_told(bot.id, l.station))?
+            told.push(l.clone())
+        } catch {
+            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the jobs of ${l.box_name}: $path: ${kind.message()}")
+        }
+    }
+    told
+}
+
+/// Each box once.
+priv fn box_names_of(late: Vec<Late>) -> Vec<str> {
+    let names: Vec<str> = []
+    for l in late { if !names.contains(l.box_name) { names.push(l.box_name.clone()) } }
+    names
 }
 
 /// Each station once, in the order of its first job.

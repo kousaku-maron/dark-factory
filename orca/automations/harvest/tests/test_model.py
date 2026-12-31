@@ -1,9 +1,11 @@
 """Tables for scripts/model.py: PR states, ticket states, and which link wins. Pure functions, no I/O."""
+import dataclasses
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+import drift_events  # noqa: E402
 import harvest  # noqa: E402
 import model  # noqa: E402
 
@@ -107,6 +109,31 @@ class LinkTest(unittest.TestCase):
         it = item(1, ticket_ids=[T1])
         outside = {T1: model.Ticket(T1, "", "", "", (), "", False, in_data_source=False)}
         self.assertEqual(model.resolve_links({it.key: it}, outside, {}, {})[0], {})
+
+
+class CaseTicketTest(unittest.TestCase):
+    def test_the_key_of_a_drift_gives_its_ticket_whatever_the_id_looks_like(self):
+        cfg = harvest.parse_config({
+            "repositories": {"o/r": {}}, "landed_bases": ["^main$"], "masters": {"existence": "tracker"},
+            "tracker": {"adapter": "/bin/true", "title_property": "Name", "status_property": "Status",
+                        "scope": {"view_url": "view://view"}},
+            "status_map": {"open_pr": {"allowed": ["In review"], "set_to": "In review"}},
+        }, "/bot")
+        for shape in ("%032x", "eng%d", "gid://tracker/issue/%d"):
+            with self.subTest(shape=shape):
+                gone, alone, wrong, closed = ids = [shape % n for n in range(1, 5)]
+                there = {i: dataclasses.replace(t, status="Waits: landed: no", missing=i == gone)
+                         for i, t in tickets(*ids).items()}
+                items = {i.key: i for i in (item(1), item(2), item(3, state="CLOSED"))}
+                links = {"o/r#1": model.Link(gone, "ai"), "o/r#2": model.Link(wrong, "owner"),
+                         "o/r#3": model.Link(closed, "owner")}
+                states = {"o/r#1": "open", "o/r#2": "open", "o/r#3": "closed"}
+                drifts = model.detect(cfg, items, states, there, links, {"o/r#2": [wrong, closed]})
+                about_ticket = {d.kind for d in drifts} & set(drift_events.TICKET_SUBJECT_KINDS)
+                self.assertEqual(about_ticket, set(drift_events.TICKET_SUBJECT_KINDS))
+                self.assertEqual({d.kind for d in drifts} - about_ticket, {"link_ai_unconfirmed", "link_conflict"})
+                for d in drifts:
+                    self.assertEqual(drift_events.case_ticket(d.key), d.ticket if d.kind in about_ticket else None, d.key)
 
 
 if __name__ == "__main__":

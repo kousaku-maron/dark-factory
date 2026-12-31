@@ -1,0 +1,37 @@
+namespace dark_factory
+
+priv fn late_box(name: str, told: bool, waited_seconds: i64) -> BoxView {
+    let read = read_of(.Harvest, [])
+    read.timed_out = .Some(TimedOut { at_seconds: AT_NOON, waited_seconds, told })
+    box_of(name, [read, read_of(.Aerosmith, [])])
+}
+
+priv fn named(boxes: Vec<BoxView>, bot: str) -> Vec<str> { ["${l.box_name} ${l.station.name()} ${l.waited_seconds}" for l in late_of(boxes, bot)] }
+
+test "a bot is told of its late station once, for one of the boxes that share it" {
+    assert named([late_box("one", false, 60), late_box("two", false, 60)], "bot:abc") == ["one harvest 60"]
+    assert named([late_box("one", false, 60)], "bot:other").is_empty()
+    assert named([late_box("one", true, 60), late_box("two", false, 60)], "bot:abc").is_empty()
+    assert named([late_box("one", true, 60), late_box("two", false, 120)], "bot:abc") == ["two harvest 120"]
+    let paused = late_box("one", false, 60)
+    paused.paused = true
+    assert named([paused], "bot:abc").is_empty()
+}
+
+test "telling marks the station of the bot and nothing else" {
+    let jobs = BoxJobs { repository: "OWNER/my-app", stations: late_box("one", false, 60).stations }
+    let after = jobs.with_told("bot:abc", .Harvest)
+    assert after.stations[0].timed_out is .Some(t) && t.told && t.waited_seconds == 60 && t.at_seconds == AT_NOON
+    assert after.stations[1] == jobs.stations[1]
+    assert jobs.with_told("bot:other", .Harvest) == jobs
+}
+
+test "the bot reads where the item is, what happened, and what to recommend" {
+    assert late_text(late_of([late_box("my-app", false, 300)], "bot:abc"), "/f/my-app/config.yaml") == """
+Tell the owner on the open Orca item that this prints: orca bot item list --link '/f/my-app/config.yaml'
+When it prints none, add an item with that link. Set it to Needs you, and keep the questions on it that have no answer yet. Say:
+- The box my-app: harvest did not answer within 5 min. Until it answers, none of its jobs starts. Recommend `timeout: 10m` for harvest in /f/my-app/config.yaml, as in `harvest: {timeout: 10m}`, and ask whether it is set.
+
+"""
+    assert longer_than(20 * 3600) == "timeout: 24h"
+}

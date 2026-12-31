@@ -1,75 +1,121 @@
+/// The server does two things side by side: once a minute it looks at the boxes, and it asks each station when it is due.
 namespace dark_factory
 
 const TURN_NS: i64 = 60_000_000_000
+const DUE_CHECK_NS: u64 = 1_000_000_000
+/// How many stations can be asked at the same time. One that waits for its answer costs a sleeping thread.
+const ASKERS: u64 = 32
 
-pub fn serve() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } {
-    while true {
-        let timer = std.time.Timer.start()
-        try { turn()? } catch {
-            CouldNot { why } => std.sys.Stdio.eprintln("dark-factory: this turn failed: $why"),
-            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: this turn failed: $path: ${kind.message()}"),
+pub fn serve() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { CouldNot } {
+    let home = Home.find()?
+    let bots = bots_folder()?
+    let asks: std.sync.Channel<Ask> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move asks)
+    let answered: std.sync.Channel<Ask> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move answered)
+    let saves: std.sync.Channel<bool> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move saves)
+    scope {
+        let asking = fork {
+            std.tasks.parallel_for(ASKERS + 1) { i => if i == 0 { ask_when_due(home, asks, answered) } else { answer_asks(home, bots, asks, answered, saves) } }
         }
-        let left = TURN_NS - timer.elapsed_ns().to_i64()
-        if left > 0 { std.sys.Clock.sleep(std.time.Duration { ns: left }) }
+        while true {
+            let timer = std.time.Timer.start()
+            try {
+                let factories = turn(home)?
+                while saves.recv_timeout(left_of_turn(timer)) is .Ok(_) { save(home, factories)? }
+            } catch {
+                CouldNot { why } => std.sys.Stdio.eprintln("dark-factory: this turn failed: $why"),
+                std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: this turn failed: $path: ${kind.message()}"),
+            }
+            std.sys.Clock.sleep(std.time.Duration { ns: left_of_turn(timer).to_i64() })
+        }
+        asking.join_ok()
     }
 }
 
-/// Asks GitHub and the stations one after the other. Each may take a minute, so each answer is saved before the next question.
-priv fn turn() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
-    let home = Home.find()?
+priv fn left_of_turn(timer: std.time.Timer) -> u64 needs { std.sys.Clock } { std.num.max(TURN_NS - timer.elapsed_ns().to_i64(), 0).to_u64() }
+
+/// Asks GitHub about the boxes one after the other. Each may take a while, so each answer is saved before the next question.
+priv fn turn(home: Home) -> Vec<Factory> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let last = home.read_state()?
     let factories: Vec<Factory> = []
-    let configs: Vec<Option<Config>> = []
+    let repositories: Vec<Option<Repository>> = []
     for file in home.config_files()? {
         let reading = Reading.of(file, last)
         let text: Option<str> = .None
-        let config: Option<Config> = .None
+        let repository: Option<Repository> = .None
         if reading.in_force is .Some(right) {
             text = .Some(right.text.clone())
-            config = .Some(right.config.clone())
+            repository = .Some(right.config.repository.clone())
         }
         factories.push(Factory { name: file.name.clone(), last_right_config: text, access: reading.access.clone() })
-        configs.push(config)
+        repositories.push(repository)
     }
-    save(home, factories, .None)?
-
-    let asked: Vec<Assignment> = []
-    for i in 0..configs.len() {
-        let .Some(config) = configs[i].clone() else { continue }
-        factories[i].access = .Some(ask_gh(config.repository))
-        save(home, factories, .None)?
-        for a in config.assignments {
-            if asked.contains(a) { continue }
-            asked.push(a.clone())
-            let look = true
-            for j in 0..configs.len() {
-                if configs[j] is .Some(other) && other.assignments.contains(a) && !home.is_paused(factories[j].name) { look = false }
-            }
-            save(home, factories, .Some(scan(a, look)))?
-        }
+    save(home, factories)?
+    for i in 0..repositories.len() {
+        let .Some(repository) = repositories[i].clone() else { continue }
+        factories[i].access = .Some(ask_gh(repository))
+        save(home, factories)?
     }
+    factories
 }
 
-/// Saves that the server runs and what it knows by now, and settles what follows for the jobs. Only this holds the lock.
-priv fn save(home: Home, factories: Vec<Factory>, answer: Option<Answer>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+/// Saves that the server runs and what it knows of the boxes by now, and settles what follows from the answers for the jobs.
+priv fn save(home: Home, factories: Vec<Factory>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let lock = home.lock()?
     defer lock.release()
     let now = seconds_of(std.sys.Clock.wall())
     let state = State { ran_at_seconds: now, factories: factories.clone() }
-    let files = home.config_files()?
-    if answer is .Some(said) {
-        for file in files {
-            let .Some(right) = Reading.of(file, .Some(state.clone())).in_force else { continue }
-            if !right.config.assignments.contains(said.assignment) { continue }
-            home.write_jobs(file.name, BoxJobs.with(home.read_jobs(file.name), right.config, said)) catch {
-                std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the jobs of ${file.name}: $path: ${kind.message()}")
-            }
-        }
-    }
-    let boxes = home.boxes(files, .Some(state.clone()))
+    let boxes = home.boxes(home.config_files()?, .Some(state.clone()))
     let settled = settle(home.read_handed()?, boxes, now)
     home.write_handed(settled.stays)?
     for back in settled.given_back { home.log(.GivenBack, back.handed, back.why, now) }
     let _ = plan_in_line(.Server, boxes, settled.stays, .None, now)
     home.write_state(state)?
+}
+
+/// Starts by asking every station, because it keeps only in memory when it asked which.
+priv fn ask_when_due(home: Home, asks: std.sync.Channel<Ask>, answered: std.sync.Channel<Ask>) needs { std.sys.Fs, std.sys.Clock } {
+    let asked: Vec<Asked> = []
+    while true {
+        let now = (std.sys.Clock.now() / 1_000_000_000).to_i64()
+        // The turn reads the same files and says what is wrong with them.
+        let boxes: Vec<BoxView> = try { home.boxes_without_jobs(home.config_files()?, home.read_state()?) } catch { std.sys.IoError { .. } => [] }
+        for ask in due(boxes, asked, now) {
+            asked.retain { a => !a.ask.is_same(ask) }
+            asked.push(Asked { ask: ask.clone(), at_seconds: now, answered: false })
+            let _ = asks.send(ask.clone())
+        }
+        if answered.recv_timeout(DUE_CHECK_NS) is .Ok(done) {
+            for i in 0..asked.len() { if asked[i].ask.is_same(done) { asked[i].answered = true } }
+        }
+    }
+}
+
+/// Saves the answer and tells the main thread, which does the rest in save(), because only that thread can read the environment.
+priv fn answer_asks(home: Home, bots: str, asks: std.sync.Channel<Ask>, answered: std.sync.Channel<Ask>, saves: std.sync.Channel<bool>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    while true {
+        let ask = asks.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let answer = scan(bots, ask)
+        try { save_answer(home, answer)? } catch {
+            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the answer of ${ask.assignment.station.name()}: $path: ${kind.message()}"),
+        }
+        let _ = answered.send(move ask)
+        let _ = saves.send(true)
+    }
+}
+
+/// Reads the boxes again under the lock, because they can have changed since the question.
+priv fn save_answer(home: Home, answer: Answer) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let lock = home.lock()?
+    defer lock.release()
+    let last = home.read_state()?
+    for file in home.config_files()? {
+        let .Some(right) = Reading.of(file, last).in_force else { continue }
+        if !right.config.has(answer.assignment) { continue }
+        home.write_jobs(file.name, BoxJobs.with(home.read_jobs(file.name), right.config, answer)) catch {
+            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the jobs of ${file.name}: $path: ${kind.message()}")
+        }
+    }
 }
