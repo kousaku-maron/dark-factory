@@ -161,12 +161,16 @@ priv fn seen_of(evidence: Evidence) -> Seen fails { Why } {
     let drifts: Vec<Drift> = []
     for (key, item) in root.get("drifts")?.entries()? {
         let asked_since: Option<i64> = .None
-        if item.maybe("fix")? is .Some(fix) && fix.maybe("asked")? is .Some(asked) && asked.is_yes()? {
-            asked_since = .Some(fix.get("since")?.seconds()?)
+        let by_ignored_setter = false
+        if item.maybe("fix")? is .Some(fix) {
+            by_ignored_setter = fix.maybe_text("cause")? is .Some(cause) && cause == "ignored_setter"
+            if fix.maybe("asked")? is .Some(asked) && asked.is_yes()? { asked_since = .Some(fix.get("since")?.seconds()?) }
         }
         let drift = Drift { key: key.clone(), occurrence: item.get("occurrence")?.text()?, url: item.get("subject")?.text()?, asked_since }
         let action = item.get("action")?
         match action.text()? {
+            // harvest tells no one about it and writes nothing, but saves the action of its kind.
+            "notify" if by_ignored_setter => {}
             "notify" => drifts.push(drift),
             "ignore" => {}
             _ => fail action.unknown(),

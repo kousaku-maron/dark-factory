@@ -52,6 +52,19 @@ test "harvest: drifts nobody works on" {
     assert lines.len() == 5
 }
 
+test "harvest: a status that an ignored setter changed is no job" {
+    let report = settle_report(ONE, [
+        drift_item("status_mismatch:t1:draft:In review", "https://notes.example/t1", ", \"fix\": {\"cause\": \"ignored_setter\", \"since\": \"2026-01-01T11:00:00Z\"}"),
+        drift_item("status_mismatch:t2:draft:In review", "https://notes.example/t2", ", \"fix\": {\"cause\": \"other_changed\", \"since\": \"2026-01-01T11:00:00Z\"}"),
+        drift_item("status_mismatch:t3:draft:In review", "https://notes.example/t3", ", \"fix\": {\"cause\": \"unknown\", \"asked\": true, \"since\": \"2026-01-01T11:00:00Z\"}"),
+    ], "")
+    assert report.unreadable.is_empty()
+    assert lines_of(report) == [
+        "my-app/harvest.settle/ticket-t3 asking 60 whether to change the status of the ticket",
+        "my-app/harvest.settle/ticket-t2 waiting - status mismatch",
+    ]
+}
+
 test "harvest: what became of the answer to a question" {
     let answers = std.text.join([
         answer_item("status_mismatch:t1:landed:Open", "o1", "fix"),
