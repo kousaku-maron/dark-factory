@@ -338,6 +338,45 @@ class LeftSuggestions(MergedHome):
         self.record_as_owner(RENAME, "wontfix")
         self.assert_event_and_left()
 
+    def sent_to_an_item_and_reworded(self):
+        """Before the merge, the owner sent RENAME to another PR. The last verification words it as SPLIT."""
+        self.at(SHA1, (CRASH, "blocking"), (RENAME, "suggestion"))
+        self.events()
+        self.round([question(RENAME)], [record(CRASH, commit_sha=SHA2)])
+        self.item_names(RENAME)
+        self.answer("Q1", "--answer", "別の PR で直す", "--disposition", "follow_up", "--item", "7")
+        self.open_with((SPLIT, "suggestion"), sha=SHA2, created_at=LATER)
+        self.close(sha=SHA2)
+        self.assert_event_and_left(SPLIT)
+
+    def item_names(self, *summaries, closed_at=None):
+        self.write_json("orca.json", {"items": {"7": {
+            "item": {"number": 7, "title": "名前を直す", "description": "直し方。", "closedAt": closed_at, "links": []},
+            "events": [{"id": f"e{i}", "kind": "commented", "data": {"text": fp(s)}} for i, s in enumerate(summaries)]}}})
+
+    def record_on_the_same_item(self, code=0):
+        [number] = [e["item"]["number"] for e in self.triage() if (e["fingerprint"], e["actor"]) == (fp(RENAME), "owner")]
+        return self.state_py("record-triage", "--repo", REPO, "--pr", "1", "--target-sha", SHA2, "--artifact",
+                             os.path.basename(self.left()["artifact"]), "--fingerprint", fp(SPLIT), "--disposition",
+                             "follow_up", "--item", str(number), "--actor", "owner", "--reason", "Q1: 別の PR で直す", code=code)
+
+    def test_a_reworded_problem_goes_to_the_item_that_has_the_work_and_gets_no_issue(self):
+        self.sent_to_an_item_and_reworded()
+        self.item_names(RENAME, SPLIT)
+        self.record_on_the_same_item()
+        self.assertEqual(self.left_summaries(), [])
+        self.assertEqual(json.loads(self.record_merged().stdout)["records"], [])
+        self.assert_quiet()
+        self.assertEqual(self.issues(), [])
+
+    def test_a_reworded_problem_whose_item_is_closed_can_still_become_an_issue(self):
+        self.sent_to_an_item_and_reworded()
+        self.item_names(RENAME, SPLIT, closed_at=1798041647589)
+        self.assertIn("item 7 is closed", self.record_on_the_same_item(code=2).stderr)
+        self.assertEqual(self.left_summaries(), [SPLIT])
+        self.record_merged([to_issue(SPLIT)])
+        self.assertEqual((self.left_summaries(), self.titles()), ([], [title(SPLIT)]))
+
     def test_a_pr_that_was_never_verified(self):
         self.close()
         self.assertEqual(self.left(), {"sha": None, "artifact": None, "suggestions": []})
