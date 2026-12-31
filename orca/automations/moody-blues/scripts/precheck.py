@@ -491,7 +491,8 @@ def run(cfg, state, home, decide, agent=None, skills_home=None, dry_run=False):
 
 
 def stop_record(state, stop):
-    """What stop.json says about the Stop. One that goes on keeps its time, and whether the owner has heard of it."""
+    """What stop.json says about the Stop. One that goes on keeps its time, whether the owner has heard of it, and when
+    jobs.py handed it to an agent."""
     previous = state_files.read_json(state.stop) or {}
     same = previous.get("code") == stop.code and previous.get("message") == stop.message
     return {
@@ -500,6 +501,7 @@ def stop_record(state, stop):
         "message": stop.message,
         "since": previous["since"] if same else state_files.now_iso(),
         "reported": bool(previous.get("reported")) if same else False,
+        **({"taken_at": previous["taken_at"]} if same and "taken_at" in previous else {}),
     }
 
 
