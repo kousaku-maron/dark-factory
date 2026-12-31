@@ -2069,10 +2069,10 @@ class HookSteps:
         self.assertEqual(r.returncode, 0, r.stderr)
         return {e["key"]: e for e in json.loads(r.stdout)["events"]}
 
-    def age_processing(self):
-        """processing.json looks like an agent that died two hours ago."""
+    def age(self, batch):
+        """The batch, "processing" or "pending", looks like that of an agent that died two hours ago."""
         old = time.time() - 2 * 60 * 60
-        os.utime(os.path.join(self.state, "processing.json"), (old, old))
+        os.utime(os.path.join(self.state, f"{batch}.json"), (old, old))
 
 
 class HookHome(HookSteps, BotHome):
@@ -2248,11 +2248,11 @@ class HookTest(HookHome):
         self.assertEqual(self.precheck().returncode, 0)
         self.claim()
         self.ledger("hook-start", run)
-        self.age_processing()  # the skill runs long
+        self.age("processing")  # the skill runs long
         self.assertEqual(json.loads(self.ledger("hook-start", run).stdout), {"run": run, "resume": True})
         self.assertIn("busy", self.precheck().stdout)  # hook-start marked processing.json as still worked on
         self.done(run, ok=True, draft="D", link={"item": f"{REPO}#3", "ticket": T1})
-        self.age_processing()  # the agent dies before it updates the Orca item
+        self.age("processing")  # the agent dies before it updates the Orca item
         self.tracker["tickets"] = [ticket(T1, "Not started")]
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual(list(self.claim()), [f"hook_due:{run}"])
@@ -2494,7 +2494,7 @@ class DetectTest(HookSteps, BotHome):
 
     def test_an_agent_that_dies_in_the_skill_gets_the_event_again_and_resumes(self):
         run = self.started()
-        self.age_processing()  # the agent dies in the skill
+        self.age("processing")  # the agent dies in the skill
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual([e["key"] for e in self.read("pending")["events"]], [f"hook_due:{run}"])
         self.assertEqual(json.loads(self.ledger("hook-start", run).stdout), {"run": run, "resume": True})
