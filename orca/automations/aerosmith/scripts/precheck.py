@@ -50,22 +50,24 @@ def gh(args):
 
 
 def check_issues(cfg, ledger):
-    """Closes the unworked issue tasks whose issue is closed, and gathers the candidate goal PRs of those that
+    """Closes the unworked issue tasks whose issue is closed or deleted, and gathers the candidate goal PRs of those that
     have no goal yet."""
     for tid, task in sorted(ledger["tasks"].items()):
         if task["kind"] != work_ledger.ISSUE or task["state"] not in (work_ledger.UNLABELED, work_ledger.OPEN):
             continue
         needs_goal = not task.get("goal")
         fields = "state,body,comments,closedByPullRequestsReferences" if needs_goal else "state"
-        view = gh(["issue", "view", task["ref"], "--json", fields])
-        if view.get("state") != "OPEN":
-            task.update(state=work_ledger.CLOSED, reason="the issue is closed")
-        elif needs_goal:
-            try:
+        try:
+            view = github.view_issue(task["ref"], fields)
+            if view is None:
+                task.update(state=work_ledger.CLOSED, reason="GitHub has no issue with this number; it may be deleted")
+            elif view.get("state") != "OPEN":
+                task.update(state=work_ledger.CLOSED, reason="the issue is closed")
+            elif needs_goal:
                 task["candidates"] = github.issue_candidates(ledger, cfg.repository, int(tid.rsplit("#", 1)[1]),
                                                              view)
-            except github.GhError as e:
-                raise Stop("github", str(e)) from None
+        except github.GhError as e:
+            raise Stop("github", str(e)) from None
 
 
 def make_bot_issues_repairs(ledger, now):

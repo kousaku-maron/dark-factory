@@ -20,7 +20,8 @@ The fixture holds:
 - "me": the gh user's login (default "owner").
 - "branches": the branches that exist (default: every branch); "merged_heads" {branch: base}: the base of the
   merged PR whose head was that branch; "default_branch" (default "main"); "missing" [N]: numbers that are neither
-  an issue nor a PR, for which `api repos/R/issues/N` fails with HTTP 404.
+  an issue nor a PR, such as a deleted issue, for which `api repos/R/issues/N` fails with HTTP 404 and `issue view` as
+  the real gh does; "no_access" [OWNER/REPO]: repositories that the gh user cannot see, for `issue view`.
 - `api graphql` answers the queries of scripts/issues.py from the same "prs". There, a PR's "author" is a User unless
   "author_type" says otherwise, and its "headRepository" is the repository of its url unless given (null: deleted).
   It answers only the entries of "issues" that have an "author" [type, login]. Of those it also knows the state,
@@ -104,9 +105,19 @@ def graphql(fx, argv):
     return said
 
 
+def refuse_unknown_issue(fx, url):
+    """Fails as the real gh does when it cannot see the repository, or the repository has nothing with the number."""
+    repository, number = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/issues/(\d+)", url).groups()
+    if repository in fx.get("no_access", []):
+        sys.exit(f"GraphQL: Could not resolve to a Repository with the name '{repository}'. (repository)")
+    if int(number) in fx.get("missing", []):
+        sys.exit(f"GraphQL: Could not resolve to an issue or pull request with the number of {number}. (repository.issue)")
+
+
 def answer(fx, argv):
     """The fake's stdout for argv, or None when it has no answer."""
     if argv[:2] == ["issue", "view"]:
+        refuse_unknown_issue(fx, argv[2])
         raw = fx.get("issues", {}).get(argv[2], "OPEN")
         issue = raw if isinstance(raw, dict) else {"state": raw}
         return {"state": issue.get("state", "OPEN"), "body": issue.get("body", ""),

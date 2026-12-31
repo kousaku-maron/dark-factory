@@ -147,6 +147,18 @@ def text_refs(texts, repository):
     return out
 
 
+def view_issue(url, fields):
+    """`gh issue view <url> --json <fields>`, or None when the repository has nothing with that number, as after the
+    issue was deleted. Raises GhError for any other failure, also when gh cannot see the repository."""
+    try:
+        return gh_json(["issue", "view", url, "--json", fields])
+    except GhError as e:
+        number = url.rsplit("/", 1)[1]
+        if f"Could not resolve to an issue or pull request with the number of {number}." not in str(e):
+            raise
+        return None
+
+
 def is_pr(ledger, repository, number):
     """Whether the repository's number N is a PR (else an issue, or nothing: a deleted issue, or `#333333` that
     was a color); gh's answer is kept in the ledger's refs."""

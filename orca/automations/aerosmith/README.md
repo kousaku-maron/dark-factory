@@ -36,7 +36,7 @@ When the pull request that caused the problem is your own draft, aerosmith adds 
 | Bundle | The tasks of one goal that one worker settles in one PR. It may hold tasks of several tickets | `<goal>-b<n>` |
 
 - An issue is one task even when several tickets name it; the first ticket that names it holds it. An issue of another repository and a PR URL never become tasks.
-- An issue that is closed before it joins a bundle becomes `closed` and is never worked on. One that closes after that still goes to the worker, also when its bundle was only waiting.
+- An issue that is closed or deleted before it joins a bundle becomes `closed` and is never worked on. One that closes after that still goes to the worker, also when its bundle was only waiting.
 - `state.py route` puts a goal's open tasks in a new bundle when the goal has no open bundle, or in its queued bundle. When a bundle of the goal runs or its PR is open, `merge` in the config says, by the PR's state, whether new tasks join it or the agent asks you first ([Adding to an open PR](#adding-to-an-open-pr)). Once that PR merges or closes, new tasks go to a new bundle and a new PR.
 - When two bundles have the same PR, as when a `repair` task's open PR caused another issue, the second waits until the first one's worker is done.
 - A task with no goal yet waits (`awaiting_target`) while the agent asks you for it. Only that task waits.
