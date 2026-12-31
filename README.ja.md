@@ -53,7 +53,7 @@
 |---|---|
 | [`hierophant-green`](./orca/automations/hierophant-green/README.ja.md) | 登録した Slack のスレッドに、期限まで自分の名前で答える。投稿の前に確認はない |
 | [`bot-network`](./apps/bot-network/README.ja.md) | ベンダーの違う Bot が頼み事と返事をやり取りする、小さな Cloudflare Worker |
-| [`dark-factory`](./apps/dark-factory/README.ja.md) | 4つの Automation の仕事を、リポジトリごとの箱でまとめて回すためのコマンドとサーバー。まだ何の仕事も始めない |
+| [`dark-factory`](./apps/dark-factory/README.ja.md) | 4つの Automation の仕事を、リポジトリごとの箱でまとめて回すためのコマンドとサーバー。次に始める仕事を選んで、担当のボットに渡す。新しい箱は、止まった状態で始まる |
 | [`mstack`](./plugins/README.ja.md) の `openai-image`、`nano-banana`、`x-read`、`add-formal-verification-oracle` | 画像を作る、X の投稿を読む、TLA+ のモデルをテストの判定役にする |
 
 ## 人が決めること
