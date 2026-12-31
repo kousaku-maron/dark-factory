@@ -49,12 +49,13 @@ priv fn is_in(assignments: Vec<Assignment>, assignment: Assignment) -> bool {
 /// Whether the box has this station of this bot.
 pub fn Config.has(config: Config, assignment: Assignment) -> bool { is_in(config.assignments, assignment) }
 
-/// A box that is new or was resumed does not wait for the next turn of a station that is asked seldom.
+/// A box that is new or was resumed, or a station that got a longer timeout, does not wait for the next turn.
 priv fn Ask.is_due(ask: Ask, asked: Vec<Asked>, now_seconds: i64) -> bool {
     for last in asked {
         if !last.ask.is_same(ask) { continue }
         if !last.answered { return false }
         if last.ask.look && !ask.look { return true }
+        if ask.assignment.pace.timeout_seconds > last.ask.assignment.pace.timeout_seconds { return true }
         for name in ask.box_names { if !last.ask.box_names.contains(name) { return true } }
         return now_seconds - last.at_seconds >= ask.assignment.pace.every_seconds
     }

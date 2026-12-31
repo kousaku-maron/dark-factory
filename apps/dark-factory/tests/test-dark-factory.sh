@@ -617,6 +617,19 @@ exits 1 "$COMMAND" job next --bot bot:abc --peek
 next 1
 write_jobs harvest "$TELL"
 
+# A longer timeout counts at once, while the server runs and long before the next question is due.
+rm "$BOT_HOME/calls"
+set_harvest "every: 1h, timeout: 1s"
+start_server
+harvest_is_late() { "$COMMAND" status my-app | grep -qF "scripts/harvest/jobs.py did not end within 1 s."; }
+harvest_answers() { ! "$COMMAND" status my-app | grep -qF "the jobs of harvest cannot be read"; }
+wait_for "harvest being too late" harvest_is_late
+set_harvest "every: 1h, timeout: 20s"
+wait_for "the answer of harvest after its timeout got longer" harvest_answers
+sleep 3
+stop_server
+equal "the questions to harvest before and after its timeout got longer" "$(grep -c '^harvest ' "$BOT_HOME/calls")" 2
+
 rm -f "$SCRIPTS/harvest/asking" "$SCRIPTS/harvest/asked-twice" "$BOT_HOME/calls"
 set_harvest "every: 1s, timeout: 20s"
 start_server
