@@ -10,8 +10,8 @@
 written the same and names who an issue must be assigned to; without it, it does not matter who is assigned. --home takes
 the repository, the authors, and the assignee from the config of that bot, and leaves out the PRs that the bot itself has
 for an issue, which are no reason to wait. `list` prints a line per open issue of these authors, and only counts those of
-anybody else. `read` prints one issue with the comments of these authors, and only counts the others.
-scripts/issue_trust.py judges.
+anybody else. With --home it also says which of them the bot only recorded or stopped, and why. `read` prints one issue
+with the comments of these authors, and only counts the others. scripts/issue_trust.py judges.
 
 Exit codes: 0 the list is printed, or the issue may be taken; 1 the issue is not one to take; 2 usage or config; 3 GitHub
 gave no complete answer: why is on stderr, and stdout is empty. Python standard library only.
@@ -149,6 +149,16 @@ def own_pulls(repository, ledger, tid, viewer):
     return frozenset(own)
 
 
+def put_aside_text(ledger, tid):
+    """Why the bot does not go on with the issue, whatever GitHub says of it, or "" when it does."""
+    if not work_ledger.is_put_aside(ledger, tid):
+        return ""
+    task = ledger["tasks"][tid]
+    if task["state"] == work_ledger.SKIPPED:
+        return f"記録だけ: ラベル {task['label']}"
+    return f"止まっている: {' '.join(str(task['reason']).split())}"  # a reason may have lines, and the list has one per issue
+
+
 def reasons_text(verdict):
     return "、".join(_REASONS[r] + (f": {' '.join(verdict.pulls)}" if r == issue_trust.PULL_OPEN else "")
                     for r in verdict.reasons)
@@ -156,15 +166,17 @@ def reasons_text(verdict):
 
 # ---------------------------------------------------------------- commands
 
-def list_issues(repository, names, assignee, own):
+def list_issues(repository, names, assignee, own, put_aside):
     found = repository.open_issues()
     listed = [i["number"] for i in found if issue_trust.is_listed(i["author"], names)]
     lines, counts = [], collections.Counter()
     for number in listed:
         issue, verdict = judged(repository, number, names, assignee, own(number))
-        counts[verdict.action] += 1
-        lines.append(_line(issue, verdict))
-    total = "、".join(f"{_ACTIONS[action]} {counts[action]} 件" for action in (issue_trust.TAKE, issue_trust.WAIT))
+        aside = put_aside(number)
+        counts[issue_trust.IGNORE if aside else verdict.action] += 1
+        lines.append(_line(issue, verdict, aside))
+    total = "、".join(f"{_ACTIONS[action]} {counts[action]} 件" for action in _ACTIONS
+                     if action != issue_trust.IGNORE or counts[action])
     print("\n".join([*lines, f"{total}。ほかに、作者が一覧にない issue が {len(found) - len(listed)} 件"]))
     return 0
 
@@ -184,13 +196,13 @@ def read_issue(repository, number, names, assignee, own):
     return 0 if verdict.action == issue_trust.TAKE else 1
 
 
-def _head(number, verdict):
-    why = reasons_text(verdict)
-    return f"#{number} {_ACTIONS[verdict.action]}" + (f"（{why}）" if why else "")
+def _head(number, verdict, aside=""):
+    why = "、".join(filter(None, (aside, reasons_text(verdict))))
+    return f"#{number} {_ACTIONS[issue_trust.IGNORE if aside else verdict.action]}" + (f"（{why}）" if why else "")
 
 
-def _line(issue, verdict):
-    return f"{_head(issue['number'], verdict)} | {issue_trust.actor_name(issue['author'])} | {issue['title']}"
+def _line(issue, verdict, aside=""):
+    return f"{_head(issue['number'], verdict, aside)} | {issue_trust.actor_name(issue['author'])} | {issue['title']}"
 
 
 # ---------------------------------------------------------------- command line
@@ -247,11 +259,14 @@ def main(argv):
         viewer = github.gh_user()
         names, assignee = issue_trust.trusted(authors, viewer), issue_trust.account(args.assignee or "", viewer)
 
+        def task_id(number):
+            return work_ledger.issue_id(args.repository.full_name, number)
+
         def own(number):
-            return own_pulls(args.repository, ledger, work_ledger.issue_id(args.repository.full_name, number), viewer)
+            return own_pulls(args.repository, ledger, task_id(number), viewer)
 
         if args.command == "list":
-            return list_issues(args.repository, names, assignee, own)
+            return list_issues(args.repository, names, assignee, own, lambda n: put_aside_text(ledger, task_id(n)))
         return read_issue(args.repository, args.number, names, assignee, own)
     except github.GhError as e:
         print(f"GitHub から全部は読めなかったので、判定していない: {e}", file=sys.stderr)

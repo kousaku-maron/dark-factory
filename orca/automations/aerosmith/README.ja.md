@@ -273,7 +273,9 @@ precheck は、動いている作業束の worker のことを Orca に聞く。
    orca automations edit <id> --enabled
    ```
 
-baseline は取らない。一覧で `拾う` と出た開いている issue は、全部直す対象になる。`max_parallel_workers: 1` なら1件ずつ進める。
+baseline は取らない。一覧で `拾う` と出た開いている issue は、全部 bot が取り込み、`max_parallel_workers: 1` なら1件ずつ進める。人が立てた issue には、エージェントがまずラベルを付ける。既定では、`feature` か `verification` を付けた issue は直さない。記録だけにして、あなたにも知らせない。直させたいときは、bot が取り込む前に、設定の `labels` でそのラベルの `action` を変える。後から変えても、もう記録だけにした issue は戻らない。
+
+bot が記録だけにした issue と止めた issue は、一覧に `拾わない` と出て、付けたラベルか止まった理由も出る。
 
 | 設定 | 既定 | 意味 |
 |---|---|---|
@@ -281,7 +283,7 @@ baseline は取らない。一覧で `拾う` と出た開いている issue は
 | `issues.authors` | `"@me"` だけ | だれの issue を拾うか。`"@me"`（`gh` の利用者）、GitHub の login、`[bot]` を付けた bot の login を書く |
 | `issues.assignee` | なし | このアカウントが担当の issue だけを拾う。書き方は `issues.authors` と同じで、1つだけ書く。書かなければ、だれが担当かは見ない |
 | `merge.*` | `auto` | 一部だけ直した PR の続きを、聞かずに同じ PR で進める |
-| `labels` | [ラベル](#ラベル) の4つと `maintenance` | `maintenance` の `action` は `repair`。画面に出ない不具合に使う |
+| `labels` | [ラベル](#ラベル) の4つと `maintenance` | `maintenance` の `action` は `repair`。画面に出ない不具合に使う。`feature` と `verification` は `skip` で、issue を記録だけにする。`labels` を書くと、書いたラベルだけを使う |
 
 Bot Config は、Notion の設定の代わりに、これらの設定を表示する。まだ動かしていない bot（設定例のままの bot など）で `github` を選ぶと、`codex`、`notion`、`jev`、`adapter` はコメントになる。`notion` を選ぶときは、先に `codex` と `notion` をファイルに書いておく。
 
