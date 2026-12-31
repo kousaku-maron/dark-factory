@@ -164,16 +164,21 @@ fresh down
 check "a pull request that can never be read fails" "exit 1, started 0" "$(start)"
 
 # main-tests.yml looks after each workflow with a check that the main ruleset
-# requires, and after each status that turns to success: whichever comes last,
+# requires, after each workflow that calls one of those, because it can turn
+# Auto-merge on when every check has passed, and after each status that turns to success: whichever comes last,
 # the merge comes after it.
 WORKFLOWS="$ROOT/.github/workflows"
 WF="$WORKFLOWS/main-tests.yml"
 listed="$(sed -n 's/^    workflows: \[\(.*\)\]$/\1/p' "$WF" | tr -d ' ' | tr ',' '\n' | LC_ALL=C sort)"
 required="$(grep -o '"context": "[^"]*"' "$ROOT/.github/rulesets/main.json" | sed 's/^"context": "//; s/"$//' \
   | while IFS= read -r name; do grep -lxF "    name: $name" "$WORKFLOWS"/*.yml || true; done \
+  | while IFS= read -r file; do
+      echo "$file"
+      grep -lxF "    uses: ./.github/workflows/$(basename "$file")" "$WORKFLOWS"/*.yml || true
+    done \
   | while IFS= read -r file; do sed -n 's/^name: //p' "$file"; done | LC_ALL=C sort -u)"
 lines() { grep -cxF -- "$1" "$WF" || true; }
-check "main-tests.yml follows every workflow with a required check" "$required" "$listed"
+check "main-tests.yml follows every workflow with a required check, and every one that calls it" "$required" "$listed"
 check "main-tests.yml follows every commit status" 1 "$(lines '  status:')"
 check "main-tests.yml looks only for a status that is success" 1 "$(lines "      github.event.state == 'success' ||")"
 check "main-tests.yml looks only for this repository's pull requests" 1 \
