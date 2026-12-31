@@ -184,14 +184,14 @@ def read(home, cfg, state, look):
     with state_writer.locked(state) as writer:
         writer.write_last_run(result.last_run)
         if seen is None:
-            detection.save_baseline(writer, result)
+            detection.save_baseline(state, writer, result)
             return []
         # an agent may have begun, or gone on after an hour, since this run looked: its batch stays as it is
         agent_works = detection.at_hand(state) is not None
         events, since = told(state) if agent_works else told(state, state.processing, state.pending)
         events = detection.told_again(still_true(events, result), fresh)
         since = {**{e["key"]: result.now for e in fresh}, **since}
-        detection.save(writer, result, events, lambda events: put_untold(writer, events, since))
+        detection.save(state, writer, result, events, lambda events: put_untold(writer, events, since))
         if not events:
             put_untold(writer, [], since)
         if not agent_works:  # what is left of these two is in untold.json now

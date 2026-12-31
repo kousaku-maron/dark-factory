@@ -63,16 +63,16 @@ def run(home, cfg, state, mode):
         if mode == SHADOW and (seen is not None or result.found["complete"]):
             links = result.found["links"]
             writer.write_snapshot(normalized.text(links, result.drifts, result.last_run))
-            detection.save(writer, result)
+            detection.save(state, writer, result)
             print(f"shadow: {len(links)} links, {len(result.drifts)} drifts, {len(result.events)} events "
                   f"-> {state.snapshot}")
             return 1
         if seen is None:
-            detection.save_baseline(writer, result)
+            detection.save_baseline(state, writer, result)
             return 1
 
         events = detection.told_again(stale, result.events)
-        detection.save(writer, result, events, lambda told: writer.write_pending(
+        detection.save(state, writer, result, events, lambda told: writer.write_pending(
             {"generated_at": result.now, "events": told, "stats": result.stats}))
         if not events:
             writer.write_pending(None)
