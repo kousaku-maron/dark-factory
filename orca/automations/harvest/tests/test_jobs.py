@@ -7,8 +7,8 @@ import tempfile
 import time
 import unittest
 
-from test_harvest import (MERGED, OTHER, REPO, T1, T2, BotHome, FixStatusHome, HookHome, HookSteps, gh_url, issue, pr,
-                          stamp, ticket, tracker_url, write_skills)
+from test_harvest import (MERGED, OTHER, REPO, T1, T2, T3, BotHome, FixStatusHome, HookHome, HookSteps, gh_url, issue,
+                          pr, stamp, ticket, tracker_url, write_skills)
 
 STOP = "harvest.tell/stop"
 SECOND = "example-org/another-app"  # the config names it after REPO; its item keys sort before those of REPO
@@ -176,6 +176,54 @@ class Cases(Factory, HookSteps, BotHome):
                     self.tracker["tickets"][0]["in_view"] = False
                     self.gh["items"][0]["body"] = tracker_url(T1)
                 self.assert_gone(settle("pr-2"))
+
+    def test_a_merged_pr_past_its_window_whose_ticket_is_gone_is_a_job_until_an_agent_has_it(self):
+        for reason, tickets in (("missing", []),
+                                ("left the data source", [ticket(T3, in_view=False, in_data_source=False)])):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.tracker["tickets"] = tickets
+                self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED)]
+                self.assertEqual(self.ledger("link", f"{REPO}#2", T3).returncode, 0)
+                self.assert_waits_past_its_window(f"ticket_gone:{REPO}#2:{T3}")
+
+    def test_a_merged_pr_past_its_window_with_a_ticket_outside_the_view_and_another_is_a_job_until_an_agent_has_it(self):
+        self.tracker["tickets"] = [ticket(T1, "Done", urls=[gh_url(2)]), ticket(T2, "Done", in_view=False)]
+        self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED, body=tracker_url(T2))]
+        self.assert_waits_past_its_window(f"link_conflict:{REPO}#2:{T1},{T2}")
+
+    def test_a_merged_pr_past_its_window_that_the_owner_gave_no_ticket_and_a_ticket_names_is_a_job(self):
+        self.tracker.update(tickets=[ticket(T1, "Done", in_view=False)], find={gh_url(2): [T1]})
+        self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED)]
+        self.assertEqual(self.states(), {}, "the PR has a ticket")
+        self.assertEqual(self.ledger("none", f"{REPO}#2").returncode, 0)
+        self.assert_waits_past_its_window(f"link_conflict:{REPO}#2:{T1}")
+
+    def assert_waits_past_its_window(self, key):
+        """The event `key` of PR 2, the only one, stays a job after the searches stop returning the PR, until an agent has
+        it."""
+        [(jid, found)] = self.scan().items()
+        self.gh["hidden"] = [f"{REPO}#2"]
+        for args in (["--look"], []) * 2:
+            [(waits, job)] = self.scan(*args).items()
+            self.assertEqual((waits, job["state"], job["subject"]), (jid, "ready", found["subject"]))
+        self.take(jid)
+        self.assertEqual(list(self.claim()), [key])
+        self.release()
+        self.assertEqual(self.states(), {})
+
+    def test_a_merged_pr_past_its_window_linked_to_another_ticket_is_no_job(self):
+        for in_view in (True, False):
+            with self.subTest(in_view=in_view):
+                self.setUp()
+                self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED)]
+                self.assertEqual(self.ledger("link", f"{REPO}#2", T3).returncode, 0)
+                [jid] = self.scan()
+                self.gh["hidden"] = [f"{REPO}#2"]
+                self.assertEqual(self.states(), {jid: "ready"})
+                self.tracker["tickets"] = [ticket(T1, "Done", urls=[gh_url(2)], in_view=in_view)]
+                self.assertEqual(self.ledger("link", f"{REPO}#2", T1).returncode, 0)
+                self.assert_gone(jid)
 
     def test_an_issue_past_githubs_result_cap_is_a_job_until_it_is_deleted(self):
         self.gh["items"] = [issue(3)]
