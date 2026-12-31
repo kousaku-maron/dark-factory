@@ -45,3 +45,12 @@ test "a box that is new or was resumed does not wait for the interval" {
     assert asked_again(one, paused, true, 5).is_empty()
     assert asked_again(both, one, true, 5).is_empty()
 }
+
+test "a station with a longer timeout does not wait for the interval, but for the end of the last question" {
+    let short: Vec<BoxView> = [having("one", [with_pace(.Harvest, 900, 60), with_pace(.Aerosmith, 900, 60)])]
+    let longer: Vec<BoxView> = [having("one", [with_pace(.Harvest, 900, 120), with_pace(.Aerosmith, 900, 60)])]
+    assert asked_again(short, longer, true, 5) == ["harvest"]
+    assert asked_again(short, longer, false, 5).is_empty()
+    assert asked_again(longer, longer, true, 5).is_empty()
+    assert asked_again(longer, short, true, 5).is_empty()
+}
