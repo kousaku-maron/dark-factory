@@ -37,6 +37,8 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 | [`crazy-diamond`](./orca/automations/crazy-diamond/README.md) | Fixes conflicts, CI failures, and comments, and pushes | The branches of the pull request and of yours stacked on it, draft replies, and reactions. Comments, a report, and a commit status when you turn them on |
 | [`harvest`](./orca/automations/harvest/README.md) | Links tickets, pull requests, and issues, and tracks the status of the tickets. It fixes a wrong status on its own only for the causes you set, and asks you about the others | A ticket's status and links, only when you allow it |
 
+**Running the line from one place**: [`dark-factory`](./apps/dark-factory/README.md) is a command and a server that hand out the work of the four Automations above, with one box for each repository. It chooses the job that starts next and hands it to the bot in charge. It is not an Automation, so you do not install it into a bot. A new box starts paused, and until you start it, the four Automations run as before. Before you start it, [turn the four Automations off](./apps/dark-factory/README.md#switch-a-box-over), so that no job starts twice.
+
 **The window and the control panel**: tools for looking at pull requests and changing settings.
 
 | Part | What it does |
@@ -53,7 +55,6 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 |---|---|
 | [`hierophant-green`](./orca/automations/hierophant-green/README.md) | Answers in the Slack threads you register, as you, until a deadline. It does not ask before it posts |
 | [`bot-network`](./apps/bot-network/README.md) | A small Cloudflare Worker through which bots of different vendors send each other requests and replies |
-| [`dark-factory`](./apps/dark-factory/README.md) | A command and a server that hand the work of the four Automations to your bots from one place, with one box for each repository. A new box starts paused |
 | `openai-image`, `nano-banana`, `x-read`, and `add-formal-verification-oracle` in [`mstack`](./plugins/README.md) | Make images, read posts on X, and use a TLA+ model as a test oracle |
 
 ## What you decide
