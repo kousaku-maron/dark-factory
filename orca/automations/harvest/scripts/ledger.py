@@ -47,6 +47,16 @@ def find(links, key):
     return next((k for k in links if k.lower() == key.lower()), key)
 
 
+def put_link(links, key, ticket, by, reason=""):
+    """Records that this item belongs to this ticket, or to none. `at` is when the item got its ticket, so recording the
+    same ticket again keeps it: jobs.py leaves out a link made after the last read."""
+    old = links.get(key)
+    at = old["at"] if old and old["ticket"] == ticket else harvest.now_iso()
+    links[key] = {"ticket": ticket, "by": by, "at": at}
+    if reason:
+        links[key]["reason"] = reason
+
+
 def import_links(writer, decisions, path):
     try:
         snap = normalized.read(path)
@@ -55,7 +65,6 @@ def import_links(writer, decisions, path):
         return 2
     links, rejected = decisions["links"], decisions["rejected"]
     counts = {"imported": 0, "kept": 0, "differs": 0, "rejected": 0, "url": 0}
-    now = harvest.now_iso()
     for link in snap.links:
         key = find(links, link.item)
         if link.by == "url":
@@ -69,9 +78,7 @@ def import_links(writer, decisions, path):
         elif link.by == "ai" and link.ticket in rejected.get(find(rejected, link.item), []):
             counts["rejected"] += 1
         else:
-            links[key] = {"ticket": link.ticket, "by": link.by, "at": now}
-            if link.by == "ai":
-                links[key]["reason"] = link.reason or "imported"
+            put_link(links, key, link.ticket, link.by, link.reason or "imported" if link.by == "ai" else "")
             counts["imported"] += 1
     if counts["imported"]:
         writer.write_decisions(decisions)
@@ -201,11 +208,10 @@ def finish_run(state, writer, decisions, rid, run, text):
     if result is None:
         print(why, file=sys.stderr)
         return 2
-    now = harvest.now_iso()
     if "link" in result:
         links = decisions["links"]
-        links[find(links, result["link"]["item"])] = {"ticket": result["link"]["ticket"], "by": "owner", "at": now}
-    run.update(done_at=now, result=result)
+        put_link(links, find(links, result["link"]["item"]), result["link"]["ticket"], "owner")
+    run.update(done_at=harvest.now_iso(), result=result)
     writer.write_decisions(decisions)
     print(json.dumps(dict(run, run=rid), ensure_ascii=False))
     return 0
@@ -302,12 +308,11 @@ def change(home, state, writer, decisions, cmd, args):
     links, rejected = decisions["links"], decisions["rejected"]
     key = find(links, item)
     current = links.get(key)
-    now = harvest.now_iso()
 
     if cmd == "link":
-        links[key] = {"ticket": harvest.ticket_ref(args[1]), "by": "owner", "at": now}
+        put_link(links, key, harvest.ticket_ref(args[1]), "owner")
     elif cmd == "none":
-        links[key] = {"ticket": None, "by": "owner", "at": now}
+        put_link(links, key, None, "owner")
     elif cmd == "unlink":
         if current is None:
             print(f"{key} has no recorded link", file=sys.stderr)
@@ -324,7 +329,7 @@ def change(home, state, writer, decisions, cmd, args):
         if not args[2].strip():
             print("ai-link needs a reason", file=sys.stderr)
             return 2
-        links[key] = {"ticket": ticket, "by": "ai", "at": now, "reason": args[2].strip()}
+        put_link(links, key, ticket, "ai", args[2].strip())
     else:  # reject-ai
         if not current or current.get("by") != "ai":
             print(f"{key} has no AI link", file=sys.stderr)

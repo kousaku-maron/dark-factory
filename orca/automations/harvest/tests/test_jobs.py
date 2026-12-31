@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 
-from test_harvest import (MERGED, OTHER, REPO, T1, BotHome, FixStatusHome, HookHome, HookSteps, gh_url, issue, pr,
+from test_harvest import (MERGED, OTHER, REPO, T1, T2, BotHome, FixStatusHome, HookHome, HookSteps, gh_url, issue, pr,
                           stamp, ticket, tracker_url, write_skills)
 
 STOP = "harvest.tell/stop"
@@ -498,6 +498,64 @@ class TwoRepositories(Factory, HookSteps, FixStatusHome):
             self.assert_stays_at_work(SECOND, "ai-link", gh_url(5, "issues"), T1, "same change")
             self.release()
             self.assertIn(settle(f"ticket-{T1}"), self.states(), "the next scan counts it")
+        self.setUp()
+        with self.subTest("one to an issue of the first repository, which had another ticket"):
+            self.gh["items"].append(issue(5))
+            self.tracker["tickets"].append(ticket(T2))
+            self.assertEqual(self.ledger("link", gh_url(5, "issues"), T2).returncode, 0)
+            self.scan()
+            self.edit("In review", OTHER)
+            self.assert_stays_at_work(SECOND, "link", gh_url(5, "issues"), T1)
+            self.release()
+            self.assertIn(settle(f"ticket-{T1}"), self.states(), "the next scan counts it")
+
+    def test_the_job_of_an_agent_at_work_stays_when_a_link_is_recorded_again(self):
+        link = {"type": "link", "item": f"{REPO}#5", "ticket": T1, "by": "owner"}
+        path = os.path.join(self.home, "links.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps(link) + "\n")
+        for decision in (("link", gh_url(5, "issues"), T1), ("ai-link", gh_url(5, "issues"), T1, "same change"),
+                         ("import", path)):
+            with self.subTest(decision[0]):
+                self.setUp()
+                self.gh["items"].append(issue(5))
+                self.assertEqual(self.ledger("ai-link", gh_url(5, "issues"), T1, "same change").returncode, 0)
+                self.scan()
+                self.edit("In review", OTHER)
+                self.assert_stays_at_work(REPO, *decision)
+
+    def test_a_question_stays_when_the_owner_confirms_its_ai_link_while_an_agent_works_on_another_case(self):
+        self.set_urls()
+        self.assertEqual(self.ledger("ai-link", in_second(gh_url(2)), T1, "same change").returncode, 0)
+        self.take(*self.scan())
+        self.claim()
+        self.release()
+        self.assert_one_job_until_answered(SECOND)
+        self.gh["items"].append(issue(7))
+        self.assertEqual(self.states()[settle("issue-7")], "ready")
+        self.take(settle("issue-7"))
+        self.claim()
+        before = self.scan()
+        self.assertEqual(before[settle(f"ticket-{T1}", SECOND)]["state"], "asking")
+        time.sleep(1)  # decisions.json has the time of a link to the second
+        self.assertEqual(self.ledger("link", in_second(gh_url(2)), T1).returncode, 0)
+        self.assertEqual(self.scan(), before)
+
+    def test_the_job_of_a_hook_stays_when_its_result_has_the_link_there_is(self):
+        self.offer_note()
+        self.gh["items"].append(issue(5))
+        self.assertEqual(self.ledger("ai-link", gh_url(5, "issues"), T1, "same change").returncode, 0)
+        self.take(*self.scan())
+        self.claim()
+        self.release()
+        run = self.answer(self.assert_one_job_until_answered(REPO), "note")
+        job = settle(f"ticket-{T1}")
+        self.assertEqual(self.states(), {job: "ready"})
+        self.take(job)
+        self.claim()
+        time.sleep(1)  # decisions.json has the time of a link to the second
+        self.run_hook(run, ok=True, link={"item": gh_url(5, "issues"), "ticket": T1})
+        self.assertEqual(self.states(), {job: "running"})
 
     def assert_stays_at_work(self, repo, *decision):
         job = settle(f"ticket-{T1}", repo)
@@ -510,11 +568,14 @@ class TwoRepositories(Factory, HookSteps, FixStatusHome):
         self.assertEqual(self.ledger(*decision).returncode, 0)
         self.assertEqual(of_ticket(), {job: "running"})
 
-    def test_a_hook_that_is_due_or_outdated_is_a_job_of_the_same_case(self):
+    def offer_note(self):
         write_skills(self.home, "example-note")
         self.config["hooks"] = {"note": {"when": "answer", "kinds": ["status_mismatch"], "option": "Leave a note",
                                          "skill": "example-note"}}
         self.write_config()
+
+    def test_a_hook_that_is_due_or_outdated_is_a_job_of_the_same_case(self):
+        self.offer_note()
         job = settle(f"ticket-{T1}", SECOND)
         run = self.answer(self.assert_one_job_until_answered(SECOND), "note")
         self.assertEqual(self.states(), {job: "ready"})
