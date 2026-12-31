@@ -530,7 +530,7 @@ moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item
 python3 scripts/moody-blues/state.py --home . blood-trial
 ```
 
-- `state/moody-blues/blood_cases.json` に、答えが違ったときと失敗したときの facts と両方の答えが残る。ビルドごとに、種類ごとの最初の 10 件までで、同じ間違い方は 2 件まで。
+- `state/moody-blues/blood_cases.json` に、答えが違ったときと失敗したときの facts と両方の答えが残る。ビルドごとに、種類ごとの最初の 10 件までで、同じ間違い方は、PR が違っても合わせて 2 件まで。
 - `state/moody-blues/blood_counts.json` に、件数がビルドごとに残る。
 - `turns.decide`、`orca/lib/pr_stack.py`、`blood/src/` のどれかを変えると、前にビルドしたコマンドにはもう聞かない。`blood/build.sh` をもう一度実行するまで、何も比べない。上のコマンドがそのことを表示し、前のビルドの間違いは、いまのビルドの分と分けて表示する。
 - 試すのをやめるときは、`~/.local/share/moody-blues/` を消す。
