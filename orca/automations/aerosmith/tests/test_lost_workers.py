@@ -335,6 +335,40 @@ class Tries(LostWorker):
         self.assertEqual((again["bundle"], again["ticket"], list(again["tickets"]), [t["id"] for t in again["tasks"]]),
                          (bid, D, [D], [key(2)]))
 
+    def stop_the_first_of_two_tickets(self):
+        """A's task and then D's wait for one PR. The second worker of A's is lost, and D's goes on. Returns the bundle."""
+        self.set_pr(pr(100), state="MERGED")
+        self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"}})
+        self.precheck()
+        self.agent_run(targets={key(1): 100})
+        ledger = self.ledger()
+        bid = ledger["tasks"][key(1)]["bundle"]
+        ledger["bundles"][bid]["seq"] = 0
+        self.save("state", ledger)
+        self.begin("w1")
+        self.lose("w1")
+        self.edit_rows(**{D: {"body": issue(2), "edited": "2026-12-02T00:00:00.000Z"}})
+        self.precheck()
+        self.agent_run(targets={key(2): 100})
+        self.assertEqual(list(self.begin("w2")["tickets"]), [A, D])
+        [event] = self.lose("w2")["events"]
+        self.assertEqual((event["bundle"], event["ticket"], event["tasks"]), (bid, A, [key(1)]))
+        return bid
+
+    def test_a_ticket_whose_task_stopped_does_not_lead_the_next_run(self):
+        bid = self.stop_the_first_of_two_tickets()
+        again = self.begin("w3")
+        self.assertEqual((again["bundle"], again["ticket"], list(again["tickets"]), [t["id"] for t in again["tasks"]]),
+                         (bid, D, [D], [key(2)]))
+
+    def test_a_stopped_task_that_opens_again_brings_its_ticket_back(self):
+        bid = self.stop_the_first_of_two_tickets()
+        self.ok("reopen-task", key(1))
+        self.tick()
+        again = self.begin("w3")
+        self.assertEqual((again["bundle"], again["ticket"], list(again["tickets"]), [t["id"] for t in again["tasks"]]),
+                         (bid, D, [D, A], [key(2), key(1)]))
+
     def test_a_bundle_with_a_pr_goes_on_following_it_when_its_new_tasks_stop(self):
         self.with_a_pr()
         for w in ("w2", "w3"):
