@@ -31,6 +31,7 @@ jobs:
     permissions:
       contents: write # to turn Auto-merge on or off
       pull-requests: write # to read the files, turn Auto-merge on or off, and label
+      issues: write # to close the issues a pull request names when Auto-merge merges it
     steps:
       # Fails unless the author and the first commit are Dependabot's. A failure
       # leaves both outputs empty, and the gate then turns Auto-merge off instead
