@@ -57,7 +57,7 @@ Per `principle-separate-before-serializing-shared-state`:
 
 1. **Always launch from `<wrapped_target_repo>/`** — never launch Claude Code from inside `./<repo>/` or `./worktrees/<task>`, and never use `Agent(isolation: "worktree")` on the wrapper root (that branches the wrapper instead of `./<repo>/`).
 2. **Create isolated target worktrees explicitly** — `git -C ./<repo> worktree add ../worktrees/<task> -b <branch> <base>`, and pass the worktree path in each subagent brief.
-3. **Keep shared wrapper state read-only during concurrent feature work** — `./guardrails/` and `.claude/skills/` are shared across all worktrees. Feature/bugfix workers must not mutate them directly; instead write proposals to `./artifacts/<task-id>/` and land updates sequentially in a dedicated `/correct` or `/reflect` session.
+3. **Keep shared wrapper state read-only during concurrent feature work** — `./guardrails/` and the skill folders (`.agents/skills/`, `.claude/skills/`, `.grok/skills/` and `.opencode/skills/`) are shared across all worktrees. Feature/bugfix workers must not mutate them directly; instead write proposals to `./artifacts/<task-id>/` and land updates sequentially in a dedicated `/correct` or `/reflect` session.
 4. **Separate Scope 4 baselines by `merge-base` SHA** — store ratchet baselines under `./artifacts/baselines/<merge-base-sha>/` (where `guardrail_ratchet` from `$GUARDRAIL_HELPERS` keeps them) so parallel worktrees cut from different base commits never collide.
 
 ---
