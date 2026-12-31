@@ -286,8 +286,18 @@ def untold(state, key, fresh):
     return [e for e in dead if e not in unclaimed] + unclaimed + fresh
 
 
+def check_source(cfg, saved):
+    """Stops a bot whose config names another source than the one its ledger is from, also when it took nothing yet."""
+    if saved["source"] is None:
+        raise Stop("config", 'state.json does not say which source this bot takes its work from; set "source": "github" or '
+                             '"source": "notion" at its top level, whichever the bot has used until now')
+    from_github = cfg.source == aerosmith.GITHUB
+    if saved["source"] != cfg.source or any(work_ledger.is_issue_ticket(tid) != from_github for tid in saved["tickets"]):
+        raise Stop("config", f"state.json is for work from another source than {cfg.source}; use a new bot for it")
+
+
 def baseline(home, cfg, state, saved, edited, now):
-    ledger = copy.deepcopy(saved) or work_ledger.empty_ledger()
+    ledger = copy.deepcopy(saved) or work_ledger.empty_ledger(cfg.source)
     count = notion_source.record_baseline(home, cfg, ledger, edited, now)
     with state_writer.locked(state) as writer:
         if overtaken(state, saved):
@@ -315,8 +325,8 @@ def run(home, cfg, state, take_baseline=False, agent=None):
         edited = notion_source.check_connection(home, cfg)
     with state_writer.locked(state):
         saved = work_ledger.read_ledger(state)
-        if any(work_ledger.is_issue_ticket(tid) != from_github for tid in (saved or {}).get("tickets", {})):
-            raise Stop("config", f"state.json holds work from another source than {cfg.source}; use a new bot for it")
+        if saved is not None:
+            check_source(cfg, saved)
         if saved is None and not take_baseline and not from_github:
             raise Stop("baseline", "no baseline yet; run `precheck.py --home <bot home> --baseline` first, so the "
                                    "tickets already there are not all picked at once")
@@ -327,7 +337,7 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     now = state_files.now_iso()
     if take_baseline:
         return baseline(home, cfg, state, saved, edited, now)
-    ledger = copy.deepcopy(saved) or work_ledger.empty_ledger()
+    ledger = copy.deepcopy(saved) or work_ledger.empty_ledger(cfg.source)
     if from_github:
         changed = issue_source.take_in(cfg, ledger, now)
     else:

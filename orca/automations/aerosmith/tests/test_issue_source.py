@@ -251,6 +251,11 @@ class TheConfig(Repository):
         for text in said:
             self.assertIn(text, r.stdout)
 
+    def stops_and_takes_nothing(self, *said):
+        before = self.ledger()
+        self.stops(*said)
+        self.assertEqual((self.ledger(), self.known(), self.state_file("pending.json")), (before, {}, None))
+
     def test_what_belongs_to_the_other_source_is_refused(self):
         self.write_config(github_config(codex={"home": "x"}, notion={"title_property": "Name"}, jev={"enabled": "false"},
                                         adapter="x"))
@@ -310,6 +315,34 @@ class TheConfig(Repository):
         self.tick()
         self.write_config(github_config())
         self.stops("work from another source than github")
+
+    def test_a_bot_that_took_no_issue_yet_does_not_change_to_notion(self):
+        self.assertIsNone(self.tick())
+        self.write_fixture(dict(self.fx, rows=[row(A)]))
+        self.write_config(base_config())
+        self.stops_and_takes_nothing("work from another source than notion")
+        self.assertEqual(self.run_script("precheck.py", "--baseline").returncode, 10)
+        self.assertEqual(self.known(), {})
+        self.write_config(github_config())
+        self.assertIsNone(self.tick(), "it goes on with the source it had")
+
+    def test_a_bot_that_took_no_ticket_yet_does_not_change_to_github(self):
+        self.write_fixture(dict(self.fx, rows=[]))
+        self.write_config(base_config())
+        self.baseline()
+        self.open_issue()
+        self.write_config(github_config())
+        self.stops_and_takes_nothing("work from another source than github")
+
+    def test_a_state_that_names_no_source_stops_and_says_what_to_add(self):
+        self.assertIsNone(self.tick())
+        ledger = self.ledger()
+        ledger.pop("source", None)
+        self.save("state", ledger)
+        self.open_issue()
+        self.stops_and_takes_nothing("state.json", '"source": "github"', '"source": "notion"')
+        self.save("state", dict(ledger, source="github"))
+        self.assertEqual(self.tick()["route"], [ONE])
 
 
 class Manual(unittest.TestCase):

@@ -39,16 +39,17 @@ MAX_UNTOUCHED = 3
 MAX_UNSTARTED = 3
 
 
-def empty_ledger():
-    """tickets, tasks, and bundles; targets: the goal PRs as gh last read them, by number; questions: the owner's
-    merge question per goal; refs: whether a number of the repository is a PR, as gh answered."""
-    return {"tickets": {}, "tasks": {}, "bundles": {}, "targets": {}, "questions": {}, "refs": {}}
+def empty_ledger(source):
+    """source: where the bot takes its work from, which never changes; tickets, tasks, and bundles; targets: the goal PRs
+    as gh last read them, by number; questions: the owner's merge question per goal; refs: whether a number of the
+    repository is a PR, as gh answered."""
+    return {"source": source, "tickets": {}, "tasks": {}, "bundles": {}, "targets": {}, "questions": {}, "refs": {}}
 
 
 def read_ledger(state):
-    """state.json, or None before the baseline."""
+    """state.json, or None before the baseline. Its `source` is None when the file names none."""
     data = state_files.read_json(state.ledger)
-    return None if data is None else dict(empty_ledger(), **data)
+    return None if data is None else dict(empty_ledger(None), **data)
 
 
 def bundles(ledger, states, ticket=None, goal=None):

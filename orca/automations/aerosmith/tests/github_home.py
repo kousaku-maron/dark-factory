@@ -28,6 +28,7 @@ class GitHubHome(LostWorker):
         self.at_once(1)
         self.workers = {}
         self.write_gh({"branches": ["main"]})
+        self.save("state", dict(self.ledger(), source="github"))
         self.take_in(1)
 
     def at_once(self, workers):

@@ -175,7 +175,8 @@ def append_target(notion, raw_page, bundle_id=None, run=None):
         return None, "the append names no page_id"
     if bool(bundle_id) != bool(run):
         return None, "an append for a bundle names both the bundle and the run of its worker"
-    ledger = work_ledger.read_ledger(state_files.State(notion.cfg.state_dir)) or work_ledger.empty_ledger()
+    ledger = (work_ledger.read_ledger(state_files.State(notion.cfg.state_dir))
+              or work_ledger.empty_ledger(aerosmith.NOTION))
     if page_id not in ledger["tickets"]:
         return None, f"{page_id} is not a ticket aerosmith holds"
     found = running_bundle(ledger, page_id, bundle_id)
