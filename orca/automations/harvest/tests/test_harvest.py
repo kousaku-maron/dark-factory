@@ -2074,6 +2074,47 @@ class HookSteps:
         old = time.time() - 2 * 60 * 60
         os.utime(os.path.join(self.state, f"{batch}.json"), (old, old))
 
+    def ticket_names(self, *items):
+        """The one ticket names these issues and PRs and no other, so that only they have a ticket."""
+        self.tracker["tickets"] = [ticket(T1, "Not started", urls=[i["url"] for i in items])]
+
+
+class AiTryTest(HookSteps, BotHome):
+    """The agent looks for the ticket of an item once for each body, counted from when it claims the event."""
+
+    def setUp(self):
+        super().setUp()
+        self.baseline()
+
+    def tries(self):
+        """{event key: whether it asks the agent to look for the ticket}, of the events a precheck leaves."""
+        self.assertEqual(self.precheck().returncode, 0)
+        return {e["key"]: e.get("ai_try", False) for e in self.read("pending")["events"]}
+
+    def test_a_ticket_that_no_agent_looked_for_is_looked_for_when_the_drift_comes_back(self):
+        self.gh["items"] = [issue(3)]
+        for items in ([], [issue(3)], []):  # the drift is there, goes away, and comes back
+            self.ticket_names(*items)
+            self.assertEqual(self.tries(), {f"ticket_missing:{REPO}#3": True})
+            self.age("pending")
+
+    def test_a_ticket_that_an_agent_looked_for_is_not_looked_for_again(self):
+        self.gh["items"] = [issue(3)]
+        self.assertEqual(self.tries(), {f"ticket_missing:{REPO}#3": True})
+        self.claim()
+        self.release()
+        self.ticket_names(issue(3))
+        self.assertEqual(self.events(), {})
+        self.ticket_names()
+        self.assertEqual(self.tries(), {f"ticket_missing:{REPO}#3": False})
+
+    def test_an_agent_that_died_is_followed_by_one_that_looks_for_the_ticket(self):
+        self.gh["items"] = [issue(3)]
+        self.tries()
+        self.claim()
+        self.age("processing")
+        self.assertEqual(self.tries(), {f"ticket_missing:{REPO}#3": True})
+
 
 class HookHome(HookSteps, BotHome):
     """A baseline with an answer hook that creates a ticket, its after_hook announcement, and an answer hook with no
