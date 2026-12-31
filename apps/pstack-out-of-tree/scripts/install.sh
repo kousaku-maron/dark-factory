@@ -448,7 +448,7 @@ verify_skill_folders() {
       fi
     done < <(project_skill_folders "$file")
   done
-  [[ "$rc" -ne 0 ]] || echo "The cleanliness check knows every project skill folder this pstack names."
+  [[ "$rc" -ne 0 ]] || echo "The cleanliness check knows every project skill folder this pstack names for Codex, Antigravity, Grok Build and OpenCode."
   return "$rc"
 }
 
