@@ -15,6 +15,7 @@ from unittest import mock
 from test_harvest import HERE, OTHER, OWNER, REPO, SCRIPTS, T1, T2, BotHome, FixStatusHome, HookHome, issue, pr
 
 sys.path.insert(0, SCRIPTS)
+import detection  # noqa: E402
 import findings  # noqa: E402
 import harvest  # noqa: E402
 import ledger  # noqa: E402
@@ -146,7 +147,7 @@ class Stops(Race):
 
     def test_a_precheck_that_stops_again_reads_the_last_stop_under_the_lock(self):
         self.stopped_and_not_told()
-        locked, record_stop = state_writer.locked, precheck.record_stop
+        locked, record_stop = state_writer.locked, detection.record_stop
 
         def locked_after_an_ack(state):
             self.script("state.py", "ack-stop", self.read("stop")["since"])
@@ -155,7 +156,7 @@ class Stops(Race):
         def record(*args):
             with mock.patch.object(state_writer, "locked", locked_after_an_ack):
                 record_stop(*args)
-        with mock.patch.object(precheck, "record_stop", record):
+        with mock.patch.object(detection, "record_stop", record):
             self.assertEqual(self.main(precheck)[0], 12)
         self.assertIs(self.read("stop")["reported"], True)
 
@@ -319,12 +320,12 @@ class WaitingAfterAWrite(FixStatusHome, HeldLock):
     def test_a_status_written_by_a_precheck_that_then_cannot_save_is_not_written_again(self):
         self.gh["items"] = [pr(2, state="MERGED", merged_at="2026-12-12T00:00:00Z")]
         with contextlib.ExitStack() as after:
-            told = precheck.hook_runs.after_write_events
+            told = detection.hook_runs.after_write_events
 
             def hold(*args):
                 after.enter_context(self.held())
                 return told(*args)
-            with mock.patch.object(precheck.hook_runs, "after_write_events", hold):
+            with mock.patch.object(detection.hook_runs, "after_write_events", hold):
                 code, out, _ = self.main(precheck)
         self.assertEqual((code, out.split(":")[0]), (1, "busy"))
         self.landed("Done")
@@ -348,7 +349,7 @@ class WriteStaysPending(FixStatusHome, HeldLock):
         """Notion refuses the write, and the run cannot get state.lock to drop it from the pending ones."""
         self.owner_answers_fix()
         self.tracker["fail"] = {"set_status": {"kind": "write", "message": "validation error"}}
-        journal_to = precheck.status_fixes.journal_to
+        journal_to = detection.status_fixes.journal_to
         with contextlib.ExitStack() as after:
             def journal_that_waits(state):
                 journal = journal_to(state)
@@ -358,7 +359,7 @@ class WriteStaysPending(FixStatusHome, HeldLock):
                         after.enter_context(self.held())
                     return journal(pending, drop)
                 return saved
-            with mock.patch.object(precheck.status_fixes, "journal_to", journal_that_waits):
+            with mock.patch.object(detection.status_fixes, "journal_to", journal_that_waits):
                 code, out, _ = self.main(precheck)
         self.assertEqual((code, out.split(":")[0]), (1, "busy"))
         self.assertEqual([w["status"] for w in self.read("observed")["pending"].values()], ["In progress"])

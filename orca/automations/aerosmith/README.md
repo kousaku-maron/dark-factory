@@ -339,6 +339,21 @@ orca automations edit <id> --enabled
 
 `--results-to none` keeps run results out of the bot's home and chat, so the agent's final message reaches no one and it ends every run with `NO_REPLY`. It writes to you only on Orca items, one per ticket. It finds a ticket's item again with `orca bot item list --link <ticket URL>` before it adds one, so a new run on the same ticket writes to the same item. A worker's result, with its PR link, is a comment on the ticket's item. When you have something to check or decide (a question a worker could not settle, a stop), the item turns Needs you with a question and options. A run with nothing for you writes nothing.
 
+## Let the factory start the work
+
+`scripts/aerosmith/jobs.py` does the precheck's part for a factory that decides when each job starts. Do not run it beside the Automation; use one or the other.
+
+```bash
+python3 scripts/aerosmith/jobs.py --home . scan          # reads and records what the precheck does, and prints every job as JSON
+python3 scripts/aerosmith/jobs.py --home . scan --look   # the same JSON, and writes nothing in state/
+python3 scripts/aerosmith/jobs.py --home . take <id>...  # writes pending.json for these jobs; the agent goes on as always
+```
+
+- `scan` never writes `pending.json` and does not look at the load of the machine. Changes and events that it finds once stay in `state.json` (`untold`) until `take` hands them to an agent, or until the precheck does when you turn the Automation back on.
+- `take` exits 3, says why, and changes nothing when one of the jobs cannot start any more: an agent is at work, no worker slot is free, or the job is gone.
+- A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent tells you of `stop.json`.
+- `pending.json` has no bundle ids. The agent of a batch also starts older queued bundles, as long as a slot is free and the machine has room.
+
 ## Replace the adapter
 
 Set `adapter` to an executable's path (relative to the bot's home is fine) to use it instead of the bundled Codex adapter. It is called as `<adapter> --home DIR <op>`, with JSON input on stdin and JSON output on stdout.
