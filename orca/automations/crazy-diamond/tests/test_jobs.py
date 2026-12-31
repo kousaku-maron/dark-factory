@@ -4,9 +4,12 @@ Runs the real scripts against tests/fake_gh.py and tests/fake_orca.py, as test_c
 """
 import json
 import os
+import subprocess
+import sys
 import unittest
 
-from test_crazy_diamond import OTHER_REPO, REPO, base_config, check, comment, minutes_ago, pr_node, running
+from die_before import KILLED
+from test_crazy_diamond import HERE, OTHER_REPO, REPO, base_config, check, comment, minutes_ago, pr_node, running
 from test_commit_statuses import HEAD, StatusCase
 from test_merged_suggestions import MergedHome
 from test_stack_order import CONFLICT, StackCase, key, stack
@@ -215,6 +218,56 @@ class Take(JobCase):
         self.assertEqual(self.states(), {fix(2): "ready"})
         self.take(fix(2))
         self.assertEqual(self.agent_run()[0], [key(2)], "it was queued, so no event is left for it")
+
+    def lose_the_worker(self, number):
+        """It ended a minute ago without a report, so the next look queues its PR again."""
+        r = self.run_script("state.py", "done", key(number), "--run", self.workers()[key(number)]["run"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.age(number, "ended_at", 1)
+
+    def assert_waits_to_be_chosen_again(self, number):
+        r = self.run_script("state.py", "next")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(f"{key(number)}: ready: waits until dark-factory chooses it", r.stderr)
+        self.assertEqual(self.states(), {fix(number): "ready"})
+        self.take(fix(number))
+        self.assertEqual(self.agent_run()[0], [key(number)])
+
+    def test_a_chosen_pr_that_lost_its_worker_waits_to_be_chosen_again(self):
+        self.set_prs(pr_node(1, **CONFLICT), pr_node(2, **CONFLICT))
+        self.scan()
+        self.take(fix(1), fix(2))
+        self.assertEqual(self.agent_run()[0], [key(1), key(2)])
+        self.lose_the_worker(1)
+        self.assertEqual(self.states(), {fix(1): "ready", fix(2): "running"})
+        self.done(2)
+        self.set_prs(pr_node(1, **CONFLICT), pr_node(2))
+        self.assert_waits_to_be_chosen_again(1)
+
+    def test_a_chosen_pr_whose_worker_met_a_push_waits_to_be_chosen_again(self):
+        self.set_prs(pr_node(1, **CONFLICT), pr_node(2))
+        self.scan()
+        self.take(fix(1))
+        self.agent_run()
+        self.done(1, "sha1", "--moved")
+        self.set_prs(pr_node(1, sha="sha2", **CONFLICT), pr_node(2))
+        self.assertEqual(self.states(), {fix(1): "ready"})
+        self.assert_waits_to_be_chosen_again(1)
+
+    def test_a_next_that_died_never_leaves_a_worker_on_a_pr_that_may_still_start(self):
+        self.set_prs(pr_node(1, **CONFLICT), pr_node(2))
+        self.scan()
+        for n in range(1, 10):  # it dies before its n-th write, until the worker is saved
+            self.take(fix(1))
+            self.route_all()
+            died = subprocess.run([sys.executable, os.path.join(HERE, "die_before.py"), str(n), "state.py", "--home",
+                                   self.home, "next"], env=self.script_env(), capture_output=True, text=True, timeout=60)
+            if self.state_of(1) == "running":
+                break
+            self.assertEqual((died.returncode, self.states()), (KILLED, {fix(1): "ready"}), died.stderr)
+        self.lose_the_worker(1)
+        self.assertEqual(self.states(), {fix(1): "ready"})
+        self.assert_waits_to_be_chosen_again(1)
 
     def test_while_the_agent_is_at_work_its_jobs_run_and_the_others_wait(self):
         self.set_prs(pr_node(1, **CONFLICT), pr_node(2, **CONFLICT))

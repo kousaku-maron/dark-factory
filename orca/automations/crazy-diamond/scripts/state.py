@@ -259,7 +259,7 @@ def read_quota_before_lock(cfg, home, agent):
 def next_worker(cfg, state, writer, home, agent=None):
     """Marks the oldest queued PR that may start running and prints its record, with the head and base the precheck
     last read; exit 1 when none is queued, no slot is free, no queued PR may start, or machine_gate.py says to wait. While
-    there is a chosen.json, only the PRs in it may start."""
+    there is a chosen.json, only the PRs in it may start, and each leaves it when it starts."""
     now = state_files.utcnow()
     board = outlook.load(cfg, state, now)
     workers, heads, queue = board.workers, board.heads, board.queue()
@@ -291,6 +291,9 @@ def next_worker(cfg, state, writer, home, agent=None):
     start_head_sha = head.get("head_sha") or first_ev_sha
     workers[key].update(state=worker_queue.RUNNING, run=worker_runs.new_run(), started_at=now.isoformat(),
                         start_head_sha=start_head_sha)
+    if chosen is not None:
+        # Before workers.json: after a crash in between, the PR waits to be chosen again.
+        writer.write_chosen({"prs": [k for k in chosen["prs"] if k != key]})
     writer.write_workers(workers)
     return cli_args.emit(dict(workers[key], key=key,
                               **{k: head[k] for k in ("head_sha", "base_ref", "base_sha") if k in head},
