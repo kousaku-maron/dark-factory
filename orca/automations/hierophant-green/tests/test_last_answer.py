@@ -7,7 +7,7 @@ import re
 import unittest
 from unittest import mock
 
-from test_hierophant_green import ID, LINK, PARENT, SCRIPTS, Home, link
+from test_hierophant_green import HERE, ID, LINK, PARENT, SCRIPTS, Home, link
 from test_one_reply import OneReply
 
 import hierophant  # test_state_writer, which test_one_reply imports, puts scripts/ on sys.path
@@ -251,6 +251,7 @@ class LastAnswer(OneReply):
         self.end(minutes_ago=1)
         told = self.ok("register.py", "add", LINK).stdout
         self.assertIn(f"/p{self.first['ts'].replace('.', '')}?thread_ts=", told)
+        self.assertNotIn("the owner's own", told)
         self.assertNotIn("no answer", self.ok("register.py", "add", LINK).stdout)
 
     def assert_named_until_the_end_is_told(self, end, ack):
@@ -285,6 +286,31 @@ class LastAnswer(OneReply):
             self.assertEqual([e["id"] for e in self.state("pending.json")["stopped"]], [ID])
             self.sit_still()
         self.assert_named_until_the_end_is_told(end, self.ack_stopped)
+
+    def test_registering_again_through_another_slack_link_tells_which_messages_get_no_answer(self):
+        may_be_own = "may be the owner's own"
+        path = os.path.join(self.home, "config", "automations", "hierophant-green.yaml")
+        other_adapter = os.path.join(self.home, "other_adapter.py")
+        os.symlink(os.path.join(HERE, "fake_slack.py"), other_adapter)
+        for reply_to_owner in ("true", "false"):
+            for link_now in (f'adapter: "{other_adapter}"',
+                             f'adapter: "{os.path.join(HERE, "fake_slack.py")}"\n      link_name: "other"'):
+                with self.subTest(link_now=link_now, reply_to_owner=reply_to_owner):
+                    self.config(max_active=5, reply_to_owner=reply_to_owner)
+                    self.start_over()
+                    self.agent_down()
+                    self.fail_op("read_thread", kind="permanent", message="channel_not_found")
+                    self.assertEqual(self.precheck().returncode, 0)
+                    self.assertIn("stopped", self.state("progress.json")[ID])
+                    self.sit_still()
+                    self.end()
+                    with open(path, encoding="utf-8") as f:
+                        config = f.read()
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(re.sub(r'adapter: ".*"', lambda _: link_now, config))
+                    told = self.ok("register.py", "add", LINK).stdout
+                    self.assertIn(f"/p{self.first['ts'].replace('.', '')}?thread_ts=", told)
+                    self.assertEqual(may_be_own in told, reply_to_owner == "false", told)
 
     def test_a_late_reply_with_no_ts_leaves_the_other_question_from_before_the_deadline(self):
         self.registered_hours_ago(self.first)

@@ -57,7 +57,7 @@ The agent can be down while the deadline passes, such as when its usage limit is
 
 This lasts one day after the deadline (`LAST_ANSWER` in `scripts/hierophant.py`). That is enough for a night, or for a usage limit that resets within hours, and it keeps an old question from getting a sudden answer days later. What has no answer by then goes on the thread's Orca item with the expiry. `/emerald-splash stop` ends it at once. When Slack refuses the answer in a way that retrying cannot fix, such as `is_archived`, the registration stops, and the thread's Orca item names the messages left without an answer.
 
-Registering the thread again after the deadline starts anew: what was still to be answered gets no answer, and the command prints the links of those messages, as far as the thread was read.
+Registering the thread again after the deadline starts anew: what was still to be answered gets no answer, and the command prints the links of those messages, as far as the thread was read. When you changed the Slack link in the config before that, and the precheck has not learned your user id through the new link yet, your own messages may be among them, and the command says so.
 
 A registration stays in `threads.json` until you were told that it expired or stopped, and of each lost `--follow-up`, however long that takes.
 
