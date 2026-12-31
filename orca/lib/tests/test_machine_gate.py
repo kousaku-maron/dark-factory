@@ -246,18 +246,42 @@ class RealWait(Case):
 
 
 class StopAll(unittest.TestCase):
-    def test_a_process_gets_the_signal_before_what_it_started(self):
-        sent = []
-        living = {8, 1}  # a set gives these as 8, 1
+    """Made-up processes, each of which ends on the first signal it gets."""
+    def signals(self, pids, ps):
+        """What each of the marked pids got, in order. ps: {pid: parent} as ps tells it, or the error it ends with."""
+        sent, living = [], set(pids)
 
         def send(pid, number):
             sent.append((pid, number))
             living.discard(pid)
 
-        with mock.patch.multiple(machine_gate, _send=send, alive=living.__contains__,
-                                 _processes_of=lambda known, mark: set(living)):
+        def output(*_):
+            if isinstance(ps, Exception):
+                raise ps
+            return "".join(f"{pid:5} {parent:5}\n" for pid, parent in ps.items() if pid in living)
+
+        with mock.patch.multiple(machine_gate, _send=send, alive=living.__contains__, _output=output,
+                                 _listed=lambda folder: [str(pid) for pid in living], _has_mark=lambda pid, mark: True):
             machine_gate._stop_all(mock.Mock(), "mark", Machine(CALM), machine_gate.LIMITS, told=False)
-        self.assertEqual(sent, [(1, signal.SIGTERM), (8, signal.SIGTERM)])
+        return sent
+
+    def assert_terminated(self, order, ps):
+        self.assertEqual(self.signals(order, ps), [(pid, signal.SIGTERM) for pid in order])
+
+    def test_a_process_gets_the_signal_before_what_it_started(self):
+        self.assert_terminated([2, 8], {2: 1, 8: 2})
+
+    def test_also_when_the_numbers_started_over_and_the_child_has_the_lower_one(self):
+        self.assert_terminated([9, 4], {4: 9, 9: 1})
+        self.assert_terminated([9, 4, 7, 3], {3: 7, 4: 9, 7: 4, 9: 1})
+
+    def test_a_process_whose_parent_is_unknown_counts_as_a_first_one(self):
+        self.assert_terminated([5, 9, 4], {4: 9, 9: 1})  # ps does not tell of 5
+
+    def test_all_get_the_signal_when_the_parents_tell_no_order(self):
+        for ps in (OSError("no ps"), ValueError("not a table"), {4: 9, 9: 4}):
+            with self.subTest(ps=ps):
+                self.assert_terminated([4, 9], ps)
 
 
 class AskForWorker(Case):
