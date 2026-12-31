@@ -36,27 +36,50 @@ priv struct HookRun {
     state: HookState
 }
 
+/// What the owner answered to the question whether to change the status of a ticket.
+priv struct Answer {
+    occurrence: str
+    fix: bool
+    at: str
+}
+
 priv struct Decisions {
     runs: Vec<HookRun>
-    /// The occurrence of each drift whose fix the owner answered.
-    answered: Map<str, str>
+    /// By the key of the drift.
+    answers: Map<str, Answer>
+}
+
+/// A status that harvest tried to write to a ticket, which it does once for each drift.
+@derive(Copy)
+priv struct Write {
+    at: i64
+    failed: bool
+}
+
+priv struct Observed {
+    /// harvest starts no run of these, and leaves them in decisions.json as they are.
+    outdated_runs: Vec<str>
+    /// By the key of the drift, the time of the answer that no longer held, so that harvest asked again.
+    asked_again: Map<str, str>
+    /// By the key of the drift.
+    writes: Map<str, Write>
 }
 
 pub fn harvest_jobs(mut report: Report, evidence: Evidence) {
-    let decisions = report.take(evidence, "decisions.json", try decisions_of(evidence)) ?? Decisions { runs: [], answered: Map.new() }
-    let outdated = report.take(evidence, "observed.json", try outdated_runs(evidence)) ?? []
+    let decisions = report.take(evidence, "decisions.json", try decisions_of(evidence)) ?? Decisions { runs: [], answers: Map.new() }
+    let observed = report.take(evidence, "observed.json", try observed_of(evidence)) ?? Observed { outdated_runs: [], asked_again: Map.new(), writes: Map.new() }
     let seen = report.take(evidence, "seen.json", try seen_of(evidence)) ?? Seen { saved_at: 0, drifts: [] }
     for run in decisions.runs {
         let .Some(subject) = subject_of(report.box, run.url, run.drift) else { continue }
         match run.state {
             .Running(since) => report.running(SETTLE, subject, .Some(since)),
-            .NotStarted(_) if outdated.contains(run.id) => {}
+            .NotStarted(_) if observed.outdated_runs.contains(run.id) => {}
             .NotStarted(since) => report.waiting(SETTLE, subject, .Some(since), "its hook ${run.hook} has not started"),
             .Done { .. } => {}
         }
     }
     for drift in seen.drifts {
-        if subject_of(report.box, drift.url, drift.key) is .Some(subject) { decisions.settle(drift, subject, seen.saved_at, mut report) }
+        if subject_of(report.box, drift.url, drift.key) is .Some(subject) { decisions.settle(drift, observed, subject, seen.saved_at, mut report) }
     }
     report.jobs = one_per_id(report.jobs)
     let repositories = evidence.settings.repositories
@@ -66,7 +89,7 @@ pub fn harvest_jobs(mut report: Report, evidence: Evidence) {
     report.jobs = placed
 }
 
-priv fn Decisions.settle(d: Decisions, drift: Drift, subject: Subject, saved_at: i64, mut report: Report) {
+priv fn Decisions.settle(d: Decisions, drift: Drift, observed: Observed, subject: Subject, saved_at: i64, mut report: Report) {
     let kind = drift.key.split(":")[0].replace("_", " ")
     let ended: Option<(i64, bool, str)> = .None
     for run in d.runs {
@@ -74,8 +97,19 @@ priv fn Decisions.settle(d: Decisions, drift: Drift, subject: Subject, saved_at:
         let .Done { at, ok } = run.state else { return }
         if ended is .None || ended is .Some((before, _, _)) && before <= at { ended = .Some((at, ok, run.hook.clone())) }
     }
-    if drift.asked_since.is_some() {
-        if d.answered.get_view(drift.key) is .Some(occurrence) && occurrence == drift.occurrence {
+    let waits_for_the_next_check = false
+    if d.answers.get_view(drift.key) is .Some(answer) && answer.occurrence == drift.occurrence {
+        if !answer.fix { return }
+        let asked_again = observed.asked_again.get_view(drift.key) is .Some(at) && at == answer.at
+        waits_for_the_next_check = !asked_again
+    }
+    let failed_at: Option<i64> = .None
+    if observed.writes.get_view(drift.key) is .Some(write) {
+        if !write.failed { return }
+        failed_at = .Some(write.at)
+        kind = "$kind; harvest could not change the status of the ticket, and does not try again"
+    } else if drift.asked_since.is_some() {
+        if waits_for_the_next_check {
             report.waiting(SETTLE, subject, drift.asked_since, "you answered; the next check does it")
         } else {
             report.asking(SETTLE, subject, drift.asked_since, "whether to change the status of the ticket")
@@ -83,7 +117,7 @@ priv fn Decisions.settle(d: Decisions, drift: Drift, subject: Subject, saved_at:
         return
     }
     let .Some((at, ok, hook)) = ended else {
-        report.waiting(SETTLE, subject, .None, kind)
+        report.waiting(SETTLE, subject, failed_at, kind)
         return
     }
     if ok && at >= saved_at { return }
@@ -141,18 +175,22 @@ priv fn seen_of(evidence: Evidence) -> Seen fails { Why } {
     Seen { saved_at: root.get("saved_at")?.seconds()?, drifts }
 }
 
-/// harvest starts no run of these, and leaves them in decisions.json as they are.
-priv fn outdated_runs(evidence: Evidence) -> Vec<str> fails { Why } {
-    let ids: Vec<str> = []
-    for (id, run) in evidence.json("observed.json")?.get("hooks")?.entries()? {
-        if run.get("told")?.text()? == "outdated" { ids.push(id.clone()) }
+priv fn observed_of(evidence: Evidence) -> Observed fails { Why } {
+    let root = evidence.json("observed.json")?
+    let observed = Observed { outdated_runs: [], asked_again: Map.new(), writes: Map.new() }
+    for (id, run) in root.get("hooks")?.entries()? {
+        if run.get("told")?.text()? == "outdated" { observed.outdated_runs.push(id.clone()) }
     }
-    ids
+    for (key, at) in root.get("outdated")?.entries()? { observed.asked_again.insert(key.clone(), at.text()?) }
+    for (key, write) in root.get("writes")?.entries()? {
+        observed.writes.insert(key.clone(), Write { at: write.get("at")?.seconds()?, failed: write.maybe("not_fixed")?.is_some() })
+    }
+    observed
 }
 
 priv fn decisions_of(evidence: Evidence) -> Decisions fails { Why } {
     let root = evidence.json("decisions.json")?
-    let decisions = Decisions { runs: [], answered: Map.new() }
+    let decisions = Decisions { runs: [], answers: Map.new() }
     if root.maybe("hooks")? is .Some(hooks) {
         for (id, run) in hooks.entries()? {
             let state: HookState = if run.maybe("done_at")? is .Some(at) {
@@ -175,7 +213,15 @@ priv fn decisions_of(evidence: Evidence) -> Decisions fails { Why } {
         }
     }
     if root.maybe("fixes")? is .Some(fixes) {
-        for (key, fix) in fixes.entries()? { decisions.answered.insert(key.clone(), fix.get("occurrence")?.text()?) }
+        for (key, item) in fixes.entries()? {
+            let answer = item.get("answer")?
+            let fix = match answer.text()? {
+                "fix" => true,
+                "keep" => false,
+                _ => fail answer.unknown(),
+            }
+            decisions.answers.insert(key.clone(), Answer { occurrence: item.get("occurrence")?.text()?, fix, at: item.get("at")?.text()? })
+        }
     }
     decisions
 }

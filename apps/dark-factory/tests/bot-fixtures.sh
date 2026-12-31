@@ -23,7 +23,7 @@ make_bot() {
   echo '{"prs": {}}' | tee "$STATES/moody-blues/heads.json" "$STATES/crazy-diamond/heads.json" >"$STATES/crazy-diamond/outlook.json"
   echo '{}' | tee "$STATES/moody-blues/workers.json" >"$STATES/crazy-diamond/workers.json"
   echo '{"saved_at": "2026-01-01T12:00:00+00:00", "drifts": {}}' >"$HOME/elsewhere/harvest/seen.json"
-  echo '{"hooks": {}}' >"$HOME/elsewhere/harvest/observed.json"
+  echo '{"hooks": {}, "outdated": {}, "writes": {}}' >"$HOME/elsewhere/harvest/observed.json"
 }
 
 give_the_bot_work() {
