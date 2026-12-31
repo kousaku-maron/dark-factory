@@ -57,9 +57,10 @@ def plan(reader, cfg, decisions, observed, today, waiting):
     named = {k.lower(): set(it.ticket_ids) for k, it in items.items()}  # tickets each item names now
     for key, ids in [(k, [d["ticket"]]) for k, d in decided.items() if d.get("ticket")] + list(found.items()):
         named.setdefault(key.lower(), set()).update(ids)
+    waits = {k.lower() for k in waiting}
     wanted = set()  # tickets `list` left out that an item needs, or the item that closes it or that it closes
     for it in items.values():
-        if it.in_scope or not it.terminal:
+        if it.in_scope or not it.terminal or it.key.lower() in waits:
             for k in (it.key,) + it.closes + it.closers:
                 wanted |= named.get(k.lower(), set())
     tracker_reads.get_tickets(reader, tickets, wanted)
@@ -103,7 +104,8 @@ def plan(reader, cfg, decisions, observed, today, waiting):
         there |= {d.key for d in model.detect(cfg, items, pr_states, {
             tid: dataclasses.replace(t, listed=True) for tid, t in tickets.items()}, links, conflicts)}
         drifts = [d for d in drifts if d.kind not in tracker_reads.UNREAD_SCOPE_KINDS]
-    kept = {k: it for k, it in items.items() if it.in_scope or (links.get(k) and links[k].ticket) or k in unread}
+    kept = {k: it for k, it in items.items()
+            if it.in_scope or (links.get(k) and links[k].ticket) or k in unread or k.lower() in waits}
     new_observed = {
         "links": dict({k: {"ticket": link.ticket, "route": link.route} for k, link in sorted(links.items())
                        if link.by == model.URL}, **unread),
