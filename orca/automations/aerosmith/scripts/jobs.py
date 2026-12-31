@@ -32,6 +32,7 @@ STATION = "aerosmith"
 LABEL, REPAIR = "label", "repair"
 PRIORITY = {station_jobs.TELL: 0, LABEL: 2, REPAIR: 4}
 AT_WORK = "an agent of aerosmith is at work"
+TAKEN = "an agent of aerosmith has it"
 NEEDS_WORKER = (routing.NEW, routing.QUEUE, routing.REOPEN)  # the other routes that are not quiet only tell somebody
 WAITS_FOR_OWNER = {routing.ASKED: "the owner has not said whether its tasks go into the open pull request",
                    routing.TARGET_CLOSED: "its goal pull request closed, and the owner has not named another goal"}
@@ -163,7 +164,7 @@ def open_work(cfg, state, ledger):
     out = []
     for w in found:
         if w.job.state == READY and in_hand(w):
-            w = dataclasses.replace(w, job=dataclasses.replace(w.job, state=RUNNING))
+            w = dataclasses.replace(w, job=dataclasses.replace(w.job, state=RUNNING, reason=TAKEN))
         out.append(dataclasses.replace(w, job=station_jobs.hold([w.job], AT_WORK)[0]))
     return out
 

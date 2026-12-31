@@ -80,7 +80,15 @@ pub fn Line.of(turn: Turn, machine: Machine, boxes: Vec<BoxView>, handed: Vec<Ha
     let expected = [h.id.clone() for h in handed if h.needs_worker].len().to_i64()
     if turn.is_kept(now) { expected += 1 }
     let running = false
-    for box in boxes { for read in box.stations { if read.running > 0 { running = true } } }
+    let outstanding = ![h.id.clone() for h in handed if h.needs_worker && h.is_outstanding()].is_empty()
+    for box in boxes {
+        for read in box.stations {
+            if read.running > 0 { running = true }
+            // What a station said long ago must not keep us out of the line.
+            if now - read.read_at_seconds.to_f64() >= pace_of(boxes, read.station, read.bot).good_for().to_f64() { continue }
+            for job in read.jobs { if job.lacks_its_worker() { outstanding = true } }
+        }
+    }
     Line {
         turn: turn.clone()
         machine
@@ -90,7 +98,7 @@ pub fn Line.of(turn: Turn, machine: Machine, boxes: Vec<BoxView>, handed: Vec<Ha
         place: our_place(turn.waiting, now)
         no_room: our_place(turn.no_room, now)
         first_answer: .None
-        outstanding: ![h.id.clone() for h in handed if h.needs_worker && h.is_outstanding()].is_empty()
+        outstanding
         short: false
         keeps: false
     }

@@ -173,6 +173,26 @@ class FromGitHub(Factory, Repository):
         self.ok("claim")
         self.assertEqual(self.start_all(), [f"{ONE}-b1"])
 
+    def test_a_taken_repair_has_a_reason_until_its_worker_starts(self):
+        self.at_once(2)
+        self.open_issue(1)
+        self.open_issue(2)
+        self.scan()
+        self.take(repair("issue-1"), repair("issue-2"))
+        has_it = "running", "an agent of aerosmith has it"
+
+        def said():
+            return [(j["state"], j["reason"]) for _, j in sorted(self.scan().items())]
+
+        self.assertEqual(said(), [has_it, has_it])
+        self.ok("claim")
+        self.ok("route")
+        self.assertEqual(said(), [has_it, has_it])
+        self.assertEqual(self.start()["bundle"], f"{ONE}-b1")
+        self.assertEqual(said(), [("running", None), has_it])
+        self.assertEqual(self.start()["bundle"], f"{key(2)}-b1")
+        self.assertEqual(said(), [("running", None), ("running", None)])
+
     def test_an_older_repair_starts_in_a_slot_that_the_chosen_one_leaves(self):
         self.at_once(2)
         for n in (1, 2, 3):
