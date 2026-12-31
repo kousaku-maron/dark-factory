@@ -6,7 +6,7 @@ import sys
 import unittest
 
 from github_home import ONE, GitHubHome, branch, github_config
-from test_aerosmith import A, AUTOMATION, REPO, SCRIPTS, base_config, key, pr, row
+from test_aerosmith import A, AUTOMATION, REPO, SCRIPTS, base_config, issue, key, pr, row
 
 BUNDLE, SECOND = f"{ONE}-b1", f"{ONE}-b2"
 OWNER, CI, STRANGER = ["User", "owner"], ["Bot", "github-actions"], ["User", "stranger"]
@@ -27,6 +27,10 @@ class Repository(GitHubHome):
 
     def open_issue(self, number=1, author=CI, **fields):
         self.edit_issue(number, **dict({"state": "OPEN", "author": author, "title": f"Title {number}"}, **fields))
+
+    def delete_issue(self, number=1):
+        left = {url: i for url, i in self.gh["issues"].items() if url != issue(number)}
+        self.write_gh(dict(self.gh, issues=left, missing=[number]))
 
     def read(self, number=1, *more):
         """What a worker runs before it starts, and again before it opens its PR."""
@@ -170,6 +174,39 @@ class WhichIssues(Repository):
                 self.assertIsNone(self.tick())
                 self.assertEqual(self.read().returncode, 1)
             self.setUp()
+
+    def test_a_deleted_one_that_waits_ends_and_the_others_go_on(self):
+        self.open_issue()
+        self.tick()
+        self.open_issue(2)
+        self.delete_issue()
+        self.assertEqual(self.tick()["route"], [key(2)])
+        self.assertEqual((self.tasks(), self.bundle()["state"]), ({ONE: "closed", key(2): "bundled"}, "stopped"))
+        self.assertIn("no issue with this number", self.ledger()["tasks"][ONE]["reason"])
+        self.assertEqual(self.begin("w1")["bundle"], f"{key(2)}-b1")
+        self.assertIsNone(self.tick())
+
+    def test_a_deleted_one_ends_once_its_worker_reports_no_pr(self):
+        self.open_issue()
+        self.tick()
+        self.begin("w1")
+        self.delete_issue()
+        self.assertEqual([entry["id"] for entry in self.tick()["changed"]], [ONE])
+        self.assertEqual(self.done(BUNDLE, left=[ONE]).returncode, 0)
+        self.assertIsNone(self.tick())
+        self.assertEqual(self.tasks(), {ONE: "closed"})
+
+    def test_one_off_the_list_stays_open_when_github_gives_no_answer_about_it(self):
+        self.open_issue()
+        self.tick()
+        self.delete_issue()
+        before = self.ledger()
+        for broken in ({"fail": [issue(1)]}, {"no_access": [REPO]}):
+            with self.subTest(broken):
+                self.write_gh(dict(self.gh, missing=[], **broken))
+                self.assertEqual(self.precheck().returncode, 13)
+                self.assertEqual(self.ledger(), before)
+            self.write_gh({k: v for k, v in self.gh.items() if k not in broken})
 
     def test_nothing_changes_when_github_gives_no_answer(self):
         self.open_issue()
