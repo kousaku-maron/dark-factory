@@ -352,6 +352,8 @@ def main(argv):
         cfg = harvest.load_config(home)
     except harvest.ConfigError as e:
         return emit_error("config", str(e), 1)
+    if not cfg.has_tracker:
+        return emit_error("config", "the config has no tracker section", 1)
     try:
         payload = json.loads(sys.stdin.read() or "{}")
     except ValueError as e:
