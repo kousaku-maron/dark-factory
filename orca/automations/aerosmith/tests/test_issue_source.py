@@ -1,6 +1,5 @@
 """source: github, from the open issue to the issue its bot closed: which issues the precheck takes, what it does with one
 that somebody works on, and the config. The real scripts run against the fake gh and orca."""
-import json
 import os
 import subprocess
 import sys
@@ -8,8 +7,6 @@ import unittest
 
 from github_home import ONE, GitHubHome, branch, github_config
 from test_aerosmith import A, AUTOMATION, REPO, SCRIPTS, base_config, key, pr, row
-
-import issue_marks
 
 BUNDLE, SECOND = f"{ONE}-b1", f"{ONE}-b2"
 OWNER, CI, STRANGER = ["User", "owner"], ["Bot", "github-actions"], ["User", "stranger"]
@@ -31,10 +28,10 @@ class Repository(GitHubHome):
     def open_issue(self, number=1, author=CI, **fields):
         self.edit_issue(number, **dict({"state": "OPEN", "author": author, "title": f"Title {number}"}, **fields))
 
-    def read(self, number=1):
+    def read(self, number=1, *more):
         """What a worker runs before it starts, and again before it opens its PR."""
-        return subprocess.run([sys.executable, os.path.join(SCRIPTS, "issues.py"), "read", str(number), "--home", self.home],
-                              capture_output=True, text=True, env=self.env(), timeout=120)
+        return subprocess.run([sys.executable, os.path.join(SCRIPTS, "issues.py"), "read", str(number), "--home", self.home,
+                               *more], capture_output=True, text=True, env=self.env(), timeout=120)
 
     def ready_pr(self, url, name, body):
         self.open_pr(url, name, isDraft=False, reviewDecision="REVIEW_REQUIRED", body=body)
@@ -114,10 +111,11 @@ class FromTheIssueToItsEnd(Repository):
 
 
 class WhichIssues(Repository):
+    OWNERS = github_config(issues={"authors": ['"@me"', '"github-actions[bot]"'], "assignee": "@me"})
+
     def test_one_that_is_not_to_be_taken_stays_out(self):
         for name, fields in {"a stranger's": {"author": STRANGER}, "another bot's": {"author": ["Bot", "another"]},
-                             "closed": {"state": "CLOSED"}, "assigned": {"assigned": 1},
-                             "of an Automation": {"body": issue_marks.mark("a-bot", "a-kind", "x")}}.items():
+                             "closed": {"state": "CLOSED"}}.items():
             with self.subTest(name):
                 self.open_issue(**fields)
                 self.assertIsNone(self.tick())
@@ -136,21 +134,33 @@ class WhichIssues(Repository):
         self.assertIsNone(self.tick())
         self.assertEqual(self.tasks(), {ONE: "skipped"})
 
-    def test_one_that_waits_leaves_the_queue_and_comes_back(self):
+    def test_one_that_the_owner_stops_by_hand_stays_out(self):
         self.open_issue()
         self.tick()
-        self.edit_issue(1, assigned=1)
+        self.assertIn("stop its bundle", self.run_script("state.py", "stop-task", ONE, "I fix it myself").stderr)
+        self.ok("stop", BUNDLE, "I fix it myself")
+        self.assertIsNone(self.tick())
+        self.assertEqual(self.tasks(), {ONE: "stopped"})
+        self.ok("reopen-task", ONE)
+        self.assertEqual(self.tick()["route"], [ONE])
+
+    def test_one_that_waits_leaves_the_queue_and_comes_back(self):
+        self.write_config(self.OWNERS)
+        self.open_issue(assigned=[OWNER])
+        self.tick()
+        self.edit_issue(1, assigned=[])
         self.assertIsNone(self.tick())
         self.assertEqual((self.tasks(), self.bundle()["state"]), ({ONE: "open"}, "stopped"))
-        self.edit_issue(1, assigned=0)
+        self.edit_issue(1, assigned=[STRANGER, OWNER])
         self.tick()
         self.assertEqual(self.begin("w1")["bundle"], SECOND)
 
     def test_a_worker_at_work_is_told_once(self):
-        for name, changes, reason in (("assigned", {"assigned": 1}, "担当者が付いている"),
+        for name, changes, reason in (("not assigned", {"assigned": []}, "アサインされていない"),
                                       ("closed", {"state": "CLOSED"}, "the issue is closed")):
             with self.subTest(name):
-                self.open_issue()
+                self.write_config(self.OWNERS)
+                self.open_issue(assigned=[OWNER])
                 self.tick()
                 self.begin("w1")
                 self.edit_issue(1, **changes)
@@ -160,17 +170,6 @@ class WhichIssues(Repository):
                 self.assertIsNone(self.tick())
                 self.assertEqual(self.read().returncode, 1)
             self.setUp()
-
-    def test_the_owner_is_asked_about_a_text_that_a_stranger_changed(self):
-        self.open_issue(title=STRANGE, body=STRANGE, edited_by=[STRANGER])
-        [entry] = self.tick()["idle"]
-        self.assertEqual((entry["ticket"], entry["tasks"], entry["pr"]), (ONE, [ONE], None))
-        self.assertIn("open a new issue", entry["why"])
-        self.assertNotIn(STRANGE, json.dumps(self.ledger()))
-        self.ok("ack-idle", ONE)
-        self.assertIsNone(self.tick())
-        self.ok("reopen-task", ONE)
-        self.assertEqual(len(self.tick()["idle"]), 1, "it cannot be tried again, and the owner hears why")
 
     def test_nothing_changes_when_github_gives_no_answer(self):
         self.open_issue()
@@ -217,6 +216,8 @@ class TheConfig(Repository):
         self.stops("repository: must be OWNER/REPO")
         self.write_config(github_config(issues={"authors": ['"some one"'], "labels": ["x"]}))
         self.stops("issues.authors: ", "issues.labels: unknown key")
+        self.write_config(github_config(issues={"assignee": "some one"}))
+        self.stops("issues.assignee: must be ")
 
     def test_only_the_owners_issues_are_taken_by_default(self):
         config = github_config()
@@ -226,6 +227,15 @@ class TheConfig(Repository):
         self.open_issue(2, author=OWNER)
         self.tick()
         self.assertEqual(list(self.known()), [key(2)])
+
+    def test_the_assignee_can_be_another_account(self):
+        self.write_config(github_config(issues={"assignee": "teammate"}))
+        self.open_issue(author=OWNER)
+        self.open_issue(2, author=OWNER, assigned=[["User", "teammate"]])
+        self.tick()
+        self.assertEqual(list(self.known()), [key(2)])
+        self.assertEqual((self.read(1).returncode, self.read(2).returncode), (1, 0))
+        self.assertEqual(self.read(1, "--assignee", "owner").returncode, 2, "the config of the bot alone decides")
 
     def test_there_is_no_baseline(self):
         r = self.run_script("precheck.py", "--baseline")

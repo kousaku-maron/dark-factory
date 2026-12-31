@@ -2,8 +2,8 @@
 
 Each run judges every open issue of the authors in `issues.authors` again (issue_trust.py). One to take joins the ledger
 as a ticket with one task. For one already there, the ticket's `active` says whether it is still one to work on: routing
-leaves a ticket that is not active alone, and precheck.py takes its bundle out of the queue. The text of an issue that is
-not to be trusted never gets into the ledger. Python standard library only.
+leaves a ticket that is not active alone, and precheck.py takes its bundle out of the queue. Nothing that other
+authors wrote gets into the ledger. Python standard library only.
 """
 from __future__ import annotations
 
@@ -21,8 +21,6 @@ from stops import Stop
 from yaml_subset import YamlError, parse_yaml
 
 READERS = 8  # issues read at once, so that a long list fits in the time that Orca gives a precheck
-NOT_TRUSTED = ("somebody who is not in issues.authors changed its text, or not every change of it could be read. It "
-               "stays so for good: to have it fixed, open a new issue with the text")
 
 
 def check_sole_bot(home, cfg):
@@ -54,6 +52,7 @@ def take_in(cfg, ledger, now):
 def _take_in(cfg, ledger, now):
     viewer = github.gh_user()
     names = issue_trust.trusted(cfg.issue_authors, viewer)
+    assignee = issue_trust.account(cfg.issue_assignee, viewer)
     reader = issues.Repository(cfg.repository)
     listed = {work_ledger.issue_id(cfg.repository, i["number"]): i["number"]
               for i in reader.open_issues() if issue_trust.is_listed(i["author"], names)}
@@ -61,12 +60,12 @@ def _take_in(cfg, ledger, now):
     to_judge = [tid for tid in listed if not _is_put_aside(ledger, tid)]
 
     def judge(tid):
-        return issues.judged(reader, listed[tid], names, issues.own_pulls(reader, ledger, tid, viewer))
+        return issues.judged(reader, listed[tid], names, assignee, issues.own_pulls(reader, ledger, tid, viewer))
 
     with concurrent.futures.ThreadPoolExecutor(READERS) as pool:
         found = dict(zip(to_judge, pool.map(judge, to_judge)))
     for tid, (issue, verdict) in sorted(found.items(), key=lambda kv: listed[kv[0]]):
-        _record(cfg, ledger, tid, issue, verdict, names, now)
+        _record(cfg, ledger, tid, issue, verdict, now)
     for tid, ticket in ledger["tickets"].items():
         if tid not in listed:
             ticket["active"] = False
@@ -78,22 +77,16 @@ def _is_put_aside(ledger, tid):
     return ledger["tasks"].get(tid, {}).get("state") in (work_ledger.SKIPPED, work_ledger.STOPPED)
 
 
-def _record(cfg, ledger, tid, issue, verdict, names, now):
-    problem = issue_trust.issue_problem(issue, names)
-    only_the_text = problem is not None and verdict.reasons == (problem,)
-    title = f"#{issue['number']}" if problem else issue["title"]
+def _record(cfg, ledger, tid, issue, verdict, now):
+    take = verdict.action == issue_trust.TAKE
     if tid not in ledger["tickets"]:
-        if verdict.action != issue_trust.TAKE and not only_the_text:
+        if not take:
             return
         by_bot = issue["author"]["__typename"] == "Bot"
         url = f"https://github.com/{cfg.repository}/issues/{issue['number']}"
-        work_ledger.add_issue(ledger, tid, url, title, by_bot, now)
-    ticket, task = ledger["tickets"][tid], ledger["tasks"][tid]
-    ticket["active"] = verdict.action == issue_trust.TAKE
-    if not problem:
-        ticket["title"] = task["title"] = title
-    if only_the_text and task["state"] in (work_ledger.UNLABELED, work_ledger.OPEN):
-        work_ledger.stop_and_ask(task, NOT_TRUSTED)
+        work_ledger.add_issue(ledger, tid, url, issue["title"], by_bot, now)
+    ledger["tickets"][tid].update(active=take, title=issue["title"])
+    ledger["tasks"][tid]["title"] = issue["title"]
 
 
 def _changed(cfg, ledger, was_active, verdicts):

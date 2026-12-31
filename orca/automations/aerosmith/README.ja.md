@@ -260,7 +260,6 @@ precheck は、動いている作業束の worker のことを Orca に聞く。
    issues:
      authors:
        - "@me"
-       - "github-actions[bot]"
    max_parallel_workers: 1
    ```
 
@@ -280,19 +279,28 @@ baseline は取らない。一覧で `拾う` と出た開いている issue は
 |---|---|---|
 | `source` | `notion` | `github` にすると、`repository` の issue を拾う。このとき `codex`、`notion`、`jev`、`adapter` を書くと設定エラーになる |
 | `issues.authors` | `"@me"` だけ | だれの issue を拾うか。`"@me"`（`gh` の利用者）、GitHub の login、`[bot]` を付けた bot の login を書く |
+| `issues.assignee` | なし | このアカウントが担当の issue だけを拾う。書き方は `issues.authors` と同じで、1つだけ書く。書かなければ、だれが担当かは見ない |
 | `merge.*` | `auto` | 一部だけ直した PR の続きを、聞かずに同じ PR で進める |
 | `labels` | [ラベル](#ラベル) の4つと `maintenance` | `maintenance` の `action` は `repair`。画面に出ない不具合に使う |
 
 Bot Config は、Notion の設定の代わりに、これらの設定を表示する。まだ動かしていない bot（設定例のままの bot など）で `github` を選ぶと、`codex`、`notion`、`jev`、`adapter` はコメントになる。`notion` を選ぶときは、先に `codex` と `notion` をファイルに書いておく。
 
-ほかの設定は上と同じ。拾うのは、開いていて、作者が一覧にあり、担当者がなく、ほかの人の開いた PR が閉じようとしていない（`Part of #N` とも書いていない）issue。どれかが当てはまらない間は、worker を待っている issue にも触らない。worker が作業中なら、その worker に伝える。自分で直したい issue は、自分を担当者にする。
+ほかの設定は上と同じ。拾うのは、開いていて、作者が一覧にあり、`issues.assignee` を書いたならそのアカウントが担当者に入っていて（ほかの担当者がいてもよい）、ほかの人の開いた PR が閉じようとしていない（`Part of #N` とも書いていない）issue。どれかが当てはまらない間は、worker を待っている issue にも触らない。worker が作業中なら、その worker に伝える。
 
-- **従う文章**: エージェントと worker が読むのは、一覧にある作者が書き、ほかの人が変えていない文章だけ。ほかの人が本文か題名を変えた issue は拾わず、オーナーに1回聞く。一覧に入れた bot には、ほかの人の文章を issue に写させない。
-- **bot が立てた issue**（テストが落ちたときに CI が立てるものなど）は、いつも `repair` として直す。PR には `Part of #N` と書き、issue は、直ったことを確かめた bot が閉じる。人の issue は PR が閉じる（`Closes #N`）。
+公開リポジトリでは、`issues.authors` を `"@me"` だけにしておく。だれでも issue を立てられ、一覧に入れた bot がその文章を写すこともあるため。
+
+- **従う文章**: エージェントと worker が読むのは、一覧にある作者の issue とコメントだけ。後から変えられたかどうかは確かめない。ほかの人の文章を変えられるのは、リポジトリに書き込める人だけだから。一覧に入れた bot には、ほかの人の文章を issue に写させない。
+- **bot が立てた issue**（テストが落ちたときに CI が立てるものなど）は、いつも `repair` として直す。`issues.assignee` を書いたなら、この issue にも担当者が要るので、issue を立てる workflow などで付ける。PR には `Part of #N` と書き、issue は、直ったことを確かめた bot が閉じる。人の issue は PR が閉じる（`Closes #N`）。
 - **PR は draft ではなく、レビューできる状態で開く**。リポジトリに自動マージがあれば、だれも読まないままマージされることがある。
 - **直っていなかったとき**は、もう1本 PR を作る。マージの後に、立てた bot がコメントしたとき、または、だれかが issue を開き直したとき。
 - **止まってオーナーに聞くとき**: 同じ issue が2回戻ってきた。worker が2人終えられなかった。worker が3人手を付けなかった。始めても worker が3回付かなかった。同じ題名の bot の issue の PR が7日で2本になった。聞く場所は Orca の item で、`state.py reopen-task` でもう一度試せる。issue には何も書かない。
-- **Automation が立てた issue**（1行目に見えない印がある）は拾わない。
+- **自分で直したい issue** は、`issues.assignee` のアカウントを担当から外す。この設定を書いていないときは、precheck が issue を取り込んだ後、worker が始める前に、bot のホームで次の命令を使って止める。`state.py reopen-task` で bot に戻る。
+
+  ```bash
+  python3 scripts/aerosmith/state.py stop-task example-org/example-app#12 "自分で直す"
+  # もう作業束に入っているとき。束の ID は state.py show で見る。
+  python3 scripts/aerosmith/state.py stop example-org/example-app#12-b1 "自分で直す"
+  ```
 
 ## worker のモデル設定
 
