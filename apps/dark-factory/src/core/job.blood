@@ -112,6 +112,30 @@ pub fn BoxJobs.before(saved: Option<BoxJobs>, assignment: Assignment, repository
     StationJobs.unread(assignment)
 }
 
+/// What a station of a bot said, which is for every box that has them.
+pub struct Answer {
+    pub assignment: Assignment
+    /// When the scan started.
+    pub read_at_seconds: i64
+    pub scan: Result<Scan, Failure>
+}
+
+/// The jobs of a box after this answer. Those of its other stations stay as they are.
+pub fn BoxJobs.with(saved: Option<BoxJobs>, config: Config, answer: Answer) -> BoxJobs {
+    let stations: Vec<StationJobs> = []
+    for a in config.assignments {
+        let jobs = BoxJobs.before(saved, a, config.repository)
+        if a == answer.assignment {
+            match answer.scan {
+                .Ok(found) => jobs = StationJobs.of(a, config.repository, found, answer.read_at_seconds),
+                .Err(failure) => jobs.failure = .Some(failure.clone()),
+            }
+        }
+        stations.push(jobs)
+    }
+    BoxJobs { repository: config.repository.full_name(), stations }
+}
+
 /// A box as the order sees it: one entry in `stations` for each station of the config in force.
 pub struct BoxView {
     pub name: str

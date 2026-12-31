@@ -2,21 +2,15 @@ namespace dark_factory
 
 const STATION_TIMEOUT_NS: u64 = 60_000_000_000
 
-/// Which jobs the station has for this box. When that cannot be told, `before` with the reason.
-pub fn scan(assignment: Assignment, repository: Repository, look: bool, before: StationJobs) -> StationJobs needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+/// Which jobs the station of this bot has, for all repositories.
+pub fn scan(assignment: Assignment, look: bool) -> Answer needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let read_at_seconds = seconds_of(std.sys.Clock.wall())
     let args: Vec<str> = if look { ["scan", "--look"] } else { ["scan"] }
-    try {
+    let found: Result<Scan, Failure> = try {
         let output = run_station(assignment.station, assignment.bot.id, args)?
-        let found = Scan.parse(output) catch { BadValue { why } => fail Failure { why, fix: "run setup.sh of a newer clone, and update the bot ${assignment.bot.id}" } }
-        StationJobs.of(assignment, repository, found, read_at_seconds)
-    } catch {
-        failure => {
-            let kept = before.clone()
-            kept.failure = .Some(failure)
-            kept
-        }
+        Scan.parse(output) catch { BadValue { why } => fail Failure { why, fix: "run setup.sh of a newer clone, and update the bot ${assignment.bot.id}" } }
     }
+    Answer { assignment: assignment.clone(), read_at_seconds, scan: found }
 }
 
 /// Tells the station which jobs its bot starts next. It forgets those of the last call.

@@ -49,11 +49,11 @@ class VerifiedHome(QuestionHome):
 
 
 class FoundAgain(VerifiedHome):
-    def fixed_once(self, *findings):
-        """A worker fixed these findings of SHA1 with SHA2."""
+    def fixed_once(self, *findings, recorded=SHA2):
+        """A worker fixed these findings of SHA1 with SHA2, and wrote that commit as recorded."""
         self.at(SHA1, *findings)
         summaries = [f if isinstance(f, str) else f[0] for f in findings]
-        self.worker(SHA1, *(record(s, commit_sha=SHA2, reason="名前を直した") for s in summaries), pushes=SHA2)
+        self.worker(SHA1, *(record(s, commit_sha=recorded, reason="名前を直した") for s in summaries), pushes=SHA2)
 
     def before(self, finding):
         found = finding["fixed_before"]
@@ -111,11 +111,17 @@ class FoundAgain(VerifiedHome):
         self.assertIn(RENAME, self.round(sha=SHA2, code=2).stderr)
 
     def test_the_same_fix_is_no_answer(self):
-        self.fixed_once(RENAME)
+        self.refuses_the_same_fix(recorded=SHA2)
+
+    def test_the_same_fix_is_no_answer_when_its_record_has_a_short_sha(self):
+        self.refuses_the_same_fix(recorded=SHA2[:7])
+
+    def refuses_the_same_fix(self, recorded):
+        self.fixed_once(RENAME, recorded=recorded)
         self.at(SHA3, RENAME)
         self.events()
         logs = self.logs()
-        for commit in (SHA2, SHA3):
+        for commit in (SHA2, SHA2[:7], SHA2[:12], SHA3):
             with self.subTest(commit=commit):
                 self.assertIn("still found it", self.round(records=[record(RENAME, commit_sha=commit)], sha=SHA3, code=2).stderr)
         self.assertEqual(self.logs(), logs)

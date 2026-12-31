@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from test_harvest import HERE, OTHER, OWNER, REPO, SCRIPTS, T1, T2, BotHome, FixStatusHome, HookHome, issue, pr
+from test_harvest import HERE, OTHER, OWNER, REPO, SCRIPTS, T1, T2, BotHome, FixStatusHome, HookHome, HookSteps, issue, pr
 
 sys.path.insert(0, SCRIPTS)
 import detection  # noqa: E402
@@ -187,7 +187,7 @@ class Stops(Race):
                 self.assertIsNone(self.read("stop"))
 
 
-class Events(Race):
+class Events(HookSteps, Race):
     """An agent that starts late, or works long, meets a precheck for which its file is too old to wait for."""
 
     def setUp(self):
@@ -214,6 +214,19 @@ class Events(Race):
         self.age("pending")
         self.assertEqual(self.precheck().returncode, 0)
         self.assertEqual(self.keys("pending"), [missing(4)])
+
+    def test_a_ticket_an_agent_looks_for_while_a_precheck_reads_is_not_looked_for_again(self):
+        self.gh["items"] = [issue(3)]
+        self.age("pending")
+        self.precheck_while(lambda: self.script("state.py", "claim"))
+        self.assertIs(self.read("processing")["events"][0]["ai_try"], True)
+        self.release()
+        self.ticket_names(issue(3))
+        self.assertEqual(self.precheck().returncode, 1)
+        self.ticket_names()
+        self.assertEqual(self.precheck().returncode, 0)
+        [ev] = self.read("pending")["events"]
+        self.assertNotIn("ai_try", ev)
 
     def test_a_claim_does_not_take_the_place_of_another(self):
         self.age("pending")

@@ -37,6 +37,8 @@
 | [`crazy-diamond`](./orca/automations/crazy-diamond/README.ja.md) | コンフリクト、CI の失敗、コメントを直して push する | PR と、その上に積んだ自分の PR のブランチ、返信の下書き、リアクション。設定するとコメント、レポート、コミットステータス |
 | [`harvest`](./orca/automations/harvest/README.ja.md) | チケット・PR・issue を紐付けて、チケットの状態を管理する。状態の食い違いは、設定した原因のものだけ自動で直し、ほかは人に聞く | 許したときだけ、チケットのステータスとリンク |
 
+**作業ラインをまとめて回すとき**: [`dark-factory`](./apps/dark-factory/README.ja.md) は、上の4つの Automation の仕事を、リポジトリごとの箱でまとめて渡すコマンドとサーバーです。次に始める仕事を選んで、担当のボットに渡します。Automation ではないので、ボットには入れません。新しい箱は止まった状態で始まり、その間は4つの Automation がこれまでどおり動きます。箱を動かす前に、同じ仕事が二重に始まらないよう、[4つの Automation を無効にします](./apps/dark-factory/README.ja.md#箱を切り替える)。
+
 **のぞき窓と操作盤**: 人が PR を調べ、設定を変える道具です。
 
 | 部品 | すること |
@@ -53,7 +55,6 @@
 |---|---|
 | [`hierophant-green`](./orca/automations/hierophant-green/README.ja.md) | 登録した Slack のスレッドに、期限まで自分の名前で答える。投稿の前に確認はない |
 | [`bot-network`](./apps/bot-network/README.ja.md) | ベンダーの違う Bot が頼み事と返事をやり取りする、小さな Cloudflare Worker |
-| [`dark-factory`](./apps/dark-factory/README.ja.md) | 4つの Automation の仕事を、リポジトリごとの箱でまとめて回すためのコマンドとサーバー。まだ何の仕事も始めない |
 | [`mstack`](./plugins/README.ja.md) の `openai-image`、`nano-banana`、`x-read`、`add-formal-verification-oracle` | 画像を作る、X の投稿を読む、TLA+ のモデルをテストの判定役にする |
 
 ## 人が決めること
@@ -70,7 +71,7 @@
 
 ## 動かし始める
 
-必要なものは、Linux か WSL2、Orca とそこで作ったボット、`gh auth login` した `gh`、Python 3 です。aerosmith か harvest で Notion のチケットを使うときだけ、Notion をつないだ Codex も要ります。GitHub の issue だけで使うなら、この2つに Notion と Codex は要りません。moody-blues の検証にスキルを足すなら [pstack](https://github.com/michael-denyer/pstack-claude) が、aerosmith の worker が画面を記録するには [`mstack`](./plugins/README.ja.md#入れ方) の `capture` が要ります。
+必要なものは、Linux か WSL2（[`dark-factory`](./apps/dark-factory/README.ja.md) を使うなら systemd も）、Orca とそこで作ったボット、`gh auth login` した `gh`、Python 3 です。aerosmith か harvest で Notion のチケットを使うときだけ、Notion をつないだ Codex も要ります。GitHub の issue だけで使うなら、この2つに Notion と Codex は要りません。moody-blues の検証にスキルを足すなら [pstack](https://github.com/michael-denyer/pstack-claude) が、aerosmith の worker が画面を記録するには [`mstack`](./plugins/README.ja.md#入れ方) の `capture` が要ります。
 
 先にこのリポジトリを clone します。
 

@@ -128,9 +128,9 @@ Problems:
 
 The time is since when the job is in this state. Jobs that ended are not in the list.
 
-The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan` in the home of the bot in charge, `~/.orca/bots/<name>/`, which it finds by the `id` in `bot.json`. While the box is paused, it adds `--look`, and then the station writes nothing.
+The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan` in the home of the bot in charge, `~/.orca/bots/<name>/`, which it finds by the `id` in `bot.json`. It asks a station of a bot once a minute, also when several boxes have it, and the answer goes to all of them. While all these boxes are paused, it adds `--look`, and then the station writes nothing.
 
-**When a station fails, `status` shows its reason, and none of its jobs start until it answers again.** The other stations go on.
+**When a station fails, `status` shows its reason, and none of its jobs start until it answers again.** The other stations go on. The server asks them one after the other, waits up to 60 seconds for each, and saves each answer at once. When many do not answer, a round takes longer than a minute, and the next one starts right after it. A job does not start from an answer that is 5 minutes old, so after such a long round it waits until its station answers again.
 
 ## Which job starts next
 
@@ -164,8 +164,8 @@ To go back, run `pause <name>`, wait two minutes, and then turn the Automations 
 |---|---|
 | `~/.dark-factory/bin/dark-factory` | `setup` |
 | `~/.dark-factory/factories/<name>/config.yaml` | You |
-| `~/.dark-factory/state.json` | The server, once a minute: when it ran, the last right settings of each box, and whether it could read the repository |
-| `~/.dark-factory/factories/<name>/jobs.json` | The server, once a minute: what each station said |
+| `~/.dark-factory/state.json` | The server, after each answer: when it last ran, the last right settings of each box, and whether it could read the repository |
+| `~/.dark-factory/factories/<name>/jobs.json` | The server, after each answer: what each station said |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
 | `~/.dark-factory/handed.json` | `job next` and the server: the jobs that went out and do not show at their station yet |

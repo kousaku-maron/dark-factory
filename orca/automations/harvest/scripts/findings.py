@@ -36,19 +36,20 @@ def read_bodies(reader, tickets, body_cache, ids):
         tickets[tid] = dataclasses.replace(t, urls=tuple(dict.fromkeys(t.urls + urls)))
 
 
-def read_github(reader, cfg, decisions, observed, tickets, today):
+def read_github(reader, cfg, decisions, observed, tickets, today, waiting):
     """({key: Item}, {key: body}, {PR key: its state}) of the issues and PRs this run reads."""
-    items, bodies = github_reads.read_universe(reader, cfg, decisions, observed, tickets, today)
+    items, bodies = github_reads.read_universe(reader, cfg, decisions, observed, tickets, today, waiting)
     parents = github_reads.read_parents(reader, cfg, items)
     return items, bodies, {k: model.pr_state(cfg, it, parents) for k, it in items.items() if it.is_pr}
 
 
-def plan(reader, cfg, decisions, observed, today):
-    """Reads GitHub and the tracker and returns what the run found. Only reads; writes nothing."""
+def plan(reader, cfg, decisions, observed, today, waiting):
+    """Reads GitHub and the tracker and returns what the run found. Only reads; writes nothing. waiting: see
+    github_reads.read_waiting."""
     reread, reread_runs = hook_runs.hook_rechecks(decisions, observed)
     reread |= set(observed.get("reread_tickets") or ())
     tickets, complete = tracker_reads.list_tickets(reader, cfg, observed, reread)
-    items, bodies, pr_states = read_github(reader, cfg, decisions, observed, tickets, today)
+    items, bodies, pr_states = read_github(reader, cfg, decisions, observed, tickets, today, waiting)
 
     decided = decisions.get("links", {})
     found_cache = dict(observed.get("find") or {})
@@ -109,7 +110,6 @@ def plan(reader, cfg, decisions, observed, today):
         "items": {k: it.to_dict() for k, it in sorted(kept.items())},
         "find": {k: v for k, v in sorted(found_cache.items()) if k in kept},
         "bodies": {tid: v for tid, v in sorted(body_cache.items()) if tid in tickets and tickets[tid].listed},
-        "ai_tried": {k: v for k, v in (observed.get("ai_tried") or {}).items() if k in kept},
         "reread": sorted((set(observed.get("reread") or ()) | reread_runs) & set(decisions.get("hooks") or {})),
         "appended": appended,
     }
@@ -118,10 +118,11 @@ def plan(reader, cfg, decisions, observed, today):
             "there": there}
 
 
-def plan_without_tracker(reader, cfg, today):
+def plan_without_tracker(reader, cfg, today, waiting):
     """What plan returns, for a config with no tracker: GitHub alone, whose only drift is issue_left_open."""
-    items, bodies, pr_states = read_github(reader, cfg, decisions={}, observed={}, tickets={}, today=today)
+    items, bodies, pr_states = read_github(reader, cfg, decisions={}, observed={}, tickets={}, today=today,
+                                           waiting=waiting)
     drifts = sorted(model.issues_left_open(cfg, items, pr_states, {}), key=lambda d: d.key)
-    observed = {"links": {}, "items": {}, "find": {}, "bodies": {}, "ai_tried": {}, "reread": [], "appended": {}}
+    observed = {"links": {}, "items": {}, "find": {}, "bodies": {}, "reread": [], "appended": {}}
     return {"items": items, "bodies": bodies, "pr_states": pr_states, "tickets": {}, "links": {},
             "drifts": drifts, "observed": observed, "complete": True, "appends": {}, "there": {d.key for d in drifts}}

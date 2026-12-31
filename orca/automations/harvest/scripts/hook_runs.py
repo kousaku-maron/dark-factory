@@ -176,7 +176,7 @@ def detect_events(cfg, found, new_keys, occurrences, decisions, observed, new_ob
                 elif mark is None and run is not None:
                     mark = "due"  # told by a run that died before observed.json; judged after its recheck
                 elif mark == "due" and harvest.hook_phase(run or {}) == harvest.DONE and run["result"].get("ok"):
-                    ev = drift_events.event(cfg, found, d, new_observed)
+                    ev = drift_events.event(cfg, found, d, observed.get("ai_tried") or {})
                     ev.update(action=harvest.NOTIFY, reason=DETECT_REMAINS,
                               hook_run={"run": rid, "hook": hook.name, "result": run["result"]})
                     events.append(ev)
