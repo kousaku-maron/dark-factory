@@ -111,18 +111,29 @@ exits 0 "$SANDBOX/built" help
 echo "test-dark-factory: setup passed."
 
 ran_at() { sed -n 's/^{"ran_at_seconds":\([0-9]*\).*/\1/p' "$HOME_FOLDER/state.json" 2>/dev/null || true; }
-run_one_turn() {
-  local before tries=0
-  before="$(ran_at)"
+start_server() {
   : >"$CALLS"
   sleep 1
   "$COMMAND" serve 2>"$SANDBOX/serve.log" &
   server=$!
-  while [[ "$(ran_at)" == "$before" ]]; do
+}
+wait_for() { # wait_for WHAT COMMAND...
+  local what="$1" tries=0
+  shift
+  until "$@"; do
     tries=$((tries + 1))
-    [[ "$tries" -le 100 ]] || fail "the server made no turn in 10 s: $(cat "$SANDBOX/serve.log")"
+    [[ "$tries" -le 100 ]] || fail "not in 10 s: $what: $(cat "$SANDBOX/serve.log")"
     sleep 0.1
   done
+}
+# The server asks the boxes by name, so a turn is over when it has saved the one station of the box zz-last.
+last_read() { sed -n 's/.*"read_at_seconds":\([0-9]*\).*/\1/p' "$HOME_FOLDER/factories/zz-last/jobs.json" 2>/dev/null || true; }
+turn_is_over() { [[ "$(last_read)" != "$1" ]]; }
+run_one_turn() {
+  local before
+  before="$(last_read)"
+  start_server
+  wait_for "a whole turn of the server" turn_is_over "$before"
   stop_server
 }
 config() { echo "$HOME_FOLDER/factories/$1/config.yaml"; }
@@ -140,7 +151,7 @@ for station in aerosmith moody-blues crazy-diamond harvest; do
   mkdir "$SCRIPTS/$station"
   echo '{"max_workers": 4, "jobs": []}' >"$SCRIPTS/$station/jobs.json"
   cat >"$SCRIPTS/$station/jobs.py" <<'FAKE'
-import os, signal, sys
+import os, signal, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(here, "../../calls"), "a") as calls:
@@ -160,13 +171,21 @@ if "take" in sys.argv:
         sys.exit(3)
 elif is_set("broken"):
     sys.exit("Traceback:\nthe state is broken")
+elif is_set("hangs"):
+    while is_set("hangs"):
+        time.sleep(0.05)
 else:
     print(open(os.path.join(here, "jobs.json")).read())
 FAKE
 done
+mkdir -p "$HOME/.orca/bots/last/scripts/harvest"
+echo '{"id": "last"}' >"$HOME/.orca/bots/last/bot.json"
+echo "print('{\"max_workers\": 4, \"jobs\": []}')" >"$HOME/.orca/bots/last/scripts/harvest/jobs.py"
 exits 0 "$COMMAND" status
 says "The server never ran."
 says "Fix: $COMMAND setup"
+exits 0 "$COMMAND" factory add OWNER/zz-last --bot bot:last
+printf 'repository: OWNER/zz-last\nbot: "bot:last"\nstations:\n  harvest:\n' >"$(config zz-last)"
 exits 0 "$COMMAND" factory add OWNER/my-app --bot bot:abc
 says "$(config my-app)"
 says "It is paused: no job is handed out."
@@ -388,10 +407,38 @@ next 1
 run_one_turn
 next 1
 equal "the takes of a job without a repository" "$(grep ' take ' "$BOT_HOME/calls")" "harvest --home $BOT_HOME take tell in $BOT_HOME"
+equal "the scans of a station that two boxes share" "$(grep -c '^harvest .* scan' "$BOT_HOME/calls")" 1
 exits 0 "$COMMAND" pause second
 exits 0 "$COMMAND" pause second
 says "second is paused"
+rm "$BOT_HOME/calls"
+run_one_turn
+equal "the scans of a station when one of its two boxes runs" "$(grep '^harvest ' "$BOT_HOME/calls")" "harvest --home $BOT_HOME scan in $BOT_HOME"
+exits 0 "$COMMAND" pause my-app
+rm "$BOT_HOME/calls"
+run_one_turn
+equal "the scans of a station when both its boxes are paused" "$(grep '^harvest ' "$BOT_HOME/calls")" "harvest --home $BOT_HOME scan --look in $BOT_HOME"
+exits 0 "$COMMAND" resume my-app
 exits 0 "$COMMAND" factory remove second
+
+# aerosmith is asked first and answers. crazy-diamond, two stations later, does not.
+write_jobs harvest
+run_one_turn
+write_jobs aerosmith "$(job fix 70 ready)"
+rm -f "$HOME_FOLDER/handed.json" "$BOT_HOME/calls"
+touch "$SCRIPTS/crazy-diamond/hangs"
+before="$(ran_at)"
+is_asked() { grep -q "^$1 .* scan" "$BOT_HOME/calls" 2>/dev/null; }
+start_server
+wait_for "a question to the station that does not answer" is_asked crazy-diamond
+[[ "$(ran_at)" -gt "$before" ]] || fail "status does not see that the server runs while a station does not answer: $before, then $(ran_at)"
+next 0
+says "in this order: /aerosmith"
+rm "$SCRIPTS/crazy-diamond/hangs"
+stop_server
+write_jobs aerosmith
+run_one_turn
+echo "test-dark-factory: a station that does not answer holds up no other passed."
 
 echo '[{"bot": ' >"$HOME_FOLDER/handed.json"
 next 1
