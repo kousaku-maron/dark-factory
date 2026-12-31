@@ -201,7 +201,7 @@ An agent that dies after it told something and before it said so leaves it to th
 |---|---|---|
 | `merge.draft`, `merge.review`, `merge.approved` | `auto`, `ask`, `ask` | Whether a new task joins the goal's open bundle, or the open goal PR, by itself (`auto`) or after you answer (`ask`), by its PR's state ([Adding to an open PR](#adding-to-an-open-pr)) |
 | `post_fix_comments` | `false` | When a bundle adds to a PR that was already open, comment on it once per issue it fixes, with a link to the lines that fix it and the reason. The run that opens a PR posts none |
-| `max_parallel_workers` | 2 | How many bundle workers run at once. While the limit is reached, bundles wait as queued and start oldest first on the next run after a worker finishes. `workers` in `pending.json` shows how many are running, how many are waiting, and how many have a free slot now, or 0 while they wait for room on the machine. The workers start one at a time |
+| `max_parallel_workers` | 2 | How many bundle workers run at once. While the limit is reached, bundles wait as queued and start oldest first on the next run after a worker finishes, but a bundle [that the factory chose](#let-the-factory-start-the-work) starts before older ones. `workers` in `pending.json` shows how many are running, how many are waiting, and how many have a free slot now, or 0 while they wait for room on the machine. The workers start one at a time |
 | `notion.assignee_user_id` | none | Take only the tickets assigned to this person, a Notion user ID. Needs `notion.assignee_property`, the name of the person property. Without it, the bot takes the tickets of everybody and nobody, and does not read `notion.assignee_property` ([Take the tickets of everybody](#take-the-tickets-of-everybody)) |
 | `notion.url_properties` | none | Properties whose values are read for issue URLs, besides the body |
 | `notion.include` | none | A list of values per property name. Picks up only tickets that have one of the listed values in every property given |
@@ -352,7 +352,7 @@ python3 scripts/aerosmith/jobs.py --home . take <id>...  # writes pending.json f
 - `scan` never writes `pending.json` and does not look at the load of the machine. Changes and events that it finds once stay in `state.json` (`untold`) until `take` hands them to an agent, or until the precheck does when you turn the Automation back on.
 - `take` exits 3, says why, and changes nothing when one of the jobs cannot start any more: an agent is at work, no worker slot is free, or the job is gone.
 - A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent puts `stop.json` on its Orca item.
-- `pending.json` has no bundle ids. The agent of a batch also starts older queued bundles, as long as a slot is free and the machine has room.
+- `take` writes the ids of the bundles of the chosen repairs in `first` of `pending.json`, also of a bundle that the agent has yet to make. `state.py next` starts these first. After them, the agent also starts the other queued bundles, oldest first, as long as a slot is free and the machine has room. The precheck leaves `first` empty.
 
 ## Replace the adapter
 

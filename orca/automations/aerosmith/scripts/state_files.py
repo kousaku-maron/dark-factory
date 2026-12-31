@@ -24,6 +24,12 @@ def read_json(path, default=None):
         return default
 
 
+def chosen_bundles(state):
+    """The ids of the bundles that `jobs.py take` chose for the agent at work, which start before older ones. That agent
+    claimed its batch, unless another batch replaced it because the agent took over an hour."""
+    return (read_json(state.processing) or read_json(state.pending) or {}).get("first", [])
+
+
 def utcnow():
     return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
 

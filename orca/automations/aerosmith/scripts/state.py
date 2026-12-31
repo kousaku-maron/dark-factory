@@ -26,7 +26,8 @@
     state.py [--home DIR] answer <goal> merge|new        the owner's answer to a route's ask (goal: pr#N, a
                                                          ticket id, or an issue's OWNER/REPO#N): join that PR,
                                                          or make a new bundle and PR
-    state.py [--home DIR] next [--agent ID]              starts the oldest queued bundle if a slot is free and
+    state.py [--home DIR] next [--agent ID]              starts the oldest queued bundle, but one that jobs.py
+                                                         take chose before any other, if a slot is free and
                                                          machine_gate.py says that a worker may start; waits up to
                                                          90 seconds while another one has only just started
     state.py [--home DIR] started <bundle> --run R --dispatch D [--item N]
@@ -381,7 +382,7 @@ def bundle_view(ledger, bid):
 
 
 def next_bundle(home, state, agent=None):
-    """Marks the oldest bundle that can start running, and prints it. Exit 1, with why on stderr, when none can start.
+    """Marks the bundle that starts next running, and prints it. Exit 1, with why on stderr, when none can start.
     What GitHub has of the work on an issue is read without the lock, so nothing starts when the queue changed meanwhile.
     fix_comments says whether `done` will comment on the fixes, which the worker then reports."""
     cfg = aerosmith.load_config(home)
@@ -389,7 +390,7 @@ def next_bundle(home, state, agent=None):
     limit = cfg.max_parallel_workers
     wait_for_turn(cfg, state)
     try:
-        known, branch = own_work_on_first(cfg, work_ledger.read_ledger(state))
+        known, branch = own_work_on_first(cfg, work_ledger.read_ledger(state), state_files.chosen_bundles(state))
     except github.GhError as e:
         return fail(f"nothing was started: cannot read what GitHub has of the work: {e}")
     with state_writer.locked(state) as writer:  # after the resolve: agy takes seconds, and others write meanwhile
@@ -400,7 +401,7 @@ def next_bundle(home, state, agent=None):
             return fail("no bundle is queued")
         if len(running) >= limit:
             return fail(f"all {limit} worker slots are busy; {len(queued)} queued")
-        startable = routing.startable_bundles(ledger)
+        startable = routing.startable_bundles(ledger, state_files.chosen_bundles(state))
         if not startable:
             return fail(f"{len(queued)} queued: a running worker has the PR of each"
                         + (", or a PR for another issue with its title is open"
@@ -421,12 +422,12 @@ def next_bundle(home, state, agent=None):
                      **worker_launch))
 
 
-def own_work_on_first(cfg, ledger):
+def own_work_on_first(cfg, ledger, chosen):
     """(the id of the first startable bundle, the own_work.NextBranch of its issue), or (None, None) when there is nothing
     to read: no slot is free, no bundle can start, or it is of a ticket or has its PR."""
     if len(work_ledger.bundles(ledger, (work_ledger.RUNNING,))) >= cfg.max_parallel_workers:
         return None, None
-    for bid, b in routing.startable_bundles(ledger)[:1]:
+    for bid, b in routing.startable_bundles(ledger, chosen)[:1]:
         tid = work_ledger.issue_of(ledger, b)
         if tid and not b["pr"]:
             others = {routing.pr_number(other) for _, other in

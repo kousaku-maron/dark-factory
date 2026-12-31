@@ -77,7 +77,8 @@ class Factory:
                 return json.load(f)
 
     def take_all(self):
-        """Takes every job that can start, and checks that the batch is the one of precheck.py. Returns their ids."""
+        """Takes every job that can start, and checks that the batch is the one of precheck.py, which chooses no bundle to
+        start first. Returns their ids."""
         expected = self.batch_of_precheck()
         ready = [jid for jid, state in self.states().items() if state == "ready"]
         if not ready:
@@ -88,6 +89,7 @@ class Factory:
         got = self.state_file("pending.json")
         for batch in (got, expected):
             batch["generated_at"] = None
+        self.assertEqual((len(got.pop("first")), expected.pop("first")), (sum("repair" in jid for jid in ready), []))
         self.assertEqual(got, expected)
         return ready
 

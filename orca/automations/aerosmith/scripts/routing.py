@@ -117,13 +117,15 @@ def route_plans(cfg, ledger):
     return [p for p in plans if p["tasks"]] + awaiting_target(ledger)
 
 
-def startable_bundles(ledger):
-    """The queued bundles, oldest first, but those whose PR a running worker has: a repair's PR may also be the goal
-    PR of a defect it caused, and two workers on one branch would push over each other. Nor one that would open a PR for a
-    bot's issue while a bundle for another issue with its title is running or has its PR open: that PR may fix both."""
+def startable_bundles(ledger, first=()):
+    """The queued bundles that can start, in the order they start: those with an id in `first`, then the others, each
+    oldest first. Without those whose PR a running worker has: a repair's PR may also be the goal PR of a defect it
+    caused, and two workers on one branch would push over each other. Nor one that would open a PR for a bot's issue
+    while a bundle for another issue with its title is running or has its PR open: that PR may fix both."""
     busy = {pr_number(b) for _, b in work_ledger.bundles(ledger, (work_ledger.RUNNING,))} - {None}
-    return [(bid, b) for bid, b in work_ledger.bundles(ledger, (work_ledger.QUEUED,))
-            if pr_number(b) not in busy and (b["pr"] or not title_is_busy(ledger, work_ledger.issue_of(ledger, b)))]
+    found = [(bid, b) for bid, b in work_ledger.bundles(ledger, (work_ledger.QUEUED,))
+             if pr_number(b) not in busy and (b["pr"] or not title_is_busy(ledger, work_ledger.issue_of(ledger, b)))]
+    return sorted(found, key=lambda kv: kv[0] not in first)
 
 
 def title_is_busy(ledger, tid):
