@@ -602,6 +602,21 @@ says "Recommend \`timeout: 4s\` for harvest"
 silent_on "Run these skills"
 next 1
 
+# The owner sets a longer timeout before the bot hears of the short one.
+write_jobs harvest
+set_harvest "timeout: 1s"
+run_one_turn
+exits 0 "$COMMAND" job next --bot bot:abc --peek
+says "harvest did not answer within 1 s"
+set_harvest "timeout: 20s"
+exits 1 "$COMMAND" job next --bot bot:abc --peek
+run_one_turn
+exits 0 "$COMMAND" status my-app
+silent_on "the jobs of harvest cannot be read"
+exits 1 "$COMMAND" job next --bot bot:abc --peek
+next 1
+write_jobs harvest "$TELL"
+
 rm -f "$SCRIPTS/harvest/asking" "$SCRIPTS/harvest/asked-twice" "$BOT_HOME/calls"
 set_harvest "every: 1s, timeout: 20s"
 start_server
