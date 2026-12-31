@@ -1,11 +1,11 @@
 """Whether aerosmith takes an issue, and why not: whose words an AI worker may follow. In doubt, it does not take one.
 
     names = trusted(authors, viewer)
-    verdict = judge(issue, closers, mentions, names, account(assignee, viewer))
+    verdict = judge(issue, closers, mentions, names, account(assignee, viewer), skip_titles)
 
-authors are what orca/lib/pr_authors.py parsed, assignee is written like one of them or "" for none, and viewer is
-the user gh is logged in as. Whether somebody changed an issue later is not looked at: only people with write access can
-change the issue of another, and they are trusted.
+authors are what orca/lib/pr_authors.py parsed, assignee is written like one of them or "" for none, viewer is the
+user gh is logged in as, and skip_titles are the exact titles of issues not to take. Whether somebody changed an
+issue later is not looked at: only people with write access can change the issue of another, and they are trusted.
 
 It reads nothing itself. It takes the GraphQL nodes as GitHub gives them, read with the *_FIELDS below, and indexes them,
 so that a query that lost a field raises KeyError here instead of trusting somebody. Python standard library only.
@@ -25,7 +25,8 @@ PULL_FIELDS = f"url state body author {ACTOR} repository {{ nameWithOwner }} hea
 
 TAKE, WAIT, IGNORE = "take", "wait", "ignore"
 # Why an issue is not taken. UNLISTED: its author is not listed.
-UNLISTED, CLOSED, UNASSIGNED, PULL_OPEN = "unlisted", "closed", "unassigned", "pull_open"
+UNLISTED, SKIPPED_TITLE = "unlisted", "skipped_title"
+CLOSED, UNASSIGNED, PULL_OPEN = "closed", "unassigned", "pull_open"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -62,11 +63,13 @@ def _is_assigned(issue, assignee):
     return actors is not None and any(is_listed(actor, {assignee}) for actor in actors["nodes"] or ())
 
 
-def judge(issue, closers, mentions, names, assignee):
+def judge(issue, closers, mentions, names, assignee, skip_titles):
     """closers are the pull requests that GitHub links as closing the issue, mentions those whose text names it.
     With "" as the assignee, it does not matter who is assigned."""
     if not is_listed(issue["author"], names):
         return Verdict(IGNORE, (UNLISTED,))
+    if issue["title"] in skip_titles:
+        return Verdict(IGNORE, (SKIPPED_TITLE,))
     repository = issue["repository"]["nameWithOwner"]
     key = f"{repository}#{issue['number']}".lower()
     pulls = [p["url"] for p in closers if _counts(p, repository, names)]

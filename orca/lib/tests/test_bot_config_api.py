@@ -1800,8 +1800,8 @@ class AerosmithSourceApiTest(BotConfigApiFixtureTest):
         "jev.api_key_file", "max_parallel_workers", "post_fix_comments", "notion.exclude_statuses",
         "notion.url_properties", "notion.data_source_id", "notion.assignee_user_id", "adapter", "state_dir"]
     GITHUB_KEYS = [
-        "source", "repository", "issues.authors", "issues.assignee", "merge.draft", "merge.review", "merge.approved",
-        "max_parallel_workers", "post_fix_comments", "state_dir"]
+        "source", "repository", "issues.authors", "issues.assignee", "issues.skip_titles", "merge.draft", "merge.review",
+        "merge.approved", "max_parallel_workers", "post_fix_comments", "state_dir"]
 
     def setUp(self) -> None:
         super().setUp()
@@ -1862,6 +1862,21 @@ class AerosmithSourceApiTest(BotConfigApiFixtureTest):
         self.assertEqual(self.entry()["settings"]["issues.assignee"], "octocat")
         self.save({"issues.assignee": ""})
         self.assertEqual(self.entry()["settings"]["issues.assignee"], "")
+
+    def test_the_titles_to_skip_stay_as_written_until_they_are_saved(self) -> None:
+        written = AEROSMITH_GITHUB_SAMPLE.replace(
+            "max_parallel_workers: 1\n",
+            "  skip_titles:  # notices\n    - Nightly report   # nothing to fix\n    - 'Weekly: summary'\n"
+            "max_parallel_workers: 1\n")
+        _write(self.path, written)
+        self.assertEqual(self.entry()["settings"]["issues.skip_titles"], ["Nightly report", "Weekly: summary"])
+        self.save({"max_parallel_workers": 3})
+        self.assertEqual(_read(self.path), written.replace("max_parallel_workers: 1", "max_parallel_workers: 3"))
+
+        titles = ["Report: build, test, and deploy", "Nightly report"]
+        self.save({"issues.skip_titles": titles})
+        self.assertEqual(self.entry()["settings"]["issues.skip_titles"], titles)
+        self.assertEqual(parse_yaml(_read(self.path))["issues"]["skip_titles"], titles)
 
     def test_github_refuses_the_settings_of_notion(self) -> None:
         _write(self.path, AEROSMITH_GITHUB_SAMPLE)

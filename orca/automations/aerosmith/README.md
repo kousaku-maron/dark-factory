@@ -282,17 +282,19 @@ Once the bot has recorded or stopped an issue, the list shows it as one that is 
 | `source` | `notion` | `github` takes the issues of `repository`. `codex`, `notion`, `jev`, and `adapter` are then config errors |
 | `issues.authors` | `"@me"` alone | Whose issues are taken: `"@me"` (the `gh` user), a GitHub login, or a bot's login with `[bot]` |
 | `issues.assignee` | none | Take only the issues assigned to this account: one, written like those of `issues.authors`. Without it, it does not matter who is assigned |
+| `issues.skip_titles` | none | A list of titles. An issue whose whole title is the same as one of them, also in upper and lower case, is not taken |
 | `merge.*` | `auto` | When a worker fixed only a part, the next one goes on in the same PR without a question |
 | `labels` | the four of [Labels](#labels) and `maintenance` | `maintenance` has the `action` `repair`: a defect that no screen shows. `feature` and `verification` have `skip`: the issue is only recorded. When you write `labels`, only the labels you write are used |
 
 Bot Config shows these settings in place of the ones of Notion. Choosing `github` there in a bot that has not run yet, such as one with the example config, turns `codex`, `notion`, `jev`, and `adapter` into comments. To choose `notion`, first write `codex` and `notion` in the file.
 
-The other settings are as above. An issue is taken when it is open, its author is listed, it is assigned to the account in `issues.assignee` if you set one (to others too is fine), and no open PR of anybody else closes it or says `Part of #N`. While one of these does not hold, the bot leaves the issue alone, also when it already waits for a worker; a worker at work is told.
+The other settings are as above. An issue is taken when it is open, its author is listed, its title is not in `issues.skip_titles`, it is assigned to the account in `issues.assignee` if you set one (to others too is fine), and no open PR of anybody else closes it or says `Part of #N`. While one of these does not hold, the bot leaves the issue alone, also when it already waits for a worker; a worker at work is told.
 
 In a public repository, leave `issues.authors` at `"@me"` alone, because anybody can open an issue there, and a listed bot may pass on their words.
 
 - **Whose text is followed.** The agent and the workers read only issues and comments by listed authors. Later changes to them are not checked, because only people with write access to the repository can change what somebody else wrote. A listed bot must not copy text of other people into its issues.
 - **An issue of a bot**, such as one CI opens when a test fails, is always a `repair`. With `issues.assignee`, it too must be assigned, for example by the workflow that opens it. Its PR says `Part of #N`, and the bot that opened the issue closes it when it sees the fix. The PR for an issue of a person closes it (`Closes #N`).
+- **A notice of a listed bot that asks for no fix** stays out when its title is in `issues.skip_titles`. When that title changes, the setting no longer matches and aerosmith takes the notice, so change both together. In this repository, `.github/scripts/main-alert.sh` holds the titles.
 - **The PR is ready for review, not a draft**, so the repository's own auto-merge may merge it with nobody reading it.
 - **When the fix did not hold**, the issue gets one more PR: once its bot comments on it after the merge, or once somebody opens it again.
 - **The bot stops and asks you** on an Orca item when an issue came back twice, two workers did not finish it, three workers did no work on it, three starts got no worker, or two PRs in seven days were for a bot's issues with the same title. `state.py reopen-task` tries again. It writes nothing on the issue.

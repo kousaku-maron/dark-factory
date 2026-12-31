@@ -12,6 +12,7 @@ BUNDLE, SECOND = f"{ONE}-b1", f"{ONE}-b2"
 OWNER, CI, STRANGER = ["User", "owner"], ["Bot", "github-actions"], ["User", "stranger"]
 LATER = "2026-12-10T10:30:00Z"
 STRANGE = "words-of-a-stranger"
+NOTICE = "Nightly report"
 
 
 class Repository(GitHubHome):
@@ -122,7 +123,8 @@ class FromTheIssueToItsEnd(Repository):
 
 
 class WhichIssues(Repository):
-    OWNERS = github_config(issues={"authors": ['"@me"', '"github-actions[bot]"'], "assignee": "@me"})
+    OWNERS = github_config(issues={"authors": ['"@me"', '"github-actions[bot]"'], "assignee": "@me",
+                                   "skip_titles": [f'"{NOTICE}"']})
 
     def test_one_that_is_not_to_be_taken_stays_out(self):
         for name, fields in {"a stranger's": {"author": STRANGER}, "another bot's": {"author": ["Bot", "another"]},
@@ -137,6 +139,16 @@ class WhichIssues(Repository):
         self.assertIsNone(self.tick())
         self.edit_pr(pr(50), state="CLOSED")
         self.assertEqual(self.tick()["route"], [ONE], "nobody works on it now")
+
+    def test_one_with_a_title_to_skip_is_not_taken(self):
+        self.write_config(self.OWNERS)
+        self.open_issue(title=NOTICE, assigned=[OWNER])
+        self.open_issue(2, title=f"{NOTICE}: tests fail", assigned=[OWNER])
+        self.assertEqual(self.tick()["route"], [key(2)])
+        self.assertEqual(list(self.known()), [key(2)])
+        listed = self.list_issues()
+        self.assertIn(f"#1 拾わない（題名が issues.skip_titles にある） | github-actions[bot] | {NOTICE}", listed)
+        self.assertIn(f"#2 拾う | github-actions[bot] | {NOTICE}: tests fail", listed)
 
     def test_a_skipped_one_stays_skipped(self):
         self.open_issue(author=OWNER)
@@ -173,8 +185,18 @@ class WhichIssues(Repository):
         self.tick()
         self.assertEqual(self.begin("w1")["bundle"], SECOND)
 
+    def test_one_that_waits_and_gets_a_title_to_skip_leaves_the_queue(self):
+        self.write_config(self.OWNERS)
+        self.open_issue(assigned=[OWNER])
+        self.tick()
+        self.edit_issue(1, title=NOTICE)
+        self.assertIsNone(self.tick())
+        self.assertEqual((self.tasks(), self.bundle()["state"]), ({ONE: "open"}, "stopped"))
+        self.assertEqual(self.run_script("state.py", "next").returncode, 1)
+
     def test_a_worker_at_work_is_told_once(self):
         for name, changes, reason in (("not assigned", {"assigned": []}, "アサインされていない"),
+                                      ("a title to skip", {"title": NOTICE}, "題名が issues.skip_titles にある"),
                                       ("closed", {"state": "CLOSED"}, "the issue is closed")):
             with self.subTest(name):
                 self.write_config(self.OWNERS)
@@ -272,6 +294,9 @@ class TheConfig(Repository):
         self.stops("issues.authors: ", "issues.labels: unknown key")
         self.write_config(github_config(issues={"assignee": "some one"}))
         self.stops("issues.assignee: must be ")
+        for value, shown in ((NOTICE, repr(NOTICE)), ([f'"{NOTICE}"', '""'], repr([NOTICE, ""]))):
+            self.write_config(github_config(issues={"skip_titles": value}))
+            self.stops("issues.skip_titles: must be ", shown)
 
     def test_only_the_owners_issues_are_taken_by_default(self):
         config = github_config()

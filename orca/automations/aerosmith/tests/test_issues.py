@@ -396,20 +396,20 @@ class IncompleteAnswers(Issues):
 
     def test_the_judgment_alone_ignores_an_unlisted_author(self):
         names = issue_trust.trusted(("@me",), "owner")
-        self.assertEqual(issue_trust.judge({"author": STRANGER}, [], [], names, "owner"),
+        self.assertEqual(issue_trust.judge({"author": STRANGER}, [], [], names, "owner", ()),
                          issue_trust.Verdict(issue_trust.IGNORE, (issue_trust.UNLISTED,)))
 
     def test_a_query_that_lost_a_field_trusts_nobody(self):
         names = issue_trust.trusted(("@me",), "owner")
         whole = issue(1, assignedActors={"nodes": [OWNER]})
         fork = pull(7, STRANGER, head=FORK)
-        self.assertEqual(issue_trust.judge(whole, [fork], [fork], names, "owner").action, issue_trust.TAKE)
-        for field in ("number", "state", "author", "repository", "assignedActors"):
+        self.assertEqual(issue_trust.judge(whole, [fork], [fork], names, "owner", ()).action, issue_trust.TAKE)
+        for field in ("number", "state", "title", "author", "repository", "assignedActors"):
             with self.subTest(field), self.assertRaises(KeyError):
-                issue_trust.judge({k: v for k, v in whole.items() if k != field}, [], [], names, "owner")
+                issue_trust.judge({k: v for k, v in whole.items() if k != field}, [], [], names, "owner", ())
         for field in ("state", "author", "repository", "headRepository"):
             with self.subTest(pull=field), self.assertRaises(KeyError):
-                issue_trust.judge(whole, [{k: v for k, v in fork.items() if k != field}], [], names, "owner")
+                issue_trust.judge(whole, [{k: v for k, v in fork.items() if k != field}], [], names, "owner", ())
 
 
 class Names(Issues):

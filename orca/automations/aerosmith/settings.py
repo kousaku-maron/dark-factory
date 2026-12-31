@@ -47,6 +47,14 @@ ASSIGNEE_FIELD = SettingFieldSpec(
     pattern=pr_authors.AUTHOR_PATTERN,
 )
 
+SKIP_TITLES_FIELD = SettingFieldSpec(
+    key="issues.skip_titles",
+    label="拾わない題名（完全一致）",
+    group="issues",
+    field_type="string_list",
+    default=(),
+)
+
 JEV_FIELDS = (
     SettingFieldSpec(
         key="jev.enabled",
@@ -122,7 +130,7 @@ def fields_of(source: str) -> tuple[SettingFieldSpec, ...]:
             default="",
             required=True,
         ),
-        *(() if on_notion else (AUTHORS_FIELD, ASSIGNEE_FIELD)),
+        *(() if on_notion else (AUTHORS_FIELD, ASSIGNEE_FIELD, SKIP_TITLES_FIELD)),
         *(
             SettingFieldSpec(
                 key=f"merge.{state}",

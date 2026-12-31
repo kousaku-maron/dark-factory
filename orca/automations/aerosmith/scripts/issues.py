@@ -8,10 +8,11 @@
 
 --author is a GitHub login, a bot's login with "[bot]", or "@me" (the default), the user gh is logged in as. --assignee is
 written the same and names who an issue must be assigned to; without it, it does not matter who is assigned. --home takes
-the repository, the authors, and the assignee from the config of that bot, and leaves out the PRs that the bot itself has
-for an issue, which are no reason to wait. `list` prints a line per open issue of these authors, and only counts those of
-anybody else. With --home it also says which of them the bot only recorded or stopped, and why. `read` prints one issue
-with the comments of these authors, and only counts the others. scripts/issue_trust.py judges.
+the repository, the authors, the assignee, and the titles to skip from the config of that bot, and leaves out the PRs that
+the bot itself has for an issue, which are no reason to wait. With --repository no title is skipped. `list` prints a
+line per open issue of these authors, and only counts those of anybody else. With --home it also says which of them the
+bot only recorded or stopped, and why. `read` prints one issue with the comments of these authors, and only counts the
+others. scripts/issue_trust.py judges.
 
 Exit codes: 0 the list is printed, or the issue may be taken; 1 the issue is not one to take; 2 usage or config; 3 GitHub
 gave no complete answer: why is on stderr, and stdout is empty. Python standard library only.
@@ -33,6 +34,7 @@ from pr_authors import AUTHOR_PATTERN, parse_authors
 _ACTIONS = {issue_trust.TAKE: "拾う", issue_trust.WAIT: "待つ", issue_trust.IGNORE: "拾わない"}
 _REASONS = {
     issue_trust.UNLISTED: "作者が一覧にない",
+    issue_trust.SKIPPED_TITLE: "題名が issues.skip_titles にある",
     issue_trust.CLOSED: "閉じている",
     issue_trust.UNASSIGNED: "設定した担当者にアサインされていない",
     issue_trust.PULL_OPEN: "開いた PR がある",
@@ -123,7 +125,7 @@ def _all_pages(read_page):
 
 # ---------------------------------------------------------------- the verdict
 
-def judged(repository, number, names, assignee, own=frozenset()):
+def judged(repository, number, names, assignee, skip_titles, own=frozenset()):
     """(the issue, its issue_trust.Verdict). own are the numbers of the bot's own PRs for it, as own_pulls gives them."""
     def of_others(pulls):
         return [p for p in pulls if github.pr_number(p["url"]) not in own
@@ -131,7 +133,7 @@ def judged(repository, number, names, assignee, own=frozenset()):
 
     issue = repository.issue(number, issue_trust.ISSUE_FIELDS)
     return issue, issue_trust.judge(issue, of_others(repository.closers(number)), of_others(repository.mentions(number)),
-                                    names, assignee)
+                                    names, assignee, skip_titles)
 
 
 def own_pulls(repository, ledger, tid, viewer):
@@ -166,12 +168,12 @@ def reasons_text(verdict):
 
 # ---------------------------------------------------------------- commands
 
-def list_issues(repository, names, assignee, own, put_aside):
+def list_issues(repository, names, assignee, skip_titles, own, put_aside):
     found = repository.open_issues()
     listed = [i["number"] for i in found if issue_trust.is_listed(i["author"], names)]
     lines, counts = [], collections.Counter()
     for number in listed:
-        issue, verdict = judged(repository, number, names, assignee, own(number))
+        issue, verdict = judged(repository, number, names, assignee, skip_titles, own(number))
         aside = put_aside(number)
         counts[issue_trust.IGNORE if aside else verdict.action] += 1
         lines.append(_line(issue, verdict, aside))
@@ -181,12 +183,12 @@ def list_issues(repository, names, assignee, own, put_aside):
     return 0
 
 
-def read_issue(repository, number, names, assignee, own):
+def read_issue(repository, number, names, assignee, skip_titles, own):
     # The author alone comes first, so that the text of somebody who is not listed is not even asked for.
     if not issue_trust.is_listed(repository.issue(number, f"author {issue_trust.ACTOR}")["author"], names):
         print(_head(number, issue_trust.Verdict(issue_trust.IGNORE, (issue_trust.UNLISTED,))))
         return 1
-    issue, verdict = judged(repository, number, names, assignee, own(number))
+    issue, verdict = judged(repository, number, names, assignee, skip_titles, own(number))
     comments = repository.comments(number)
     shown = [c for c in comments if issue_trust.is_listed(c["author"], names)]
     parts = [_line(issue, verdict), issue["body"]]
@@ -230,7 +232,8 @@ def main(argv):
     common = argparse.ArgumentParser(add_help=False)
     where = common.add_mutually_exclusive_group(required=True)
     where.add_argument("--repository", type=_repository, metavar="OWNER/REPO")
-    where.add_argument("--home", metavar="DIR", help="source: github を設定した bot のホーム。リポジトリ、作者、担当者は設定から取る")
+    where.add_argument("--home", metavar="DIR",
+                       help="source: github を設定した bot のホーム。リポジトリ、作者、担当者、拾わない題名は設定から取る")
     common.add_argument("--author", action="append", metavar="NAME",
                         help='信じる作者。login、"[bot]" の付いた login、"@me"（既定）のどれか。何度でも書ける')
     common.add_argument("--assignee", type=_account, metavar="NAME",
@@ -240,7 +243,7 @@ def main(argv):
     commands.add_parser("read", parents=[common], help="1件の issue を、信じる作者のコメントと出す").add_argument(
         "number", type=_number)
     args = parser.parse_args(argv)
-    problems = []
+    problems, skip_titles = [], ()
     authors, ledger = parse_authors(args.author, problems), work_ledger.empty_ledger(aerosmith.GITHUB)
     if args.home:
         if args.author or args.assignee:
@@ -252,6 +255,7 @@ def main(argv):
         if cfg.source != aerosmith.GITHUB:
             parser.error("--home の bot の設定が source: github ではない")
         args.repository, authors, args.assignee = Repository(cfg.repository), cfg.issue_authors, cfg.issue_assignee
+        skip_titles = cfg.issue_skip_titles
         ledger = work_ledger.read_ledger(state_files.State(cfg.state_dir)) or ledger
     if problems:
         parser.error('--author は、login、"[bot]" の付いた login、"@me" のどれか: ' + " ".join(map(repr, args.author)))
@@ -266,8 +270,9 @@ def main(argv):
             return own_pulls(args.repository, ledger, task_id(number), viewer)
 
         if args.command == "list":
-            return list_issues(args.repository, names, assignee, own, lambda n: put_aside_text(ledger, task_id(n)))
-        return read_issue(args.repository, args.number, names, assignee, own)
+            return list_issues(args.repository, names, assignee, skip_titles, own,
+                               lambda n: put_aside_text(ledger, task_id(n)))
+        return read_issue(args.repository, args.number, names, assignee, skip_titles, own)
     except github.GhError as e:
         print(f"GitHub から全部は読めなかったので、判定していない: {e}", file=sys.stderr)
         return 3

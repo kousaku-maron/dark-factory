@@ -61,7 +61,8 @@ def _take_in(cfg, ledger, now):
     to_judge = [tid for tid in listed if not work_ledger.is_put_aside(ledger, tid)]
 
     def judge(tid):
-        return issues.judged(reader, listed[tid], names, assignee, issues.own_pulls(reader, ledger, tid, viewer))
+        return issues.judged(reader, listed[tid], names, assignee, cfg.issue_skip_titles,
+                             issues.own_pulls(reader, ledger, tid, viewer))
 
     with concurrent.futures.ThreadPoolExecutor(READERS) as pool:
         found = dict(zip(to_judge, pool.map(judge, to_judge)))
