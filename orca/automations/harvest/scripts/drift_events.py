@@ -35,7 +35,12 @@ def subject(found, drift):
     return item.url if item else ""
 
 
-def event(cfg, found, drift, observed, fix=None):
+def tried(events):
+    """{item key: the hash of its body} of the items these events ask the agent to look for a ticket for (ai_try)."""
+    return {item["key"]: item["body_hash"] for ev in events for item in ev.get("items", ()) if "body_hash" in item}
+
+
+def event(cfg, found, drift, ai_tried, fix=None):
     ev = drift_view(found, drift)
     ev["action"] = cfg.actions[drift.kind]
     if fix:
@@ -55,9 +60,8 @@ def event(cfg, found, drift, observed, fix=None):
     if drift.kind in AI_KINDS:
         key = drift.items[0]
         it = found["items"][key]
-        if observed["ai_tried"].get(key) != it.body_hash:
+        if ai_tried.get(key) != it.body_hash:
             ev["ai_try"] = True
-            ev["items"][0]["body"] = found["bodies"].get(key, "")[:BODY_CHARS]
-            observed["ai_tried"][key] = it.body_hash
+            ev["items"][0].update(body=found["bodies"].get(key, "")[:BODY_CHARS], body_hash=it.body_hash)
     ev["reason"] = "new"
     return ev

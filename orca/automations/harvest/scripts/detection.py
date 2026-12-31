@@ -137,7 +137,7 @@ def detect(home, cfg, state, mode, seen, told):
             continue  # its detect hooks run in place of telling the owner (detect_events)
         if seen is not None and ((d.key in new_keys and cfg.actions[d.kind] != harvest.IGNORE)
                                  or (fix and (fix.not_fixed or fix.outdated))):
-            events.append(drift_events.event(cfg, found, d, new_observed, fix))
+            events.append(drift_events.event(cfg, found, d, observed.get("ai_tried") or {}, fix))
             if fix and events[-1]["action"] == harvest.ASK:
                 fix.asked, fix.since = True, read_by
     new_observed["statuses"] = status_fixes.next_statuses(found, observed.get("statuses") or {}, records, read_at)
@@ -193,11 +193,12 @@ def told_again(stale, fresh):
     return [e for e in {e["key"]: e for e in stale}.values() if e["key"] not in keys] + fresh
 
 
-def save(writer, result, events=(), tell=None):
+def save(state, writer, result, events=(), tell=None):
     """Saves what a run found. tell writes the events, when there are any, and a run that dies in between repeats events
     and never loses them. seen.json goes before observed.json: a run that dies between those two leaves the drift it
     reported in seen with the statuses of the run before, so the next run neither reports it again nor decides its cause
-    from a status that already shows the drift."""
+    from a status that already shows the drift. ai_tried is read here, since an agent may have claimed events while this run
+    read GitHub and the tracker (state.py claim)."""
     if events:
         # before the events, seen.json drops the drifts this run found gone and still leaves out the new ones: a
         # run that dies after them then tells a drift that comes back, and one that dies before them tells
@@ -208,14 +209,16 @@ def save(writer, result, events=(), tell=None):
                                drifts=dict(kept, **{k: result.seen["drifts"][k] for k in result.back})))
         tell(events)
     writer.write_seen(result.new_seen)
-    writer.write_observed(result.new_observed)
+    ai_tried = (harvest.read_json(state.observed) or {}).get("ai_tried") or {}
+    writer.write_observed(dict(result.new_observed, ai_tried={
+        k: v for k, v in ai_tried.items() if k in result.new_observed["items"]}))
 
 
-def save_baseline(writer, result):
+def save_baseline(state, writer, result):
     if not result.found["complete"]:
         print("baseline not recorded: the scope view was not read in full; the next run tries again")
         return
-    save(writer, result)
+    save(state, writer, result)
     counts = {}
     for d in result.drifts:
         counts[d.kind] = counts.get(d.kind, 0) + 1

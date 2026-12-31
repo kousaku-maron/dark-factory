@@ -451,7 +451,7 @@ UTF-8 で、1 行に 1 つの JSON オブジェクト。空行は飛ばし、知
 
 直せるステータスのずれで `set_to` のあるイベントには `cause`（[チケットのステータスを直す](#チケットのステータスを直す) の原因か、`cause_detail` 付きの `unknown`）が付き、`fix_status` が聞くときは `action` が `ask` になる。harvest が書かなかった書き込みのイベントには、理由の `not_fixed` が付き、直すという答えが間に合わなかったイベントには `answer_outdated` が付く。harvest が直したずれにはイベントがない。
 
-`ticket_missing` と `merged_without_ticket` のイベントで、その本文ではまだ AI の結びつけを試していないものには `"ai_try": true` と本文の先頭 4000 字が付く。この 2 種類には、その item だけのチケットが取る `ticket_state` と `set_to` も付く。その種類で出すフックがあるずれのイベントには、`name` と `option` を持つ `hooks` が付く。
+`ticket_missing` と `merged_without_ticket` のイベントで、その本文ではまだ AI の結びつけを試していないものには `"ai_try": true` と本文の先頭 4000 字、本文全体のハッシュの `body_hash` が付く。試したと数えるのは、エージェントがイベントを受け取ったとき。その前に消えてまた起きたずれには、もう一度 `ai_try` が付く。この 2 種類には、その item だけのチケットが取る `ticket_state` と `set_to` も付く。その種類で出すフックがあるずれのイベントには、`name` と `option` を持つ `hooks` が付く。
 
 フックの実行についてのイベントが 2 種類ある。ずれではない。
 
@@ -506,7 +506,7 @@ UTF-8 で、1 行に 1 つの JSON オブジェクト。空行は飛ばし、知
 | ファイル | 書き手 | 中身 |
 |---|---|---|
 | `decisions.json` | `ledger.py` だけ | オーナーの結びつきと `none`、AI の結びつき、オーナーが退けた AI の結びつき、ステータスを直すかのオーナーの答え（聞いたずれの `occurrence`、聞いたときのステータスと `set_to` 付き）、フックの実行（`hooks`。フック、ずれとその `occurrence` と `subject`（`answer` か `detect` の実行）か `after_write` の実行の `writes`、オーナーの補足、親の実行、始めたときのずれ（`view`）、始めた時刻と終えた時刻と結果） |
-| `observed.json` | precheck だけ | URL の結びつき、issue・PR のキャッシュ、`find_by_url` の結果、チケット本文の GitHub URL、AI が試した item、実行が見たか書いたチケットごとのステータス、ステータスの書き込み（`writes`）、送ったがまだ記録していない書き込み（`pending`）、古くなったと伝え済みのオーナーの答え（`outdated`）、エージェントに伝え済みのフックの実行（`hooks`）、伝え済みの `detect` の実行と、ok で終わった後にずれを知らせたか（`detect`）、チケットを読み直し済みの終わったフックの実行（`reread`）、チケットの本文に書いた結びつき（`appended`）、追記したので次の実行が本文を読み直すチケット（`reread_tickets`） |
+| `observed.json` | precheck。`state.py claim` は、受け取ったエージェントが結びつけを試す item を足す | URL の結びつき、issue・PR のキャッシュ、`find_by_url` の結果、チケット本文の GitHub URL、AI が試した item、実行が見たか書いたチケットごとのステータス、ステータスの書き込み（`writes`）、送ったがまだ記録していない書き込み（`pending`）、古くなったと伝え済みのオーナーの答え（`outdated`）、エージェントに伝え済みのフックの実行（`hooks`）、伝え済みの `detect` の実行と、ok で終わった後にずれを知らせたか（`detect`）、チケットを読み直し済みの終わったフックの実行（`reread`）、チケットの本文に書いた結びつき（`appended`）、追記したので次の実行が本文を読み直すチケット（`reread_tickets`） |
 | `state.lock` | `state.py`、`ledger.py`、precheck | ここにあるすべてのファイルのロック。読んで書く間だけ持つ |
 | `precheck.lock` | precheck だけ | 2 本目の precheck を動かさないためのロック。実行の間ずっと持つ |
 | `seen.json` | precheck だけ | 最後に書いた実行が読み始めた時刻（`saved_at`）、今あるずれと、それぞれの `occurrence`（ずれが現れるたびに新しくなる id）、案件の Orca item がリンクするもの（`subject`）、ステータスのずれの原因と、見つけたときのステータスと `set_to`、書くにはステータスが変わっていてはいけない時刻（`since`）、ビューを途中までしか読めなかった実行が見つけられなかったずれの `gone`（見た時刻 `at` と、`status_mismatch` がステータスの変化で消えたか `moved`） |

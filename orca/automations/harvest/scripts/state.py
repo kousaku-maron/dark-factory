@@ -2,7 +2,8 @@
 """The run state of harvest, for the Automation agent.
 
     state.py [--home DIR] claim                    pending.json -> processing.json, printed; exit 1 while there is a
-                                                   processing.json, which the precheck takes away when its agent is dead
+                                                   processing.json, which the precheck takes away when its agent is dead.
+                                                   Saves in observed.json which items the agent now looks for a ticket for
     state.py [--home DIR] release <generated_at>   deletes the processing.json that claim printed with this
                                                    generated_at; exit 1 when another claim replaced it
     state.py [--home DIR] ack-stop <since>         the owner has been told about the stop.json with this since; exit 1
@@ -14,6 +15,7 @@ import json
 import os
 import sys
 
+import drift_events
 import harvest
 import state_writer
 
@@ -31,6 +33,10 @@ def claim(state):
         writer.claim_pending()
         with open(state.processing, encoding="utf-8") as f:
             events = f.read()
+        tried = drift_events.tried(json.loads(events)["events"])
+        if tried:
+            observed = harvest.read_json(state.observed) or {}
+            writer.write_observed(dict(observed, ai_tried=dict(observed.get("ai_tried") or {}, **tried)))
     sys.stdout.write(events)
     return 0
 

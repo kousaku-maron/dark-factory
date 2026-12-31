@@ -165,6 +165,51 @@ class Cases(Factory, HookSteps, BotHome):
                 self.take(settle("issue-4"))
                 self.assertEqual(list(self.claim()), [f"ticket_missing:{REPO}#4"])
 
+    def tries_when_it_comes_back(self, body=""):
+        """Whether the event of issue 3 asks the agent to look for its ticket, after a scan that found it a ticket."""
+        self.ticket_names(issue(3))
+        self.assert_gone(settle("issue-3"))
+        self.ticket_names()
+        self.gh["items"] = [issue(3, body=body)]
+        self.take(*self.scan())
+        [ev] = self.claim().values()
+        return ev.get("ai_try", False)
+
+    def test_a_ticket_that_no_agent_looked_for_is_looked_for_when_the_drift_comes_back(self):
+        for left_in in ("untold", "pending"):
+            with self.subTest(left_in=left_in):
+                self.setUp()
+                self.gh["items"] = [issue(3)]
+                self.scan()
+                if left_in == "pending":
+                    self.take(settle("issue-3"))
+                    self.age("pending")
+                self.assertTrue(self.tries_when_it_comes_back())
+
+    def test_a_ticket_that_an_agent_looked_for_is_looked_for_again_only_with_another_body(self):
+        for body, again in (("", False), ("changed", True)):
+            for ended in (True, False):
+                with self.subTest(body=body, the_agent_ended=ended):
+                    self.setUp()
+                    self.gh["items"] = [issue(3)]
+                    self.take(*self.scan())
+                    self.assertTrue(self.claim()[f"ticket_missing:{REPO}#3"]["ai_try"])
+                    if ended:
+                        self.release()
+                    else:
+                        self.age("processing")
+                    self.assertEqual(self.tries_when_it_comes_back(body), again)
+
+    def test_a_ticket_is_looked_for_again_after_a_claim_that_died_before_its_agent_had_the_events(self):
+        self.gh["items"] = [issue(3)]
+        self.take(*self.scan())
+        self.extra_env = {"PYTHONPATH": os.path.join(os.path.dirname(__file__), "crash_hook"),
+                          "HARVEST_DIE_AFTER": "processing.json"}
+        self.assertLess(self.script("state.py", "claim").returncode, 0)
+        self.extra_env = {}
+        self.age("processing")
+        self.assertTrue(self.tries_when_it_comes_back())
+
     def test_a_drift_that_goes_away_while_its_agent_works_stays_with_the_agent(self):
         self.gh["items"] = [issue(3)]
         self.take(*self.scan())
