@@ -10,9 +10,10 @@ Orca のボットに入れる部品。ボットの持ち主が、Automation を�
 | [`moody-blues`](./automations/moody-blues/README.ja.md) | 自分の open な PR を、コードを変えないよう指示した別コンテキストの worker に検証させ、見つけた問題を証跡として残す | 1分 |
 | [`crazy-diamond`](./automations/crazy-diamond/README.ja.md) | 自分の open な PR を見張り、新しいコンフリクト、CI の失敗、コメントを worker に片付けさせる | 1分 |
 | [`harvest`](./automations/harvest/README.ja.md) | チケット・PR・issue を紐付けて、チケットの状態を管理する。状態の食い違いは、設定した原因のものだけ自動で直し、ほかは人に聞く | 15分 |
+| [`sticky-fingers`](./automations/sticky-fingers/README.ja.md) | 人の承認だけを待っている PR を1件につき1回だけ聞き、「マージする」と答えたコミットをマージする | 自分では動かない。[`dark-factory`](../apps/dark-factory/README.ja.md) からだけ動く |
 | [`hierophant-green`](./automations/hierophant-green/README.ja.md) | 登録した Slack のスレッドの、答えるべき書き込みに、期限まで代わりに答える | 1分 |
 
-どれも、まず LLM を使わない precheck が動く。エージェントが起きるのは、することがあるときだけ。
+sticky-fingers のほかは、まず LLM を使わない precheck が動く。エージェントが起きるのは、することがあるときだけ。
 
 ほかのフォルダ:
 
@@ -73,7 +74,7 @@ precheck の Python が落ちたときも、どの Automation も item で1回�
 
 ### 1回の実行
 
-どの Automation も、決めた時刻に precheck から始まる。precheck は、既定では AI を使わないプログラムで、することがなければそこで終わる。worker の報告と人の答えが届くと、エージェントがまた起きる。harvest と hierophant-green には worker がなく、エージェントが自分で仕事をする。hierophant-green の precheck が読むのは、Notion や GitHub ではなく Slack。
+sticky-fingers のほかの Automation は、決めた時刻に precheck から始まる。precheck は、既定では AI を使わないプログラムで、することがなければそこで終わる。worker の報告と人の答えが届くと、エージェントがまた起きる。harvest、hierophant-green、sticky-fingers には worker がなく、エージェントが自分で仕事をする。hierophant-green の precheck が読むのは、Notion や GitHub ではなく Slack。
 
 ![1回の実行。プログラムの precheck が、決めた時刻に Notion や GitHub を読む。することがなければ、そこで終わり、AI は起きない。することがあるか、誤りで止まったときは、AI のエージェント（The agent）が起きて仕事を分ける。プログラムの待ちの列（Queue）が、始めてよいものを1つ選ぶ。AI の worker がその仕事をして、エージェントに報告する。人の判断が要るときは、エージェントが Orca の item で聞き（Needs you）、人の答えがエージェントに戻る。](./assets/one-run.svg)
 

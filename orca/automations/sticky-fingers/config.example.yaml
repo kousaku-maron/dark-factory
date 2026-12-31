@@ -1,0 +1,9 @@
+# sticky-fingers config. install.sh copies it to <bot home>/config/automations/sticky-fingers.yaml.
+# Every value is an example. Replace each with your own.
+
+repositories:                   # Required: OWNER/REPO list. It reads and merges in these only
+  - example-org/example-app
+
+wait_minutes: 10                # It asks about a PR that could be merged for this long. Long enough for whatever turns
+                                # auto-merge on after the checks pass, so that it does not ask about such a PR
+merge_method: merge             # merge, squash, or rebase. The repository has to allow it

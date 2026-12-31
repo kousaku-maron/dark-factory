@@ -2,9 +2,9 @@ namespace dark_factory
 
 @derive(Copy, Eq, std.Json)
 @std.Json(rename_all: "kebab-case")
-pub enum Station { Aerosmith, MoodyBlues, CrazyDiamond, Harvest }
+pub enum Station { Aerosmith, MoodyBlues, CrazyDiamond, Harvest, StickyFingers }
 
-pub const STATIONS: [Station; 4] = [.Aerosmith, .MoodyBlues, .CrazyDiamond, .Harvest]
+pub const STATIONS: [Station; 5] = [.Aerosmith, .MoodyBlues, .CrazyDiamond, .Harvest, .StickyFingers]
 
 pub fn Station.name(s: Station) -> str {
     match s {
@@ -12,6 +12,7 @@ pub fn Station.name(s: Station) -> str {
         .MoodyBlues => "moody-blues",
         .CrazyDiamond => "crazy-diamond",
         .Harvest => "harvest",
+        .StickyFingers => "sticky-fingers",
     }
 }
 

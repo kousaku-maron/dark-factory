@@ -74,7 +74,7 @@ The files that were longer are in `dev/file-size-exceptions.txt`, each with the 
 
 ## Who writes the state of an Automation
 
-One file of an Automation writes what it saves (rule 19). In aerosmith, crazy-diamond, harvest, hierophant-green, and moody-blues, it is `scripts/state_writer.py`. The precheck, the agent, and several workers run commands of the same bot at the same time. When each command wrote a file on its own, one could overwrite what another had just saved: `ack-stop` marked a new stop as reported before the owner had heard of it.
+One file of an Automation writes what it saves (rule 19). In aerosmith, crazy-diamond, harvest, hierophant-green, moody-blues, and sticky-fingers, it is `scripts/state_writer.py`. The precheck, the agent, and several workers run commands of the same bot at the same time. When each command wrote a file on its own, one could overwrite what another had just saved: `ack-stop` marked a new stop as reported before the owner had heard of it.
 
 `with locked(state) as writer` is the only way to get something that writes, so nobody can forget the lock. Read what a write depends on inside the block, and do nothing there that waits for a network or another process. A command that cannot get the lock for 10 seconds gives up with exit code 1 and changes nothing more. The replies of crazy-diamond have a lock of their own with a longer wait, because its holder talks to GitHub.
 

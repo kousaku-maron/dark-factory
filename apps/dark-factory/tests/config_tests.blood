@@ -59,7 +59,7 @@ test "a mistake is shown where it is" {
 
 test "a mistake says how to write it right" {
     assert what_of("bot: bot:abc\nstations: {harvest: }\n") == "the item repository is missing. Write repository: OWNER/my-app"
-    assert what_of("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvst: }\n").contains("aerosmith, moody-blues, crazy-diamond, harvest")
+    assert what_of("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvst: }\n").contains("aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers")
 }
 
 test "a repository is OWNER/REPO in the characters of GitHub" {

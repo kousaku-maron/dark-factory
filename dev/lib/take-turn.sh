@@ -28,6 +28,7 @@ cost_of() {
     apps/pstack-out-of-tree/tests/test-pre-tool-use.sh) echo 100 8 ;;
     apps/pstack-out-of-tree/tests/test-guardrail-runner.sh) echo 20 3 ;;
     orca/automations/hierophant-green/tests/test-hierophant-green.sh) echo 85 1 ;;
+    orca/automations/sticky-fingers/tests/test-sticky-fingers.sh) echo 85 1 ;;
     orca/automations/tests/test-new-automation.sh) echo 60 1 ;;
     orca/lib/tests/test-orca-lib.sh) echo 55 1 ;;
     orca/automations/tests/test-stack-order-of-both-bots.sh) echo 25 1 ;;
