@@ -50,6 +50,7 @@ DEFAULT_ACTIONS = {"conflict": FIX, "ci_failed": FIX, "comment": TRIAGE_FIX, "ve
 # What becomes of a commit whose verification has suggestions and nothing that blocks the merge
 ISSUE = "issue"
 ONLY_SUGGESTIONS = (FIX, ISSUE)
+OPEN_ISSUES = "open_issues"  # the action of the event about the suggestions left on a merged PR; no config names it
 DEFAULT_ONLY_SUGGESTIONS = FIX
 SKILL_PREFIX = "skill:"
 SKILL_ACTION_RE = SKILL_PREFIX + r"[A-Za-z0-9_.:-]+"

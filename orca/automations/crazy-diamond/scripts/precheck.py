@@ -19,8 +19,9 @@ Notion: each run first starts send_reports.py when one is due, or while the colu
 for it.
 
 With `only_suggestions: issue`, a head whose verification has suggestions and nothing that blocks wakes nobody either. Its
-suggestions are recorded in the same way. Once the PR is merged, a later run starts suggestion_issues.py, which opens one
-issue for them, and never waits for it.
+suggestions are recorded in the same way. When the PR is merged and some of them are left, that is one event for a worker,
+which sorts them (merged_suggestions.py). Each run first starts suggestion_issues.py when an issue that a worker recorded is
+not on GitHub yet, and never waits for it.
 
 A PR that is held (state.py hold) wakes nobody: its changes stay unrecorded and fire on the first run after the hold.
 A hold that has run out becomes a hold_expired event. While checks run on a head, its CI failures wait in the same way,
@@ -62,6 +63,7 @@ import cli_args
 import crazy_diamond
 import github
 import machine_gate
+import merged_suggestions
 import model
 import outlook
 import pr_events
@@ -277,6 +279,7 @@ def run(cfg, state, home, agent=None):
     heads = {**{key: dict(head, excluded=True, due=None, may_conflict=False, held_change=False)
                 for key, head in prev_heads.items()}, **heads}
     events += pr_events.expired_holds(holds, now)
+    events += merged_suggestions.events(cfg, merged, triage_entries)
 
     with state_writer.locked(state) as writer:
         writer.write_outlook(None)
@@ -286,8 +289,6 @@ def run(cfg, state, home, agent=None):
         if found:
             reply_leftovers.check(replies, notices, found, now)
             writer.write_reply_notices(notices)
-        if merged and suggestion_issues.wanted(cfg):
-            suggestion_issues.note_merged(writer, state, merged)  # before seen.json, which forgets the PR
         events += reply_leftovers.events(replies, notices, open_keys, quiet, now)
         raw_workers = state_files.read_json(state.workers, {}) or {}
         rounds_prs = read_rounds(state)
