@@ -158,8 +158,8 @@ The baseline records every ticket that matches the config now, with its body and
 
 - A baseline ticket's body and its issues at the baseline are never worked on. An issue added to it later is.
 - A ticket that `include` and `exclude` filtered out does not go into the baseline. If it matches the filters later, the bot picks it up as new.
-- You can run it any number of times. Each run adds matching tickets not yet recorded and leaves recorded tickets alone. Use it also when you decide not to process a batch of tickets assigned at once.
-- It reads the body of every ticket it records, so run it by hand: it can take longer than the Automation's 120 seconds.
+- You can run it any number of times. Each run adds the matching tickets not yet recorded, and the issues that a recorded ticket has gained and the bot has not taken yet. It does not change a task the bot already has. Use it also when you decide not to process a batch of tickets assigned at once.
+- It reads the body of every matching ticket, so run it by hand: it can take longer than the Automation's 120 seconds.
 
 While there is no `state.json`, the precheck picks up nothing and stops with exit code 14.
 
@@ -221,7 +221,7 @@ Without `notion.assignee_user_id`, the bot takes every ticket that passes `exclu
    ```
 
 2. Take `assignee_user_id` out of the config, or empty it in Bot Config. `assignee_property` may stay.
-3. Record the tickets that the new config adds. When it prints `busy`, the agent is at work: run it again later.
+3. Record the tickets that the new config adds, and the issues now on the tickets that the bot already has. When it prints `busy`, the agent is at work: run it again later.
 
    ```bash
    cd ~/.orca/bots/<bot>
@@ -234,7 +234,7 @@ Without `notion.assignee_user_id`, the bot takes every ticket that passes `exclu
    orca automations edit <id> --enabled
    ```
 
-The baseline does not change a ticket that the bot already has. When it took a ticket before, and the ticket then left your hands with work open, that work goes on. To keep it from that, run `state.py stop-task <task> '<reason>'` before step 4; `state.py show` lists the tasks.
+The baseline does not change a task that the bot already has. When it took a ticket before, and the ticket then left your hands with work open, that work goes on. To keep it from that, run `state.py stop-task <task> '<reason>'` before step 4; `state.py show` lists the tasks.
 
 `state.py next` starts a run of a bundle, and `state.py started` records the run's worker. The worker calls it too, before it does anything. A run that gets no worker in 15 minutes is given up, and the next precheck queues its bundle again. `started` takes one worker per run and refuses one of a run that was given up, and a refused worker changes nothing. `state.py done <bundle> --run <run> --report <file>` ends the run it names, and refuses a run that the bundle is no longer at, so that running it again never ends the run of a later worker.
 
