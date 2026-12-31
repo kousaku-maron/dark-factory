@@ -697,9 +697,9 @@ def _stop_all(child, mark, machine, limits, told):
     a second one would cut their cleanup short, so the first step only waits."""
     known = _processes_of({child.pid} if child.poll() is None else set(), mark)
     for number in (*([None] if told else []), signal.SIGTERM, signal.SIGKILL):
-        # The parents first, which have the lower numbers: a test whose child ends goes on to its cleanup, and its own
-        # signal would come in the middle of that.
-        for pid in sorted(known) if number else ():
+        # The parents first: a test whose child ends goes on to its cleanup, and its own signal would come in the middle
+        # of that.
+        for pid in known if number else ():
             _send(pid, number)
         stop_at = machine.steady() + limits.stop_grace
         while machine.steady() < stop_at:
@@ -714,18 +714,25 @@ def _stop_all(child, mark, machine, limits, told):
 
 
 def _processes_of(known, mark):
-    """The known processes and all that came from them. A process whose parent is gone is found by the mark in its
-    environment. That works only on Linux, and not when a test took the mark away."""
+    """The known processes and all that came from them, each after its parent. A process whose parent is gone is found by
+    the mark in its environment. That works only on Linux, and not when a test took the mark away."""
     found = known | {int(pid) for pid in _listed("/proc") if pid.isdigit() and _has_mark(pid, mark)}
     try:
         table = [tuple(map(int, line.split())) for line in _output("ps", "-A", "-o", "pid=", "-o", "ppid=").splitlines()]
     except (OSError, ValueError):
-        return found
+        return sorted(found)
     size = 0
     while size != len(found):
         size = len(found)
         found |= {pid for pid, parent in table if parent in found}
-    return found
+    # The numbers do not tell who came first, because they start over at their limit.
+    ordered = []
+    while found:
+        children = {pid for pid, parent in table if pid in found and parent in found}
+        first = found - children or found  # ps does not read all at one moment, so its parents can go round in a circle
+        ordered += sorted(first)
+        found = found - first
+    return ordered
 
 
 def _listed(folder):
