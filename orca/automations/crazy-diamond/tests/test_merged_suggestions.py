@@ -377,6 +377,23 @@ class LeftSuggestions(MergedHome):
         self.record_merged([to_issue(SPLIT)])
         self.assertEqual((self.left_summaries(), self.titles()), ([], [title(SPLIT)]))
 
+    def test_a_reworded_problem_stays_left_while_orca_does_not_answer_and_then_goes_to_the_same_item(self):
+        self.sent_to_an_item_and_reworded()
+        before = self.logs()
+        self.write_json("orca.json", {"fail": {"exit": 1, "stderr": "no answer"}})
+        for _ in range(4):
+            self.assertIn("item 7 could not be checked in Orca", self.record_on_the_same_item(code=2).stderr)
+        self.assertIn(f"not in the input; put each in a question or in records:\n  {fp(SPLIT)}",
+                      self.record_merged(code=2).stderr)
+        self.assertEqual((self.logs(), self.left_summaries(), self.issues()), (before, [SPLIT], []))
+
+        self.item_names(RENAME, SPLIT)
+        self.record_on_the_same_item()
+        self.assertEqual((self.left_summaries(), self.issues()), ([], []))
+        newest = [e for e in self.triage() if e["fingerprint"] == fp(SPLIT)][-1]
+        self.assertEqual((newest["disposition"], newest["item"]["number"]), ("follow_up", 7))
+        self.assert_quiet()
+
     def test_a_pr_that_was_never_verified(self):
         self.close()
         self.assertEqual(self.left(), {"sha": None, "artifact": None, "suggestions": []})
