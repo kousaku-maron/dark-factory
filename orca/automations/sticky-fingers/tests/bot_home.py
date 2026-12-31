@@ -37,6 +37,7 @@ class BotHome(unittest.TestCase):
         for folder in (bin_dir, os.path.join(self.home, "config", "automations"), os.path.join(self.home, "scripts")):
             os.makedirs(folder)
         for name in ("gh", "orca"):
+            # test-reads: nothing
             os.symlink(os.path.join(TESTS, f"fake_{name}.py"), os.path.join(bin_dir, name))
         os.symlink(os.path.join(FOLDER, "scripts"), os.path.join(self.home, "scripts", "sticky-fingers"))
         self.config = os.path.join(self.home, "config", "automations", "sticky-fingers.yaml")
@@ -102,6 +103,7 @@ class BotHome(unittest.TestCase):
     # ---- the commands
 
     def run_script(self, script, *args):
+        # test-reads: orca/automations/sticky-fingers/scripts/
         return subprocess.run([sys.executable, f"scripts/sticky-fingers/{script}.py", "--home", self.home, *args],
                               cwd=self.home, env=self.env, capture_output=True, text=True, timeout=60)
 
