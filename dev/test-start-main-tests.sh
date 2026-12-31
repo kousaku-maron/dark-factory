@@ -174,7 +174,7 @@ required="$(grep -o '"context": "[^"]*"' "$ROOT/.github/rulesets/main.json" | se
   | while IFS= read -r name; do grep -lxF "    name: $name" "$WORKFLOWS"/*.yml || true; done \
   | while IFS= read -r file; do
       echo "$file"
-      grep -lxF "    uses: ./.github/workflows/$(basename "$file")" "$WORKFLOWS"/*.yml || true
+      grep -lxF "    uses: \$/.github/workflows/$(basename "$file")" "$WORKFLOWS"/*.yml || true
     done \
   | while IFS= read -r file; do sed -n 's/^name: //p' "$file"; done | LC_ALL=C sort -u)"
 lines() { grep -cxF -- "$1" "$WF" || true; }

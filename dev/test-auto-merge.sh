@@ -475,7 +475,7 @@ same "  decide:
       queue: max
     permissions:
 $(part "$WF" '    permissions:')
-    uses: ./.github/workflows/auto-merge.yml" "$(part "$BASE_WF" jobs:)" \
+    uses: \$/.github/workflows/auto-merge.yml" "$(part "$BASE_WF" jobs:)" \
   "auto-merge-base-change.yml only calls auto-merge.yml, for a new base, in turn with its runs, and with the gate job's permissions"
 if grep -qF '"context": "Decide again for the new base' "$ROOT/.github/rulesets/main.json"; then
   echo "FAIL - main.json does not require the job of auto-merge-base-change.yml, which a new title skips"
