@@ -80,9 +80,9 @@ def look_at(repository, number):
 
 def ask(cfg, state, name, sha, text):
     entry = ledger.entry_of(state, name)
-    if sha in entry["asked"]:
-        return "the owner was asked about this commit before"
     look = look_at(*split(cfg, name))
+    if look.pr.sha == sha and ledger.asked_at(entry, look.pr):
+        return "the owner was asked about this commit before"
     if look.pr.sha != sha or look.verdict != readiness.READY:
         with ledger.editing(state, name) as entry:
             entry["taken"] = None
@@ -92,7 +92,7 @@ def ask(cfg, state, name, sha, text):
         orca_items.ask(number, merge_question.comment(look, text), merge_question.prompt(look.pr.number, sha),
                        merge_question.OPTIONS)
     with ledger.editing(state, name) as entry:
-        ledger.was_asked(entry, sha)
+        ledger.was_asked(entry, look.pr)
     return f"asked on item {number}"
 
 
@@ -114,16 +114,18 @@ def _item_of(state, name, pr, number):
 
 def merge(cfg, state, name, sha):
     repository, number = split(cfg, name)
-    item = ledger.entry_of(state, name)["item"]
+    entry = ledger.entry_of(state, name)
+    item, reopened = entry["item"], entry["reopened"]
     if item is None:
         raise NotAllowed(f"{name} has no open item, so the owner was not asked")
-    _allowed_target(item, name, number, sha)
+    _allowed_target(item, name, number, sha, reopened)
     look = look_at(repository, number)
     if look.pr.state == github.MERGED:
         return _finish(state, name, item, merge_question.ALREADY_MERGED)
-    if look.pr.sha != sha:
-        return _refuse(state, name, item, merge_question.moved(merge_question.NEW_COMMIT))
-    if _allowed_target(item, name, number, sha) != merge_question.target_line(look.pr.base):  # they may say wait meanwhile
+    if why := _moved_on(look.pr, sha, reopened):
+        return _refuse(state, name, item, merge_question.moved(why))
+    # They may say wait meanwhile
+    if _allowed_target(item, name, number, sha, look.pr.reopened) != merge_question.target_line(look.pr.base):
         return _refuse(state, name, item, merge_question.other_target(look.pr.base))
     if look.verdict == readiness.UNKNOWN:
         raise github.GhError("api", "GitHub still computes whether the PR can be merged")
@@ -134,16 +136,24 @@ def merge(cfg, state, name, sha):
     except github.MergeRefused as e:
         after = github.one_pr(repository, number)
         if after.state != github.MERGED:
-            return _refuse(state, name, item, merge_question.refused(merge_question.by_github(e)) if after.sha == sha else
-                           merge_question.moved(merge_question.NEW_COMMIT))
+            why = _moved_on(after, sha, reopened)
+            return _refuse(state, name, item,
+                           merge_question.moved(why) if why else merge_question.refused(merge_question.by_github(e)))
     return _finish(state, name, item, merge_question.MERGED_IT)
 
 
-def _allowed_target(item, name, number, sha):
+def _moved_on(pr, sha, reopened):
+    """Why the question about this commit since this reopening is not about the PR any more, or None."""
+    if pr.sha != sha:
+        return merge_question.NEW_COMMIT
+    return merge_question.REOPENED if pr.reopened != reopened else None
+
+
+def _allowed_target(item, name, number, sha, reopened):
     """The target that the item showed when the owner said yes to this commit. Raises NotAllowed when their newest word is
     not a yes."""
     is_open, events = orca_items.show(item)
-    answer = merge_question.read_answer(events, name, number, sha)
+    answer = merge_question.read_answer(events, name, number, sha, reopened)
     if not is_open or answer.choice != MERGE:
         raise NotAllowed(f"item {item} does not say that {sha} shall be merged ({answer.choice if is_open else 'closed'})")
     return answer.target
@@ -181,16 +191,16 @@ def answered(cfg, state, item):
     found = next(((key, e) for key, e in ledger.read(state).items() if str(e["item"]) == item and e["asked"]), None)
     if not found:
         return f"item {item} has no question of sticky-fingers"
-    name, sha = found[0], list(found[1]["asked"])[-1]
+    name, sha, reopened = found[0], list(found[1]["asked"])[-1], found[1]["reopened"]
     repository, number = split(cfg, name)
-    choice = merge_question.read_answer(orca_items.show(item)[1], name, number, sha).choice
+    choice = merge_question.read_answer(orca_items.show(item)[1], name, number, sha, reopened).choice
     if choice == merge_question.LATER:
         orca_items.rest(item, merge_question.postponed())
         return "the owner wants to wait. Nothing is left to do"
     if choice == MERGE:
-        if github.one_pr(repository, number).sha == sha:
-            return "the owner said merge. dark-factory starts the merge as a job of its own. Do nothing"
-        return _refuse(state, name, item, merge_question.moved(merge_question.NEW_COMMIT))
+        if why := _moved_on(github.one_pr(repository, number), sha, reopened):
+            return _refuse(state, name, item, merge_question.moved(why))
+        return "the owner said merge. dark-factory starts the merge as a job of its own. Do nothing"
     if choice == merge_question.OTHER_WORDS:
         return f"the owner picked no option. Answer their words on the item. Only the words {MERGE} alone allow the merge"
     return "nothing is left to do"

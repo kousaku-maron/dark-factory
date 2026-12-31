@@ -110,6 +110,25 @@ class Merging(BotHome):
         self.assertEqual(self.turns(), ["merge"])
         self.assertEqual(self.merged, [[41, B, "merge"]])
 
+    def test_an_answer_from_before_a_reopening_merges_nothing(self):
+        self.says(MERGE)
+        self.jobs()
+        self.ok("jobs", "take", self.scanned[0]["id"])
+        self.reopen(41)
+        self.assertIn("not merged", self.act("merge", 41).stdout)
+        self.assertIn("開き直されていた", self.last_comment())
+        self.assertEqual(self.act("merge", 41).returncode, 3)
+        self.assertEqual(self.merged, [])
+
+    def test_an_answer_to_the_question_from_before_a_reopening_says_so(self):
+        self.reopen(41)
+        self.says(MERGE)
+        self.assertEqual(self.jobs(), {"ask 41": "ready"})
+        self.assertIn("not merged", self.ok("actions", "answered", "1"))
+        self.assertIn("開き直されていた", self.last_comment())
+        self.assertEqual(self.turns(), ["ask"])
+        self.assertEqual(self.merged, [])
+
     def test_an_answer_that_comes_after_a_new_commit_says_so(self):
         self.pr(41, headRefOid=B, mergeStateStatus="BLOCKED")
         self.says(MERGE)

@@ -2,11 +2,14 @@
 Orca item (merge_question.py).
 
     {"owner/repo#41": {"item": 12,                        the open Orca item of the PR, or null
-                       "ready": {"sha", "base", "since"},  since when it could be merged, until the owner is asked, or null
+                       "ready": {"sha", "base", "reopened", "since"},
+                                                           since when it could be merged, until the owner is asked, or null
                        "asked": {"<sha>": <when>},         the newest question last
+                       "reopened": <when> or null,         the last reopening of the PR before the questions in `asked`
                        "taken": {"action", "sha", "at"}}}  the job that an agent got and did not finish yet, or null
 
-An entry with something in `asked` stays for good, so that no commit is asked about twice. Python standard library only.
+An entry with something in `asked` stays for good, so that no commit is asked about twice, unless the PR was closed and
+opened again since. Python standard library only.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ def key_of(name):
 
 
 def new_entry():
-    return {"item": None, "ready": None, "asked": {}, "taken": None}
+    return {"item": None, "ready": None, "asked": {}, "reopened": None, "taken": None}
 
 
 def read(state):
@@ -43,6 +46,13 @@ def editing(state, name):
         writer.write_ledger(prs)
 
 
-def was_asked(entry, sha):
-    entry["asked"].setdefault(sha, now().isoformat())
+def asked_at(entry, pr):
+    """When the owner was asked about the head of this PR, or None. A question from before a reopening does not count."""
+    return entry["asked"].get(pr.sha) if entry["reopened"] == pr.reopened else None
+
+
+def was_asked(entry, pr):
+    if entry["reopened"] != pr.reopened:
+        entry.update(reopened=pr.reopened, asked={})
+    entry["asked"].setdefault(pr.sha, now().isoformat())
     entry.update(ready=None, taken=None)

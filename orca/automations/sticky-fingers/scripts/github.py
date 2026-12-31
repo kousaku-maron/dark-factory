@@ -18,7 +18,8 @@ FOR_NOW_MARKS = ("rate limit", "Base branch was modified")
 PAGE = 50
 OPEN, MERGED, CLOSED = "OPEN", "MERGED", "CLOSED"
 PR_FIELDS = """number url title state isDraft mergeable mergeStateStatus baseRefName headRefName headRefOid
-      isCrossRepository author { login } autoMergeRequest { enabledAt }"""
+      isCrossRepository author { login } autoMergeRequest { enabledAt }
+      timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { nodes { ... on ReopenedEvent { createdAt } } }"""
 
 
 class GhError(Exception):
@@ -47,6 +48,7 @@ class Pr:
     base: str
     head: str | None  # None for a fork
     sha: str
+    reopened: str | None  # when it was opened again last
 
     @property
     def name(self):
@@ -105,9 +107,11 @@ def _repository(name):
 
 
 def _pr(repository, node):
+    reopened = node["timelineItems"]["nodes"]
     return Pr(repository, node["number"], node["url"], node["title"], (node["author"] or {}).get("login") or "ghost",
               node["state"], node["isDraft"], node["mergeable"], node["mergeStateStatus"], bool(node["autoMergeRequest"]),
-              node["baseRefName"], None if node["isCrossRepository"] else node["headRefName"], node["headRefOid"])
+              node["baseRefName"], None if node["isCrossRepository"] else node["headRefName"], node["headRefOid"],
+              reopened[0]["createdAt"] if reopened else None)
 
 
 def open_prs(repositories):

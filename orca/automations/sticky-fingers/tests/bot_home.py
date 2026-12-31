@@ -67,8 +67,11 @@ class BotHome(unittest.TestCase):
                 "number": number, "url": f"https://github.com/{repo}/pull/{number}", "title": f"PR {number}", "state": "OPEN",
                 "isDraft": False, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "baseRefName": "main",
                 "headRefName": f"branch-{number}", "headRefOid": A, "isCrossRepository": False,
-                "author": {"login": "someone"}, "autoMergeRequest": None, "checks": [check("ci")]})
+                "author": {"login": "someone"}, "autoMergeRequest": None, "timelineItems": {"nodes": []}, "checks": [check("ci")]})
             pr.update(fields)
+
+    def reopen(self, number, at="2027-01-05T04:00:00Z"):
+        self.pr(number, state="OPEN", timelineItems={"nodes": [{"createdAt": at}]})
 
     def set(self, **fields):
         with self.world() as w:

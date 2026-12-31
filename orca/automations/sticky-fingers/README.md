@@ -32,9 +32,11 @@ Each pull request gets one Orca item, which becomes Needs you. It has the link, 
 | Your answer | What happens |
 |---|---|
 | `マージする` (merge) | The next job merges that commit, usually within two minutes, and closes the item |
-| `まだマージしない` (not yet) | Nothing, until there is a new commit. Then it asks about that one |
+| `まだマージしない` (not yet) | Nothing, until there is a new commit, or you close the pull request and open it again. Then it asks again |
 
-It never asks twice about the same commit. When you answer in other words, the bot replies on the item, and nothing is merged.
+It never asks twice about the same commit while the pull request stays open. When you close the pull request and open it again, it asks once more, after the usual `wait_minutes`, whatever you answered before. An answer from before the reopening merges nothing.
+
+When you answer in other words, the bot replies on the item, and nothing is merged.
 
 When the pull request is merged or closed in another way, the station closes the item.
 
@@ -42,13 +44,13 @@ When the pull request is merged or closed in another way, the station closes the
 
 Right before a merge, `scripts/actions.py` checks all of this:
 
-1. The newest question on the item is about this commit of this repository, and your newest comment after it is exactly `マージする`. A later comment, such as "wait", takes a yes back.
+1. The newest question on the item is about this commit of this repository, was asked since the pull request was opened again last, and your newest comment after it is exactly `マージする`. A later comment, such as "wait", takes a yes back.
 2. The pull request still has that commit and still merges into the branch that the item showed last before your answer.
 3. It can still be merged, by the same rules as for the question.
 
 It then names the commit in the call to GitHub, which refuses when another one landed in the meantime.
 
-When something is not so, it merges nothing and says why on the item. That uses up your answer. After a new commit that can be merged, it asks again. When the same commit can be merged again, for example because a failed check ran again, it does not ask a second time: write `マージする` on the item, and it tries once more. When the pull request merges into another branch now, the item says which one, and your next `マージする` counts for that branch.
+When something is not so, it merges nothing and says why on the item. That uses up your answer. After a new commit or a reopening, once the pull request can be merged, it asks again. When the same commit can be merged again while the pull request stayed open, for example because a failed check ran again, it does not ask a second time: write `マージする` on the item, and it tries once more. When the pull request merges into another branch now, the item says which one, and your next `マージする` counts for that branch.
 
 A check that is not required does not stop the merge, also when it failed only after your answer.
 

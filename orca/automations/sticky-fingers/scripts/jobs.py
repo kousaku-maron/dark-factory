@@ -61,7 +61,7 @@ def find(cfg, state):
     with concurrent.futures.ThreadPoolExecutor(READERS) as pool:
         looks = {ledger.key_of(k.pr.name): k for k in pool.map(readiness.look, github.open_prs(cfg.repositories))}
         asked = [key for key, k in looks.items()
-                 if key in entries and entries[key]["item"] and k.pr.sha in entries[key]["asked"]]
+                 if key in entries and entries[key]["item"] and ledger.asked_at(entries[key], k.pr)]
         until = time.monotonic() + ITEMS_WITHIN_SECONDS
         return Found(looks, dict(zip(asked, pool.map(lambda key: _item(entries[key]["item"], until), asked))))
 
@@ -84,7 +84,7 @@ def plan(cfg, found, entries, batch, at):
     below = pr_stack.below({key: (look.pr.head, look.pr.base) for key, look in found.looks.items()})
     for key, look in found.looks.items():
         entry = entries.setdefault(key, ledger.new_entry())
-        if look.pr.sha in entry["asked"]:
+        if ledger.asked_at(entry, look.pr):
             entry["ready"] = None
             job = _asked_job(look, entry, found.items.get(key), at)
         else:
@@ -104,8 +104,8 @@ def plan(cfg, found, entries, batch, at):
 
 
 def _new_job(cfg, look, entry, below, at):
-    """The question about a commit that nobody was asked about, or None."""
-    this = {"sha": look.pr.sha, "base": look.pr.base}
+    """The question about a commit that nobody was asked about since the PR was opened last, or None."""
+    this = {"sha": look.pr.sha, "base": look.pr.base, "reopened": look.pr.reopened}
     ready = entry["ready"] if entry["ready"] and entry["ready"].items() >= this.items() else None
     if look.verdict == readiness.READY:
         ready = ready or {**this, "since": at.isoformat()}
@@ -127,14 +127,14 @@ def _new_job(cfg, look, entry, below, at):
 
 
 def _asked_job(look, entry, item, at):
-    """What the question about the head leads to, or None while only a new commit can lead to anything."""
-    pr, since = look.pr, entry["asked"][look.pr.sha]
+    """What the question about the head leads to, or None while only a new commit or a reopening changes that."""
+    pr, since = look.pr, ledger.asked_at(entry, look.pr)
     if entry["item"] is None:
         return None
     if item is None:
         return _job(ASK, pr.name, ASKING, since, sha=pr.sha, reason="the Orca item with the question cannot be read now")
     is_open, events = item
-    choice = merge_question.read_answer(events, pr.name, pr.number, pr.sha).choice
+    choice = merge_question.read_answer(events, pr.name, pr.number, pr.sha, pr.reopened).choice
     if not is_open or choice in (merge_question.LATER, merge_question.REFUSED, merge_question.NOT_ASKED):
         return None
     if choice == merge_question.MERGE:

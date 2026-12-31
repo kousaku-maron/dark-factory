@@ -29,12 +29,13 @@ WHY_NOT = {
     readiness.CHECKS: "チェックが終わっていないか、失敗していた",
 }
 NEW_COMMIT = "聞いた後に、新しいコミットが積まれていた"
+REOPENED = "聞いた後に、PR が閉じられ、開き直されていた"
 NOT_MERGED = "マージしませんでした。"  # a comment of this bot that starts so uses up the answer before it
 MERGED_IT, ALREADY_MERGED = "PR をマージした", "PR はもうマージされていた"
 ENDED = {github.MERGED: "PR がマージされた", github.CLOSED: "PR が閉じられた"}
 TARGET = "**マージ先**: "
-ASK_AGAIN = "新しいコミットが積まれて、マージできる状態になったら、また聞きます。"
-SAME_COMMIT = f"同じコミットのままマージできる状態に戻ったときは、このアイテムに「{MERGE}」とだけ書けば、もう一度マージを試します。"
+ASK_AGAIN = "新しいコミットが積まれるか、PR が閉じて開き直された後に、マージできる状態になったら、また聞きます。"
+SAME_COMMIT = f"PR が開いたまま、同じコミットでマージできる状態に戻ったときは、このアイテムに「{MERGE}」とだけ書けば、もう一度マージを試します。"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -52,9 +53,10 @@ def prompt(number, sha):
     return f"#{number} のコミット {sha[:12]} をマージしますか？"
 
 
-def commit_line(name, sha):
-    """What the question is about, and nothing else has the same."""
-    return f"**コミット**: `{name.lower()}` の `{sha}`"
+def commit_line(name, sha, reopened):
+    """What the question is about, and nothing else has the same. A PR that was opened again is asked about anew, so the
+    line says since which reopening."""
+    return f"**コミット**: `{name.lower()}` の `{sha}`" + (f"（`{reopened}` に開き直した後）" if reopened else "")
 
 
 def target_line(base):
@@ -76,7 +78,7 @@ def comment(look, text):
         if names:
             more = f"、ほか {len(names) - MAX_NAMES} 件" if len(names) > MAX_NAMES else ""
             lines += [f"**{heading}**: {', '.join(map(_inline, names[:MAX_NAMES]))}{more}", ""]
-    return "\n".join([*lines, commit_line(pr.name, pr.sha), "", target_line(pr.base)]) + "\n"
+    return "\n".join([*lines, commit_line(pr.name, pr.sha, pr.reopened), "", target_line(pr.base)]) + "\n"
 
 
 def refused(why):
@@ -100,15 +102,15 @@ def postponed():
 
 
 def is_asked(events, pr):
-    """Whether the item has ever asked about the head of this PR."""
-    return any(_asks_about(e, pr.name, pr.number, pr.sha) for e in events)
+    """Whether the item has asked about the head of this PR since the PR was opened again last."""
+    return any(_asks_about(e, pr.name, pr.number, pr.sha, pr.reopened) for e in events)
 
 
-def read_answer(events, name, number, sha):
-    """The Answer to the question about this commit. The owner's newest comment since the question decides, so a later
-    "wait" takes a yes back."""
+def read_answer(events, name, number, sha, reopened):
+    """The Answer to the question about this commit since this reopening of the PR. The owner's newest comment since the
+    question decides, so a later "wait" takes a yes back."""
     asked = [i for i, e in enumerate(events) if _ask(e)]
-    if not asked or not _asks_about(events[asked[-1]], name, number, sha):
+    if not asked or not _asks_about(events[asked[-1]], name, number, sha, reopened):
         return Answer(NOT_ASKED)
     question, answer = events[asked[-1]], Answer(NOTHING)
     target = _target(_ask(question).get("context") or "")
@@ -129,10 +131,10 @@ def _ask(event):
     return (event.get("data") or {}).get("ask") if event["kind"] == "commented" and event["actor"]["kind"] == "bot" else None
 
 
-def _asks_about(event, name, number, sha):
+def _asks_about(event, name, number, sha, reopened):
     ask = _ask(event)
     return (ask is not None and [q.get("prompt") for q in ask.get("questions") or []] == [prompt(number, sha)]
-            and commit_line(name, sha) in (ask.get("context") or "").splitlines())
+            and commit_line(name, sha, reopened) in (ask.get("context") or "").splitlines())
 
 
 def _target(text):

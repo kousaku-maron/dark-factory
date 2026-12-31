@@ -3,7 +3,7 @@ import json
 import os
 import unittest
 
-from bot_home import A, B, LATER, REPO, BotHome, check
+from bot_home import A, B, LATER, MERGE, REPO, BotHome, check
 
 RUNNING, FAILED = check("ci", None), check("ci", "FAILURE")
 
@@ -113,6 +113,54 @@ class Asking(BotHome):
         self.assertEqual(self.turns(), [], "a commit that came back is asked about again")
         self.assertEqual(self.jobs(), {}, "the item asks about the other commit")
         self.assertEqual(self.merged, [])
+
+    def test_a_pr_that_was_closed_and_opened_again_is_asked_about_once_more(self):
+        for words in (None, LATER, MERGE):
+            for item_closed in (True, False):
+                with self.subTest(words=words, item_closed=item_closed):
+                    self.setUp()
+                    self.configure(wait_minutes=10)
+                    self.pr(41)
+                    self.jobs()
+                    self.age_ready(minutes=11)
+                    self.assertEqual(self.turn(), ["ask"])
+                    if words:
+                        self.says(words)
+                    self.pr(41, state="CLOSED")
+                    if item_closed:
+                        self.assertEqual(self.turns(), ["close"])
+                    self.reopen(41)
+                    self.assertEqual(self.jobs(), {"ask 41": "blocked"}, "the wait does not start again")
+                    self.age_ready(minutes=11)
+                    self.assertEqual(self.turns(), ["ask"])
+                    self.assertEqual(self.jobs(), {"ask 41": "asking"})
+                    self.assertEqual([item for item, _ in self.questions()], [1, 2 if item_closed else 1])
+                    self.assertEqual(self.merged, [])
+                    self.says(MERGE, item=2 if item_closed else 1)
+                    self.assertEqual(self.turns(), ["merge"])
+                    self.assertEqual(self.merged, [[41, A, "merge"]])
+
+    def test_a_reopening_that_no_look_saw_starts_the_wait_again(self):
+        self.configure(wait_minutes=10)
+        self.pr(41)
+        self.jobs()
+        self.age_ready(minutes=11)
+        self.reopen(41)
+        self.assertEqual(self.jobs(), {"ask 41": "blocked"})
+
+    def test_each_reopening_is_asked_about_once(self):
+        self.pr(41)
+        self.turn()
+        for hour in (4, 5):
+            self.pr(41, state="CLOSED")
+            self.turns()
+            self.reopen(41, at=f"2027-01-05T0{hour}:00:00Z")
+            self.assertEqual(self.turns(), ["ask"])
+            self.says(LATER, item=hour - 2)
+            self.assertEqual(self.turns(), [])
+        os.remove(os.path.join(self.state, "ledger.json"))
+        self.turns()
+        self.assertEqual(len(self.questions()), 3, "a lost state folder asks again")
 
     def asked_once(self):
         with self.world() as w:
