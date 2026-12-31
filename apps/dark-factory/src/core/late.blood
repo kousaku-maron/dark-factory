@@ -8,6 +8,7 @@ pub struct Late {
 }
 
 /// Boxes with the same station of the bot share its answer, so only the first of them is named. A paused box tells nothing.
+/// Neither does a station that has a longer `timeout` by now, because what the bot would recommend is already done.
 pub fn late_of(boxes: Vec<BoxView>, bot: str) -> Vec<Late> {
     let late: Vec<Late> = []
     for box in boxes {
@@ -15,6 +16,7 @@ pub fn late_of(boxes: Vec<BoxView>, bot: str) -> Vec<Late> {
         for read in box.stations {
             if read.bot != bot { continue }
             let .Some(t) = read.timed_out else { continue }
+            if pace_of(boxes, read.station, read.bot).timeout_seconds > t.waited_seconds { continue }
             if is_told(boxes, read, t.waited_seconds) { continue }
             if ![l.box_name.clone() for l in late if l.station == read.station].is_empty() { continue }
             late.push(Late { box_name: box.name.clone(), station: read.station, waited_seconds: t.waited_seconds })
