@@ -507,7 +507,7 @@ def ticket_ref(text):
 # ---------------------------------------------------------------- state files
 
 class State:
-    FILES = ("decisions", "observed", "seen", "pending", "processing", "stop", "last-run")
+    FILES = ("decisions", "observed", "seen", "pending", "untold", "processing", "stop", "last-run")
 
     def __init__(self, state_dir):
         self.dir = state_dir

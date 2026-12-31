@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""The work of aerosmith for the factory, which says when each job starts (orca/lib/station_jobs.py).
+
+    jobs.py [--home DIR] scan [--look]   reads and records what precheck.py does, and prints every job there is now, but
+                                         writes no pending.json and does not ask machine_gate.py. --look writes nothing
+    jobs.py [--home DIR] take <id>...    writes the pending.json that precheck.py would write for these jobs alone; exit 3
+                                         and no change when one of them cannot start any more
+
+The jobs: label, a ticket whose tasks need a label or a goal; repair, a goal whose tasks need a worker; tell, everything
+that the owner or a running worker has to hear of, as one job, and a stop as another. An agent does one batch at a time,
+so nothing else can start while one is at work.
+"""
+import contextlib
+import dataclasses
+import re
+import sys
+
+import aerosmith
+import github
+import pr_stack
+import routing
+import state_files
+import state_writer
+import station_jobs
+import survey
+import work_ledger
+from station_jobs import ASKING, BLOCKED, READY, RUNNING, Job, Refused
+from stops import Stop
+
+STATION = "aerosmith"
+LABEL, REPAIR = "label", "repair"
+PRIORITY = {station_jobs.TELL: 0, LABEL: 2, REPAIR: 4}
+AT_WORK = "an agent of aerosmith is at work"
+NEEDS_WORKER = (routing.NEW, routing.QUEUE, routing.REOPEN)  # the other routes that are not quiet only tell somebody
+WAITS_FOR_OWNER = {routing.ASKED: "the owner has not said whether its tasks go into the open pull request",
+                   routing.TARGET_CLOSED: "its goal pull request closed, and the owner has not named another goal"}
+
+
+@dataclasses.dataclass(frozen=True)
+class Work:
+    """A job, and its part of pending.json."""
+    job: Job
+    triage: tuple = ()     # ticket ids
+    route: tuple = ()      # goals
+    idle: tuple = ()       # ticket ids
+    untold: bool = False   # the `changed` and `events` entries
+    startable: int = 0     # queued bundles
+    pr: int = None         # the PR its worker adds to
+    base: str = None       # or the branch its worker opens one on; None is the default branch
+
+
+def goal_subject(cfg, goal):
+    """({"repository", ...}, the goal's part of an id). A goal is pr#N, an issue OWNER/REPO#N, a ticket, or its body. The
+    subject leaves out pr#N, which caused the work and which its worker may leave alone."""
+    number = work_ledger.goal_pr(goal)
+    issue = re.fullmatch(r".+/.+#(\d+)", goal)
+    kind, value = (("pr", number) if number else ("issue", int(issue.group(1))) if issue
+                   else ("ticket", goal.partition("#")[0]))
+    name = goal.replace("#", "-") if kind == "ticket" else value
+    return dict({"repository": cfg.repository}, **({} if number else {kind: value})), f"{kind}-{name}"
+
+
+def label_work(cfg, ledger):
+    def work(ticket, state, since, reason=None, triage=()):
+        subject, name = goal_subject(cfg, ticket)
+        return Work(Job(f"{STATION}.{LABEL}/{cfg.repository}/{name}", LABEL, subject, state, since, PRIORITY[LABEL],
+                        reason=reason), triage=triage)
+
+    out = {}
+    for entry in survey.triage_view(ledger):
+        tid = entry["ticket"]["id"]
+        out[tid] = work(tid, READY, added(ledger, [t["id"] for t in entry["tasks"]]), triage=(tid,))
+    for entry in routing.awaiting_target(ledger):
+        tid = entry["ticket"]
+        asked = [q["asked_at"] for q in (ledger["tasks"][t].get("goal_question") for t in entry["tasks"]) if q]
+        if tid not in out and asked:
+            out[tid] = work(tid, ASKING, min(asked), "the owner has not said which pull request caused it")
+    return list(out.values())
+
+
+def repair_work(cfg, ledger):
+    """One job per bundle that waits for a worker or has one, and per goal whose open tasks get a bundle next, under the
+    number that `state.py route` will give that bundle."""
+    out = {}
+
+    def put(goal, tasks, number, state, since, pr=None, base=None, reason=None, **part):
+        subject, name = goal_subject(cfg, goal)
+        if work_ledger.goal_pr(goal):
+            subject = goal_subject(cfg, tasks[0])[0]
+        if pr is not None:
+            subject["pr"] = pr
+        jid = f"{STATION}.{REPAIR}/{cfg.repository}/{name}/b{number}"
+        part["startable"] = max(part.get("startable", 0), out[jid].startable if jid in out else 0)
+        out[jid] = Work(Job(jid, REPAIR, subject, state, since, PRIORITY[REPAIR], needs_worker=True, pr_access="changes",
+                            reason=reason), pr=pr, base=base, **part)
+
+    startable = {bid for bid, _ in routing.startable_bundles(ledger)}
+    for bid, b in work_ledger.bundles(ledger, (work_ledger.RUNNING, work_ledger.QUEUED)):
+        at = dict(goal=b["goal"], tasks=b["tasks"], number=bid.rpartition("-b")[2], pr=routing.pr_number(b), base=b["base"])
+        if b["state"] == work_ledger.RUNNING:
+            put(state=RUNNING, since=b["started_at"], **at)
+        elif bid in startable:
+            put(state=READY, since=b["queued_at"], startable=1, **at)
+        else:
+            put(state=BLOCKED, since=b["queued_at"], **at,
+                reason="a running worker has its pull request, or one for another issue with its title is not done")
+    for plan in routing.route_plans(cfg, ledger):
+        if plan["to"] not in NEEDS_WORKER and plan["to"] not in WAITS_FOR_OWNER:
+            continue
+        goal, joins = plan["goal"], plan.get("bundle") if plan["to"] in NEEDS_WORKER else None
+        number = joins.rpartition("-b")[2] if joins else 1 + sum(b["goal"] == goal for b in ledger["bundles"].values())
+        at = dict(goal=goal, tasks=plan["tasks"], number=number, pr=github.pr_number(plan.get("pr")), base=plan.get("base"),
+                  since=added(ledger, plan["tasks"]))
+        if joins:
+            b = ledger["bundles"][joins]
+            at.update(pr=routing.pr_number(b), base=b["base"])
+        if plan["to"] in NEEDS_WORKER:
+            put(state=READY, route=(goal,), **at)
+        else:
+            put(state=ASKING, reason=WAITS_FOR_OWNER[plan["to"]], **at)
+    return list(out.values())
+
+
+def tell_work(cfg, state, ledger):
+    changed, events = survey.untold(state, ledger, "changed"), survey.untold(state, ledger, "events")
+    idle = survey.idle_view(ledger)
+    route = [p for p in routing.route_plans(cfg, ledger)
+             if p["to"] not in routing.QUIET_ROUTES and p["to"] not in NEEDS_WORKER]
+    if not (changed or events or idle or route):
+        return []
+    batches = [ledger.get(survey.UNTOLD, {}).get("since")] + [
+        (state_files.read_json(path) or {}).get("generated_at") for path in (state.processing, state.pending)]
+    since = min([at for at in batches if at and (changed or events)]
+                + [added(ledger, e["tasks"]) for e in idle + route])
+    return [Work(Job(f"{STATION}.{station_jobs.TELL}/{cfg.repository}", station_jobs.TELL, {"repository": cfg.repository},
+                     READY, since, PRIORITY[station_jobs.TELL]),
+                 untold=bool(changed or events), idle=tuple(e["ticket"] for e in idle),
+                 route=tuple(p["goal"] for p in route))]
+
+
+def added(ledger, tasks):
+    return min(ledger["tasks"][t]["added_at"] for t in tasks)
+
+
+def open_work(cfg, state, ledger):
+    """Every Work there is by the ledger and the batches in the state dir."""
+    found = tell_work(cfg, state, ledger) + label_work(cfg, ledger) + repair_work(cfg, ledger)
+    batch = survey.at_hand(state)
+    if batch is None:
+        return found
+    # `state.py next` starts the oldest bundles first
+    starts = [w for w in found if w.startable][:batch.get("workers", {}).get("startable", 0)]
+    told = batch.get("changed", []) + batch.get("events", [])
+
+    def in_hand(w):
+        return (w in starts or bool(set(w.route) & set(batch.get("route", [])))
+                or bool(set(w.triage) & {t["ticket"]["id"] for t in batch.get("triage", [])})
+                or bool(set(w.idle) & {e["ticket"] for e in batch.get("idle", [])}) or w.untold and bool(told))
+
+    out = []
+    for w in found:
+        if w.job.state == READY and in_hand(w):
+            w = dataclasses.replace(w, job=dataclasses.replace(w.job, state=RUNNING))
+        out.append(dataclasses.replace(w, job=station_jobs.hold([w.job], AT_WORK)[0]))
+    return out
+
+
+def with_pulls(cfg, found):
+    """The jobs of `found`, with the head of each one's PR, and the open PRs that it is stacked on, or will be."""
+    if not any(w.pr or w.base for w in found):
+        return [w.job for w in found]
+    try:
+        pulls = {p["number"]: p for p in github.gh_json(
+            ["pr", "list", "--repo", cfg.repository, "--state", "open", "--limit", "1000", "--json",
+             "number,headRefName,headRefOid,baseRefName,isCrossRepository"])}
+    except github.GhError as e:
+        raise Stop("github", str(e)) from None
+    refs = {f"{cfg.repository}#{n}": (None if p["isCrossRepository"] else p["headRefName"], p["baseRefName"])
+            for n, p in pulls.items()}
+    out = []
+    for w in found:
+        subject, new = w.job.subject, f"{cfg.repository}#new"
+        if w.pr:
+            subject = dict(subject, sha=pulls.get(w.pr, {}).get("headRefOid"))
+        under = pr_stack.below(dict(refs, **{new: (None, w.base)})).get(f"{cfg.repository}#{w.pr}" if w.pr else new, ())
+        out.append(dataclasses.replace(w.job, subject=subject,
+                                       below=tuple(sorted(int(key.rpartition("#")[2]) for key in under))))
+    return out
+
+
+def read(home, cfg, state, look):
+    setup = survey.check_setup(home, cfg)
+    with contextlib.nullcontext() if look else state_writer.locked(state):
+        saved, is_busy = survey.saved_ledger(cfg, state), survey.busy(state)
+    if not is_busy:
+        now = state_files.now_iso()
+        ledger, changed, events, given_up = survey.survey(home, cfg, setup, saved, now)
+        kept = ledger.get(survey.UNTOLD, {})
+        survey.keep_untold(ledger, kept.get("changed", []) + changed, kept.get("events", []) + events, now)
+        jobs = with_pulls(cfg, open_work(cfg, state, ledger))
+        if look:
+            return jobs
+        with state_writer.locked(state) as writer:
+            if not survey.overtaken(state, saved):
+                writer.write_ledger(ledger)
+                for line in given_up:
+                    print(line)
+                return jobs
+        saved = work_ledger.read_ledger(state)
+    return with_pulls(cfg, open_work(cfg, state, saved)) if saved else []
+
+
+def scan(home, look):
+    try:
+        return survey.recorded(home, lambda cfg, state: (cfg.max_parallel_workers, read(home, cfg, state, look)), look)
+    except Stop as e:
+        cfg, state = survey.settings(home)
+        jobs = [stop_job(cfg, state, survey.stop_entry(state, e))]
+        saved = work_ledger.read_ledger(state)
+        if cfg and saved and saved["source"] == cfg.source:
+            jobs += station_jobs.hold([w.job for w in open_work(cfg, state, saved)], f"aerosmith stopped: {e.message}")
+        return cfg.max_parallel_workers if cfg else 0, jobs
+
+
+def stop_job(cfg, state, stop):
+    waits = survey.age(state.pending)
+    return station_jobs.stop_job(STATION, stop, cfg and cfg.repository,
+                                 waits is not None and waits < survey.BUSY_PENDING_SECONDS)
+
+
+def take(home, ids):
+    cfg, state = survey.settings(home)
+    if station_jobs.stop_id(STATION) in ids:
+        return take_stop(cfg, state, ids)
+    if cfg is None:
+        raise Refused("the config cannot be read")
+    try:
+        launch = aerosmith.resolve_worker_launch(cfg, home)
+    except aerosmith.ConfigError as e:
+        raise Refused(str(e)) from None
+    with state_writer.locked(state) as writer:
+        saved = work_ledger.read_ledger(state)
+        if state_files.read_json(state.stop):
+            raise Refused("aerosmith stopped meanwhile")
+        if saved is None:
+            raise Refused("there is no state.json")
+        found = open_work(cfg, state, saved)
+        station_jobs.check_ready([w.job for w in found], ids)
+        chosen = [w for w in found if w.job.id in ids]
+        running = len(work_ledger.bundles(saved, (work_ledger.RUNNING,)))
+        if sum(w.job.needs_worker for w in chosen) > cfg.max_parallel_workers - running:
+            raise Refused(f"{running} of {cfg.max_parallel_workers} workers are at work")
+        write_batch(writer, cfg, state, saved, launch, chosen)
+
+
+def write_batch(writer, cfg, state, ledger, launch, chosen):
+    """pending.json with these jobs. The entries of the two batches it replaces that nobody was told of are in the ledger
+    before that, and those that it has leave the ledger after, so a run that dies in between may tell one twice."""
+    now = state_files.now_iso()
+    triage, route, idle = ({x for w in chosen for x in getattr(w, part)} for part in ("triage", "route", "idle"))
+    changed, events = survey.untold(state, ledger, "changed"), survey.untold(state, ledger, "events")
+    tells = any(w.untold for w in chosen)
+    survey.keep_untold(ledger, changed, events, now)
+    writer.write_ledger(ledger)
+    writer.write_pending(survey.batch(
+        cfg, ledger, now, launch, triage=[t for t in survey.triage_view(ledger) if t["ticket"]["id"] in triage],
+        route=[p["goal"] for p in routing.route_plans(cfg, ledger) if p.get("goal") in route],
+        changed=changed if tells else [], events=events if tells else [],
+        idle=[e for e in survey.idle_view(ledger) if e["ticket"] in idle], startable=sum(w.startable for w in chosen)))
+    if tells:
+        survey.keep_untold(ledger, [], [], now)
+        writer.write_ledger(ledger)
+    writer.write_processing(None)
+
+
+def take_stop(cfg, state, ids):
+    """An agent tells the owner of stop.json when there is no pending.json, so one that no agent claimed goes away, and
+    the ledger keeps what it had to tell."""
+    with state_writer.locked(state) as writer:
+        stop = state_files.read_json(state.stop)
+        station_jobs.check_ready([stop_job(cfg, state, stop)] if stop else [], ids)
+        unclaimed, ledger = state_files.read_json(state.pending), work_ledger.read_ledger(state)
+        if unclaimed and ledger:
+            kept = ledger.get(survey.UNTOLD, {})
+            survey.keep_untold(ledger, *(unclaimed[key] + [e for e in kept.get(key, []) if e not in unclaimed[key]]
+                                         for key in ("changed", "events")), unclaimed["generated_at"])
+            writer.write_ledger(ledger)
+        writer.write_pending(None)
+        writer.write_stop(dict(stop, taken_at=state_files.now_iso()))
+
+
+def main(argv):
+    try:
+        return station_jobs.main(argv, __doc__.split("\n\n")[1], aerosmith.home_arg, scan, take)
+    except state_writer.LockBusy as e:
+        print(f"busy: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
