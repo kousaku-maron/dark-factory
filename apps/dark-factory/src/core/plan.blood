@@ -1,6 +1,5 @@
 namespace dark_factory
 
-const STALE_AFTER: i64 = 5 * 60
 const HOLDS_A_PR: i64 = 6 * 3600
 
 pub struct Planned {
@@ -175,7 +174,7 @@ priv fn Pass.obstacle(p: Pass, boxes: Vec<BoxView>, handed: Vec<Handed>, read: S
     }
     if read.failure.is_some() { return .Some("the jobs of $station cannot be read now") }
     let age = p.now - read.read_at_seconds
-    if age >= STALE_AFTER { return .Some("the jobs of $station were last read ${duration(age)} ago") }
+    if age >= pace_of(boxes, read.station, read.bot).good_for() { return .Some("the jobs of $station were last read ${duration(age)} ago") }
     if p.pr_obstacle(read, job) is .Some(why) { return .Some(why) }
     for h in handed {
         if h.is_outstanding() && h.bot == read.bot && h.station == read.station { return .Some("${read.bot} has not started the last jobs of $station yet") }

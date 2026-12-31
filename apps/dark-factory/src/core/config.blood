@@ -63,11 +63,48 @@ priv fn only(text: str, others: str) -> bool {
     !text.is_empty()
 }
 
+/// How often the server asks a station for its jobs, and how long it waits for the answer.
+@derive(Copy, Eq)
+pub struct Pace {
+    pub every_seconds: i64
+    pub timeout_seconds: i64
+}
+
+pub fn Pace.usual(station: Station) -> Pace {
+    let minutes = match station {
+        .Harvest => 5,
+        .Aerosmith => 2,
+        .MoodyBlues | .CrazyDiamond => 1,
+    }
+    Pace { every_seconds: 60, timeout_seconds: minutes * 60 }
+}
+
+pub const LONGEST_SECONDS: i64 = 24 * 3600
+
+priv fn seconds_of_text(text: str) -> i64 fails { BadValue } {
+    for (unit, seconds) in [("s", 1i64), ("m", 60), ("h", 3600)] {
+        if !text.ends_with(unit) { continue }
+        let count = std.num.parse_i64(text[0..text.len() - 1].clone()) ?? 0
+        if count >= 1 && count <= LONGEST_SECONDS / seconds { return count * seconds }
+    }
+    fail BadValue { why: "\"$text\" is not a time. Write a whole number and s, m, or h, from 1s to 24h, as in 5m" }
+}
+
+/// As it is written in the config.
+pub fn time_text(seconds: i64) -> str {
+    if seconds % 3600 == 0 { return "${seconds / 3600}h" }
+    if seconds % 60 == 0 { "${seconds / 60}m" } else { "${seconds}s" }
+}
+
 @derive(Eq)
 pub struct Assignment {
     pub station: Station
     pub bot: Bot
+    pub pace: Pace
 }
+
+/// Whether both are the same station of the same bot, at whatever pace.
+pub fn Assignment.is_same(a: Assignment, b: Assignment) -> bool { a.station == b.station && a.bot == b.bot }
 
 pub struct Config {
     pub repository: Repository
@@ -172,20 +209,29 @@ priv fn Source.bot(s: Source, pair: Pair) -> Bot fails { Mistake } {
     Bot.parse(text) catch { BadValue { why } => fail s.mistake(pair.value, why) }
 }
 
+priv fn Source.seconds(s: Source, pair: Pair) -> i64 fails { Mistake } {
+    let text = s.value(pair)?
+    seconds_of_text(text) catch { BadValue { why } => fail s.mistake(pair.value, why) }
+}
+
 priv fn Source.assignments(s: Source, stations: Pair, bot: Bot) -> Vec<Assignment> fails { Mistake } {
     let how = "Write below `stations:`, indented, one or more of ${station_names()}, each with a colon"
     let assignments: Vec<Assignment> = []
     for pair in s.pairs(stations.key, stations.value, how)? {
         let .Some(station) = Station.of(pair.name) else { fail s.mistake(pair.key, "there is no station \"${pair.name}\". $how") }
-        let own = bot.clone()
+        let own = Assignment { station, bot: bot.clone(), pace: Pace.usual(station) }
         if !s.doc.is_null(s.doc.resolve(pair.value) ?? pair.value) {
-            let how = "Write `${pair.name}:` for the bot of the box, or `${pair.name}: {bot: \"bot:abc\"}` for another one"
+            let how = "Write `${pair.name}:` to change nothing, or one or more of the items bot, every, and timeout, as in `${pair.name}: {every: 15m, timeout: 5m}`"
             for item in s.pairs(pair.key, pair.value, how)? {
-                if item.name != "bot" { fail s.mistake(item.key, "a station has no item \"${item.name}\". $how") }
-                own = s.bot(item)?
+                match item.name {
+                    "bot" => own.bot = s.bot(item)?,
+                    "every" => own.pace.every_seconds = s.seconds(item)?,
+                    "timeout" => own.pace.timeout_seconds = s.seconds(item)?,
+                    other => fail s.mistake(item.key, "a station has no item \"$other\". $how"),
+                }
             }
         }
-        assignments.push(Assignment { station, bot: own })
+        assignments.push(own)
     }
     if assignments.is_empty() { fail s.mistake(stations.key, "there is no station. $how") }
     assignments
