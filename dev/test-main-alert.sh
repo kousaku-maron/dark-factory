@@ -5,8 +5,9 @@ set -euo pipefail
 # issues: a failed or unfinished test job on main, on Linux or macOS, opens one
 # issue that names it, a failure while it is open comments on it instead of
 # opening another, and a pass closes it. macOS shards that only got no runner
-# open it once every shard last ran more than 3 days ago, and never close it. Also checks that check.yml runs the
-# alert on main only, with the result of every test job main runs.
+# open an issue with another title once every shard last ran more than 3 days
+# ago, and close neither. Also checks that check.yml runs the alert on main only,
+# with the result of every test job main runs.
 #
 #   ./dev/test-main-alert.sh
 
@@ -130,9 +131,12 @@ run() {
   tr '\n' ';' < "$FAKE/calls"
   echo "| open: $(grep -v '^3 ' "$FAKE/open" | cut -d' ' -f1 | tr '\n' ' ')"
 }
+# titles: the issues the last run left open, by title.
+titles() { grep -v '^3 ' "$FAKE/open" | cut -d' ' -f2- | tr '\n' ';'; }
 text_has() { if grep -qF -- "$1" "$FAKE/text"; then echo yes; else echo no; fi; }
 
 check "a Linux failure opens an issue" "create 7;| open: 7 " "$(run "$LINUX")"
+check "its title says that the tests fail" "Tests fail on main;" "$(titles)"
 check "the issue names the failed job, and only that one" yes "$(text_has "abc123: test-ubuntu (failure). Run: ")"
 check "the issue links the run" yes "$(text_has "$RUN_URL")"
 check "a macOS failure opens an issue" "create 7;| open: 7 " "$(run "$MACOS")"
@@ -167,9 +171,18 @@ check "a macOS shard cut off beside one with no runner opens an issue" "create 7
   "$(SHARDS="$(shard cancelled 11; shard cancelled 0)" run "$NO_RUNNER")"
 LAST=$((3 * DAY + 600))
 check "more than 3 days after every shard last ran, it opens one issue" "create 7;comment 7;| open: 7 " "$(run "$NO_RUNNER" "$NO_RUNNER")"
+check "its title says that there is no runner, not that the tests fail" "No macOS runner for the tests on main;" "$(titles)"
 check "the text says when they last ran and links that run" yes \
   "$(text_has "Every macOS shard last ran at ended-$LAST-ago: https://example.invalid/run/5.")"
 check "the text counts the shards of this run with no runner" yes "$(text_has "had no runner for 1 macOS shard(s) either: $RUN_URL.")"
+check "a pass closes it" "create 7;close 7;| open: " "$(run "$NO_RUNNER" "$PASS")"
+for r in "$LINUX" "$(results success failure abandoned)" "$MACOS"; do
+  check "a failure while it is open opens an issue of its own ($r)" "create 7;create 8;| open: 7 8 " "$(run "$NO_RUNNER" "$r")"
+  check "which has the title of a failure" "No macOS runner for the tests on main;Tests fail on main;" "$(titles)"
+done
+check "no runner while a failure is open opens one beside it" "create 7;create 8;comment 8;| open: 7 8 " \
+  "$(run "$LINUX" "$NO_RUNNER" "$NO_RUNNER")"
+check "a pass closes both" "create 7;create 8;close 7;close 8;| open: " "$(run "$LINUX" "$NO_RUNNER" "$PASS")"
 LAST=""
 check "with no run that ran every shard, it opens an issue" "create 7;| open: 7 " "$(run "$NO_RUNNER")"
 check "the issue says that it found none" yes "$(text_has "None of the newest 100 runs on main ran every macOS shard.")"
