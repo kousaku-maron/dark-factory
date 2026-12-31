@@ -6,6 +6,8 @@ First read the SKILL.md of mstack's `/capture`. Save images and videos to files 
 
 Before changing code, check each task's goal: with `git blame` and `git log` on the lines the issue is about, confirm the goal PR (`goal.key`) made them. When another PR did, leave the task out of the PR and put it in the report's `retarget` with the PR you found and how. Do not fix it under the wrong goal.
 
+When `branch_pushed` is true, the bundle's branch may hold the work of an earlier worker already. So do step 1 below on the default branch, and the other steps on the bundle's branch. When that branch already does all that the task asks, change no code in step 2: confirm it in step 3, complete the PR, and list the task in `handled`.
+
 `fix` (defect):
 
 1. Reproduce it twice in the real UI. The second time, replay the saved script.
