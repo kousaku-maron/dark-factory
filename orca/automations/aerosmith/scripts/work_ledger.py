@@ -111,6 +111,11 @@ def is_from_github(tid, task):
     return task["ticket"] == tid
 
 
+def is_put_aside(ledger, tid):
+    """Whether the bot only recorded the task or stopped it, so that nothing goes on with it by itself."""
+    return ledger["tasks"].get(tid, {}).get("state") in (SKIPPED, STOPPED)
+
+
 def issue_of(ledger, bundle):
     """The id of the issue from GitHub that the bundle is for, or None for a bundle of tickets."""
     goal = bundle["goal"]

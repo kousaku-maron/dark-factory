@@ -57,7 +57,8 @@ def _take_in(cfg, ledger, now):
     listed = {work_ledger.issue_id(cfg.repository, i["number"]): i["number"]
               for i in reader.open_issues() if issue_trust.is_listed(i["author"], names)}
     was_active = {tid for tid, ticket in ledger["tickets"].items() if ticket["active"]}
-    to_judge = [tid for tid in listed if not _is_put_aside(ledger, tid)]
+    # Nothing goes on with one that is put aside until the owner says so, so it need not be read each time.
+    to_judge = [tid for tid in listed if not work_ledger.is_put_aside(ledger, tid)]
 
     def judge(tid):
         return issues.judged(reader, listed[tid], names, assignee, issues.own_pulls(reader, ledger, tid, viewer))
@@ -70,11 +71,6 @@ def _take_in(cfg, ledger, now):
         if tid not in listed:
             ticket["active"] = False
     return _changed(cfg, ledger, was_active, {tid: verdict for tid, (_, verdict) in found.items()})
-
-
-def _is_put_aside(ledger, tid):
-    """Whether nothing goes on with the issue until the owner says so, so that it need not be read each time."""
-    return ledger["tasks"].get(tid, {}).get("state") in (work_ledger.SKIPPED, work_ledger.STOPPED)
 
 
 def _record(cfg, ledger, tid, issue, verdict, now):

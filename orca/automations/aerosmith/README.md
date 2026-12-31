@@ -273,7 +273,9 @@ With `source: github` in its config, a bot takes the open issues of `repository`
    orca automations edit <id> --enabled
    ```
 
-There is no baseline: every open issue that the list shows as one to take is worked on, one at a time with `max_parallel_workers: 1`.
+There is no baseline: the bot takes in every open issue that the list shows as one to take, and works on them one at a time with `max_parallel_workers: 1`. The agent first gives each issue of a person a label. By default it does not fix an issue that it labels `feature` or `verification`: it only records it, and does not tell you. To have such issues fixed, give the label another `action` in `labels` before the bot takes them in. A later change does not bring back an issue that is already recorded.
+
+Once the bot has recorded or stopped an issue, the list shows it as one that is not taken, with its label or the reason why it stopped.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -281,7 +283,7 @@ There is no baseline: every open issue that the list shows as one to take is wor
 | `issues.authors` | `"@me"` alone | Whose issues are taken: `"@me"` (the `gh` user), a GitHub login, or a bot's login with `[bot]` |
 | `issues.assignee` | none | Take only the issues assigned to this account: one, written like those of `issues.authors`. Without it, it does not matter who is assigned |
 | `merge.*` | `auto` | When a worker fixed only a part, the next one goes on in the same PR without a question |
-| `labels` | the four of [Labels](#labels) and `maintenance` | `maintenance` has the `action` `repair`: a defect that no screen shows |
+| `labels` | the four of [Labels](#labels) and `maintenance` | `maintenance` has the `action` `repair`: a defect that no screen shows. `feature` and `verification` have `skip`: the issue is only recorded. When you write `labels`, only the labels you write are used |
 
 Bot Config shows these settings in place of the ones of Notion. Choosing `github` there in a bot that has not run yet, such as one with the example config, turns `codex`, `notion`, `jev`, and `adapter` into comments. To choose `notion`, first write `codex` and `notion` in the file.
 
