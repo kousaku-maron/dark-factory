@@ -257,12 +257,34 @@ def _after(stamp, day):
     return not day or (stamp or "")[:10] >= day
 
 
+def issues_left_open(cfg, items, pr_states, links):
+    """The issue_left_open drifts: each open issue that a landed PR says it closes, and that no open PR will close."""
+    drifts = []
+    index = {k.lower(): k for k in items}
+    left_open = {}  # open issue key -> landed PRs that say they close it
+    for key, item in items.items():
+        if item.is_pr and pr_states.get(key) == LANDED and _after(item.merged_at, cfg.ask_from):
+            for ref in item.closes:
+                issue = items.get(index.get(ref.lower(), ""))
+                if issue and not issue.is_pr and issue.state == "OPEN":
+                    left_open.setdefault(issue.key, []).append(key)
+
+    for issue_key, landed in sorted(left_open.items()):
+        issue = items[issue_key]
+        pending = list(issue.open_closers) + [
+            p.key for p in items.values()
+            if p.is_pr and p.state == "OPEN" and issue_key.lower() in {c.lower() for c in p.closes}]
+        if not pending:
+            link = links.get(issue_key)
+            drifts.append(Drift(f"issue_left_open:{issue_key}", "issue_left_open", link.ticket if link else None,
+                                (issue_key, *sorted(landed))))
+    return drifts
+
+
 def detect(cfg, items, pr_states, tickets, links, conflicts):
     """Every drift there is now, sorted by key. tickets holds every listed ticket and every ticket
     fetched with `get`; a linked ticket absent from it was not checked this run."""
     drifts = []
-    index = {k.lower(): k for k in items}
-    left_open = {}  # open issue key -> landed PRs that say they close it
     by_ticket = {}
     for key, link in links.items():
         if link.ticket:
@@ -292,21 +314,8 @@ def detect(cfg, items, pr_states, tickets, links, conflicts):
             drifts.append(Drift(f"link_conflict:{key}:{','.join(conflicts[key])}", "link_conflict",
                                 link.ticket if link else None, (key,),
                                 (("candidates", tuple(conflicts[key])), ("linked_by", link.by if link else None))))
-        if item.is_pr and pr_states.get(key) == LANDED and _after(item.merged_at, cfg.ask_from):
-            for ref in item.closes:
-                issue = items.get(index.get(ref.lower(), ""))
-                if issue and not issue.is_pr and issue.state == "OPEN":
-                    left_open.setdefault(issue.key, []).append(key)
 
-    for issue_key, landed in sorted(left_open.items()):
-        issue = items[issue_key]
-        pending = list(issue.open_closers) + [
-            p.key for p in items.values()
-            if p.is_pr and p.state == "OPEN" and issue_key.lower() in {c.lower() for c in p.closes}]
-        if not pending:
-            link = links.get(issue_key)
-            drifts.append(Drift(f"issue_left_open:{issue_key}", "issue_left_open", link.ticket if link else None,
-                                (issue_key, *sorted(landed))))
+    drifts += issues_left_open(cfg, items, pr_states, links)
 
     for tid, t in tickets.items():
         if not t.listed or t.status in cfg.untracked_statuses:
