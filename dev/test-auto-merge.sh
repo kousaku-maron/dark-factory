@@ -469,14 +469,24 @@ same "  pull_request:
 same "  decide:
     name: Decide again for the new base
     if: github.event.changes.base
-    concurrency:
-      group: $(sed -n 's/^name: //p' "$WF")-\${{ github.event.pull_request.number }}
-      cancel-in-progress: false
-      queue: max
     permissions:
 $(part "$WF" '    permissions:')
     uses: \$/.github/workflows/auto-merge.yml" "$(part "$BASE_WF" jobs:)" \
-  "auto-merge-base-change.yml only calls auto-merge.yml, for a new base, in turn with its runs, and with the gate job's permissions"
+  "auto-merge-base-change.yml only calls auto-merge.yml, for a new base, and with the gate job's permissions"
+
+# A cancelled decision for a new base stays on the head as a check that did not
+# succeed, because no later run of auto-merge.yml replaces the check of another
+# workflow. So nothing may cancel it. Two decisions at once could end with the
+# older one's write, so every gate job of a pull request takes its turn. The last
+# one then fits the pull request, because the gate reads the base and the labels
+# itself, as the cases with a later label and a stacked pull request show.
+same '  group: ${{ github.workflow }}-${{ github.event.action == '"'edited'"' && github.run_id || github.event.pull_request.number }}
+  cancel-in-progress: true' "$(part "$WF" concurrency:)" \
+  "a run of auto-merge.yml cancels only an older run of its own, never a decision for a new base"
+same '      group: auto-merge-gate-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+      queue: max' "$(part "$WF" '    concurrency:')" \
+  "the gate jobs of a pull request, for a new base too, take turns, and none loses its turn"
 if grep -qF '"context": "Decide again for the new base' "$ROOT/.github/rulesets/main.json"; then
   echo "FAIL - main.json does not require the job of auto-merge-base-change.yml, which a new title skips"
   FAILURES=$((FAILURES + 1))
