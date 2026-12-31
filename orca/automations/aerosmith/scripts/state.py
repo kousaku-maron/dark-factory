@@ -33,6 +33,12 @@
                                                          records the worker of the run of a bundle `next` started; exit
                                                          1 when that run was given up or has another worker, and this
                                                          one must change nothing
+    state.py [--home DIR] take-handed <bundle> --run R --report FILE
+                                                         before the work is appended to the tickets and before `done`:
+                                                         puts the tasks of the report in the bundle that run R's worker
+                                                         was handed by an agent that died before ack-handoff; prints
+                                                         the tickets to append to. Exit 1 and no change when R is not
+                                                         the bundle's run, or it is over
     state.py [--home DIR] done <bundle> --run R --report FILE
                                                          the report of run R's worker: {"pr", "handled", "left", "reason",
                                                          "retarget": {task: why its goal is wrong},
@@ -468,6 +474,19 @@ def started(writer, ledger, args):
     return {"bundle": bid, "item": ticket["item"], "dispatch": dispatch}
 
 
+def take_handed(writer, ledger, args):
+    """What `done` does first, on its own, because only a running bundle's tickets take a section."""
+    if len(args) != 5 or args[1] != "--run" or not args[2].isdigit() or args[3] != "--report":
+        return aerosmith.usage_exit(USAGE)
+    bid, run, report = args[0], int(args[2]), reports.read_report(args[4])
+    b = bundle_of(ledger, bid, work_ledger.RUNNING)
+    if b["run"] != run:
+        return fail(f"{bid} is at run {b['run']}, not run {run}; nothing was changed")
+    reports.take_reported(ledger, bid, report)
+    writer.write_ledger(ledger)
+    return {"bundle": bid, "tickets": b["tickets"], "tasks": b["tasks"]}
+
+
 def done(home, state, args):
     """Records the report, then checks the PR's links on GitHub, then comments. The record is written first, so
     neither GitHub nor a broken config holds a bundle's slot. With --dispatch, records that there is no report."""
@@ -568,6 +587,7 @@ def run_command(argv):
                 "stop-task": lambda writer, ledger: stop_task(writer, ledger, args),
                 "reopen-task": lambda writer, ledger: reopen_task(writer, ledger, args),
                 "started": lambda writer, ledger: started(writer, ledger, args),
+                "take-handed": lambda writer, ledger: take_handed(writer, ledger, args),
                 "stop": lambda writer, ledger: stop(writer, ledger, args)}
     if cmd not in waiting and cmd not in commands:
         return aerosmith.usage_exit(USAGE)

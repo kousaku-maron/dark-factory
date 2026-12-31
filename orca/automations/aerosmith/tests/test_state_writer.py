@@ -530,6 +530,7 @@ class HeldLock(Race):
                     (state_command, "ack-ask", A, key(1)), (state_command, "ack-handoff", bundle, "d", key(1)),
                     (state_command, "ack-idle", body(A)), (state_command, "ack-event", LONG_AGO, A),
                     (state_command, "next"), (state_command, "started", bundle, "--run", "1", "--dispatch", "d"),
+                    (state_command, "take-handed", bundle, "--run", "1", "--report", report),
                     (state_command, "done", bundle, "--run", "1", "--report", report),
                     (state_command, "stop", bundle, "why")):
                 with self.subTest(command=(script.__name__, *args)):
