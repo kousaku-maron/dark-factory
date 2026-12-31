@@ -6,7 +6,7 @@ Parts that go into an Orca bot. Read this when you own a bot and want to choose 
 
 | Automation | What it does | Runs by default every |
 |---|---|---|
-| [`aerosmith`](./automations/aerosmith/README.md) | Opens draft PRs from the Notion tickets assigned to you | 30 minutes |
+| [`aerosmith`](./automations/aerosmith/README.md) | Opens PRs, as drafts or ready for review, from the Notion tickets assigned to you or from [GitHub issues](./automations/aerosmith/README.md#take-issues-from-github) | 30 minutes |
 | [`moody-blues`](./automations/moody-blues/README.md) | Has a worker in a separate context, told not to change code, verify your open PRs, and records what it finds | minute |
 | [`crazy-diamond`](./automations/crazy-diamond/README.md) | Watches your open PRs and has workers handle new conflicts, CI failures, and comments | minute |
 | [`harvest`](./automations/harvest/README.md) | Links tickets, PRs, and issues, and tracks the status of the tickets. It fixes a wrong status on its own only for the causes you set, and asks you about the others | 15 minutes |

@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Which issues of a repository aerosmith takes, and why not the others. It reads GitHub and changes nothing.
 
-    issues.py list --repository OWNER/REPO [--author NAME]...
-    issues.py read <number> --repository OWNER/REPO [--author NAME]...
+    issues.py list --repository OWNER/REPO [--author NAME]... [--assignee NAME]
+    issues.py read <number> --repository OWNER/REPO [--author NAME]... [--assignee NAME]
     issues.py list --home DIR
     issues.py read <number> --home DIR
 
---author is a GitHub login, a bot's login with "[bot]", or "@me" (the default), the user gh is logged in as. --home takes
-the repository and the authors from the config of that bot, and leaves out the PRs that the bot itself has for an issue,
-which are no reason to wait. `list` prints a line per open issue of these authors, and only counts those of anybody else.
-`read` prints one issue with the comments whose text can be trusted. scripts/issue_trust.py judges, and no text it does
-not trust is printed.
+--author is a GitHub login, a bot's login with "[bot]", or "@me" (the default), the user gh is logged in as. --assignee is
+written the same and names who an issue must be assigned to; without it, it does not matter who is assigned. --home takes
+the repository, the authors, and the assignee from the config of that bot, and leaves out the PRs that the bot itself has
+for an issue, which are no reason to wait. `list` prints a line per open issue of these authors, and only counts those of
+anybody else. With --home it also says which of them the bot only recorded or stopped, and why. `read` prints one issue
+with the comments of these authors, and only counts the others. scripts/issue_trust.py judges.
 
 Exit codes: 0 the list is printed, or the issue may be taken; 1 the issue is not one to take; 2 usage or config; 3 GitHub
 gave no complete answer: why is on stderr, and stdout is empty. Python standard library only.
@@ -18,6 +19,7 @@ gave no complete answer: why is on stderr, and stdout is empty. Python standard 
 from __future__ import annotations
 
 import argparse
+import collections
 import re
 import sys
 
@@ -26,17 +28,14 @@ import github
 import issue_trust
 import state_files
 import work_ledger
-from pr_authors import parse_authors
+from pr_authors import AUTHOR_PATTERN, parse_authors
 
 _ACTIONS = {issue_trust.TAKE: "拾う", issue_trust.WAIT: "待つ", issue_trust.IGNORE: "拾わない"}
 _REASONS = {
     issue_trust.UNLISTED: "作者が一覧にない",
-    issue_trust.MARKED: "Automation が立てた issue",
     issue_trust.CLOSED: "閉じている",
-    issue_trust.ASSIGNED: "担当者が付いている",
+    issue_trust.UNASSIGNED: "設定した担当者にアサインされていない",
     issue_trust.PULL_OPEN: "開いた PR がある",
-    issue_trust.EDITED: "一覧にない人が本文か題名を変えた",
-    issue_trust.EDITS_UNREAD: "本文か題名を変えた人を全部は読めない",
 }
 
 
@@ -84,7 +83,8 @@ class Repository:
         return self._issue_list(number, "comments(first: 100, after: $after)", f"author {issue_trust.ACTOR} createdAt")
 
     def comments(self, number):
-        return self._issue_list(number, "comments(first: 25, after: $after)", issue_trust.COMMENT_FIELDS)
+        return self._issue_list(number, "comments(first: 25, after: $after)",
+                                f"author {issue_trust.ACTOR} createdAt body")
 
     def pulls_from(self, branch):
         """Every pull request whose branch has this name, in whatever state and from whatever fork."""
@@ -123,7 +123,7 @@ def _all_pages(read_page):
 
 # ---------------------------------------------------------------- the verdict
 
-def judged(repository, number, names, own=frozenset()):
+def judged(repository, number, names, assignee, own=frozenset()):
     """(the issue, its issue_trust.Verdict). own are the numbers of the bot's own PRs for it, as own_pulls gives them."""
     def of_others(pulls):
         return [p for p in pulls if github.pr_number(p["url"]) not in own
@@ -131,7 +131,7 @@ def judged(repository, number, names, own=frozenset()):
 
     issue = repository.issue(number, issue_trust.ISSUE_FIELDS)
     return issue, issue_trust.judge(issue, of_others(repository.closers(number)), of_others(repository.mentions(number)),
-                                    names)
+                                    names, assignee)
 
 
 def own_pulls(repository, ledger, tid, viewer):
@@ -149,6 +149,16 @@ def own_pulls(repository, ledger, tid, viewer):
     return frozenset(own)
 
 
+def put_aside_text(ledger, tid):
+    """Why the bot does not go on with the issue, whatever GitHub says of it, or "" when it does."""
+    if not work_ledger.is_put_aside(ledger, tid):
+        return ""
+    task = ledger["tasks"][tid]
+    if task["state"] == work_ledger.SKIPPED:
+        return f"記録だけ: ラベル {task['label']}"
+    return f"止まっている: {' '.join(str(task['reason']).split())}"  # a reason may have lines, and the list has one per issue
+
+
 def reasons_text(verdict):
     return "、".join(_REASONS[r] + (f": {' '.join(verdict.pulls)}" if r == issue_trust.PULL_OPEN else "")
                     for r in verdict.reasons)
@@ -156,48 +166,43 @@ def reasons_text(verdict):
 
 # ---------------------------------------------------------------- commands
 
-def list_issues(repository, names, own):
+def list_issues(repository, names, assignee, own, put_aside):
     found = repository.open_issues()
     listed = [i["number"] for i in found if issue_trust.is_listed(i["author"], names)]
-    lines, counts = [], dict.fromkeys(_ACTIONS, 0)
+    lines, counts = [], collections.Counter()
     for number in listed:
-        issue, verdict = judged(repository, number, names, own(number))
-        counts[verdict.action] += 1
-        lines.append(_line(issue, verdict, names))
-    total = "、".join(f"{_ACTIONS[action]} {count} 件" for action, count in counts.items())
+        issue, verdict = judged(repository, number, names, assignee, own(number))
+        aside = put_aside(number)
+        counts[issue_trust.IGNORE if aside else verdict.action] += 1
+        lines.append(_line(issue, verdict, aside))
+    total = "、".join(f"{_ACTIONS[action]} {counts[action]} 件" for action in _ACTIONS
+                     if action != issue_trust.IGNORE or counts[action])
     print("\n".join([*lines, f"{total}。ほかに、作者が一覧にない issue が {len(found) - len(listed)} 件"]))
     return 0
 
 
-def read_issue(repository, number, names, own):
+def read_issue(repository, number, names, assignee, own):
     # The author alone comes first, so that the text of somebody who is not listed is not even asked for.
     if not issue_trust.is_listed(repository.issue(number, f"author {issue_trust.ACTOR}")["author"], names):
         print(_head(number, issue_trust.Verdict(issue_trust.IGNORE, (issue_trust.UNLISTED,))))
         return 1
-    issue, verdict = judged(repository, number, names, own(number))
-    if issue_trust.issue_problem(issue, names):
-        print(_head(number, verdict))
-        return 1
+    issue, verdict = judged(repository, number, names, assignee, own(number))
     comments = repository.comments(number)
-    shown = [c for c in comments if issue_trust.comment_problem(c, names) is None]
-    parts = [_line(issue, verdict, names), issue["body"]]
+    shown = [c for c in comments if issue_trust.is_listed(c["author"], names)]
+    parts = [_line(issue, verdict), issue["body"]]
     parts += [f"コメント | {issue_trust.actor_name(c['author'])} | {c['createdAt']}\n{c['body']}" for c in shown]
-    parts.append(f"読んでいないコメント: {len(comments) - len(shown)} 件"
-                 "（一覧にない人が書いたか、変えたもの。または、変えた人を全部は読めないもの）")
+    parts.append(f"読んでいないコメント: {len(comments) - len(shown)} 件（作者が一覧にない）")
     print("\n\n".join(parts))
     return 0 if verdict.action == issue_trust.TAKE else 1
 
 
-def _head(number, verdict):
-    why = reasons_text(verdict)
-    return f"#{number} {_ACTIONS[verdict.action]}" + (f"（{why}）" if why else "")
+def _head(number, verdict, aside=""):
+    why = "、".join(filter(None, (aside, reasons_text(verdict))))
+    return f"#{number} {_ACTIONS[issue_trust.IGNORE if aside else verdict.action]}" + (f"（{why}）" if why else "")
 
 
-def _line(issue, verdict, names):
-    head, problem = _head(issue["number"], verdict), issue_trust.issue_problem(issue, names)
-    if problem == issue_trust.UNLISTED:
-        return head
-    return f"{head} | {issue_trust.actor_name(issue['author'])} | {'（題名は出さない）' if problem else issue['title']}"
+def _line(issue, verdict, aside=""):
+    return f"{_head(issue['number'], verdict, aside)} | {issue_trust.actor_name(issue['author'])} | {issue['title']}"
 
 
 # ---------------------------------------------------------------- command line
@@ -214,44 +219,55 @@ def _number(text):
     return int(text)
 
 
+def _account(text):
+    if not re.fullmatch(AUTHOR_PATTERN, text):
+        raise argparse.ArgumentTypeError(f'login、"[bot]" の付いた login、"@me" のどれかで書く: {text!r}')
+    return text
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description="aerosmith が拾う issue と、ほかを拾わない理由を出す。GitHub は読むだけ。")
     common = argparse.ArgumentParser(add_help=False)
     where = common.add_mutually_exclusive_group(required=True)
     where.add_argument("--repository", type=_repository, metavar="OWNER/REPO")
-    where.add_argument("--home", metavar="DIR", help="source: github を設定した bot のホーム。リポジトリと作者は設定から取る")
+    where.add_argument("--home", metavar="DIR", help="source: github を設定した bot のホーム。リポジトリ、作者、担当者は設定から取る")
     common.add_argument("--author", action="append", metavar="NAME",
                         help='信じる作者。login、"[bot]" の付いた login、"@me"（既定）のどれか。何度でも書ける')
+    common.add_argument("--assignee", type=_account, metavar="NAME",
+                        help="この人が担当の issue だけを拾う。書き方は --author と同じで、1つだけ書ける。書かなければ、担当者は見ない")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", parents=[common], help="開いている issue を、拾うかどうかと理由の一覧にする")
-    commands.add_parser("read", parents=[common], help="1件の issue を、信じられるコメントと出す").add_argument(
+    commands.add_parser("read", parents=[common], help="1件の issue を、信じる作者のコメントと出す").add_argument(
         "number", type=_number)
     args = parser.parse_args(argv)
     problems = []
-    authors, ledger = parse_authors(args.author, problems), work_ledger.empty_ledger()
+    authors, ledger = parse_authors(args.author, problems), work_ledger.empty_ledger(aerosmith.GITHUB)
     if args.home:
-        if args.author:
-            parser.error("--author は --home と一緒に書けない。作者は設定の issues.authors に書く")
+        if args.author or args.assignee:
+            parser.error("--author と --assignee は --home と一緒に書けない。設定の issues.authors と issues.assignee に書く")
         try:
             cfg = aerosmith.load_config(args.home)
         except aerosmith.ConfigError as e:
             parser.error(str(e))
         if cfg.source != aerosmith.GITHUB:
             parser.error("--home の bot の設定が source: github ではない")
-        args.repository, authors = Repository(cfg.repository), cfg.issue_authors
+        args.repository, authors, args.assignee = Repository(cfg.repository), cfg.issue_authors, cfg.issue_assignee
         ledger = work_ledger.read_ledger(state_files.State(cfg.state_dir)) or ledger
     if problems:
         parser.error('--author は、login、"[bot]" の付いた login、"@me" のどれか: ' + " ".join(map(repr, args.author)))
     try:
         viewer = github.gh_user()
-        names = issue_trust.trusted(authors, viewer)
+        names, assignee = issue_trust.trusted(authors, viewer), issue_trust.account(args.assignee or "", viewer)
+
+        def task_id(number):
+            return work_ledger.issue_id(args.repository.full_name, number)
 
         def own(number):
-            return own_pulls(args.repository, ledger, work_ledger.issue_id(args.repository.full_name, number), viewer)
+            return own_pulls(args.repository, ledger, task_id(number), viewer)
 
         if args.command == "list":
-            return list_issues(args.repository, names, own)
-        return read_issue(args.repository, args.number, names, own)
+            return list_issues(args.repository, names, assignee, own, lambda n: put_aside_text(ledger, task_id(n)))
+        return read_issue(args.repository, args.number, names, assignee, own)
     except github.GhError as e:
         print(f"GitHub から全部は読めなかったので、判定していない: {e}", file=sys.stderr)
         return 3

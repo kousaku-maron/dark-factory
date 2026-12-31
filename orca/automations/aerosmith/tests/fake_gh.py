@@ -20,12 +20,14 @@ The fixture holds:
 - "me": the gh user's login (default "owner").
 - "branches": the branches that exist (default: every branch); "merged_heads" {branch: base}: the base of the
   merged PR whose head was that branch; "default_branch" (default "main"); "missing" [N]: numbers that are neither
-  an issue nor a PR, for which `api repos/R/issues/N` fails with HTTP 404.
+  an issue nor a PR, such as a deleted issue, for which `api repos/R/issues/N` fails with HTTP 404 and `issue view` as
+  the real gh does; "no_access" [OWNER/REPO]: repositories that the gh user cannot see, for `issue view`.
 - `api graphql` answers the queries of scripts/issues.py from the same "prs". There, a PR's "author" is a User unless
   "author_type" says otherwise, and its "headRepository" is the repository of its url unless given (null: deleted).
   It answers only the entries of "issues" that have an "author" [type, login]. Of those it also knows the state,
-  "title", "body", "assigned" (how many people), "edited_by" [[type, login]], "reopened" [time], and the comments "said"
-  [[type, login, time, text]]. A PR whose body has "Closes #N" closes issue N, and one that names #N mentions it.
+  "title", "body", "assigned" [[type, login]], "reopened" [time],
+  and the comments "said" [[type, login, time, text]]. A PR whose body has "Closes #N" closes issue N, and one that names #N mentions it.
+- `pr list` without --head answers the open "prs", with their "headRefOid".
 - `pr view` gives a merged PR a "mergedAt" when its entry has none.
 Each call is appended to FAKE_GH_LOG as one JSON line.
 """
@@ -69,19 +71,18 @@ def issue_node(url, issue, repository, prs):
     def actor(kind, login):
         return {"__typename": kind, "login": login}
 
-    number, edits = int(url.rsplit("/", 1)[1]), issue.get("edited_by", [])
+    number = int(url.rsplit("/", 1)[1])
     reopened = [{"__typename": "ReopenedEvent", "createdAt": at} for at in issue.get("reopened", [])]
     mentions = [{"__typename": "CrossReferencedEvent", "source": dict(p, __typename="PullRequest")}
                 for p in prs if re.search(rf"#{number}\b", p["body"])]
     return {"number": number, "state": issue["state"], "author": actor(*issue["author"]),
             "title": issue.get("title", "a title"), "body": issue.get("body", ""),
-            "repository": {"nameWithOwner": repository}, "assignedActors": [None] * issue.get("assigned", 0),
-            "lastEditedAt": "2026-12-01T00:00:00Z" if edits else None,
-            "userContentEdits": [{"editor": actor(*who)} for who in edits],
+            "repository": {"nameWithOwner": repository},
+            "assignedActors": [actor(*who) for who in issue.get("assigned", [])],
             "timelineItems": reopened + mentions,
             "closedByPullRequestsReferences": [p for p in prs if re.search(rf"^Closes #{number}$", p["body"], re.M)],
-            "comments": [{"author": actor(*said[:2]), "createdAt": said[2], "body": (said[3:] or [""])[0],
-                          "lastEditedAt": None, "userContentEdits": []} for said in issue.get("said", [])]}
+            "comments": [{"author": actor(*said[:2]), "createdAt": said[2], "body": (said[3:] or [""])[0]}
+                         for said in issue.get("said", [])]}
 
 
 def graphql(fx, argv):
@@ -105,9 +106,19 @@ def graphql(fx, argv):
     return said
 
 
+def refuse_unknown_issue(fx, url):
+    """Fails as the real gh does when it cannot see the repository, or the repository has nothing with the number."""
+    repository, number = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/issues/(\d+)", url).groups()
+    if repository in fx.get("no_access", []):
+        sys.exit(f"GraphQL: Could not resolve to a Repository with the name '{repository}'. (repository)")
+    if int(number) in fx.get("missing", []):
+        sys.exit(f"GraphQL: Could not resolve to an issue or pull request with the number of {number}. (repository.issue)")
+
+
 def answer(fx, argv):
     """The fake's stdout for argv, or None when it has no answer."""
     if argv[:2] == ["issue", "view"]:
+        refuse_unknown_issue(fx, argv[2])
         raw = fx.get("issues", {}).get(argv[2], "OPEN")
         issue = raw if isinstance(raw, dict) else {"state": raw}
         return {"state": issue.get("state", "OPEN"), "body": issue.get("body", ""),
@@ -130,6 +141,10 @@ def answer(fx, argv):
     if argv[:2] == ["pr", "list"] and "--head" in argv:
         base = fx.get("merged_heads", {}).get(argv[argv.index("--head") + 1])
         return [{"baseRefName": base}] if base else []
+    if argv[:2] == ["pr", "list"]:
+        return [{"number": int(url.rsplit("/", 1)[1]), "headRefName": pr.get("headRefName"),
+                 "headRefOid": pr.get("headRefOid"), "baseRefName": pr.get("baseRefName", fx.get("default_branch", "main")),
+                 "isCrossRepository": False} for url, pr in fx.get("prs", {}).items() if pr.get("state", "OPEN") == "OPEN"]
     if argv[:2] == ["api", "graphql"]:
         return graphql(fx, argv)
     if argv[:2] == ["repo", "view"]:

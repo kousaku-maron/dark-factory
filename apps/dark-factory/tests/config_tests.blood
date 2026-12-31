@@ -1,0 +1,70 @@
+namespace dark_factory
+
+priv const RIGHT: str = """
+# A comment, and 日本語
+repository: OWNER/my-app
+bot: "bot:abc"
+stations:
+  aerosmith:
+  moody-blues: {bot: "bot:other"}
+"""
+
+priv fn bot_of(id: str) -> Bot { Bot { id: id.clone() } }
+
+priv fn place_of(text: str) -> str {
+    try { Config.parse(text)?; "right" } catch {
+        Mistake { at, .. } => if at is .Some(p) { "${p.line}:${p.column}" } else { "-" }
+    }
+}
+
+priv fn what_of(text: str) -> str { try { Config.parse(text)?; "right" } catch { Mistake { what, .. } => what } }
+
+test "a station has its own bot or the one of the box, and a station that is not there does not run" {
+    let config = Config.parse(RIGHT)?
+    assert config.repository.full_name() == "OWNER/my-app"
+    assert config.assignments == [
+        Assignment { station: .Aerosmith, bot: bot_of("bot:abc") },
+        Assignment { station: .MoodyBlues, bot: bot_of("bot:other") },
+    ]
+}
+
+test "what factory add writes is right and has every station" {
+    let repository = Repository.parse("OWNER/my-app")?
+    let config = Config.parse(Config.text(repository, bot_of("bot:abc")))?
+    assert config.repository == repository
+    assert config.assignments == [Assignment { station: s, bot: bot_of("bot:abc") } for s in STATIONS]
+}
+
+test "a mistake is shown where it is" {
+    let head = "repository: OWNER/my-app\nbot: bot:abc\n"
+    assert place_of("${head}stations:\n  aerosmith:\n") == "right"
+    assert place_of("") == "-"
+    assert place_of("stations:\n  aerosmith:\nbot: bot:abc\n") == "-"
+    assert place_of("- repository\n") == "1:1"
+    assert place_of("repository: my-app\n") == "1:13"
+    assert place_of("repository:\n") == "1:1"
+    assert place_of("bot: 'bot abc'\n") == "1:6"
+    assert place_of("bot: [bot:abc]\n") == "1:6"
+    assert place_of("bot: bot:abc\nbots: x\n") == "2:1"
+    assert place_of("bot: bot:abc\nbot: bot:abc\n") == "2:1"
+    assert place_of("bot: \"bot:abc\nstations:\n") != "right"
+    assert place_of("${head}stations:\n") == "3:1"
+    assert place_of("${head}stations: {}\n") == "3:1"
+    assert place_of("${head}stations: [harvest]\n") == "3:1"
+    assert place_of("${head}stations:\n  harvest:\n  aero-smith:\n") == "5:3"
+    assert place_of("${head}stations:\n  harvest: bot:abc\n") == "4:3"
+    assert place_of("${head}stations:\n  harvest: {bot: bot:abc, every: 5}\n") == "4:27"
+    assert place_of("${head}stations:\n  harvest: {bot: }\n") == "4:13"
+}
+
+test "a mistake says how to write it right" {
+    assert what_of("bot: bot:abc\nstations: {harvest: }\n") == "the item repository is missing. Write repository: OWNER/my-app"
+    assert what_of("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvst: }\n").contains("aerosmith, moody-blues, crazy-diamond, harvest")
+}
+
+test "a repository is OWNER/REPO in the characters of GitHub" {
+    for text in ["", "my-app", "OWNER/", "/my-app", "OWNER/my-app/x", "OWNER/..", "OWNER/.", "OWNER/.git", "OWNER/my app", "OWN%ER/x", "OWNER/é"] {
+        assert (try Repository.parse(text)).is_err()
+    }
+    assert Repository.parse("O-1/my_app.js")?.name == "my_app.js"
+}

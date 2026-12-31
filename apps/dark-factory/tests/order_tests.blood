@@ -1,0 +1,24 @@
+namespace dark_factory
+
+priv fn refused(args: Vec<str>) -> bool { (try Order.parse(args)).is_err() }
+
+test "factory add takes a repository and a bot" {
+    let order = Order.parse(["factory", "add", "OWNER/my-app", "--bot", "bot:abc"])?
+    assert order is .FactoryAdd { repository, bot } && repository.full_name() == "OWNER/my-app" && bot.id == "bot:abc"
+    assert refused(["factory", "add", "OWNER/my-app"])
+    assert refused(["factory", "add", "my-app", "--bot", "bot:abc"])
+    assert refused(["factory", "add", "OWNER/my-app", "--bot", ""])
+}
+
+test "status takes one name or none" {
+    assert Order.parse(["status"])? is .Status(name) && name.is_none()
+    assert Order.parse(["status", "my-app"])? is .Status(name) && name == .Some("my-app")
+    assert refused(["status", "my-app", "other"])
+}
+
+test "anything else is refused" {
+    assert Order.parse(["--help"])? is .Help
+    assert refused([])
+    assert refused(["serve", "now"])
+    assert refused(["factory", "remove"])
+}

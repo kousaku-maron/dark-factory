@@ -1,0 +1,13 @@
+namespace dark_factory
+
+pub fn status(name: Option<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find()?
+    let files: Vec<ConfigFile> = if name is .Some(one) { [home.config_file(one)?] } else { home.config_files()? }
+    let jobs: Map<str, Jobs> = Map.new()
+    for file in files { if home.read_jobs(file.name)? is .Some(read) { jobs.insert(file.name.clone(), read) } }
+    let now = std.sys.Clock.wall()
+    let zone_seconds = std.sys.Clock.zone_offset(now)?
+    status_text(files, home.read_state()?, jobs, Now { seconds: seconds_of(now), zone_seconds }, home.program(), service_name())
+}
+
+pub fn seconds_of(t: std.time.Timestamp) -> i64 { t.ns / 1_000_000_000 }

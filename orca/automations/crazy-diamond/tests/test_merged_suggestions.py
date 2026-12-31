@@ -276,16 +276,123 @@ class LeftSuggestions(MergedHome):
         texts = {"title": "名前", "situation": "開いたとき", "impact": "迷う", "cause": "古い", "proposed_fix": "変える"}
         self.assertEqual(self.left(), {"sha": SHA1, "artifact": f"state/verifications/{ARTIFACT}", "suggestions": [
             {"number": 1, "fingerprint": fp(RENAME), "file": "src/cart.py", "line": 1, "summary": RENAME,
-             "failure_path": "開く -> 見る", **texts, "question": None},
+             "failure_path": "開く -> 見る", **texts, "question": None, "answer": None},
             {"number": 2, "fingerprint": fp(SPLIT), "file": "src/cart.py", "line": 2, "summary": SPLIT, "failure_path": None,
-             **dict.fromkeys(texts), "question": None}]})
+             **dict.fromkeys(texts), "question": None, "answer": None}]})
 
     def test_the_open_question_that_has_one(self):
         self.merge(*IDEAS)
         self.record_merged([to_issue(SPLIT)], [question(RENAME)])
         self.assertEqual([(s["summary"], s["question"]) for s in self.left()["suggestions"]], [(RENAME, "Q1")])
         self.answer("Q1", "--option", "A")
-        self.assertEqual([(s["summary"], s["question"]) for s in self.left()["suggestions"]], [(RENAME, None)])
+        [(summary, asked, answer)] = self.left_answers()
+        self.assertEqual((summary, asked, answer["question"]), (RENAME, None, "Q1"))
+
+    def asked_before_the_merge(self):
+        """A blocking finding woke the worker, which asked the owner about RENAME and declined SPLIT."""
+        self.at(SHA1, (CRASH, "blocking"), *IDEAS)
+        self.events()
+        self.round([question(RENAME)], [record(CRASH, commit_sha=SHA2), record(SPLIT, "wontfix")])
+
+    def left_answers(self):
+        return [(s["summary"], s["question"], s["answer"]) for s in self.left()["suggestions"]]
+
+    def test_the_owners_answer_from_before_the_merge(self):
+        ask = "空のカートの注文は、どう断りますか？"
+        for args, chosen in (
+                (("--answer", "直す"), {"option": None, "spec_after": None, "text": "直す"}),
+                (("--option", "A"), {"option": "A. ボタンを押せなくする", "spec_after": "空なら押せない", "text": None})):
+            with self.subTest(args=args):
+                self.setUp()
+                self.asked_before_the_merge()
+                self.answer("Q1", *args)
+                self.close()
+                self.assert_event_and_left(RENAME)
+                self.assertEqual(self.left_answers(), [(RENAME, None, {"question": "Q1", "ask": ask, **chosen})])
+
+    def test_the_owners_answer_stays_when_the_fix_did_not_hold(self):
+        self.asked_before_the_merge()
+        self.answer("Q1", "--answer", "直す")
+        self.record_as_owner(RENAME, "fixed")
+        self.open_with(sha=SHA2, created_at="2100-01-01T00:00:00Z", past_findings=[
+            {"fingerprint": fp(RENAME), "status": "remains", "checked_by": "verifier"}])
+        self.close(sha=SHA2)
+        [(summary, asked, answer)] = self.left_answers()
+        self.assertEqual((summary, asked, answer["text"]), (RENAME, None, "直す"))
+
+    def test_the_newest_answer_counts_and_a_question_a_worker_closed_has_none(self):
+        self.merge((RENAME, "suggestion"))
+        self.record_merged([], [question(RENAME)])
+        self.answer("Q1", "--actor", "worker", "--answer", "もう聞かなくてよい")
+        self.assertEqual(self.left_answers(), [(RENAME, None, None)])
+        for qid, text in (("Q2", "直す"), ("Q3", "別の形で直す")):
+            self.record_merged([], [question(RENAME)])
+            self.answer(qid, "--answer", text)
+            [(_, asked, answer)] = self.left_answers()
+            self.assertEqual((asked, answer["question"], answer["text"]), (None, qid, text))
+
+    def test_what_the_owner_answered_to_leave_can_be_recorded_as_the_owners_decision(self):
+        self.asked_before_the_merge()
+        self.answer("Q1", "--answer", "このままでよい")
+        self.close()
+        self.record_as_owner(RENAME, "wontfix")
+        self.assert_event_and_left()
+
+    def sent_to_an_item_and_reworded(self):
+        """Before the merge, the owner sent RENAME to another PR. The last verification words it as SPLIT."""
+        self.at(SHA1, (CRASH, "blocking"), (RENAME, "suggestion"))
+        self.events()
+        self.round([question(RENAME)], [record(CRASH, commit_sha=SHA2)])
+        self.item_names(RENAME)
+        self.answer("Q1", "--answer", "別の PR で直す", "--disposition", "follow_up", "--item", "7")
+        self.open_with((SPLIT, "suggestion"), sha=SHA2, created_at=LATER)
+        self.close(sha=SHA2)
+        self.assert_event_and_left(SPLIT)
+
+    def item_names(self, *summaries, closed_at=None):
+        self.write_json("orca.json", {"items": {"7": {
+            "item": {"number": 7, "title": "名前を直す", "description": "直し方。", "closedAt": closed_at, "links": []},
+            "events": [{"id": f"e{i}", "kind": "commented", "data": {"text": fp(s)}} for i, s in enumerate(summaries)]}}})
+
+    def record_on_the_same_item(self, code=0):
+        [number] = [e["item"]["number"] for e in self.triage() if (e["fingerprint"], e["actor"]) == (fp(RENAME), "owner")]
+        return self.state_py("record-triage", "--repo", REPO, "--pr", "1", "--target-sha", SHA2, "--artifact",
+                             os.path.basename(self.left()["artifact"]), "--fingerprint", fp(SPLIT), "--disposition",
+                             "follow_up", "--item", str(number), "--actor", "owner", "--reason", "Q1: 別の PR で直す", code=code)
+
+    def test_a_reworded_problem_goes_to_the_item_that_has_the_work_and_gets_no_issue(self):
+        self.sent_to_an_item_and_reworded()
+        self.item_names(RENAME, SPLIT)
+        self.record_on_the_same_item()
+        self.assertEqual(self.left_summaries(), [])
+        self.assertEqual(json.loads(self.record_merged().stdout)["records"], [])
+        self.assert_quiet()
+        self.assertEqual(self.issues(), [])
+
+    def test_a_reworded_problem_whose_item_is_closed_can_still_become_an_issue(self):
+        self.sent_to_an_item_and_reworded()
+        self.item_names(RENAME, SPLIT, closed_at=1798041647589)
+        self.assertIn("item 7 is closed", self.record_on_the_same_item(code=2).stderr)
+        self.assertEqual(self.left_summaries(), [SPLIT])
+        self.record_merged([to_issue(SPLIT)])
+        self.assertEqual((self.left_summaries(), self.titles()), ([], [title(SPLIT)]))
+
+    def test_a_reworded_problem_stays_left_while_orca_does_not_answer_and_then_goes_to_the_same_item(self):
+        self.sent_to_an_item_and_reworded()
+        before = self.logs()
+        self.write_json("orca.json", {"fail": {"exit": 1, "stderr": "no answer"}})
+        for _ in range(4):
+            self.assertIn("item 7 could not be checked in Orca", self.record_on_the_same_item(code=2).stderr)
+        self.assertIn(f"not in the input; put each in a question or in records:\n  {fp(SPLIT)}",
+                      self.record_merged(code=2).stderr)
+        self.assertEqual((self.logs(), self.left_summaries(), self.issues()), (before, [SPLIT], []))
+
+        self.item_names(RENAME, SPLIT)
+        self.record_on_the_same_item()
+        self.assertEqual((self.left_summaries(), self.issues()), ([], []))
+        newest = [e for e in self.triage() if e["fingerprint"] == fp(SPLIT)][-1]
+        self.assertEqual((newest["disposition"], newest["item"]["number"]), ("follow_up", 7))
+        self.assert_quiet()
 
     def test_a_pr_that_was_never_verified(self):
         self.close()

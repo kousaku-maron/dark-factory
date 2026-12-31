@@ -1,0 +1,36 @@
+namespace dark_factory
+
+const GH_TIMEOUT_NS: u64 = 20_000_000_000
+
+pub fn gh_folder() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for folder in (std.sys.Env.var("PATH") ?? "").split(":") {
+        if folder.starts_with("/") && (std.sys.Fs.exists("$folder/gh") ?? false) { return .Some(folder.clone()) }
+    }
+    .None
+}
+
+pub fn ask_gh(repository: Repository) -> Access needs { std.sys.Process, std.sys.Env } {
+    let gh = std.sys.command("gh")
+    for a in ["api", "--method", "GET", "repos/${repository.full_name()}", "--jq", ".full_name"] { std.sys.arg(mut gh, a) }
+    let environment = ["$name=$value" for (name, value) in std.sys.Env.vars()]
+    environment.push("GH_PROMPT_DISABLED=1")
+    gh.env = .Some(environment)
+    std.sys.timeout(mut gh, GH_TIMEOUT_NS)
+    let output = std.sys.Process.run_status(gh) catch {
+        std.sys.IoError { kind, .. } => return match kind {
+            .NotFound => .NoGh,
+            .TimedOut => .TimedOut,
+            other => .Other(other.message()),
+        }
+    }
+    match output.status {
+        .Code(0) => return .Readable,
+        .Code(4) => return .NotLoggedIn,
+        _ => {}
+    }
+    if output.stderr.contains("HTTP 401") { return .NotLoggedIn }
+    if output.stderr.contains("HTTP 404") { return .NotFound }
+    .Other(first_line(output.stderr))
+}
+
+priv fn first_line(text: str) -> str { text.trim().lines().get_cloned(0) ?? "it says nothing" }

@@ -18,6 +18,7 @@ import outlook
 import record_fields
 import state_writer
 import suggestion_issues
+import verification_text
 import verifier_commands
 import verifier_findings
 import verifier_questions
@@ -126,6 +127,22 @@ def _open_question_of(questions):
     return {fp: q["id"] for q in questions for fp in q["undecided"]}
 
 
+def _owner_answers(questions):
+    """{fingerprint: the owner's answer to the newest question about it that the owner answered}. It holds whatever was
+    recorded about the finding since: a finding that is left was not settled by that. questions are oldest first."""
+    answers = {}
+    for q in questions:
+        answer = q["answer"]
+        if not answer or answer["actor"] != verifier_questions.OWNER:
+            continue
+        option = answer["option"]
+        said = {"question": q["id"], "ask": q["ask"],
+                "option": None if option is None else verification_text.option_label(q, option),
+                "spec_after": None if option is None else q["options"][option]["spec_after"], "text": answer["text"]}
+        answers.update(dict.fromkeys(verifier_questions.question_findings(q), said))
+    return answers
+
+
 def _source(repo, number, artifact):
     sha = artifact["target_sha"]
     return {"repo": repo, "pr_number": number, "target_sha": sha,
@@ -148,7 +165,9 @@ def left_suggestions(cfg, state, args):
     if not artifacts:
         return cli_args.emit({"sha": None, "artifact": None, "suggestions": []})
     said = said_about(artifacts)
-    asked = _open_question_of(verifier_questions.open_questions(verifier_questions.fold(lines, entries), repo, number))
+    questions = verifier_questions.fold(lines, entries)
+    asked = _open_question_of(verifier_questions.open_questions(questions, repo, number))
+    answers = _owner_answers(_of_pr(questions, repo, number))
     source = _source(repo, number, artifacts[0])
     suggestions = []
     for e in left:
@@ -156,7 +175,8 @@ def left_suggestions(cfg, state, args):
         suggestions.append({
             "number": e.number, "fingerprint": e.fingerprint, "file": label["file"] or None, "line": label["line"],
             "summary": label["summary"] or None, "failure_path": path.strip() or None if isinstance(path, str) else None,
-            **finding_texts(said[e.fingerprint]), "question": asked.get(e.fingerprint)})
+            **finding_texts(said[e.fingerprint]), "question": asked.get(e.fingerprint),
+            "answer": answers.get(e.fingerprint)})
     return cli_args.emit({"sha": source["target_sha"],
                           "artifact": os.path.join(cfg.verifier_artifacts_dir_rel, source["artifact"]),
                           "suggestions": suggestions})

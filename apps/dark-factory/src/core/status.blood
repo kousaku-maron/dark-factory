@@ -1,0 +1,89 @@
+namespace dark_factory
+
+pub const STATION_WIDTH: u64 = 15
+const STOPPED_AFTER: i64 = 5 * 60
+
+@derive(Copy)
+pub struct Now {
+    pub seconds: i64
+    pub zone_seconds: i64
+}
+
+pub struct Problem {
+    pub what: str
+    pub fix: str
+}
+
+pub fn status_text(files: Vec<ConfigFile>, last: Option<State>, jobs: Map<str, Jobs>, now: Now, program: str, service: str) -> str {
+    let problems: Vec<Problem> = []
+    let text = server_text(last, now, program, service, mut problems)
+    if files.is_empty() { text.push("\nThere is no box yet. Add one: $program factory add OWNER/REPO --bot ID\n") }
+    for file in files {
+        let reading = Reading.of(file, last)
+        text.push(box_text(file, reading, program, mut problems))
+        if reading.in_force is .Some(right) { text.push(jobs_text(file.name, right.config, jobs.lookup(file.name), now, mut problems)) }
+    }
+    if problems.is_empty() { return text }
+    text.push("\nProblems:\n")
+    for problem in problems { text.push("- ${problem.what}\n  Fix: ${problem.fix}\n") }
+    text
+}
+
+priv fn server_text(last: Option<State>, now: Now, program: str, service: str, mut problems: Vec<Problem>) -> str {
+    let fix = "$program setup. If that does not help, see why with: journalctl --user -u $service"
+    let .Some(state) = last else {
+        problems.push(Problem { what: "The server never ran.", fix })
+        return "Server: never ran\n"
+    }
+    let ago = std.num.max(now.seconds - state.ran_at_seconds, 0)
+    if ago > STOPPED_AFTER { problems.push(Problem { what: "The server does not run. It looks once a minute, and the last time was ${duration(ago)} ago.", fix }) }
+    let local = std.time.at_offset(std.time.Timestamp { ns: state.ran_at_seconds * 1_000_000_000 }, now.zone_seconds)
+    "Server: last ran at ${std.time.format_civil(local, "%F %T")}, ${duration(ago)} ago\n"
+}
+
+pub fn duration(seconds: i64) -> str {
+    if seconds < 120 { return "$seconds s" }
+    if seconds < 2 * 3600 { return "${seconds / 60} min" }
+    if seconds < 48 * 3600 { "${seconds / 3600} h" } else { "${seconds / 86400} days" }
+}
+
+priv fn box_text(file: ConfigFile, reading: Reading, program: str, mut problems: Vec<Problem>) -> str {
+    if reading.mistake is .Some(mistake) {
+        let place = if mistake.at is .Some(at) { ":${at.line}:${at.column}" } else { "" }
+        let until = if reading.in_force.is_some() {
+            "Until then the server goes on with the last right config."
+        } else {
+            "The box does not run until then, because there was never a right config."
+        }
+        problems.push(Problem { what: "${file.path}$place: ${mistake.what}.", fix: "write it right and save the file. $until" })
+    }
+    let .Some(in_force) = reading.in_force else { return "\n${file.name}: does not run\n" }
+    let repository = in_force.config.repository.full_name()
+    let access = if reading.access is .Some(access) {
+        let (words, fix) = explain(access, repository, program)
+        if fix is .Some(fix) { problems.push(Problem { what: "${file.name}: $words.", fix }) }
+        words
+    } else {
+        "not checked yet"
+    }
+    let text = "\n${file.name}\n  repository     $repository ($access)\n"
+    for a in in_force.config.assignments { text.push("  ${pad(a.station.name(), STATION_WIDTH)}${a.bot.id}\n") }
+    text
+}
+
+pub fn pad(name: str, width: u64) -> str {
+    let text = name.clone()
+    while text.len() < width { text.push(" ") }
+    text
+}
+
+priv fn explain(access: Access, repository: str, program: str) -> (str, Option<str>) {
+    match access {
+        .Readable => ("can be read", .None),
+        .NoGh => ("gh was not found", .Some("install gh (https://cli.github.com), then run: $program setup")),
+        .NotLoggedIn => ("gh is not logged in", .Some("gh auth login")),
+        .NotFound => ("not found on GitHub", .Some("check the name in config.yaml, and that the login of gh may see it: gh repo view $repository")),
+        .TimedOut => ("gh did not answer in time", .Some("check the network. The server asks again every minute")),
+        .Other(why) => ("gh failed: $why", .Some("see what this says: gh repo view $repository")),
+    }
+}

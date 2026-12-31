@@ -1,0 +1,35 @@
+/// Rules for all of src/, because of open bugs of the compiler that change what a program does without a word:
+/// - #5452: no `?` and no `try` in a function that returns Result or Option. Use `fails`.
+/// - #9078: no closure that fails, and no `@inline`.
+namespace dark_factory
+
+pub struct CouldNot { pub why: str }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let order = Order.parse(std.os.args()) catch {
+        BadValue { why } => {
+            std.sys.Stdio.eprintln("dark-factory: $why.\n\n$USAGE")
+            return 2
+        }
+    }
+    try {
+        let text = match order {
+            .FactoryAdd { repository, bot } => factory_add(repository, bot)?,
+            .FactoryRemove(name) => factory_remove(name)?,
+            .Status(name) => status(name)?,
+            .Setup => setup()?,
+            .Serve => { serve(); "" }
+            .Help => USAGE,
+        }
+        std.sys.Stdio.write_out("${text.trim()}\n")?
+        0
+    } catch {
+        CouldNot { why } => failed(why),
+        std.sys.IoError { kind, path } => failed("$path: ${kind.message()}"),
+    }
+}
+
+priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("dark-factory: $why")
+    1
+}

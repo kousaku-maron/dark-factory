@@ -21,9 +21,7 @@ FORK = "stranger/example-app"
 STRANGE = "words-of-a-stranger"
 AUTHORS = ("@me", "teammate", "github-actions[bot]")
 
-ASSIGNED = "担当者が付いている"
-EDITED = "一覧にない人が本文か題名を変えた"
-UNREAD = "本文か題名を変えた人を全部は読めない"
+UNASSIGNED = "設定した担当者にアサインされていない"
 TAKEN, UNLISTED = "拾う", "拾わない（作者が一覧にない）"
 
 
@@ -43,19 +41,10 @@ def pull_open(*numbers, repo=REPO):
     return "開いた PR がある: " + " ".join(f"https://github.com/{repo}/pull/{n}" for n in numbers)
 
 
-def edits(*editors):
-    """The fields of a text that these people changed, the newest change first."""
-    return {"lastEditedAt": "2026-12-02T00:00:00Z", "userContentEdits": [{"editor": e} for e in editors]}
-
-
 def issue(number, author=OWNER, **fields):
     return {"number": number, "state": "OPEN", "title": f"Title {number}", "body": f"Body {number}", "author": author,
-            "repository": {"nameWithOwner": REPO}, "lastEditedAt": None, "userContentEdits": [], "assignedActors": [],
+            "repository": {"nameWithOwner": REPO}, "assignedActors": [],
             "closedByPullRequestsReferences": [], "timelineItems": [], "comments": [], **fields}
-
-
-def renames(*actors):
-    return [{"__typename": "RenamedTitleEvent", "actor": a} for a in actors]
 
 
 def pull(number, author, repo=REPO, head=REPO, **fields):
@@ -69,8 +58,7 @@ def mentions(*sources):
 
 
 def comment(author, body, **fields):
-    return {"author": author, "body": body, "createdAt": "2026-12-01T00:00:00Z", "lastEditedAt": None,
-            "userContentEdits": [], **fields}
+    return {"author": author, "body": body, "createdAt": "2026-12-01T00:00:00Z", **fields}
 
 
 class Issues(unittest.TestCase):
@@ -88,10 +76,11 @@ class Issues(unittest.TestCase):
         with open(self.fixture, "w", encoding="utf-8") as f:
             json.dump({"me": "owner", "repository": {"nameWithOwner": REPO, "issues": list(issues)}, **fixture}, f)
 
-    def run_issues(self, *args, authors=AUTHORS, repo=REPO):
+    def run_issues(self, *args, authors=AUTHORS, assignee=None, repo=REPO):
         with open(self.log, "w"):
             pass
         cmd = [sys.executable, os.path.join(SCRIPTS, "issues.py"), *args, "--repository", repo]
+        cmd += [] if assignee is None else ["--assignee", assignee]
         env = dict(os.environ, HOME=self.home, FAKE_GH_FIXTURE=self.fixture, FAKE_GH_LOG=self.log,
                    PATH=os.path.join(self.home, "bin") + os.pathsep + os.environ["PATH"])
         p = subprocess.run(cmd + [a for name in authors for a in ("--author", name)], capture_output=True, text=True,
@@ -105,17 +94,17 @@ class Issues(unittest.TestCase):
         with open(self.log, encoding="utf-8") as f:
             return "\n".join(json.loads(line)["stdout"] for line in f)
 
-    def judged(self, *issues, authors=AUTHORS, repo=REPO, **fixture):
+    def judged(self, *issues, authors=AUTHORS, assignee=None, repo=REPO, **fixture):
         """{number: what `read` says of the issue}, which `list` must say too."""
         self.github(*issues, **fixture)
-        listed = self.run_issues("list", authors=authors, repo=repo)
+        listed = self.run_issues("list", authors=authors, assignee=assignee, repo=repo)
         self.assertEqual((listed.returncode, listed.stderr), (0, ""))
         *lines, total = listed.stdout.splitlines()
         rows = dict(line.split(" | ")[0].split(" ", 1) for line in lines)
         out = {}
         for i in issues:
             number = str(i["number"])
-            p = self.run_issues("read", number, authors=authors, repo=repo)
+            p = self.run_issues("read", number, authors=authors, assignee=assignee, repo=repo)
             head, said = p.stdout.splitlines()[0].split(" | ")[0].split(" ", 1)
             self.assertEqual((head, p.stderr), (f"#{number}", ""))
             self.assertEqual(p.returncode, 0 if said == TAKEN else 1, p.stdout)
@@ -133,11 +122,18 @@ class Authors(Issues):
     def test_the_issue_of_a_listed_author_is_taken(self):
         self.assertEqual(self.judged(issue(1), issue(2, TEAMMATE)), {1: TAKEN, 2: TAKEN})
 
+    def test_a_later_change_by_a_stranger_makes_no_difference(self):
+        self.github(issue(1, title="New title", body="New body", editor=STRANGER,
+                          timelineItems=[{"__typename": "RenamedTitleEvent", "actor": STRANGER}]))
+        self.assertEqual(self.run_issues("list").stdout.splitlines()[0], "#1 拾う | owner | New title")
+        p = self.run_issues("read", "1")
+        self.assertEqual((p.returncode, p.stdout.split("\n\n")[:2]), (0, ["#1 拾う | owner | New title", "New body"]))
+
     def test_the_text_of_an_unlisted_author_is_never_asked_for(self):
         self.github(issue(1), issue(2, STRANGER, title=STRANGE, body=STRANGE, comments=[comment(OWNER, "Comment 2")]))
         p = self.run_issues("list")
         self.assertEqual(p.stdout.splitlines(), ["#1 拾う | owner | Title 1",
-                                                 "拾う 1 件、待つ 0 件、拾わない 0 件。ほかに、作者が一覧にない issue が 1 件"])
+                                                 "拾う 1 件、待つ 0 件。ほかに、作者が一覧にない issue が 1 件"])
         self.assertIn("Body 1", self.answers())
         self.assertNotIn(STRANGE, self.answers())
         p = self.run_issues("read", "2")
@@ -170,51 +166,6 @@ class Authors(Issues):
     def test_the_gh_user_is_trusted_only_when_listed(self):
         self.assertEqual(self.judged(issue(1, title=STRANGE), issue(2, TEAMMATE), authors=("teammate",)),
                          {1: UNLISTED, 2: TAKEN})
-
-
-class Edits(Issues):
-    TEXT = {"title": STRANGE, "body": STRANGE}
-
-    def test_a_text_that_only_listed_people_changed_is_taken(self):
-        self.assert_judged(TAKEN, dict(edits(TEAMMATE, CI, OWNER), timelineItems=renames(TEAMMATE, CI)))
-
-    def test_a_body_that_an_unlisted_person_edited_waits(self):
-        self.assert_judged(waits(EDITED), dict(self.TEXT, **edits(STRANGER, OWNER)))
-
-    def test_a_body_that_an_unlisted_person_edited_waits_after_a_listed_one_edited_it_too(self):
-        self.assert_judged(waits(EDITED), dict(self.TEXT, **edits(OWNER, STRANGER, OWNER)))
-
-    def test_a_title_that_an_unlisted_person_changed_waits(self):
-        for actors in ((STRANGER,), (STRANGER, OWNER), (OWNER, STRANGER)):
-            with self.subTest(actors):
-                self.assert_judged(waits(EDITED), dict(self.TEXT, timelineItems=renames(*actors)))
-
-    def test_a_change_by_a_deleted_account_waits(self):
-        self.assert_judged(waits(EDITED), dict(self.TEXT, **edits(None, OWNER)))
-        self.assert_judged(waits(EDITED), dict(self.TEXT, timelineItems=renames(None)))
-
-    def test_more_edits_of_the_body_than_were_read_wait(self):
-        self.assert_judged(TAKEN, edits(*[OWNER] * 100))
-        self.assert_judged(waits(UNREAD), dict(self.TEXT, **edits(*[OWNER] * 100, STRANGER)))
-
-    def test_more_changes_of_the_title_than_were_read_wait(self):
-        self.assert_judged(TAKEN, dict(timelineItems=renames(*[OWNER] * 100)))
-        self.assert_judged(waits(UNREAD), dict(self.TEXT, timelineItems=renames(*[OWNER] * 100, STRANGER)))
-
-    def test_an_edit_that_github_does_not_explain_waits(self):
-        for name, unexplained in (("edited, with no edits", edits()), ("no list of edits", {"userContentEdits": None}),
-                                  ("a null edit", dict(edits(OWNER), userContentEdits=[None, {"editor": OWNER}]))):
-            with self.subTest(name):
-                self.assert_judged(waits(UNREAD), dict(self.TEXT, **unexplained))
-
-    def test_the_title_is_not_shown_and_nothing_else_is_read_out(self):
-        self.github(issue(1, comments=[comment(OWNER, "Comment 1")], **self.TEXT, **edits(STRANGER, OWNER)))
-        self.assertEqual(self.run_issues("list").stdout.splitlines()[0],
-                         f"#1 {waits(EDITED)} | owner | （題名は出さない）")
-        p = self.run_issues("read", "1")
-        self.assertEqual((p.returncode, p.stdout), (1, f"#1 {waits(EDITED)}\n"))
-        self.assertIn(STRANGE, self.answers())
-        self.assertNotIn("Comment 1", self.answers())
 
 
 class PullRequests(Issues):
@@ -294,44 +245,72 @@ class PullRequests(Issues):
             closedByPullRequestsReferences=[both], timelineItems=mentions(both, both, pull(8, OWNER, body=self.PART))))
 
 
-class OtherReasons(Issues):
-    def test_an_assigned_issue_waits(self):
-        for actor in (STRANGER, CI):
-            with self.subTest(actor):
-                self.assert_judged(waits(ASSIGNED), dict(assignedActors=[actor]))
+class Assignees(Issues):
+    def test_without_an_assignee_it_does_not_matter_who_is_assigned(self):
+        for actors in ([], [OWNER], [STRANGER, CI], None):
+            with self.subTest(actors):
+                self.assert_judged(TAKEN, dict(assignedActors=actors))
+        self.assertEqual(self.judged(issue(1, STRANGER, title=STRANGE, body=STRANGE)), {1: UNLISTED})
 
-    def test_the_issue_of_an_automation_is_not_taken(self):
-        self.assert_judged("拾わない（Automation が立てた issue）", dict(
-            body="<!-- some-bot suggestions:example-org/example-app#3 -->\nText.", assignedActors=[OWNER]))
+    def test_an_issue_that_is_not_assigned_to_the_account_waits(self):
+        for name, actors in (("nobody", []), ("a listed author", [TEAMMATE]), ("others", [STRANGER, CI]),
+                             ("a bot of the same name", [{"__typename": "Bot", "login": "owner"}])):
+            with self.subTest(name):
+                self.assert_judged(waits(UNASSIGNED), dict(assignedActors=actors), assignee="@me")
+
+    def test_an_issue_that_is_assigned_to_others_too_is_taken(self):
+        self.assert_judged(TAKEN, dict(assignedActors=[STRANGER, CI, OWNER]), assignee="@me")
+
+    def test_another_account_can_be_the_assignee(self):
+        person = user("github-actions")
+        for assignee, taken, waiting in (("Teammate", TEAMMATE, OWNER), ("github-actions[bot]", CI, person),
+                                         ("github-actions", person, CI)):
+            with self.subTest(assignee):
+                self.assertEqual(self.judged(issue(1, assignedActors=[taken]), issue(2, assignedActors=[waiting]),
+                                             assignee=assignee), {1: TAKEN, 2: waits(UNASSIGNED)})
+
+    def test_an_assignee_does_not_make_up_for_an_unlisted_author(self):
+        self.assertEqual(self.judged(issue(1, STRANGER, title=STRANGE, body=STRANGE, assignedActors=[OWNER]),
+                                     assignee="@me"), {1: UNLISTED})
+
+    def test_an_assignee_that_github_does_not_name_is_nobody(self):
+        for actors in (None, {"nodes": None}, [None]):
+            with self.subTest(actors):
+                self.assert_judged(waits(UNASSIGNED), dict(assignedActors=actors), assignee="@me")
+        self.assert_judged(TAKEN, dict(assignedActors=[None, OWNER]), assignee="@me")
+
+
+class OtherReasons(Issues):
+    def test_a_body_that_starts_with_the_mark_of_an_automation_makes_no_difference(self):
+        body = "<!-- some-bot suggestions:example-org/example-app#3 -->\nText."
+        self.assert_judged(TAKEN, dict(body=body))
+        self.assert_judged(waits(UNASSIGNED), dict(body=body), assignee="@me")
 
     def test_a_closed_issue_is_not_listed_and_waits_when_it_is_read(self):
         self.assert_judged(waits("閉じている"), dict(state="CLOSED"))
 
     def test_all_the_reasons_that_hold_are_named(self):
-        fields = dict(assignedActors=[OWNER], closedByPullRequestsReferences=[pull(7, TEAMMATE)], title=STRANGE,
-                      body=STRANGE, **edits(STRANGER, OWNER))
-        self.assert_judged(waits(ASSIGNED, pull_open(7), EDITED), fields)
-        self.assert_judged(waits("閉じている", ASSIGNED, pull_open(7), EDITED), dict(fields, state="CLOSED"))
+        fields = dict(closedByPullRequestsReferences=[pull(7, TEAMMATE)])
+        self.assert_judged(waits(UNASSIGNED, pull_open(7)), fields, assignee="@me")
+        self.assert_judged(waits("閉じている", UNASSIGNED, pull_open(7)), dict(fields, state="CLOSED"),
+                           assignee="@me")
 
 
 class Comments(Issues):
-    LEFT_OUT = "（一覧にない人が書いたか、変えたもの。または、変えた人を全部は読めないもの）"
+    LEFT_OUT = "（作者が一覧にない）"
 
-    def test_the_text_and_every_trusted_comment_are_read_out(self):
-        self.github(issue(1, comments=[comment(TEAMMATE, "First"), comment(CI, "Second", **edits(OWNER, CI))]))
+    def test_the_text_and_every_comment_of_a_listed_author_are_read_out(self):
+        self.github(issue(1, comments=[comment(TEAMMATE, "First"), comment(CI, "Second", editor=STRANGER)]))
         p = self.run_issues("read", "1")
         self.assertEqual((p.returncode, p.stdout), (0, "\n\n".join((
             "#1 拾う | owner | Title 1", "Body 1", "コメント | teammate | 2026-12-01T00:00:00Z\nFirst",
             "コメント | github-actions[bot] | 2026-12-01T00:00:00Z\nSecond",
             f"読んでいないコメント: 0 件{self.LEFT_OUT}")) + "\n"))
 
-    def test_a_comment_an_unlisted_person_wrote_or_changed_is_only_counted(self):
+    def test_a_comment_that_an_unlisted_person_wrote_is_only_counted(self):
         for name, left_out in (("written", comment(STRANGER, STRANGE)),
                                ("written by a deleted account", comment(None, STRANGE)),
-                               ("written, and edited by a listed person", comment(STRANGER, STRANGE, **edits(OWNER))),
-                               ("edited", comment(OWNER, STRANGE, **edits(STRANGER, OWNER))),
-                               ("edited, then by a listed person", comment(OWNER, STRANGE, **edits(OWNER, STRANGER))),
-                               ("edited, by whom is not said", comment(OWNER, STRANGE, **edits()))):
+                               ("written, and edited by a listed person", comment(STRANGER, STRANGE, editor=OWNER))):
             with self.subTest(name):
                 self.github(issue(1, comments=[left_out, comment(OWNER, "Mine")]))
                 p = self.run_issues("read", "1")
@@ -341,10 +320,10 @@ class Comments(Issues):
                 self.assertIn(STRANGE, self.answers())
 
     def test_an_issue_that_waits_is_read_out_too(self):
-        self.github(issue(1, assignedActors=[OWNER]))
-        p = self.run_issues("read", "1")
+        self.github(issue(1))
+        p = self.run_issues("read", "1", assignee="@me")
         self.assertEqual(p.returncode, 1)
-        self.assertEqual(p.stdout.split("\n\n")[:2], [f"#1 {waits(ASSIGNED)} | owner | Title 1", "Body 1"])
+        self.assertEqual(p.stdout.split("\n\n")[:2], [f"#1 {waits(UNASSIGNED)} | owner | Title 1", "Body 1"])
 
 
 class Pages(Issues):
@@ -384,7 +363,7 @@ class IncompleteAnswers(Issues):
 
     def test_a_partial_answer_judges_nothing_and_quotes_none_of_it(self):
         for code, stderr, silent in ((1, "gh: Something went wrong", False), (0, "", False), (1, "", True)):
-            for field in ("userContentEdits", "closedByPullRequestsReferences", "headRepository"):
+            for field in ("assignedActors", "closedByPullRequestsReferences", "headRepository"):
                 with self.subTest(field, code=code, silent=silent):
                     self.github(issue(2), issue(1, **self.fields()),
                                 broken={"issue": 1, "field": field, "exit": code, "stderr": stderr, "silent": silent})
@@ -417,28 +396,26 @@ class IncompleteAnswers(Issues):
 
     def test_the_judgment_alone_ignores_an_unlisted_author(self):
         names = issue_trust.trusted(("@me",), "owner")
-        self.assertEqual(issue_trust.judge({"author": STRANGER}, [], [], names),
+        self.assertEqual(issue_trust.judge({"author": STRANGER}, [], [], names, "owner"),
                          issue_trust.Verdict(issue_trust.IGNORE, (issue_trust.UNLISTED,)))
 
     def test_a_query_that_lost_a_field_trusts_nobody(self):
         names = issue_trust.trusted(("@me",), "owner")
-        whole = issue(1, renames={"nodes": [], "pageInfo": {"hasNextPage": False}}, assignedActors={"totalCount": 0},
-                      userContentEdits={"nodes": [], "pageInfo": {"hasNextPage": False}})
+        whole = issue(1, assignedActors={"nodes": [OWNER]})
         fork = pull(7, STRANGER, head=FORK)
-        self.assertEqual(issue_trust.judge(whole, [fork], [fork], names).action, issue_trust.TAKE)
-        for field in ("number", "state", "body", "author", "repository", "lastEditedAt", "userContentEdits", "renames",
-                      "assignedActors"):
+        self.assertEqual(issue_trust.judge(whole, [fork], [fork], names, "owner").action, issue_trust.TAKE)
+        for field in ("number", "state", "author", "repository", "assignedActors"):
             with self.subTest(field), self.assertRaises(KeyError):
-                issue_trust.judge({k: v for k, v in whole.items() if k != field}, [], [], names)
+                issue_trust.judge({k: v for k, v in whole.items() if k != field}, [], [], names, "owner")
         for field in ("state", "author", "repository", "headRepository"):
             with self.subTest(pull=field), self.assertRaises(KeyError):
-                issue_trust.judge(whole, [{k: v for k, v in fork.items() if k != field}], [], names)
+                issue_trust.judge(whole, [{k: v for k, v in fork.items() if k != field}], [], names, "owner")
 
 
 class Names(Issues):
     def test_the_case_of_a_login_or_a_repository_makes_no_difference(self):
-        self.assertEqual(self.judged(issue(1, user("TeamMate")), issue(2, user("Owner"), **edits(user("TEAMMATE"))),
-                                     issue(3, CI), authors=("teamMATE", "@me", "GitHub-Actions[bot]"),
+        self.assertEqual(self.judged(issue(1, user("TeamMate")), issue(2, user("Owner")), issue(3, CI),
+                                     authors=("teamMATE", "@me", "GitHub-Actions[bot]"),
                                      repo="Example-Org/EXAMPLE-app"), {1: TAKEN, 2: TAKEN, 3: TAKEN})
         here = pull(7, user("colleague"), repo="Example-Org/example-app", head="example-org/Example-App",
                     body="Closes EXAMPLE-org/example-APP#1")
@@ -451,7 +428,8 @@ class Usage(Issues):
     def test_a_wrong_command_line_reads_nothing(self):
         self.github(issue(1))
         for args, given in ((("list",), dict(authors=("two words",))), (("list",), dict(authors=("teammate", "*"))),
-                            (("list",), dict(authors=("",))), (("list",), dict(repo="example-app")),
+                            (("list",), dict(authors=("",))), (("list",), dict(assignee="two words")),
+                            (("list",), dict(assignee="")), (("list",), dict(repo="example-app")),
                             (("list",), dict(repo=f"https://github.com/{REPO}")), (("read",), {}),
                             (("read", "one"), {}), (("read", "0"), {}), ((), {}), (("take", "1"), {})):
             with self.subTest(args, **given):

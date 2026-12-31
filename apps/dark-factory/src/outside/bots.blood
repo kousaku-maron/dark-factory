@@ -1,0 +1,69 @@
+namespace dark_factory
+
+pub fn jobs_of(name: str, config: Config, now_seconds: i64) -> Jobs needs { std.sys.Env, std.sys.Fs } fails { CouldNot } {
+    let bots = std.path.join(user_home()?, ".orca/bots")
+    let box = ForBox { name: name.clone(), repository: config.repository.clone(), now_seconds }
+    let jobs = Jobs { repository: config.repository.full_name(), made_at_seconds: now_seconds, jobs: [], unreadable: [], unplaced: 0 }
+    for assignment in config.assignments {
+        let report = report_of(box, assignment, bots)
+        for j in report.jobs { jobs.jobs.push(j.clone()) }
+        for u in report.unreadable { jobs.unreadable.push(u.clone()) }
+        jobs.unplaced += report.unplaced
+    }
+    jobs
+}
+
+priv fn report_of(box: ForBox, assignment: Assignment, bots: str) -> Report needs { std.sys.Fs } {
+    let report = Report.empty(box, assignment)
+    let home = home_of(assignment.bot, bots) catch {
+        why => {
+            report.cannot_read(bots, why)
+            return report
+        }
+    }
+    let settings_path = "$home/config/automations/${assignment.station.name()}.yaml"
+    let settings = try { Settings.parse(text_at(settings_path)?)? } catch {
+        why => {
+            report.cannot_read(settings_path, why)
+            return report
+        }
+    }
+    let state_dir = std.path.join(home, settings.state_dir ?? "state/${assignment.station.name()}")
+    let files = [FoundFile { file: f.clone(), found: found_at(std.path.join(state_dir, f.name)) } for f in assignment.station.files()]
+    Report.of(box, assignment, Evidence { settings_path, settings, state_dir, files })
+}
+
+@derive(std.Json)
+priv struct BotFile { id: str }
+
+/// Orca saves the ID without the "bot:", and there can be folders without a bot.json.
+priv fn home_of(bot: Bot, bots: str) -> str needs { std.sys.Fs } fails { Why } {
+    let entries = std.sys.Fs.list(bots) catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => fail Why.NoBot(bot.id.clone()),
+        std.sys.IoError { kind, .. } => fail Why.BadFile("it cannot be read (${kind.message()})"),
+    }
+    let names = [e.name.clone() for e in entries]
+    names.sort()
+    for name in names {
+        let home = std.path.join(bots, name)
+        if found_at("$home/bot.json") is .Text(text) && (try std.json.decode<BotFile>(text)) is .Ok(file) && "bot:${file.id}" == bot.id { return home }
+    }
+    fail Why.NoBot(bot.id.clone())
+}
+
+priv fn text_at(path: str) -> str needs { std.sys.Fs } fails { Why } {
+    match found_at(path) {
+        .Text(text) => text.clone(),
+        .Absent => fail Why.BadFile(NOT_THERE),
+        .Unread(why) => fail Why.BadFile(why.clone()),
+    }
+}
+
+priv fn found_at(path: str) -> Found needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => return .Absent,
+        std.sys.IoError { kind, .. } => return .Unread("it cannot be read (${kind.message()})"),
+        std.Malformed { .. } => return .Unread("it is not text in UTF-8"),
+    }
+    .Text(text)
+}

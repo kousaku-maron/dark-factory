@@ -24,7 +24,7 @@ FNR == 1 { shaped = 0; header = ""; depth = 0; closure = 0 }
 
 code ~ /@inline/ { report("@inline (#9078)") }
 
-code ~ /^(pub |priv )?fn / { header = " " }
+code ~ /^[ \t]*(pub |priv )?fn / { header = " "; shaped = 0 } # inside an impl, only the next fn or the } of the impl ends one
 header != "" {
   header = header code
   if (code ~ /\{ *$|\}$/) {
@@ -36,7 +36,7 @@ code ~ /^}/ { shaped = 0 }
 
 shaped {
   body = code
-  if (body ~ /^(pub |priv )?fn /) sub(/^[^{]*\{/, "", body)
+  if (body ~ /^[ \t]*(pub |priv )?fn /) sub(/^[^{]*\{/, "", body)
   if (body ~ /\?|(^|[^a-z_])try([^a-z_]|$)/) report("? or try in a function that returns Result or Option (#5452)")
 }
 

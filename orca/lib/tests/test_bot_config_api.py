@@ -1800,7 +1800,7 @@ class AerosmithSourceApiTest(BotConfigApiFixtureTest):
         "jev.api_key_file", "max_parallel_workers", "post_fix_comments", "notion.exclude_statuses",
         "notion.url_properties", "notion.data_source_id", "notion.assignee_user_id", "adapter", "state_dir"]
     GITHUB_KEYS = [
-        "source", "repository", "issues.authors", "merge.draft", "merge.review", "merge.approved",
+        "source", "repository", "issues.authors", "issues.assignee", "merge.draft", "merge.review", "merge.approved",
         "max_parallel_workers", "post_fix_comments", "state_dir"]
 
     def setUp(self) -> None:
@@ -1830,12 +1830,15 @@ class AerosmithSourceApiTest(BotConfigApiFixtureTest):
         self.assertEqual(self.shown(), self.GITHUB_KEYS)
         settings = self.entry()["settings"]
         self.assertEqual(settings["issues.authors"], ["@me", "github-actions[bot]"])
+        self.assertEqual(settings["issues.assignee"], "")
         self.assertEqual({settings[f"merge.{state}"] for state in ("draft", "review", "approved")}, {"auto"})
 
     def test_each_save_with_github_changes_only_its_own_lines(self) -> None:
         for patch, old, new in (
             ({"max_parallel_workers": 3}, "max_parallel_workers: 1\n", "max_parallel_workers: 3\n"),
             ({"issues.authors": ["@me", "octocat"]}, '    - "github-actions[bot]"\n', '    - "octocat"\n'),
+            ({"issues.assignee": "octocat"}, '    - "github-actions[bot]"\n',
+             '    - "github-actions[bot]"\n  assignee: "octocat"\n'),
             ({"repository": "example-org/other"}, "example-org/example-app", "example-org/other"),
             ({"source": "github"}, "", ""),
             ({"merge.review": "ask"}, "    action: repair\n", '    action: repair\n\nmerge:\n  review: "ask"\n'),
@@ -1853,10 +1856,17 @@ class AerosmithSourceApiTest(BotConfigApiFixtureTest):
         self.assertEqual(self.shown(), self.GITHUB_KEYS)
         self.assertEqual(self.entry()["settings"]["issues.authors"], ["@me"])
 
+    def test_the_assignee_of_github_can_be_cleared(self) -> None:
+        _write(self.path, AEROSMITH_GITHUB_SAMPLE)
+        self.save({"issues.assignee": "octocat"})
+        self.assertEqual(self.entry()["settings"]["issues.assignee"], "octocat")
+        self.save({"issues.assignee": ""})
+        self.assertEqual(self.entry()["settings"]["issues.assignee"], "")
+
     def test_github_refuses_the_settings_of_notion(self) -> None:
         _write(self.path, AEROSMITH_GITHUB_SAMPLE)
         for patch in ({"jev.enabled": True}, {"adapter": "x"}, {"notion.exclude_statuses": ["Done"]},
-                      {"issues.authors": ["not a login"]}):
+                      {"issues.authors": ["not a login"]}, {"issues.assignee": "not a login"}):
             self.assertEqual(self.save(patch, code=1)["code"], "validation_error")
         self.assertEqual(_read(self.path), AEROSMITH_GITHUB_SAMPLE)
 

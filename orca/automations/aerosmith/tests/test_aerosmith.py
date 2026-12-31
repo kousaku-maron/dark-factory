@@ -328,6 +328,13 @@ class Detection(BotHome):
         [entry] = [e for e in self.state_file("pending.json")["triage"] if e["ticket"]["id"] == A]
         self.assertEqual([t["id"] for t in entry["tasks"]], [body(A), key(2)])
 
+    def test_a_deleted_issue_is_closed_and_the_rest_of_the_ticket_goes_on(self):
+        self.write_gh({"missing": [1]})
+        self.edit_rows(**{A: {"body": f"see {issue(1)} and {issue(2)}"}})
+        r = self.precheck()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.tasks(A), {body(A): "unlabeled", key(1): "closed", key(2): "unlabeled"})
+
     def test_an_issue_already_a_task_of_another_ticket_is_not_a_second_task(self):
         self.edit_rows(**{A: {"body": issue(1)}, D: {"body": issue(1)}})
         self.precheck()
@@ -1058,6 +1065,31 @@ class NoAssignee(BotHome):
             fx = json.load(f)
         self.write_fixture(dict(fx, rows=fx["rows"] + [row(G, assignees=(OTHER,))]))
         self.assertEqual(self.triaged(), [G])
+
+    def test_an_issue_added_before_the_switch_to_a_ticket_that_had_left_the_owner_is_not_worked(self):
+        self.baseline()
+        self.edit_rows(**{A: {"assignees": [OTHER]}})
+        self.assertEqual(self.precheck().returncode, 1)
+        self.edit_rows(**{A: {"body": issue(1), "edited": "2026-12-02T00:00:00.000Z"},
+                          E: {"assignees": [OTHER], "body": issue(2), "edited": "2026-12-02T00:00:00.000Z"}})
+        self.without_assignee()
+        self.assertIn("recorded 2 tickets", self.baseline().stdout, "C and F; the bot had A and E")
+        self.assertEqual(self.precheck().returncode, 1, "no old issue is taken")
+        self.assertEqual((self.tasks(A), self.tasks(E)), ({body(A): "baseline", key(1): "baseline"},
+                                                          {body(E): "baseline", key(2): "baseline"}))
+        self.edit_rows(**{A: {"body": f"{issue(1)} {issue(3)}", "edited": "2026-12-03T00:00:00.000Z"}})
+        self.assertEqual(self.triaged(), [A])
+        self.assertEqual(self.tasks(A), {body(A): "baseline", key(1): "baseline", key(3): "unlabeled"})
+
+    def test_an_append_after_an_old_issue_does_not_hide_the_issue_from_the_baseline(self):
+        self.assertEqual(self.triaged(), [A, E])
+        self.agent_run()
+        self.start(), self.start()
+        self.edit_rows(**{A: {"assignees": [OTHER], "body": issue(1), "edited": "2026-12-02T00:00:00.000Z"}})
+        self.assertEqual(self.append(A).returncode, 0)
+        self.without_assignee()
+        self.baseline()
+        self.assertEqual(self.tasks(A), {body(A): "bundled", key(1): "baseline"})
 
     def test_open_work_of_a_ticket_that_left_the_owner_goes_on_unless_it_is_stopped(self):
         self.assertEqual(self.triaged(), [A, E])

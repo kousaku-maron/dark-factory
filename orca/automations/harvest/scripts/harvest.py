@@ -122,6 +122,7 @@ class Config:
     repositories: tuple       # Repo
     landed_bases: tuple       # compiled regexes
     follow_parent_pr: bool
+    has_tracker: bool
     adapter: str              # "" = the bundled Notion adapter, else an executable's path
     codex_home: str
     link_name: str
@@ -290,11 +291,12 @@ def parse_config(data, home):
     if ask_from and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ask_from):
         problems.append(f"ask_from: must be YYYY-MM-DD, not {ask_from}")
 
+    has_tracker = "tracker" in data
     adapter = text("tracker", "adapter", default="notion-codex")
-    view_url = text("tracker.scope", "view_url", required=True)
+    view_url = text("tracker.scope", "view_url", required=has_tracker)
     if adapter == "notion-codex":
         adapter = ""
-        text("tracker.codex", "link_name", required=True)
+        text("tracker.codex", "link_name", required=has_tracker)
         if view_url and not NOTION_VIEW.fullmatch(view_url):
             problems.append(f"tracker.scope.view_url: not a Notion view URL (view://... or a URL with ?v=): {view_url}")
 
@@ -305,12 +307,13 @@ def parse_config(data, home):
         repositories=tuple(repos),
         landed_bases=tuple(landed),
         follow_parent_pr=boolean("follow_parent_pr", "true"),
+        has_tracker=has_tracker,
         adapter=adapter,
         codex_home=text("tracker.codex", "home"),
         link_name=text("tracker.codex", "link_name"),
         workspace_name=text("tracker.codex", "workspace_name"),
-        title_property=text("tracker", "title_property", required=True),
-        status_property=text("tracker", "status_property", required=True),
+        title_property=text("tracker", "title_property", required=has_tracker),
+        status_property=text("tracker", "status_property", required=has_tracker),
         url_properties=strings(section("tracker").get("url_properties"), "tracker.url_properties"),
         view_url=view_url,
         append_links=boolean("append_links", "false", "tracker"),
@@ -504,7 +507,7 @@ def ticket_ref(text):
 # ---------------------------------------------------------------- state files
 
 class State:
-    FILES = ("decisions", "observed", "seen", "pending", "processing", "stop", "last-run")
+    FILES = ("decisions", "observed", "seen", "pending", "untold", "processing", "stop", "last-run")
 
     def __init__(self, state_dir):
         self.dir = state_dir

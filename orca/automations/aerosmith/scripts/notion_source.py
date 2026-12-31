@@ -105,7 +105,7 @@ def absorb(cfg, ledger, ticket, body, origin, now):
     gets a body task and a task per issue; one seen before gains a task per issue not yet a task anywhere.
     Issues are read from the whole body, so a person's line below aerosmith's own section still counts; the
     fingerprint, which leaves those sections out, records the body as a person last left it. At the baseline,
-    every task is recorded as baseline. Pure: changes only `ledger`."""
+    every task it adds is recorded as baseline. Pure: changes only `ledger`."""
     record = ledger["tickets"].get(ticket.id)
     headings = [w["heading"] for w in (record or {}).get("own_writes", [])]
     fp = notion_tickets.fingerprint(body, headings, ticket.urls)
@@ -130,8 +130,10 @@ def absorb(cfg, ledger, ticket, body, origin, now):
 
 
 def read_changed(home, cfg, ledger, tickets, origin, now):
-    """Reads the bodies of the tickets that need it and absorbs them; returns ({ticket id: body}, new task ids)."""
-    ids = [t.id for t in tickets if needs_body(ledger, t)]
+    """Reads the bodies of the tickets that need it and absorbs them; returns ({ticket id: body}, new task ids). The
+    baseline reads every body: needs_body skips an issue added before aerosmith's own append, and the ticket's next edit
+    would start it."""
+    ids = [t.id for t in tickets if origin == work_ledger.BASELINE or needs_body(ledger, t)]
     bodies = adapter(home, cfg, "bodies", {"ids": ids}).get("bodies", {}) if ids else {}
     added = []
     for t in tickets:
@@ -184,11 +186,12 @@ def changed_tickets(cfg, ledger, now_seen, fetched):
 
 
 def record_baseline(home, cfg, ledger, edited, now):
-    """Adds each wanted ticket the ledger lacks, its tasks as baseline; returns how many it added."""
+    """Records what the wanted tickets hold now and the ledger lacks, a ticket or an issue, as baseline; returns how many
+    tickets it added."""
     _, wanted = read_tickets(home, cfg, edited)
-    new = [t for t in wanted if t.id not in ledger["tickets"]]
-    read_changed(home, cfg, ledger, new, work_ledger.BASELINE, now)
-    return len(new)
+    known = len(ledger["tickets"])
+    read_changed(home, cfg, ledger, wanted, work_ledger.BASELINE, now)
+    return len(ledger["tickets"]) - known
 
 
 def take_in(home, cfg, ledger, edited, now):

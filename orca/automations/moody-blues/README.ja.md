@@ -502,6 +502,22 @@ moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item
 
 指摘をどうするかは聞かない。crazy-diamond の [`verifier_artifacts_dir`](../crazy-diamond/README.ja.md#設定) に結果のフォルダを書いてあれば、crazy-diamond が決める。書いていなければ、指摘は人が決めるまでそのまま残る。moody-blues が人に聞くのは、検証できないときと、[コミットステータス](#pr-のコミットステータス)を書けないときだけ。precheck がエラーで止まったとき、[`pstack` のスキルがないとき](#pstack-スキルの事前実在チェック)、[crazy-diamond の状態が読めないとき](#crazy-diamond-の状態が読めないとき)がこれに当たる。
 
+## 仕事を始める時を基盤に任せる
+
+`scripts/moody-blues/jobs.py` は、いつ何を始めるかを決める基盤のために、precheck の代わりをする。Automation と同時には動かさず、どちらか一方を使う。同時に動かしてよいのは `scan --look` だけ。
+
+```bash
+python3 scripts/moody-blues/jobs.py --home . scan          # 今ある仕事を全部、JSON で出す
+python3 scripts/moody-blues/jobs.py --home . scan --look   # 同じ JSON を出し、state/ には何も書かない
+python3 scripts/moody-blues/jobs.py --home . take <id>...  # この仕事の pending.json を、エージェントの次の実行のために書く
+```
+
+- `scan` は precheck と同じものを読んで保存する。worker の要らない PR の artifact と、コミットステータスも書く。
+- ここでは、crazy-diamond の作業を待つ PR はない。両方の仕事を基盤が見るため。`crazy_diamond_outlook` からは、だれかが決めた指摘だけを読む。読めないときは、worker がその PR を見る。
+- `take` は、もう始められない仕事が1つでもあれば、何も書かずに 3 で終わる。
+- precheck の停止と、Notion の列の間違いも仕事になる。それだけを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` と `columns.json` を見る。ほかの仕事と一緒に渡したときは、後の実行まで残る。
+- `automation-precheck.sh` が残すクラッシュの記録は、仕事にならない。`jobs.py` 自体がクラッシュすると、終了コード 1 で終わり、stderr に traceback が出る。
+
 ## テスト
 
 ```bash
@@ -530,7 +546,7 @@ moody-blues は検証だけをする。`pass` でも `fail` でも、PR の item
 python3 scripts/moody-blues/state.py --home . blood-trial
 ```
 
-- `state/moody-blues/blood_cases.json` に、答えが違ったときと失敗したときの facts と両方の答えが残る。ビルドごとに、種類ごとの最初の 10 件までで、同じ間違い方は 2 件まで。
+- `state/moody-blues/blood_cases.json` に、答えが違ったときと失敗したときの facts と両方の答えが残る。ビルドごとに、種類ごとの最初の 10 件までで、同じ間違い方は、PR が違っても合わせて 2 件まで。
 - `state/moody-blues/blood_counts.json` に、件数がビルドごとに残る。
 - `turns.decide`、`orca/lib/pr_stack.py`、`blood/src/` のどれかを変えると、前にビルドしたコマンドにはもう聞かない。`blood/build.sh` をもう一度実行するまで、何も比べない。上のコマンドがそのことを表示し、前のビルドの間違いは、いまのビルドの分と分けて表示する。
 - 試すのをやめるときは、`~/.local/share/moody-blues/` を消す。

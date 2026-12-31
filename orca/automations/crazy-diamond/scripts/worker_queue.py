@@ -32,6 +32,22 @@ def has_event(record, ev):
     return any(e["key"] == ev["key"] for e in record["events"])
 
 
+def add_event(workers, ev, now_iso):
+    """Puts an event that starts a worker in the record of its PR in workers, and gives the record."""
+    pr = ev["pr"]
+    record = workers.get(pr["key"])
+    if record is None:
+        seq = 1 + max((r.get("seq", 0) for r in workers.values()), default=0)
+        record = workers[pr["key"]] = {"state": QUEUED, "seq": seq, "url": pr["url"], "title": pr["title"],
+                                       "head_ref": pr["head_ref"], "base_ref": pr["base_ref"], "events": [],
+                                       "item": None, "dispatch": None, "queued_at": now_iso}
+    if not has_event(record, ev):
+        record["events"].append(ev)
+        if "lost" in record:
+            record["lost"] = record["lost"][-1:]  # new tries, and the next worker still knows that one was lost
+    return record
+
+
 def without_run(record, state, now):
     """The record of a worker that ended with its work open: in this state, in its old place in the queue."""
     kept = {k: v for k, v in record.items()

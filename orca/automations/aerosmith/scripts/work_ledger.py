@@ -39,16 +39,17 @@ MAX_UNTOUCHED = 3
 MAX_UNSTARTED = 3
 
 
-def empty_ledger():
-    """tickets, tasks, and bundles; targets: the goal PRs as gh last read them, by number; questions: the owner's
-    merge question per goal; refs: whether a number of the repository is a PR, as gh answered."""
-    return {"tickets": {}, "tasks": {}, "bundles": {}, "targets": {}, "questions": {}, "refs": {}}
+def empty_ledger(source):
+    """source: where the bot takes its work from, which never changes; tickets, tasks, and bundles; targets: the goal PRs
+    as gh last read them, by number; questions: the owner's merge question per goal; refs: whether a number of the
+    repository is a PR, as gh answered."""
+    return {"source": source, "tickets": {}, "tasks": {}, "bundles": {}, "targets": {}, "questions": {}, "refs": {}}
 
 
 def read_ledger(state):
-    """state.json, or None before the baseline."""
+    """state.json, or None before the baseline. Its `source` is None when the file names none."""
     data = state_files.read_json(state.ledger)
-    return None if data is None else dict(empty_ledger(), **data)
+    return None if data is None else dict(empty_ledger(None), **data)
 
 
 def bundles(ledger, states, ticket=None, goal=None):
@@ -109,6 +110,11 @@ def is_from_github(tid, task):
     """Whether aerosmith took the issue from GitHub itself, and not from a ticket that names it. Such an issue is its own
     ticket, that ticket's only task, and the goal of that task, all with the id OWNER/REPO#N."""
     return task["ticket"] == tid
+
+
+def is_put_aside(ledger, tid):
+    """Whether the bot only recorded the task or stopped it, so that nothing goes on with it by itself."""
+    return ledger["tasks"].get(tid, {}).get("state") in (SKIPPED, STOPPED)
 
 
 def issue_of(ledger, bundle):
@@ -200,7 +206,7 @@ def give_up_run(ledger, bid, why):
     GitHub stops there and at the MAX_UNSTARTED-th start that got no worker, and stop_and_ask sees to it. The others wait
     with the bundle for its next run. But when the bundle has a PR they open again, because that PR may have landed or
     closed, and the owner may want them in another one. A task whose ticket is no longer one to work on opens again
-    too."""
+    too. The next run is only for the tickets of the tasks that wait, so that it does not report to one that stopped."""
     b, tasks = ledger["bundles"][bid], ledger["tasks"]
     uncount_unstarted(ledger, b)
     issue = issue_of(ledger, b)
@@ -228,7 +234,7 @@ def give_up_run(ledger, bid, why):
         b["unreported"] = True
     if waiting:
         join_bundle(ledger, bid, waiting)
-        b["tickets"] = [t for t in b["tickets"] if t in {tasks[tid]["ticket"] for tid in b["tasks"]}]
+        b["tickets"] = [t for t in b["tickets"] if t in {tasks[tid]["ticket"] for tid in waiting}]
         b.update(state=QUEUED, run=b["run"] + 1, dispatch=None)
     elif b["pr"]:
         b.update(state=PR_OPEN, dispatch=None)

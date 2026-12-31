@@ -13,7 +13,8 @@ is still active keeps that time, and registering again starts a stopped registra
 thread when max_active registrations are active. --reply-to-owner overrides config reply_to_owner for this thread.
 --adapter and --link-name override, for this thread, the Slack link config slack.workspaces names for its
 workspace; add refuses a thread whose workspace neither names.
-Registering again after the deadline drops the messages that were still to be answered; add prints their links.
+Registering again after the deadline drops the messages that were still to be answered; add prints their links,
+and says so when the owner's own messages may be among them.
 add drops the registrations that expired more than a day ago, once the owner was told all there is to tell of them.
 Exit 0 done; 1 refused; 2 usage.
 """
@@ -82,15 +83,17 @@ def ended_waits(p):
 
 
 def dropped(home, cfg, old, p):
-    """The links of the unanswered messages from before the old registration's deadline, as far as the thread was read. A
-    new registration answers none of them, and no run tells of the old one's end any more. None when the owner was told of
-    that end already."""
+    """The links of the unanswered messages from before the old registration's deadline, as far as the thread was read, and
+    whether the owner's own may be among them: their user id is not known through a Slack link that the config names only
+    since the last read. A new registration answers none of them, and no run tells of the old one's end any more. No links
+    when the owner was told of that end already."""
+    if hierophant.end_told(old, p):
+        return [], False
     owner = hierophant.known_owner(home, cfg, old)
-    if not owner or hierophant.end_told(old, p):
-        return []
     new = hierophant.new_messages(cfg, old, owner, hierophant.mirrored(home, old["id"]), p)
-    return [f"https://{old['workspace']}.slack.com/archives/{old['channel']}/p{m['ts'].replace('.', '')}"
-            f"?thread_ts={old['thread_ts']}&cid={old['channel']}" for m in new if hierophant.by_deadline(old, m["ts"])]
+    links = [f"https://{old['workspace']}.slack.com/archives/{old['channel']}/p{m['ts'].replace('.', '')}"
+             f"?thread_ts={old['thread_ts']}&cid={old['channel']}" for m in new if hierophant.by_deadline(old, m["ts"])]
+    return links, not owner and not hierophant.reply_to_owner(cfg, old)
 
 
 def add(home, args, at):
@@ -121,7 +124,7 @@ def add(home, args, at):
         active = [r for r in threads if hierophant.is_active(r, at) and not progress.get(r["id"], {}).get("stopped")]
         if len(active) >= cfg.max_active:
             raise Problem(f"{len(active)} threads are registered, the most max_active allows; stop one first")
-        left = dropped(home, cfg, old, progress.get(reg_id, {})) if old and not extends else []
+        left, maybe_own = dropped(home, cfg, old, progress.get(reg_id, {})) if old and not extends else ([], False)
         writer.write_threads(threads + [reg])
         if reg_id in progress:
             waits = {} if extends else ended_waits(progress[reg_id])
@@ -132,6 +135,9 @@ def add(home, args, at):
     if left:
         print("no answer is known to these messages from before the old deadline, and no run answers them now: "
               + " ".join(left))
+        if maybe_own:
+            print("some of these messages may be the owner's own: the owner's Slack user id is not known through the "
+                  "Slack link the config names now")
     return 0
 
 

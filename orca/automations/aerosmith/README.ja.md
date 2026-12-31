@@ -36,7 +36,7 @@ Notion には Codex の Notion 連携で、モデルを動かさずに接続す�
 | 作業束 | 同じ目的のタスクのうち、worker 1つが1つの PR で片付けるものの集まり。複数のチケットのタスクを持てる | `<goal>-b<n>` |
 
 - 同じ issue を複数のチケットが書いていても、タスクは1つ。最初に書いたチケットが持つ。ほかのリポジトリの issue と PR の URL はタスクにしない。
-- 作業束に入る前に閉じた issue は `closed` になり、作業しない。作業束に入ったあとに閉じた issue は、待っている間に閉じても worker に渡る。
+- 作業束に入る前に閉じたか削除された issue は `closed` になり、作業しない。作業束に入ったあとに閉じた issue は、待っている間に閉じても worker に渡る。
 - `state.py route` は、目的に開いた作業束がなければ、その目的の開いたタスクを新しい作業束に入れる。待ちの作業束があれば、そこに入れる。目的の作業束が動いている間や PR が開いている間は、設定の `merge` が PR の状態ごとに、新しいタスクをそこへ入れるか、先にオーナーに聞くかを決める（[開いている PR への合流](#開いている-pr-への合流)）。その PR がマージされるか閉じられたあとは、新しいタスクは新しい作業束と新しい PR になる。
 - 2つの作業束が同じ PR を持つとき（`repair` のタスクの開いた PR が別の issue の原因になったときなど）は、片方の worker が終わるまで、もう片方は待つ。
 - 目的がまだ決まらないタスクは、エージェントがオーナーに聞く間、待つ（`awaiting_target`）。待つのはそのタスクだけ。
@@ -158,8 +158,8 @@ python3 scripts/aerosmith/precheck.py --home . --baseline
 
 - 基準線のチケットの本文と、基準線のときに書かれていた issue には作業しない。あとから足された issue には作業する。
 - `include` と `exclude` で外れていたチケットは基準線に入らない。あとで絞り込みに当たるようになったら、新しいチケットとして拾う。
-- 何度実行してもよい。実行するたびに、まだ記録していない対象チケットを足す。記録済みのチケットは変えない。まとめて割り当てられたチケットを処理しないと決めたときにも使える。
-- 記録するチケットの本文を全部読むので、手で実行する。Automation の 120 秒より長くかかることがある。
+- 何度実行してもよい。実行するたびに、まだ記録していない対象チケットと、記録済みのチケットに足されていてボットがまだ取り込んでいない issue を足す。ボットがもう持っているタスクは変えない。まとめて割り当てられたチケットを処理しないと決めたときにも使える。
+- 対象チケットの本文を全部読むので、手で実行する。Automation の 120 秒より長くかかることがある。
 
 `state.json` がないうちは、precheck は何も拾わずに終了コード 14 で止まる。
 
@@ -191,7 +191,7 @@ precheck は、Notion と GitHub を読んでいる間はロックを持たな�
 
 - 次の precheck は、そのエージェントの `processing.json` にある変更と出来事のうち `ack-event` のないものを、新しいものの前に置いて次のエージェントに渡す。
 - オーナーへの質問は、`state.py ask-target`（issue の原因の PR はどれか）、`ack-ask`（開いている PR にタスクを入れてよいか）、`ack-idle`（3 人の worker が手を付けなかったタスク）を実行するまで、あとの回でもう一度出る。
-- 動いている worker に渡すタスクは、`state.py ack-handoff` まで開いたままになる。受け取る前に worker が終わったら、次の worker に渡る。
+- 動いている worker に渡すタスクは、`state.py ack-handoff` まで開いたままになる。受け取る前に worker が終わったら、次の worker に渡る。受け取っていて報告に載せたタスクは、チケットに追記する前に `state.py take-handed` が作業束に入れる。
 
 伝えたあと、記録する前に落ちたエージェントの分は次のエージェントに渡るので、同じものを 2 回知らせることがある。
 
@@ -221,7 +221,7 @@ precheck は、Notion と GitHub を読んでいる間はロックを持たな�
    ```
 
 2. 設定から `assignee_user_id` を消すか、Bot Config で空にする。`assignee_property` は残してよい。
-3. 新しい設定で増えるチケットを記録する。`busy` と出たら、エージェントが作業中なので、後でもう一度実行する。
+3. 新しい設定で増えるチケットと、bot がもう持っているチケットに今ある issue を記録する。`busy` と出たら、エージェントが作業中なので、後でもう一度実行する。
 
    ```bash
    cd ~/.orca/bots/<bot>
@@ -234,7 +234,7 @@ precheck は、Notion と GitHub を読んでいる間はロックを持たな�
    orca automations edit <id> --enabled
    ```
 
-基準線は、bot がもう持っているチケットを変えない。前に拾い、作業が残ったまま担当から外れたチケットは、その続きを始める。始めさせたくなければ、手順 4 の前に `state.py stop-task <task> '<理由>'` を実行する。タスクは `state.py show` で見る。
+基準線は、bot がもう持っているタスクを変えない。前に拾い、作業が残ったまま担当から外れたチケットは、その続きを始める。始めさせたくなければ、手順 4 の前に `state.py stop-task <task> '<理由>'` を実行する。タスクは `state.py show` で見る。
 
 `state.py next` が作業束の1回の作業を始め、`state.py started` がその回の worker を記録する。worker も、何かをする前に自分で `started` を呼ぶ。15 分たっても worker が記録されない回は取りやめになり、次の precheck が作業束を待ちに戻す。`started` は 1 回につき worker を 1 人だけ受け付け、取りやめた回の worker は断る。断られた worker は何も変えない。`state.py done <bundle> --run <run> --report <file>` は、名指した回を終わらせる。作業束がもうその回でなければ断るので、流し直しても、後の worker の回を終わらせない。
 
@@ -260,7 +260,6 @@ precheck は、動いている作業束の worker のことを Orca に聞く。
    issues:
      authors:
        - "@me"
-       - "github-actions[bot]"
    max_parallel_workers: 1
    ```
 
@@ -274,25 +273,36 @@ precheck は、動いている作業束の worker のことを Orca に聞く。
    orca automations edit <id> --enabled
    ```
 
-baseline は取らない。一覧で `拾う` と出た開いている issue は、全部直す対象になる。`max_parallel_workers: 1` なら1件ずつ進める。
+baseline は取らない。一覧で `拾う` と出た開いている issue は、全部 bot が取り込み、`max_parallel_workers: 1` なら1件ずつ進める。人が立てた issue には、エージェントがまずラベルを付ける。既定では、`feature` か `verification` を付けた issue は直さない。記録だけにして、あなたにも知らせない。直させたいときは、bot が取り込む前に、設定の `labels` でそのラベルの `action` を変える。後から変えても、もう記録だけにした issue は戻らない。
+
+bot が記録だけにした issue と止めた issue は、一覧に `拾わない` と出て、付けたラベルか止まった理由も出る。
 
 | 設定 | 既定 | 意味 |
 |---|---|---|
 | `source` | `notion` | `github` にすると、`repository` の issue を拾う。このとき `codex`、`notion`、`jev`、`adapter` を書くと設定エラーになる |
 | `issues.authors` | `"@me"` だけ | だれの issue を拾うか。`"@me"`（`gh` の利用者）、GitHub の login、`[bot]` を付けた bot の login を書く |
+| `issues.assignee` | なし | このアカウントが担当の issue だけを拾う。書き方は `issues.authors` と同じで、1つだけ書く。書かなければ、だれが担当かは見ない |
 | `merge.*` | `auto` | 一部だけ直した PR の続きを、聞かずに同じ PR で進める |
-| `labels` | [ラベル](#ラベル) の4つと `maintenance` | `maintenance` の `action` は `repair`。画面に出ない不具合に使う |
+| `labels` | [ラベル](#ラベル) の4つと `maintenance` | `maintenance` の `action` は `repair`。画面に出ない不具合に使う。`feature` と `verification` は `skip` で、issue を記録だけにする。`labels` を書くと、書いたラベルだけを使う |
 
 Bot Config は、Notion の設定の代わりに、これらの設定を表示する。まだ動かしていない bot（設定例のままの bot など）で `github` を選ぶと、`codex`、`notion`、`jev`、`adapter` はコメントになる。`notion` を選ぶときは、先に `codex` と `notion` をファイルに書いておく。
 
-ほかの設定は上と同じ。拾うのは、開いていて、作者が一覧にあり、担当者がなく、ほかの人の開いた PR が閉じようとしていない（`Part of #N` とも書いていない）issue。どれかが当てはまらない間は、worker を待っている issue にも触らない。worker が作業中なら、その worker に伝える。自分で直したい issue は、自分を担当者にする。
+ほかの設定は上と同じ。拾うのは、開いていて、作者が一覧にあり、`issues.assignee` を書いたならそのアカウントが担当者に入っていて（ほかの担当者がいてもよい）、ほかの人の開いた PR が閉じようとしていない（`Part of #N` とも書いていない）issue。どれかが当てはまらない間は、worker を待っている issue にも触らない。worker が作業中なら、その worker に伝える。
 
-- **従う文章**: エージェントと worker が読むのは、一覧にある作者が書き、ほかの人が変えていない文章だけ。ほかの人が本文か題名を変えた issue は拾わず、オーナーに1回聞く。一覧に入れた bot には、ほかの人の文章を issue に写させない。
-- **bot が立てた issue**（テストが落ちたときに CI が立てるものなど）は、いつも `repair` として直す。PR には `Part of #N` と書き、issue は、直ったことを確かめた bot が閉じる。人の issue は PR が閉じる（`Closes #N`）。
+公開リポジトリでは、`issues.authors` を `"@me"` だけにしておく。だれでも issue を立てられ、一覧に入れた bot がその文章を写すこともあるため。
+
+- **従う文章**: エージェントと worker が読むのは、一覧にある作者の issue とコメントだけ。後から変えられたかどうかは確かめない。ほかの人の文章を変えられるのは、リポジトリに書き込める人だけだから。一覧に入れた bot には、ほかの人の文章を issue に写させない。
+- **bot が立てた issue**（テストが落ちたときに CI が立てるものなど）は、いつも `repair` として直す。`issues.assignee` を書いたなら、この issue にも担当者が要るので、issue を立てる workflow などで付ける。PR には `Part of #N` と書き、issue は、直ったことを確かめた bot が閉じる。人の issue は PR が閉じる（`Closes #N`）。
 - **PR は draft ではなく、レビューできる状態で開く**。リポジトリに自動マージがあれば、だれも読まないままマージされることがある。
 - **直っていなかったとき**は、もう1本 PR を作る。マージの後に、立てた bot がコメントしたとき、または、だれかが issue を開き直したとき。
 - **止まってオーナーに聞くとき**: 同じ issue が2回戻ってきた。worker が2人終えられなかった。worker が3人手を付けなかった。始めても worker が3回付かなかった。同じ題名の bot の issue の PR が7日で2本になった。聞く場所は Orca の item で、`state.py reopen-task` でもう一度試せる。issue には何も書かない。
-- **Automation が立てた issue**（1行目に見えない印がある）は拾わない。
+- **自分で直したい issue** は、`issues.assignee` のアカウントを担当から外す。この設定を書いていないときは、precheck が issue を取り込んだ後、worker が始める前に、bot のホームで次の命令を使って止める。`state.py reopen-task` で bot に戻る。
+
+  ```bash
+  python3 scripts/aerosmith/state.py stop-task example-org/example-app#12 "自分で直す"
+  # もう作業束に入っているとき。束の ID は state.py show で見る。
+  python3 scripts/aerosmith/state.py stop example-org/example-app#12-b1 "自分で直す"
+  ```
 
 ## worker のモデル設定
 
@@ -328,6 +338,21 @@ orca automations edit <id> --enabled
 `automation-precheck.sh` は、やることがあるときと、新しく止まったときだけエージェントを起こす。止まった理由はエージェントが1回だけ、`state/aerosmith/stop.json` にリンクした item に書く。終了コード 14（基準線がまだない）のときは、基準線を記録するかを聞く。終了コード 16 のときは、最終更新日時の列を足すよう頼む。同じ理由で止まっている間は起こさない。
 
 `--results-to none` で実行結果を bot の home にもチャットにも残さないので、エージェントの最後のメッセージは誰にも届かない。エージェントはどの実行も `NO_REPLY` で終える。オーナーに伝えることは Orca の item にだけ書き、item はチケットごとに1つにする。item を足す前に `orca bot item list --link <チケットの URL>` で同じものの item を探すので、同じチケットについての次の実行も同じ item に書く。worker の結果は、PR のリンクとともにチケットの item へのコメントにする。オーナーの確認や判断が要るとき（worker が決められなかった問い、precheck の停止）は、item を質問と選択肢つきの Needs you にする。オーナーにすることがない実行は何も書かない。
+
+## 仕事を始める時を基盤に任せる
+
+`scripts/aerosmith/jobs.py` は、いつ何を始めるかを決める基盤のために、precheck の代わりをする。Automation と同時には動かさず、どちらか一方を使う。
+
+```bash
+python3 scripts/aerosmith/jobs.py --home . scan          # precheck と同じ読み取りと記録をし、仕事を全部 JSON で出す
+python3 scripts/aerosmith/jobs.py --home . scan --look   # 同じ JSON を出し、state/ には何も書かない
+python3 scripts/aerosmith/jobs.py --home . take <id>...  # この仕事だけの pending.json を書く。その後のエージェントの動きは同じ
+```
+
+- `scan` は `pending.json` を書かず、PC の混み具合も見ない。1 回しか見つからない変更と出来事は、`take` がエージェントに渡すまで `state.json`（`untold`）に残る。Automation を有効に戻したときは、precheck が渡す。
+- `take` は、もう始められない仕事が 1 つでもあれば、理由を出して終了コード 3 で終わり、何も変えない。エージェントが作業中、worker の枠が空いていない、仕事がもうない、のどれかである。
+- precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` の内容を Orca の項目に書く。
+- `pending.json` は作業束の id を持たない。枠が空いていて PC に余裕がある限り、エージェントは先に待っていた作業束も始める。
 
 ## adapter を差し替える
 

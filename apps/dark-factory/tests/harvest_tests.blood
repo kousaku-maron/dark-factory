@@ -1,0 +1,133 @@
+namespace dark_factory
+
+priv const MINE: str = "OWNER/my-app"
+priv const OTHER: str = "OWNER/other"
+priv const ONE: str = "repositories:\n  OWNER/my-app:\n    prs: \"\"\n"
+priv const TWO: str = "repositories:\n  OWNER/my-app:\n    prs: \"\"\n  OWNER/other:\n    prs: \"\"\n"
+
+priv fn drift_item(key: str, subject: str, more: str) -> str {
+    "\"$key\": {\"occurrence\": \"o1\", \"action\": \"notify\", \"subject\": \"$subject\"$more}"
+}
+
+priv fn settle_report(settings: str, drifts: Vec<str>, decisions: str) -> Report { settle_report_after(settings, drifts, decisions, "", "") }
+
+/// The report when observed.json also has these items in `outdated` and `writes`.
+priv fn settle_report_after(settings: str, drifts: Vec<str>, decisions: str, outdated: str, writes: str) -> Report {
+    let observed = "{\"hooks\": {\"h6\": {\"told\": \"outdated\"}, \"h2\": {\"told\": \"due\"}}, \"outdated\": {$outdated}, \"writes\": {$writes}}"
+    let seen = "{\"saved_at\": \"2026-01-01T11:50:00.5+00:00\", \"drifts\": {${std.text.join(drifts, ",")}}}"
+    let files: Vec<(str, str)> = [("seen.json", seen), ("observed.json", observed)]
+    if !decisions.is_empty() { files.push(("decisions.json", decisions.clone())) }
+    report_with(.Harvest, settings, files)
+}
+
+/// An answer in `fixes` of decisions.json, as ledger.py of harvest records it.
+priv fn answer_item(key: str, occurrence: str, answer: str) -> str {
+    "\"$key\": {\"answer\": \"$answer\", \"status\": \"Open\", \"set_to\": \"Done\", \"occurrence\": \"$occurrence\", \"at\": \"2026-01-01T11:30:00+00:00\"}"
+}
+
+/// The drift of the ticket t$n, about which harvest asked the owner.
+priv fn asked_item(n: u64) -> str {
+    drift_item("status_mismatch:t$n:landed:Open", "https://notes.example/t$n", ", \"fix\": {\"asked\": true, \"since\": \"2026-01-01T11:00:00Z\"}")
+}
+
+test "harvest: drifts nobody works on" {
+    let report = settle_report(ONE, [
+        drift_item("issue_left_open:OWNER/my-app#7", "https://github.com/$MINE/issues/7", ""),
+        drift_item("ticket_missing:OWNER/my-app#8", "https://github.com/${std.text.ascii_lower_str(MINE)}/pull/8", ""),
+        drift_item("ticket_missing:OWNER/other#9", "https://github.com/$OTHER/pull/9", ""),
+        drift_item("ticket_gone:OWNER/my-app#3", "https://github.com/$MINE/issues/3", "").replace("notify", "ignore"),
+        drift_item("status_mismatch:t1:landed:Open", "https://notes.example/Title-t1", ", \"fix\": {\"asked\": true, \"since\": \"2026-01-01T11:00:00Z\"}"),
+        drift_item("all_prs_closed:t2:x", "", ", \"fix\": {\"asked\": true, \"since\": \"2026-01-01T11:00:00Z\"}"),
+        drift_item("issue_missing:t3", "", ", \"fix\": {\"since\": \"2026-01-01T11:00:00Z\"}"),
+    ], "{\"fixes\": {${answer_item("all_prs_closed:t2:x", "o1", "fix")}, ${answer_item("status_mismatch:t1:landed:Open", "o0", "fix")}}}")
+    assert report.unreadable.is_empty() && report.unplaced == 0
+    let lines = lines_of(report)
+    for line in [
+        "my-app/harvest.settle/issue-7 waiting - issue left open",
+        "my-app/harvest.settle/pr-8 waiting - ticket missing",
+        "my-app/harvest.settle/ticket-Title-t1 asking 60 whether to change the status of the ticket",
+        "my-app/harvest.settle/ticket-t2 waiting 60 you answered; the next check does it",
+        "my-app/harvest.settle/ticket-t3 waiting - issue missing",
+    ] { assert lines.contains(line) }
+    assert lines.len() == 5
+}
+
+test "harvest: what became of the answer to a question" {
+    let answers = std.text.join([
+        answer_item("status_mismatch:t1:landed:Open", "o1", "fix"),
+        answer_item("status_mismatch:t2:landed:Open", "o1", "keep"),
+        answer_item("status_mismatch:t3:landed:Open", "o1", "fix"),
+        answer_item("status_mismatch:t4:landed:Open", "o1", "fix"),
+        answer_item("status_mismatch:t5:landed:Open", "o1", "fix"),
+        answer_item("status_mismatch:t6:landed:Open", "o1", "fix"),
+        answer_item("status_mismatch:t7:landed:Open", "o0", "keep"),
+        answer_item("status_mismatch:t8:landed:Open", "o1", "keep"),
+    ], ",")
+    let outdated = "\"status_mismatch:t3:landed:Open\": \"2026-01-01T11:30:00+00:00\", \"status_mismatch:t4:landed:Open\": \"2026-01-01T10:30:00+00:00\""
+    let failed = "{\"ticket\": \"t5\", \"status\": \"Done\", \"at\": \"2026-01-01T11:50:00.500+00:00\", \"not_fixed\": \"no access\"}"
+    let writes = "\"status_mismatch:t5:landed:Open\": $failed, \"status_mismatch:t8:landed:Open\": $failed, \"status_mismatch:t6:landed:Open\": ${failed.replace(", \"not_fixed\": \"no access\"", "")}"
+    let report = settle_report_after(ONE, [asked_item(n) for n in 1..9], "{\"fixes\": {$answers}}", outdated, writes)
+    assert report.unreadable.is_empty()
+    assert lines_of(report) == [
+        "my-app/harvest.settle/ticket-t3 asking 60 whether to change the status of the ticket",
+        "my-app/harvest.settle/ticket-t7 asking 60 whether to change the status of the ticket",
+        "my-app/harvest.settle/ticket-t1 waiting 60 you answered; the next check does it",
+        "my-app/harvest.settle/ticket-t4 waiting 60 you answered; the next check does it",
+        "my-app/harvest.settle/ticket-t5 waiting 10 status mismatch; harvest could not change the status of the ticket, and does not try again",
+    ]
+}
+
+priv fn hook_run(n: i64, occurrence: str, steps: str) -> str {
+    "\"h$n\": {\"hook\": \"close-it\", \"drift\": \"issue_left_open:OWNER/my-app#$n\", \"occurrence\": \"$occurrence\", \"at\": \"2026-01-01T11:30:00+00:00\", \"subject\": \"https://github.com/$MINE/issues/$n\"$steps}"
+}
+
+test "harvest: the hooks of a drift" {
+    let drifts = [drift_item("issue_left_open:OWNER/my-app#$n", "https://github.com/$MINE/issues/$n", "") for n in 1..6]
+    let started = ", \"started_at\": \"2026-01-01T11:40:00+00:00\""
+    let ok = ", \"result\": {\"ok\": true}"
+    let runs = std.text.join([
+        hook_run(1, "o1", started),
+        hook_run(2, "o1", ""),
+        hook_run(3, "o1", "$started, \"done_at\": \"2026-01-01T11:55:00+00:00\"$ok"),
+        hook_run(4, "o1", "$started, \"done_at\": \"2026-01-01T11:45:00+00:00\"$ok"),
+        hook_run(5, "o0", "$started, \"done_at\": \"2026-01-01T11:55:00+00:00\"$ok"),
+        hook_run(6, "o1", ""),
+    ], ",")
+    let lines = lines_of(settle_report(ONE, drifts, "{\"hooks\": {$runs}}"))
+    for line in [
+        "my-app/harvest.settle/issue-1 running 20",
+        "my-app/harvest.settle/issue-2 waiting 30 its hook close-it has not started",
+        "my-app/harvest.settle/issue-4 waiting 15 issue left open; the hook close-it ended, and it is still there",
+        "my-app/harvest.settle/issue-5 waiting - issue left open",
+    ] { assert lines.contains(line) }
+    assert lines.len() == 4
+}
+
+test "harvest: two drifts of one subject are one job" {
+    let ticket = "https://notes.example/t1"
+    let report = settle_report(ONE, [
+        drift_item("pr_link_missing:t1:a", ticket, ""), drift_item("pr_link_missing:t1:b", ticket, ""),
+        drift_item("status_mismatch:t1:landed", ticket, ", \"fix\": {\"asked\": true, \"since\": \"2026-01-01T11:00:00Z\"}"),
+    ], "")
+    assert lines_of(report) == ["my-app/harvest.settle/ticket-t1 asking 60 whether to change the status of the ticket; pr link missing"]
+}
+
+test "harvest: a ticket has a box only when the bot has one repository" {
+    let drifts: Vec<str> = [
+        drift_item("issue_missing:t1", "https://notes.example/t1", ""), drift_item("issue_missing:t2", "", ""),
+        drift_item("issue_left_open:OWNER/my-app#7", "https://github.com/$MINE/issues/7", ""),
+    ]
+    let report = settle_report(TWO, drifts, "")
+    assert lines_of(report) == ["my-app/harvest.settle/issue-7 waiting - issue left open"]
+    assert report.unplaced == 2
+}
+
+test "harvest: a file that cannot be read" {
+    let run = "{\"hooks\": {\"h1\": {\"hook\": \"x\", \"at\": \"2026-01-01T11:30:00Z\", \"subject\": \"https://github.com/$MINE/pull/7\"}}}"
+    let report = report_with(.Harvest, ONE, [("decisions.json", run)])
+    assert lines_of(report) == ["my-app/harvest.settle/pr-7 waiting 30 its hook x has not started"]
+    assert unread_of(report) == ["/bot/state/observed.json: it is not there", "/bot/state/seen.json: it is not there"]
+    let broken = settle_report(ONE, [drift_item("issue_missing:t1", "", "")], "{\"hooks\": []}")
+    assert lines_of(broken) == ["my-app/harvest.settle/ticket-t1 waiting - issue missing"]
+    assert unread_of(broken) == ["/bot/state/decisions.json: the item hooks is not what this program knows"]
+}

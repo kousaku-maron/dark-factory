@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Keeps one open issue while the tests fail on main, for the main-alert job in
-# .github/workflows/check.yml.
+# Keeps one open issue while the tests fail on main, and another while GitHub has
+# no macOS runner for them, for the main-alert job in
+# .github/workflows/check.yml. Their titles tell the two apart, because only the
+# first asks for a fix.
 #
 # RESULTS holds one "<job>=<result>" word per job main-alert needs.
-# - Every result is success: closes the open issue with a comment.
-# - Any other result: opens the issue, or comments on the one already open.
+# - Every result is success: closes both issues with a comment.
+# - Any other result: opens the issue FAILED_TITLE, or comments on the one
+#   already open.
 # - Only test-macos is not success, and each of its shards that did not pass
 #   never got a runner: does nothing, because GitHub often has no macOS runner
 #   free. It leaves an open issue open, since nothing showed that it is fixed.
 #   Once every macOS shard last ran to its end more than MACOS_DAYS ago, passed
-#   or failed, it opens the issue or comments as above.
+#   or failed, it opens the issue NO_RUNNER_TITLE, or comments on the one
+#   already open.
 # Only a run of main's current head counts: pushes run side by side, and an
 # older run that finishes later must not close the issue a newer failure
 # opened, or reopen one a newer pass closed.
@@ -22,15 +26,17 @@ set -euo pipefail
 #   REPO=o/r RESULTS="test-ubuntu=failure test-macos=success" RUN_URL=<url>/<run id> SHA=<sha> .github/scripts/main-alert.sh
 
 : "${REPO:?}" "${RESULTS:?}" "${RUN_URL:?}" "${SHA:?}"
-TITLE="Tests fail on main"
+FAILED_TITLE="Tests fail on main"
+NO_RUNNER_TITLE="No macOS runner for the tests on main"
 MACOS_DAYS=3
 HISTORY=100
 
+# open_issue <title>: prints the number of the bot's open issue with that title.
 # The REST list, unlike search, includes an issue opened a moment ago.
 open_issue() {
   local found
   found="$(gh api --paginate "repos/$REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
-    --jq ".[] | select(.pull_request == null and .title == \"$TITLE\") | .number")" || return 1
+    --jq ".[] | select(.pull_request == null and .title == \"$1\") | .number")" || return 1
   echo "${found%%$'\n'*}"
 }
 
@@ -87,14 +93,17 @@ if [[ "$head" != "$SHA" ]]; then
   exit 0
 fi
 
-issue="$(open_issue)"
 if [[ -z "$unpassed" ]]; then
-  if [[ -n "$issue" ]]; then
-    gh issue close "$issue" --repo "$REPO" --comment "The tests pass again at $SHA: $RUN_URL"
-  fi
+  for title in "$FAILED_TITLE" "$NO_RUNNER_TITLE"; do
+    issue="$(open_issue "$title")"
+    [[ -n "$issue" ]] || continue
+    gh issue close "$issue" --repo "$REPO" --comment "Every test passes at $SHA: $RUN_URL"
+  done
   exit 0
 fi
 
+title="$FAILED_TITLE"
+hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first."
 what="These jobs did not pass on main at $SHA: $unpassed. Run: $RUN_URL."
 if [[ "$macos_only" == yes ]]; then
   read_macos "${RUN_URL##*/}"
@@ -108,13 +117,16 @@ if [[ "$macos_only" == yes ]]; then
     # No run found counts as too long ago: nothing shows that macOS ran.
     last="None of the newest $HISTORY runs on main ran every macOS shard."
     if [[ -n "$last_url" ]]; then last="Every macOS shard last ran at $ended_at: $last_url."; fi
+    title="$NO_RUNNER_TITLE"
+    hint="No test failed in that run. A failure gets an issue of its own, \"$FAILED_TITLE\"."
     what="The macOS tests have not fully run on main for more than $MACOS_DAYS days, because GitHub had no runner for them. $last The run at $SHA had no runner for $idle macOS shard(s) either: $RUN_URL."
   fi
 fi
 
+issue="$(open_issue "$title")"
 if [[ -z "$issue" ]]; then
-  gh issue create --repo "$REPO" --title "$TITLE" \
-    --body "$what A pull request runs only the tests it needs, and never macOS, so a failure can show here first. This issue closes when every job passes again."
+  gh issue create --repo "$REPO" --title "$title" \
+    --body "$what $hint This issue closes when every job passes."
 else
   gh issue comment "$issue" --repo "$REPO" --body "Still open. $what"
 fi

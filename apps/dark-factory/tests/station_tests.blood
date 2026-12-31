@@ -1,0 +1,53 @@
+/// What the tests of the four stations share: a box of OWNER/my-app, and its jobs as short lines.
+namespace dark_factory
+
+priv const AT_NOON: i64 = 1_767_268_800
+
+priv fn report_with(station: Station, yaml: str, files: Vec<(str, str)>) -> Report {
+    let box = ForBox { name: "my-app", repository: Repository { owner: "OWNER", name: "my-app" }, now_seconds: AT_NOON }
+    let settings = (try Settings.parse(yaml)).ok() ?? Settings { state_dir: .None, repository: .None, repositories: [] }
+    let found = [FoundFile { file: f.clone(), found: Found.Absent } for f in station.files()]
+    for f in mut found {
+        for (name, text) in files { if f.file.name == name { f.found = .Text(text.clone()) } }
+    }
+    Report.of(box, Assignment { station, bot: Bot { id: "bot:abc" } }, Evidence { settings_path: "/bot/s.yaml", settings, state_dir: "/bot/state", files: found })
+}
+
+priv fn lines_of(report: Report) -> Vec<str> {
+    [
+        "${j.id} ${j.state.name()} ${if j.since_seconds is .Some(s) { "${(AT_NOON - s) / 60}" } else { "-" }} ${j.reason ?? ""}".trim()
+        for j in report.jobs
+    ]
+}
+
+priv fn unread_of(report: Report) -> Vec<str> { ["${u.path}: ${u.why.text()}" for u in report.unreadable] }
+
+test "the settings of a bot" {
+    let settings = Settings.parse("state_dir: \"state/x\" # a comment\nrepositories:\n  OWNER/my-app:\n    issues: \"\"\n")?
+    assert settings.state_dir == .Some("state/x")
+    assert settings.repository.is_none()
+    assert settings.repositories == ["OWNER/my-app"]
+    assert (try Settings.parse("a: [b\n")).is_err()
+}
+
+test "a round trip of jobs.json" {
+    let jobs = Jobs {
+        repository: "OWNER/my-app"
+        made_at_seconds: AT_NOON
+        jobs: [
+            Job { id: "a", station: .MoodyBlues, bot: "bot:abc", subject: .Pr { number: 41, sha: .Some("1e85841") }, action: "verify", state: .Running, since_seconds: .Some(5), reason: .None },
+            Job { id: "b", station: .Aerosmith, bot: "bot:abc", subject: .Issue(5), action: "repair", state: .Waiting, since_seconds: .None, reason: .Some("not \"yet\"") },
+            Job { id: "c", station: .Harvest, bot: "bot:abc", subject: .Ticket("t1"), action: "settle", state: .Asking, since_seconds: .Some(5), reason: .Some("which") },
+        ]
+        unreadable: [Unreadable { station: .Harvest, path: "/x", why: .NoBot("bot:abc") }]
+        unplaced: 2
+    }
+    let text = std.json.encode(jobs)
+    assert text.contains("\"subject\":{\"pr\":41,\"sha\":\"1e85841\"}")
+    assert text.contains("\"subject\":{\"issue\":5}")
+    assert text.contains("\"subject\":{\"ticket\":\"t1\"}")
+    assert text.contains("\"station\":\"moody-blues\"")
+    assert text.contains("\"state\":\"asking\"")
+    assert Jobs.parse(text) == .Some(jobs)
+    assert Jobs.parse(text[0..text.len() - 9]).is_none()
+}

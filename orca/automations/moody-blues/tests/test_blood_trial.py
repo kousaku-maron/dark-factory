@@ -274,6 +274,39 @@ class WhatIsSaved(BloodCase):
         self.precheck()
         self.assertEqual([case["kind"] for case in self.cases()], ["failed"] * 10 + ["differed"])
 
+    def test_the_same_mistake_in_other_prs_does_not_push_out_another(self):
+        prs = range(1, 6)
+        self.github(*(pr_node(n) for n in prs))
+        for n in prs:  # both ask_memory and finish have standings, so this is 10 in all
+            self.install(python(f"if 'standings' in answer: answer['standings']['{REPO}#{n}'] = 'x'"))
+            self.precheck()
+        self.assertEqual(self.builds()[0]["differed"], 10)
+        expected = [f"answer.standings.{KEY}"] * 2
+        self.assertEqual([case["what"] for case in self.cases()], expected)
+
+        for i in range(len(prs)):
+            self.install(python(f"if answer['do'] == 'finish': answer['start'][{i}] = 'x'"))
+            self.precheck()
+        expected += ["answer.start[0]", "answer.start[1]"]
+        self.assertEqual([case["what"] for case in self.cases()], expected)
+
+        self.install(python("if answer['do'] == 'finish': answer['start'] = []"))
+        self.precheck()
+        self.install(WAITS_FOR_ANOTHER)
+        self.precheck()
+        self.assertEqual([case["what"] for case in self.cases()],
+                         [*expected, "answer.start", f"answer.heads.{KEY}.waiting"])
+
+    def test_the_same_failure_in_other_prs_does_not_push_out_another(self):
+        for n in range(1, 6):
+            self.install(shell("cat >/dev/null", f"echo 'looked.files lacks example-org/example.app#{n}' >&2", "exit 20"))
+            self.precheck()
+        lacks = "exit 20: looked.files lacks example-org/example.app#1"
+        self.assertEqual([case["what"] for case in self.cases()], [lacks] * 2)
+        self.install(CRASHES)
+        self.precheck()
+        self.assertEqual([case["what"] for case in self.cases()], [lacks] * 2 + ["exit 101: boom"] * 2)
+
     def test_the_oldest_build_goes_with_its_cases(self):
         self.save("blood_counts", {"builds": [self.count(f"old{n}") for n in range(10)]})
         self.save("blood_cases", {"cases": [self.case("old0"), self.case("old1")]})

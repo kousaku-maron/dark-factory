@@ -18,9 +18,9 @@ You can install one part and use it alone. Every Automation is off right after y
 The flow does not go on without what a solid line shows. It goes on without what a dotted line shows: your look at the tickets and pull requests, and crazy-diamond's look at the state. Each of the four Automations runs on its own schedule.
 
 - **Proposals and answers.** aerosmith, crazy-diamond, and harvest make proposals and wait for your answer. moody-blues only tells you the result of a verification, and never asks about a finding. It asks you something only when it cannot verify, or cannot write the commit status you turned on. A proposal arrives on an Orca item as "Needs you", and that case does not go on until you answer.
-- **Merging.** The settings of the repository decide who merges. With auto-merge set up, GitHub merges a pull request that meets the conditions. No Automation merges one itself. aerosmith opens its pull requests as drafts, so you mark one ready before it can merge.
+- **Merging.** The settings of the repository decide who merges. With auto-merge set up, GitHub merges a pull request that meets the conditions. No Automation merges one itself. aerosmith opens the pull request for a ticket's defect or improvement as a draft, so you mark it ready before it can merge. It opens the pull request for a [`repair`](./orca/automations/aerosmith/README.md#labels) task, or for an issue it took from GitHub, ready for review. With auto-merge set up, a pull request that is ready may merge with nobody reading it.
 - **How harvest links and tracks status.** harvest links tickets, pull requests, and issues, and tracks the status of the tickets. It fixes a wrong status without asking only for a cause you set to `auto` in [`fix_status`](./orca/automations/harvest/README.md#configuration). It asks you about the others.
-- **The way from an issue.** harvest looks for the ticket that fits an issue and links the two. It makes a new ticket when you have set up a [hook](./orca/automations/harvest/README.md#hooks) for that and answer that it should. You can also have it do so without asking. aerosmith reads only the issues that a ticket names.
+- **The way from an issue.** harvest looks for the ticket that fits an issue and links the two. It makes a new ticket when you have set up a [hook](./orca/automations/harvest/README.md#hooks) for that and answer that it should. You can also have it do so without asking. aerosmith takes the issues that a ticket names. When you set `source: github`, it takes [the open issues of a repository](./orca/automations/aerosmith/README.md#take-issues-from-github) itself, and no tickets.
 - **What the two read from a pull request.** crazy-diamond reads CI failures, reviews and comments, and conflicts with the base branch. It fixes them and pushes to the pull request. moody-blues also reads the CI results. By default, it verifies only a pull request whose checks have all passed.
 - **moody-blues and crazy-diamond.** Neither calls the other, and each works alone. moody-blues writes its results to a record (State). crazy-diamond reads that record only when its [`verifier_artifacts_dir`](./orca/automations/crazy-diamond/README.md#configuration) names the folder.
 
@@ -32,7 +32,7 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 
 | Part | What it does | What it writes outside |
 |---|---|---|
-| [`aerosmith`](./orca/automations/aerosmith/README.md) | Opens draft pull requests from the Notion tickets assigned to you | GitHub branches and pull requests, and text at the end of a ticket's body |
+| [`aerosmith`](./orca/automations/aerosmith/README.md) | Opens pull requests, as drafts or ready for review, from the Notion tickets assigned to you or from [GitHub issues](./orca/automations/aerosmith/README.md#take-issues-from-github) | GitHub branches and pull requests, and text at the end of a ticket's body |
 | [`moody-blues`](./orca/automations/moody-blues/README.md) | Has another AI verify your open pull requests, and keeps the results | Nothing by default. A report, on the pull request or [in Notion](./orca/README.md#reports-in-notion), and a commit status when you turn them on |
 | [`crazy-diamond`](./orca/automations/crazy-diamond/README.md) | Fixes conflicts, CI failures, and comments, and pushes | The branches of the pull request and of yours stacked on it, draft replies, and reactions. Comments, a report, and a commit status when you turn them on |
 | [`harvest`](./orca/automations/harvest/README.md) | Links tickets, pull requests, and issues, and tracks the status of the tickets. It fixes a wrong status on its own only for the causes you set, and asks you about the others | A ticket's status and links, only when you allow it |
@@ -53,23 +53,24 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 |---|---|
 | [`hierophant-green`](./orca/automations/hierophant-green/README.md) | Answers in the Slack threads you register, as you, until a deadline. It does not ask before it posts |
 | [`bot-network`](./apps/bot-network/README.md) | A small Cloudflare Worker through which bots of different vendors send each other requests and replies |
+| [`dark-factory`](./apps/dark-factory/README.md) | A command and a server that will run the work of the four Automations from one place, with one box for each repository. It starts no work yet |
 | `openai-image`, `nano-banana`, `x-read`, and `add-formal-verification-oracle` in [`mstack`](./plugins/README.md) | Make images, read posts on X, and use a TLA+ model as a test oracle |
 
 ## What you decide
 
 - **Merging.** In a repository without auto-merge, you merge. No Automation holds code that merges a pull request, and the workers of aerosmith, moody-blues, and crazy-diamond are told not to. An instruction is not a lock, though. To make sure, use a GitHub ruleset.
-- **Marking a draft ready.** aerosmith opens its pull requests as drafts. crazy-diamond is told never to mark one ready and never to resolve a review thread.
+- **Marking a draft ready.** You mark aerosmith's drafts ready. Its pull requests for `repair` tasks and for issues it took from GitHub are ready from the start, so with auto-merge set up they may merge before you look. crazy-diamond is told never to mark one ready and never to resolve a review thread.
 - **The questions that arrive as Needs you.**
   - `aerosmith`: a ticket when it cannot tell which pull request caused the problem, and whether to add to an open pull request.
   - `moody-blues`: only what keeps it from verifying, such as a missing skill or a wrong setting, and a commit status it cannot write. It never asks about a finding.
   - `crazy-diamond`: a comment or finding that sets the direction, a CI failure that the pull request did not cause, whether to post a drafted reply, the limit on rounds of fixes, a worker that stopped, and a commit status it cannot write. Only you can decline a `blocking` finding.
   - `harvest`: each disagreement that you have not set to be fixed on its own.
 
-Once you enable them, the bots do these without asking: open a draft pull request, push to the branch of your own pull request or of an author you list, write draft replies, add text to a ticket, and react to a comment in which a person agrees.
+Once you enable them, the bots do these without asking: open a pull request, as a draft or ready for review, push to the branch of your own pull request or of an author you list, write draft replies, add text to a ticket, and react to a comment in which a person agrees.
 
 ## Start
 
-You need Linux or WSL2, Orca and a bot you made in it, `gh` signed in with `gh auth login`, and Python 3. aerosmith and harvest read Notion, so they also need Codex with Notion connected. The skills that you can add to moody-blues' verification are from [pstack](https://github.com/michael-denyer/pstack-claude), and aerosmith's workers record the screen with `capture` from [`mstack`](./plugins/README.md#install).
+You need Linux or WSL2, Orca and a bot you made in it, `gh` signed in with `gh auth login`, and Python 3. aerosmith and harvest also need Codex with Notion connected, but only when you use them with Notion tickets. With GitHub issues alone, these two need neither Notion nor Codex. The skills that you can add to moody-blues' verification are from [pstack](https://github.com/michael-denyer/pstack-claude), and aerosmith's workers record the screen with `capture` from [`mstack`](./plugins/README.md#install).
 
 Clone this repository first:
 

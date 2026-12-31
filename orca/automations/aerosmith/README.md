@@ -36,7 +36,7 @@ When the pull request that caused the problem is your own draft, aerosmith adds 
 | Bundle | The tasks of one goal that one worker settles in one PR. It may hold tasks of several tickets | `<goal>-b<n>` |
 
 - An issue is one task even when several tickets name it; the first ticket that names it holds it. An issue of another repository and a PR URL never become tasks.
-- An issue that is closed before it joins a bundle becomes `closed` and is never worked on. One that closes after that still goes to the worker, also when its bundle was only waiting.
+- An issue that is closed or deleted before it joins a bundle becomes `closed` and is never worked on. One that closes after that still goes to the worker, also when its bundle was only waiting.
 - `state.py route` puts a goal's open tasks in a new bundle when the goal has no open bundle, or in its queued bundle. When a bundle of the goal runs or its PR is open, `merge` in the config says, by the PR's state, whether new tasks join it or the agent asks you first ([Adding to an open PR](#adding-to-an-open-pr)). Once that PR merges or closes, new tasks go to a new bundle and a new PR.
 - When two bundles have the same PR, as when a `repair` task's open PR caused another issue, the second waits until the first one's worker is done.
 - A task with no goal yet waits (`awaiting_target`) while the agent asks you for it. Only that task waits.
@@ -158,8 +158,8 @@ The baseline records every ticket that matches the config now, with its body and
 
 - A baseline ticket's body and its issues at the baseline are never worked on. An issue added to it later is.
 - A ticket that `include` and `exclude` filtered out does not go into the baseline. If it matches the filters later, the bot picks it up as new.
-- You can run it any number of times. Each run adds matching tickets not yet recorded and leaves recorded tickets alone. Use it also when you decide not to process a batch of tickets assigned at once.
-- It reads the body of every ticket it records, so run it by hand: it can take longer than the Automation's 120 seconds.
+- You can run it any number of times. Each run adds the matching tickets not yet recorded, and the issues that a recorded ticket has gained and the bot has not taken yet. It does not change a task the bot already has. Use it also when you decide not to process a batch of tickets assigned at once.
+- It reads the body of every matching ticket, so run it by hand: it can take longer than the Automation's 120 seconds.
 
 While there is no `state.json`, the precheck picks up nothing and stops with exit code 14.
 
@@ -191,7 +191,7 @@ An agent counts as dead an hour after it claimed or last ran `state.py ack-event
 
 - The next precheck gives the changes and events of that agent's `processing.json` that have no `ack-event` to the next agent, before the new ones.
 - A question to you comes again in later runs until `state.py ask-target` (which PR caused an issue), `ack-ask` (whether tasks may go into an open PR), or `ack-idle` (tasks that three workers did not touch).
-- The tasks for a running worker stay open until `state.py ack-handoff`. When the worker ends before it got them, they go to the next one.
+- The tasks for a running worker stay open until `state.py ack-handoff`. When the worker ends before it got them, they go to the next one. When it did get them and reports on them, `state.py take-handed` puts them in the bundle before the work is appended to the tickets.
 
 An agent that dies after it told something and before it said so leaves it to the next one, so you may be told of it twice.
 
@@ -221,7 +221,7 @@ Without `notion.assignee_user_id`, the bot takes every ticket that passes `exclu
    ```
 
 2. Take `assignee_user_id` out of the config, or empty it in Bot Config. `assignee_property` may stay.
-3. Record the tickets that the new config adds. When it prints `busy`, the agent is at work: run it again later.
+3. Record the tickets that the new config adds, and the issues now on the tickets that the bot already has. When it prints `busy`, the agent is at work: run it again later.
 
    ```bash
    cd ~/.orca/bots/<bot>
@@ -234,7 +234,7 @@ Without `notion.assignee_user_id`, the bot takes every ticket that passes `exclu
    orca automations edit <id> --enabled
    ```
 
-The baseline does not change a ticket that the bot already has. When it took a ticket before, and the ticket then left your hands with work open, that work goes on. To keep it from that, run `state.py stop-task <task> '<reason>'` before step 4; `state.py show` lists the tasks.
+The baseline does not change a task that the bot already has. When it took a ticket before, and the ticket then left your hands with work open, that work goes on. To keep it from that, run `state.py stop-task <task> '<reason>'` before step 4; `state.py show` lists the tasks.
 
 `state.py next` starts a run of a bundle, and `state.py started` records the run's worker. The worker calls it too, before it does anything. A run that gets no worker in 15 minutes is given up, and the next precheck queues its bundle again. `started` takes one worker per run and refuses one of a run that was given up, and a refused worker changes nothing. `state.py done <bundle> --run <run> --report <file>` ends the run it names, and refuses a run that the bundle is no longer at, so that running it again never ends the run of a later worker.
 
@@ -260,7 +260,6 @@ With `source: github` in its config, a bot takes the open issues of `repository`
    issues:
      authors:
        - "@me"
-       - "github-actions[bot]"
    max_parallel_workers: 1
    ```
 
@@ -274,25 +273,36 @@ With `source: github` in its config, a bot takes the open issues of `repository`
    orca automations edit <id> --enabled
    ```
 
-There is no baseline: every open issue that the list shows as one to take is worked on, one at a time with `max_parallel_workers: 1`.
+There is no baseline: the bot takes in every open issue that the list shows as one to take, and works on them one at a time with `max_parallel_workers: 1`. The agent first gives each issue of a person a label. By default it does not fix an issue that it labels `feature` or `verification`: it only records it, and does not tell you. To have such issues fixed, give the label another `action` in `labels` before the bot takes them in. A later change does not bring back an issue that is already recorded.
+
+Once the bot has recorded or stopped an issue, the list shows it as one that is not taken, with its label or the reason why it stopped.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `source` | `notion` | `github` takes the issues of `repository`. `codex`, `notion`, `jev`, and `adapter` are then config errors |
 | `issues.authors` | `"@me"` alone | Whose issues are taken: `"@me"` (the `gh` user), a GitHub login, or a bot's login with `[bot]` |
+| `issues.assignee` | none | Take only the issues assigned to this account: one, written like those of `issues.authors`. Without it, it does not matter who is assigned |
 | `merge.*` | `auto` | When a worker fixed only a part, the next one goes on in the same PR without a question |
-| `labels` | the four of [Labels](#labels) and `maintenance` | `maintenance` has the `action` `repair`: a defect that no screen shows |
+| `labels` | the four of [Labels](#labels) and `maintenance` | `maintenance` has the `action` `repair`: a defect that no screen shows. `feature` and `verification` have `skip`: the issue is only recorded. When you write `labels`, only the labels you write are used |
 
 Bot Config shows these settings in place of the ones of Notion. Choosing `github` there in a bot that has not run yet, such as one with the example config, turns `codex`, `notion`, `jev`, and `adapter` into comments. To choose `notion`, first write `codex` and `notion` in the file.
 
-The other settings are as above. An issue is taken when it is open, its author is listed, nobody is assigned, and no open PR of anybody else closes it or says `Part of #N`. While one of these does not hold, the bot leaves the issue alone, also when it already waits for a worker; a worker at work is told. To keep an issue for yourself, assign it to yourself.
+The other settings are as above. An issue is taken when it is open, its author is listed, it is assigned to the account in `issues.assignee` if you set one (to others too is fine), and no open PR of anybody else closes it or says `Part of #N`. While one of these does not hold, the bot leaves the issue alone, also when it already waits for a worker; a worker at work is told.
 
-- **Whose text is followed.** Only the text of listed authors that nobody else changed reaches the agent and the workers. When somebody else changed an issue's text, the bot does not take it and asks you once. A listed bot must not copy text of other people into its issues.
-- **An issue of a bot**, such as one CI opens when a test fails, is always a `repair`. Its PR says `Part of #N`, and the bot that opened the issue closes it when it sees the fix. The PR for an issue of a person closes it (`Closes #N`).
+In a public repository, leave `issues.authors` at `"@me"` alone, because anybody can open an issue there, and a listed bot may pass on their words.
+
+- **Whose text is followed.** The agent and the workers read only issues and comments by listed authors. Later changes to them are not checked, because only people with write access to the repository can change what somebody else wrote. A listed bot must not copy text of other people into its issues.
+- **An issue of a bot**, such as one CI opens when a test fails, is always a `repair`. With `issues.assignee`, it too must be assigned, for example by the workflow that opens it. Its PR says `Part of #N`, and the bot that opened the issue closes it when it sees the fix. The PR for an issue of a person closes it (`Closes #N`).
 - **The PR is ready for review, not a draft**, so the repository's own auto-merge may merge it with nobody reading it.
 - **When the fix did not hold**, the issue gets one more PR: once its bot comments on it after the merge, or once somebody opens it again.
 - **The bot stops and asks you** on an Orca item when an issue came back twice, two workers did not finish it, three workers did no work on it, three starts got no worker, or two PRs in seven days were for a bot's issues with the same title. `state.py reopen-task` tries again. It writes nothing on the issue.
-- **An issue that an Automation opened** (its first line is a hidden mark) is never taken.
+- **To keep an issue for yourself**, take the account in `issues.assignee` off it. If you set none, stop the issue by hand in the bot's home, after a precheck has taken it in and before a worker starts on it. `state.py reopen-task` gives it back to the bot.
+
+  ```bash
+  python3 scripts/aerosmith/state.py stop-task example-org/example-app#12 "I fix it myself"
+  # When it is in a bundle already. `state.py show` has the bundle's id.
+  python3 scripts/aerosmith/state.py stop example-org/example-app#12-b1 "I fix it myself"
+  ```
 
 ## Worker models
 
@@ -328,6 +338,21 @@ orca automations edit <id> --enabled
 `automation-precheck.sh` wakes the agent only when there is work to do or when it has newly stopped. The agent puts the stop reason once on an item linked to `state/aerosmith/stop.json`. For exit code 14 (no baseline yet) it asks whether to record the baseline; for exit code 16 it asks you to add the last edited time property. While it stays stopped for the same reason, it does not wake the agent.
 
 `--results-to none` keeps run results out of the bot's home and chat, so the agent's final message reaches no one and it ends every run with `NO_REPLY`. It writes to you only on Orca items, one per ticket. It finds a ticket's item again with `orca bot item list --link <ticket URL>` before it adds one, so a new run on the same ticket writes to the same item. A worker's result, with its PR link, is a comment on the ticket's item. When you have something to check or decide (a question a worker could not settle, a stop), the item turns Needs you with a question and options. A run with nothing for you writes nothing.
+
+## Let the factory start the work
+
+`scripts/aerosmith/jobs.py` does the precheck's part for a factory that decides when each job starts. Do not run it beside the Automation; use one or the other.
+
+```bash
+python3 scripts/aerosmith/jobs.py --home . scan          # reads and records what the precheck does, and prints every job as JSON
+python3 scripts/aerosmith/jobs.py --home . scan --look   # the same JSON, and writes nothing in state/
+python3 scripts/aerosmith/jobs.py --home . take <id>...  # writes pending.json for these jobs; the agent goes on as always
+```
+
+- `scan` never writes `pending.json` and does not look at the load of the machine. Changes and events that it finds once stay in `state.json` (`untold`) until `take` hands them to an agent, or until the precheck does when you turn the Automation back on.
+- `take` exits 3, says why, and changes nothing when one of the jobs cannot start any more: an agent is at work, no worker slot is free, or the job is gone.
+- A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent puts `stop.json` on its Orca item.
+- `pending.json` has no bundle ids. The agent of a batch also starts older queued bundles, as long as a slot is free and the machine has room.
 
 ## Replace the adapter
 

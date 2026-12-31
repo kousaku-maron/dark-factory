@@ -25,7 +25,7 @@ from worker_model import (  # noqa: E402
     resolve_worker_model,
     validate_fallback_fields,
 )
-from pr_authors import DEFAULT_AUTHORS, parse_authors  # noqa: E402
+from pr_authors import AUTHOR_PATTERN, DEFAULT_AUTHORS, parse_authors  # noqa: E402
 from yaml_subset import YamlError, parse_yaml  # noqa: E402
 
 CONFIG_REL = os.path.join("config", "automations", "aerosmith.yaml")
@@ -90,6 +90,7 @@ class Jev:
 class Config:
     source: str  # one of SOURCES. With GITHUB, the fields of codex, notion, jev, and adapter are empty
     issue_authors: tuple  # source: github only: whose issues are taken, as orca/lib/pr_authors.py parses them
+    issue_assignee: str  # source: github only: who an issue must be assigned to, or "" for no such rule
     codex_home: str
     link_name: str
     workspace_name: str
@@ -119,7 +120,7 @@ class Config:
 _KNOWN = {
     "": {"source", "issues", "codex", "notion", "repository", "state_dir", "max_parallel_workers", "labels", "jev", "adapter", "merge",
          "post_fix_comments", "worker_models"},
-    "issues": {"authors"},
+    "issues": {"authors", "assignee"},
     "codex": {"home", "link_name", "workspace_name"},
     "notion": {"data_source_id", "title_property", "status_property", "assignee_property",
                "assignee_user_id", "exclude_statuses", "include", "exclude", "url_properties"},
@@ -254,6 +255,10 @@ def parse_config(data, home):
     author_problems = []
     issue_authors = parse_authors(sections["issues"].get("authors"), author_problems)
     problems.extend(f"issues.{p}" for p in author_problems)
+    issue_assignee = text("issues", "assignee", required=False)
+    if issue_assignee and not re.fullmatch(AUTHOR_PATTERN, issue_assignee):
+        problems.append('issues.assignee: must be "@me", a GitHub login, or a login with "[bot]", '
+                        f"not {issue_assignee!r}")
     on_notion = source != GITHUB
 
     def flag(name, key):
@@ -343,6 +348,7 @@ def parse_config(data, home):
     cfg = Config(
         source=source,
         issue_authors=issue_authors,
+        issue_assignee=issue_assignee,
         codex_home=text("codex", "home", required=False),
         link_name=text("codex", "link_name", required=on_notion),
         workspace_name=text("codex", "workspace_name", required=False),

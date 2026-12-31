@@ -18,9 +18,9 @@
 実線は、流れが進むのに必要なものです。点線は、なくても流れが進むものです。人（You）がチケット（Tickets）と PR を見る（View）線と、crazy-diamond が記録（State）を読む線です。工場（Factory）の中の4つの Automation は、それぞれ決めた時刻に動きます。
 
 - **提案（Proposal）と回答（Answer）。** 提案を出して回答を待つのは、aerosmith、crazy-diamond、harvest です。moody-blues は検証の結果を知らせるだけで、指摘については聞きません。人に聞くのは、検証できないときと、有効にしたコミットステータスを書けないときだけです。提案は、Orca の item に「Needs you」として届きます。回答がないと、その件は進みません。
-- **マージ（You / auto-merge）。** 人と auto-merge のどちらがマージするかは、リポジトリの設定で決まります。auto-merge を設定していれば、条件を満たした PR を GitHub がマージします。Automation 自身はマージしません。aerosmith は PR を draft で開くので、マージの前に人が ready にします。
+- **マージ（You / auto-merge）。** 人と auto-merge のどちらがマージするかは、リポジトリの設定で決まります。auto-merge を設定していれば、条件を満たした PR を GitHub がマージします。Automation 自身はマージしません。aerosmith は、チケットの不具合と改善の PR を draft で開くので、マージの前に人が ready にします。[`repair`](./orca/automations/aerosmith/README.ja.md#ラベル) のタスクの PR と、GitHub から拾った issue の PR は、レビューできる状態（Ready）で開きます。auto-merge を設定していれば、Ready の PR はだれも読まないままマージされることがあります。
 - **harvest の紐付けと状態管理（Links and tracks status）。** harvest は、チケット・PR・issue を紐付けて、チケットの状態を管理します。状態の食い違いは、[`fix_status`](./orca/automations/harvest/README.ja.md#設定) で `auto` にした原因のものだけ聞かずに直し、ほかは人に聞きます。
-- **issue からの道。** issue は、CI や人が立てたものです（From CI or people）。harvest は、issue に合うチケットを探して紐付けます。チケットを新しく作るのは、そのための[フック](./orca/automations/harvest/README.ja.md#フック)を設定してあり、人がそう答えたときです。聞かずに作る設定もできます。aerosmith が読む issue は、チケットに書かれたものだけです。
+- **issue からの道。** issue は、CI や人が立てたものです（From CI or people）。harvest は、issue に合うチケットを探して紐付けます。チケットを新しく作るのは、そのための[フック](./orca/automations/harvest/README.ja.md#フック)を設定してあり、人がそう答えたときです。聞かずに作る設定もできます。aerosmith は、チケットに書かれた issue を拾います。`source: github` を設定すると、チケットの代わりに、[リポジトリの開いている issue](./orca/automations/aerosmith/README.ja.md#github-の-issue-を拾う) を直接拾います。
 - **PR から読むもの（CI results / Comments）。** crazy-diamond は、CI の失敗、レビューやコメント、ベースブランチとのコンフリクトを読みます。それを直して、PR に push します。moody-blues も CI の結果を読みます。既定では、チェックがすべて通った PR だけを検証します。
 - **moody-blues と crazy-diamond。** 2つは互いを呼ばず、片方だけでも動きます。moody-blues は、検証の結果を記録（State）に書きます。crazy-diamond がそれを読むのは、[`verifier_artifacts_dir`](./orca/automations/crazy-diamond/README.ja.md#設定) にそのフォルダを書いたときだけです。
 
@@ -32,7 +32,7 @@
 
 | 部品 | すること | 外に書くもの |
 |---|---|---|
-| [`aerosmith`](./orca/automations/aerosmith/README.ja.md) | 自分に割り当てられた Notion のチケットから draft PR を作る | GitHub のブランチと PR、チケット本文への追記 |
+| [`aerosmith`](./orca/automations/aerosmith/README.ja.md) | 自分に割り当てられた Notion のチケットか、[GitHub の issue](./orca/automations/aerosmith/README.ja.md#github-の-issue-を拾う) から、PR を draft か Ready で作る | GitHub のブランチと PR、チケット本文への追記 |
 | [`moody-blues`](./orca/automations/moody-blues/README.ja.md) | 自分の open な PR を別の AI に検証させ、結果を残す | 既定では何も書かない。設定すると、レポート（PR か [Notion](./orca/README.ja.md#notion-のレポート)）とコミットステータス |
 | [`crazy-diamond`](./orca/automations/crazy-diamond/README.ja.md) | コンフリクト、CI の失敗、コメントを直して push する | PR と、その上に積んだ自分の PR のブランチ、返信の下書き、リアクション。設定するとコメント、レポート、コミットステータス |
 | [`harvest`](./orca/automations/harvest/README.ja.md) | チケット・PR・issue を紐付けて、チケットの状態を管理する。状態の食い違いは、設定した原因のものだけ自動で直し、ほかは人に聞く | 許したときだけ、チケットのステータスとリンク |
@@ -53,23 +53,24 @@
 |---|---|
 | [`hierophant-green`](./orca/automations/hierophant-green/README.ja.md) | 登録した Slack のスレッドに、期限まで自分の名前で答える。投稿の前に確認はない |
 | [`bot-network`](./apps/bot-network/README.ja.md) | ベンダーの違う Bot が頼み事と返事をやり取りする、小さな Cloudflare Worker |
+| [`dark-factory`](./apps/dark-factory/README.ja.md) | 4つの Automation の仕事を、リポジトリごとの箱でまとめて回すためのコマンドとサーバー。まだ何の仕事も始めない |
 | [`mstack`](./plugins/README.ja.md) の `openai-image`、`nano-banana`、`x-read`、`add-formal-verification-oracle` | 画像を作る、X の投稿を読む、TLA+ のモデルをテストの判定役にする |
 
 ## 人が決めること
 
 - **マージ。** auto-merge を設定していないリポジトリでは、人がマージします。どの Automation にも、PR をマージするコードはありません。aerosmith、moody-blues、crazy-diamond の worker には、指示でも禁じています。ただし、指示は機械の鍵ではありません。確実に止めるには、GitHub の ruleset を使います。
-- **draft を ready にすること。** aerosmith は PR を draft で開きます。crazy-diamond には、ready にすることと、レビューのスレッドを解決済みにすることを禁じています。
+- **draft を ready にすること。** aerosmith が draft で開いた PR は、人が ready にします。`repair` のタスクの PR と、GitHub から拾った issue の PR は初めから Ready なので、auto-merge を設定していれば、人が見る前にマージされることがあります。crazy-diamond には、ready にすることと、レビューのスレッドを解決済みにすることを禁じています。
 - **Needs you で届く質問。**
   - `aerosmith`: 原因の PR が分からないチケットと、開いている PR に足すかどうか。
   - `moody-blues`: スキルがない、設定が誤っているなど、検証できない原因と、コミットステータスを書けないことだけ。指摘については聞きません。
   - `crazy-diamond`: 方針を決めるコメントや指摘、原因が PR にない CI の失敗、下書きの返信を出すかどうか、直す回数の上限、止まった worker、コミットステータスを書けないこと。`blocking` の指摘を見送れるのは人だけです。
   - `harvest`: 食い違いのうち、自動で直すと決めていないもの。
 
-次のことは、有効にすると聞かずに進みます。draft PR を作る、自分の PR と、設定に載せた作者の PR のブランチに push する、返信の下書きを書く、チケットに追記する、人の同意のコメントにリアクションを付ける。
+次のことは、有効にすると聞かずに進みます。PR を draft か Ready で作る、自分の PR と、設定に載せた作者の PR のブランチに push する、返信の下書きを書く、チケットに追記する、人の同意のコメントにリアクションを付ける。
 
 ## 動かし始める
 
-必要なものは、Linux か WSL2、Orca とそこで作ったボット、`gh auth login` した `gh`、Python 3 です。Notion を読む aerosmith と harvest には、Notion をつないだ Codex も要ります。moody-blues の検証にスキルを足すなら [pstack](https://github.com/michael-denyer/pstack-claude) が、aerosmith の worker が画面を記録するには [`mstack`](./plugins/README.ja.md#入れ方) の `capture` が要ります。
+必要なものは、Linux か WSL2、Orca とそこで作ったボット、`gh auth login` した `gh`、Python 3 です。aerosmith か harvest で Notion のチケットを使うときだけ、Notion をつないだ Codex も要ります。GitHub の issue だけで使うなら、この2つに Notion と Codex は要りません。moody-blues の検証にスキルを足すなら [pstack](https://github.com/michael-denyer/pstack-claude) が、aerosmith の worker が画面を記録するには [`mstack`](./plugins/README.ja.md#入れ方) の `capture` が要ります。
 
 先にこのリポジトリを clone します。
 

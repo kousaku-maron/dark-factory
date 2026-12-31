@@ -242,6 +242,8 @@ With `issue`, a worker still gets the suggestions together with a blocking findi
 | `already_fixed` | A later change solved it | It is only recorded |
 | A question | It cannot tell, or the fix would change the spec or the design | It [asks you](#questions-to-the-owner), and your answer decides |
 
+**What you answered already.** The worker gets your answer with the suggestion, also one from before the merge whose fix was not recorded yet. When the problem is still there, it follows the answer and does not ask again: it opens an issue that says what you chose, or records that you leave it. When you sent the problem to [another PR](#fixing-a-finding-in-another-pr) and the verifier words it differently now, the worker adds the suggestion to the open Orca item that holds the work, records `follow_up` with that item, and opens no issue. Without such an item, or when Orca answers that the item cannot hold the work, for example because it is closed, it opens an issue. When Orca still cannot be asked after three more tries, the item may hold the work, so the worker opens no issue: it stops and reports the suggestions that are not decided, and you are asked whether to try again. All of this is only an instruction to an AI.
+
 **What an issue looks like.** The title says in one sentence what goes wrong. The body has these headings, in Japanese, and leaves out one the worker knows nothing about: the problem, the place, how it behaves once fixed, an idea for the fix, how to check it, what is out of scope, and the links to the PR and, with `report_to: notion`, the verification report. The body is refused over 2,000 characters. The issue has no label and no assignee.
 
 **What the program checks.** The worker gives the text to `state.py record-merged`, and only the program writes to GitHub. It refuses the whole round, and tells the worker where, when a title or a text has a path in someone's home folder, the shape of a token or a key, or a URL that is neither on GitHub nor the verification report. It looks at the text once more right before it writes.
@@ -257,7 +259,7 @@ python3 scripts/crazy-diamond/state.py --home . record-merged \
   --repo example-org/example-app --pr 42 --input-file round.json --dry-run
 ```
 
-`left-suggestions` prints what is left on a merged PR. `record-merged` records the worker's round, and with `--dry-run` only checks it and prints the questions and the issues. The fields are in `skills/crazy-diamond/SKILL.md`, under "Sorting suggestions after the merge".
+`left-suggestions` prints what is left on a merged PR, each suggestion with the id of its open `question` and with your newest `answer` about it. `record-merged` records the worker's round, and with `--dry-run` only checks it and prints the questions and the issues. The fields are in `skills/crazy-diamond/SKILL.md`, under "Sorting suggestions after the merge".
 
 ### Fixing a finding in another PR
 
@@ -562,6 +564,22 @@ orca automations edit <id> --enabled
 
 `--results-to none` keeps run results out of the bot's home and chat, so the agent's final message reaches no one and it ends every run with `NO_REPLY`. It writes to you only on Orca items, one per PR. It finds a case's item again with `orca bot item list --link <PR URL>` before it adds one, so a new run on the same case writes to the same item. A worker's result is a comment on the PR's item, which stays open as Waiting while the PR is open. When you have something to check or decide (drafted replies to send, a merge that needs a design call, a `notify` change, a stop), the item turns Needs you with a question and options. A run with nothing for you writes nothing.
 
+## Let the factory start the work
+
+`scripts/crazy-diamond/jobs.py` does the precheck's part for a factory that decides when each job starts. Do not run it beside the Automation; use one or the other. Only `scan --look` may run beside it.
+
+```bash
+python3 scripts/crazy-diamond/jobs.py --home . scan          # all the work there is now, as JSON
+python3 scripts/crazy-diamond/jobs.py --home . scan --look   # the same JSON, and writes nothing in state/
+python3 scripts/crazy-diamond/jobs.py --home . take <id>...  # writes pending.json with these jobs for the next run of the agent
+```
+
+- `scan` reads and saves what a precheck does, the commit statuses too. A change that is work stays unrecorded until a `take`, as during a hold, so each `scan` finds it again.
+- `take` exits 3 and writes nothing when one of the jobs cannot start any more. All changes of a PR go together: a `tell` job of a PR takes along the changes that wait for a worker, and that worker still starts only when its `fix` job is taken.
+- `chosen.json` names the PRs that `state.py next` may start. The next precheck that runs deletes it, so an Automation that is enabled again goes on where the factory stopped.
+- A precheck stop and wrong columns in Notion are jobs too. After `take` for them alone there is no `pending.json`, so the agent looks at `stop.json` and `columns.json`. Taken together with other jobs, they stay for a later run.
+- What `automation-precheck.sh` notes of a crash is no job. When `jobs.py` itself crashes, it exits 1 with the traceback on stderr.
+
 ## pending.json
 
 The precheck writes one event per change. `workers` tells the agent how many workers it may start now.
@@ -601,10 +619,11 @@ All in `state/crazy-diamond/`.
 | File | Written by | Holds |
 |---|---|---|
 | `seen.json` | the precheck only | Each open PR's last mergeable state, reported CI failures for its head commit, comments seen, last processed verifier artifact SHA, and, with `publish_commit_status`, the comments that are not finished (`open_comments`) |
-| `heads.json` | the precheck only | Each open PR's head commit, base branch, base commit, and head branch, whether `exclude` matches it, since when checks run on the head without a break (`checks_since`), since when GitHub does not know whether it has a conflict (`unknown_since`), whether that conflict would start a worker (`may_conflict`), whether a change that would start a worker waits for the end of a hold (`held_change`), and `due`: `ci` while checks run and a failure would start a worker, `ci_failed` when one already failed and waits. The precheck writes it before `workers.json` and `pending.json` |
+| `heads.json` | the precheck and `jobs.py` | Each open PR's head commit, base branch, base commit, and head branch, whether `exclude` matches it, since when checks run on the head without a break (`checks_since`), since when GitHub does not know whether it has a conflict (`unknown_since`), whether that conflict would start a worker (`may_conflict`), whether a change that would start a worker waits for the end of a hold (`held_change`), since when `jobs.py` finds work on it that nobody has taken (`work_since`), and `due`: `ci` while checks run and a failure would start a worker, `ci_failed` when one already failed and waits. The precheck writes it before `workers.json` and `pending.json` |
 | `holds.json` | `state.py hold` and `release`; `ack-event` removes a hold that ran out, once you were told | The holds and their end times |
 | `workers.json` | `state.py`; the precheck queues the PR of a lost worker, or of one that someone else's push stopped, again | One record per PR with a worker, also a merged one with suggestions left: `queued`, `running`, or `moved` (someone else pushed, and no precheck has read the new head yet), its events, its item, its `run` and dispatch, its `start_head_sha`, when Orca was asked about it, its lost workers, and in `moved` the workers in a row that a push stopped |
 | `rounds.json` | `state.py` and the precheck | Per-PR worker push counts by bucket, `total`, `last_worker_head_sha`, `limit_notified`, any unresolved `pending_round`, and `worker_push`, a push that GitHub has not shown yet |
+| `chosen.json` | `jobs.py`; the precheck deletes it | The PRs that `state.py next` may start while [the factory decides](#let-the-factory-start-the-work). Without the file it may start every PR that is ready |
 | `pending.json` | the precheck | The events of one run, waiting for the agent |
 | `processing.json` | `state.py claim`, never over another; `state.py finish <generated_at>` deletes it, only for the agent that claimed it, and not while an event in it is still open | The events the agent is working on, each marked `routed` once it is in a PR's queue, or once `state.py ack-event` says that you or the running worker were told of it. An event for a worker that is only just starting stays open until that worker can be told. The precheck gives the others of a run that died to the next run, so you can hear of one twice when a run dies right after it told you |
 | `stop.json` | the precheck; `state.py ack-stop <since>` marks it reported, and only the stop with that `since` | Why it stopped, and whether the agent told you |

@@ -37,6 +37,16 @@ AUTHORS_FIELD = SettingFieldSpec(
     empty_removes_key=True,
 )
 
+ASSIGNEE_FIELD = SettingFieldSpec(
+    key="issues.assignee",
+    label="担当者",
+    group="issues",
+    field_type="string",
+    default="",
+    hint="この人が担当の issue だけを拾います。空なら、だれが担当かを見ません。",
+    pattern=pr_authors.AUTHOR_PATTERN,
+)
+
 JEV_FIELDS = (
     SettingFieldSpec(
         key="jev.enabled",
@@ -112,7 +122,7 @@ def fields_of(source: str) -> tuple[SettingFieldSpec, ...]:
             default="",
             required=True,
         ),
-        *(() if on_notion else (AUTHORS_FIELD,)),
+        *(() if on_notion else (AUTHORS_FIELD, ASSIGNEE_FIELD)),
         *(
             SettingFieldSpec(
                 key=f"merge.{state}",

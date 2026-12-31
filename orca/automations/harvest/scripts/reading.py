@@ -1,6 +1,8 @@
 """What a precheck run reads through, gh and the tracker adapter, with their counts, and the Stop that ends the run
 when a read or a write fails. Python standard library only.
 """
+import re
+
 import harvest
 import model
 
@@ -23,7 +25,7 @@ class Reader:
         self.home, self.cfg = home, cfg
         self.github_calls = self.github_points = self.tracker_calls = 0
         self.notes = []  # what the owner should know about this run: printed, and kept in last-run.json
-        self.id_pattern = None  # the tracker's ticket URL regex, from `schema`
+        self.id_pattern = re.compile(r"(?!)")  # the tracker's ticket URL regex, from `schema`
 
     def note(self, text):
         print(f"note: {text}")
