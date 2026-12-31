@@ -42,7 +42,13 @@ priv fn ledger_jobs(empty: Report, evidence: Evidence) -> Vec<Job> fails { Why }
             "baseline" | "in_pr" | "merged" | "skipped" | "closed" | "stopped" => {}
             "bundled" => ledger.bundled(task, subject, mut report)?,
             "unlabeled" => if ledger.is_active(ticket)? { ledger.open(id, task, subject, "label", "no label yet", mut report)? },
-            "open" => if ledger.is_active(ticket)? { ledger.open(id, task, subject, "repair", "not queued yet", mut report)? },
+            "open" => if ledger.is_active(ticket)? {
+                if ledger.lost_its_pr(task)? {
+                    report.asking("repair", subject, .None, "which PR it belongs to, because its PR closed")
+                } else {
+                    ledger.open(id, task, subject, "repair", "not queued yet", mut report)?
+                }
+            },
             _ => fail state.unknown(),
         }
     }
@@ -87,12 +93,30 @@ priv fn Ledger.still_asks(l: Ledger, question: Item, id: str, goal: str) -> bool
     if !ids.contains(id) { return false }
     if question.maybe_text("bundle")? is .Some(bundle) {
         let .Some(item) = l.bundles.maybe(bundle)? else { return false }
-        let state = item.get("state")?.text()?
-        return state == "queued" || state == "running" || state == "pr_open"
+        return is_open_bundle(item)?
     }
+    l.goal_pr_is(goal, ["draft", "review", "approved"])?
+}
+
+/// Whether the PR that the task was to go into closed without a merge, and no bundle goes on with it. aerosmith then asks
+/// for another PR, and saves no time for that question. `route_plan` in its routing.py decides the same.
+priv fn Ledger.lost_its_pr(l: Ledger, task: Item) -> bool fails { Why } {
+    let .Some(goal) = task.nullable("goal")? else { return false }
+    let key = goal.get("key")?.text()?
+    if !l.goal_pr_is(key, ["closed"])? { return false }
+    for (_, bundle) in l.bundles.entries()? {
+        if bundle.get("goal")?.text()? == key && is_open_bundle(bundle)? { return false }
+    }
+    true
+}
+
+priv fn Ledger.goal_pr_is(l: Ledger, goal: str, states: Vec<str>) -> bool fails { Why } {
     if !goal.starts_with("pr#") { return false }
-    let number = goal.replace("pr#", "")
-    let .Some(target) = l.targets.maybe(number)? else { return false }
-    let state = target.get("state")?.text()?
-    state == "draft" || state == "review" || state == "approved"
+    let .Some(target) = l.targets.maybe(goal.replace("pr#", ""))? else { return false }
+    states.contains(target.get("state")?.text()?)
+}
+
+priv fn is_open_bundle(bundle: Item) -> bool fails { Why } {
+    let state = bundle.get("state")?.text()?
+    state == "queued" || state == "running" || state == "pr_open"
 }
