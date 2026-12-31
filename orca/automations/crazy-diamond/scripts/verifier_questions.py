@@ -323,11 +323,11 @@ def used_findings(questions, records):
 
 def _check_new_fixes(records, target_sha, fixed_before):
     """Refuses a fix that the verification of target_sha had already. fixed_before is {fingerprint: the commit of the fix
-    after which the finding was found again}."""
+    after which the finding was found again}. Either SHA may be short."""
     for i, record in enumerate(records):
         commit = (record["commit_sha"] or "").lower()
-        old = (target_sha, fixed_before.get(record["fingerprint"]) or "")
-        if commit and any(sha.lower().startswith(commit) for sha in old):
+        old = [sha.lower() for sha in (target_sha, fixed_before.get(record["fingerprint"])) if sha]
+        if commit and any(sha.startswith(commit) or commit.startswith(sha) for sha in old):
             raise TriageError(f"records[{i}].commit_sha: the verification of {target_sha} had {commit} and still found it; "
                               "give the commit of a new fix, or when nothing is left to fix, decline it or ask the owner")
 
