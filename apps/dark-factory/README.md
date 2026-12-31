@@ -138,7 +138,7 @@ The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan
 
 ### How often and how long
 
-The server asks the stations side by side and saves each answer at once, so a slow one holds up no other. It never asks a station of a bot again before the last question has ended. For boxes that share a station of a bot, the shortest `every` and the longest `timeout` that they set count. After a start it asks every station at once.
+The server asks the stations side by side and saves each answer at once, so a slow one holds up no other. It never asks a station of a bot again before the last question has ended. For boxes that share a station of a bot, the shortest `every` and the longest `timeout` that they set count. After a start it asks every station at once. A station whose `timeout` you made longer does not wait for its `every` either: the server asks it within seconds, or once the last question has ended.
 
 **When a station does not answer within its `timeout`, you get an Orca item that needs you, with a longer `timeout` to set.** The bot in charge writes it, because `job next` hands it that message, also when no job may start. You hear of the same `timeout` once. You hear of it again when a new `timeout` is too short too, or when the station was in time for a day in between. A paused box sends no message, and `status` shows the problem in any case.
 
