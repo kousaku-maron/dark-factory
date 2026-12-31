@@ -94,6 +94,12 @@ class _Writer(Writer):
         os.replace(self._state.pending, self._state.processing)
         os.utime(self._state.processing)
 
+    def write_abandoned(self, data):
+        """A processing.json that no agent works on, so it is as old as that of one that died."""
+        self.write_processing(data)
+        if data is not None:
+            os.utime(self._state.processing, (0, 0))
+
     def write_chosen(self, data):
         """The PRs that dark-factory lets `state.py next` start one worker on, or none for a bot that decides itself."""
         self._put(self._state.chosen, data)
