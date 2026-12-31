@@ -39,6 +39,8 @@ class Asking(BotHome):
             "a check that nobody requires runs": {"mergeStateStatus": "UNSTABLE", "checks": [check("ci", None, required=False)]},
             "a check that nobody requires failed": {"mergeStateStatus": "UNSTABLE",
                                                     "checks": [check("ci", "FAILURE", required=False)]},
+            "a required check has no result beside a failed one": {"mergeStateStatus": "UNSTABLE",
+                                                                  "checks": [RUNNING, check("lint", "FAILURE", required=False)]},
             "it is closed": {"state": "CLOSED"},
         }
         for number, fields in enumerate(not_ready.values(), 1):
@@ -55,10 +57,11 @@ class Asking(BotHome):
 
     def test_a_failed_check_beside_the_required_ones_is_shown_with_the_question(self):
         self.pr(41, mergeStateStatus="UNSTABLE", checks=[check("ci"), check("lint", "FAILURE", required=False),
-                                                         check("slow", None, required=False)])
+                                                         *(check(f"slow-{i}", None, required=False) for i in range(12))])
         self.turn()
         self.assertIn("**失敗している、必須でないチェック**: lint", self.last_comment())
-        self.assertIn("**まだ動いている、必須でないチェック**: slow", self.last_comment())
+        self.assertIn("**まだ動いている、必須でないチェック**: slow-0, slow-1,", self.last_comment())
+        self.assertIn("、ほか 2 件", self.last_comment())
 
     def test_the_question_waits_for_what_turns_auto_merge_on(self):
         self.configure(wait_minutes=10)
@@ -108,7 +111,14 @@ class Asking(BotHome):
         self.assertEqual(self.questions(), [(1, f"#41 のコミット {s[:12]} をマージしますか？") for s in (A, B)])
         self.pr(41, headRefOid=A)
         self.assertEqual(self.turns(), [], "a commit that came back is asked about again")
+        self.assertEqual(self.jobs(), {}, "the item asks about the other commit")
         self.assertEqual(self.merged, [])
+
+    def asked_once(self):
+        with self.world() as w:
+            self.assertEqual(len(w["items"]), 1)
+        self.assertEqual(len(self.questions()), 1)
+        self.assertEqual(self.jobs(), {"ask 41": "asking"})
 
     def test_an_agent_that_dies_while_it_asks_leaves_one_question(self):
         for at in ("gh read", "orca list", "orca add", "orca show", "orca set"):
@@ -122,16 +132,14 @@ class Asking(BotHome):
                     self.assertEqual(self.act("ask", 41).returncode, -9)
                     self.hours_ago("pending.json", minutes=16)
                     self.turns()
-                    self.assertEqual(len(self.questions()), 1)
-                    self.assertEqual(self.jobs(), {"ask 41": "asking"})
+                    self.asked_once()
 
     def test_a_lost_state_folder_asks_nothing_again(self):
         self.pr(41)
         self.turn()
         os.remove(os.path.join(self.state, "ledger.json"))
         self.turns()
-        self.assertEqual(len(self.questions()), 1)
-        self.assertEqual(self.jobs(), {"ask 41": "asking"})
+        self.asked_once()
 
     def test_a_pr_that_is_over_closes_its_item(self):
         for state in ("CLOSED", "MERGED"):

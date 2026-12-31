@@ -1,10 +1,11 @@
 """What the fake gh and the fake orca of these tests share: one JSON file, $FAKE_WORLD, with all that GitHub and Orca know.
 
     {"prs": {"o/r#41": {the GraphQL fields of the PR, and "checks": [context nodes]}}, "items": {"1": {"item", "events"}},
-     "calls": [argv], "die": {"at": "orca set", "when": "before" | "after"}, "fail": {"orca set": "why"}, "push": "<sha>"}
+     "calls": [argv], "die": {"at": "orca set", "when": "before" | "after"}, "fail": {"orca set": "why"}, "push": "<sha>",
+     "wait_meanwhile": "<words>"}
 
-`die` kills the process that called, before or after the call took effect, once. `push` is a commit that lands right before
-GitHub gets the call to merge.
+`die` kills the process that called, before or after the call took effect, once. `push` is a commit that lands right after
+GitHub answered a read of one PR, and `wait_meanwhile` is what the owner then writes on item 1.
 """
 import contextlib
 import fcntl

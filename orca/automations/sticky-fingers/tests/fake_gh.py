@@ -31,13 +31,17 @@ def read(w, query):
     if pr.get("computing"):  # GitHub answers the next reads once somebody asked
         pr["computing"] -= 1
         return {"repository": {"pullRequest": dict(pr, mergeable="UNKNOWN", mergeStateStatus="UNKNOWN")}}
-    return {"repository": {"pullRequest": pr}}
+    answer = {"repository": {"pullRequest": dict(pr)}}
+    pr["headRefOid"] = w.pop("push", pr["headRefOid"])
+    if "wait_meanwhile" in w:
+        events = w["items"]["1"]["events"]
+        events.append({"id": f"e{len(events) + 1}", "kind": "commented", "actor": {"kind": "owner"},
+                       "data": {"text": w.pop("wait_meanwhile")}})
+    return answer
 
 
 def merge(w, path, fields):
     pr = w["prs"][re.fullmatch(r"repos/(.+)/pulls/(\d+)/merge", path).expand(r"\1#\2")]
-    if w.get("push"):
-        pr["headRefOid"] = w.pop("push")
     if fields["sha"] != pr["headRefOid"]:
         return "gh: Head branch was modified. Review and try the merge again. (HTTP 409)"
     if pr["state"] != "OPEN" or pr["mergeStateStatus"] not in MERGEABLE:

@@ -36,7 +36,7 @@ def judge(pr):
 class Look:
     pr: github.Pr
     verdict: str
-    checks: github.Checks = github.Checks(True, (), ())
+    checks: github.Checks = github.Checks()
 
 
 def look(pr):
@@ -46,4 +46,4 @@ def look(pr):
     if verdict != READY or pr.merge_state != "UNSTABLE":
         return Look(pr, verdict)
     checks = github.checks_of(pr)
-    return Look(pr, READY if checks.any_required else CHECKS, checks)
+    return Look(pr, CHECKS if checks.holds else READY, checks)

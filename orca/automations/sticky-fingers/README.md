@@ -27,7 +27,7 @@ While GitHub still computes whether a pull request can be merged, the station lo
 
 ## The question
 
-Each pull request gets one Orca item, which becomes Needs you. It has the link, what changes, how it is now and after the merge, what to watch out for, and the branch it merges into. There are two choices:
+Each pull request gets one Orca item, which becomes Needs you. It has the link, what changes, how it is now and after the merge, what to watch out for, the full commit, and the branch it merges into. There are two choices:
 
 | Your answer | What happens |
 |---|---|
@@ -42,13 +42,15 @@ When the pull request is merged or closed in another way, the station closes the
 
 Right before a merge, `scripts/actions.py` checks all of this:
 
-1. The newest question on the item is about this commit, and your newest comment after it is exactly `マージする`. A later comment, such as "wait", takes a yes back.
-2. The pull request still has that commit and still merges into the branch that the question showed.
+1. The newest question on the item is about this commit of this repository, and your newest comment after it is exactly `マージする`. A later comment, such as "wait", takes a yes back.
+2. The pull request still has that commit and still merges into the branch that the item showed last before your answer.
 3. It can still be merged, by the same rules as for the question.
 
 It then names the commit in the call to GitHub, which refuses when another one landed in the meantime.
 
-When something is not so, it merges nothing and says why on the item. That uses up your answer. After a new commit that can be merged, it asks again. When the same commit can be merged again, for example because a failed check ran again, it does not ask a second time: write `マージする` on the item, and it tries once more.
+When something is not so, it merges nothing and says why on the item. That uses up your answer. After a new commit that can be merged, it asks again. When the same commit can be merged again, for example because a failed check ran again, it does not ask a second time: write `マージする` on the item, and it tries once more. When the pull request merges into another branch now, the item says which one, and your next `マージする` counts for that branch.
+
+A check that is not required does not stop the merge, also when it failed only after your answer.
 
 When the agent dies halfway, the next one looks at the item and at GitHub again. So no question is asked twice, no pull request is merged twice, and an answer that was used up stays so.
 

@@ -108,7 +108,9 @@ class Merging(BotHome):
     def test_a_commit_that_lands_during_the_merge_is_not_merged(self):
         self.says(MERGE)
         self.set(push=B)
-        self.assertEqual(self.turns(), ["merge", "ask"])
+        self.assertIn("not merged", self.act("merge", 41).stdout)
+        self.assertIn("新しいコミットが積まれていた", self.last_comment())
+        self.assertEqual(self.turns(), ["ask"])
         self.assertEqual(self.merged, [])
 
     def test_a_pr_that_changed_since_the_question_is_not_merged(self):
@@ -117,7 +119,6 @@ class Merging(BotHome):
             "必須のチェック": {"mergeStateStatus": "BLOCKED"},
             "ドラフトに戻っていた": {"isDraft": True},
             "自動マージがオン": {"autoMergeRequest": {"enabledAt": "2026-12-01T00:00:00Z"}},
-            "マージ先のブランチが変わっていた": {"baseRefName": "release"},
         }.items():
             with self.subTest(why):
                 self.setUp()
@@ -125,13 +126,57 @@ class Merging(BotHome):
                 self.pr(41, **fields)
                 self.assertEqual(self.turns(), ["merge"])
                 self.assertIn(why, self.last_comment())
-                self.pr(41, mergeable="MERGEABLE", mergeStateStatus="CLEAN", isDraft=False, autoMergeRequest=None,
-                        baseRefName="main")
+                self.pr(41, mergeable="MERGEABLE", mergeStateStatus="CLEAN", isDraft=False, autoMergeRequest=None)
                 self.assertEqual(self.turns(), [], "the answer was used up")
                 self.assertEqual((self.merged, len(self.questions())), ([], 1))
                 self.says(MERGE)
                 self.assertEqual(self.turns(), ["merge"], "the owner can say it again")
                 self.assertEqual(self.merged, [[41, A, "merge"]])
+
+    def test_a_yes_counts_for_the_target_that_the_owner_saw(self):
+        self.says(MERGE)
+        self.pr(41, baseRefName="release")
+        self.assertEqual(self.turns(), ["merge"])
+        self.assertIn("マージ先のブランチが変わっていた", self.last_comment())
+        self.assertIn("**マージ先**: `release`", self.last_comment())
+        self.assertEqual(self.merged, [])
+        self.says(MERGE)
+        self.pr(41, baseRefName="main")
+        self.assertEqual(self.turns(), ["merge"])
+        self.assertEqual(self.merged, [], "this yes was about release")
+        self.says(MERGE)
+        self.assertEqual(self.turns(), ["merge"])
+        self.assertEqual(self.merged, [[41, A, "merge"]])
+
+    def test_a_yes_that_the_owner_takes_back_while_the_merge_waits_merges_nothing(self):
+        self.says(MERGE)
+        self.set(wait_meanwhile=LATER)
+        self.assertEqual(self.act("merge", 41).returncode, 3)
+        self.assertEqual(self.merged, [])
+
+    def test_a_commit_that_starts_the_same_is_another_commit(self):
+        twin = A[:12] + "c" * 28
+        self.says(MERGE)
+        self.pr(41, headRefOid=twin)
+        self.assertNotIn("merge 41", self.jobs())
+        self.assertEqual(self.act("merge", 41, sha=twin).returncode, 3)
+        self.assertEqual(self.turns(), ["ask"])
+        self.assertEqual((self.merged, len(self.questions())), ([], 2))
+
+    def test_the_same_number_and_commit_in_another_repository_is_another_pr(self):
+        other = "example-org/second"
+        self.configure(repositories=(REPO, other), wait_minutes=0)
+        self.pr(41, repo=other)
+        self.assertEqual(self.turn(), ["ask"])
+        self.says(MERGE)
+        path = os.path.join(self.state, "ledger.json")
+        with open(path, encoding="utf-8") as f:
+            ledger = json.load(f)
+        ledger[f"{other}#41"]["item"] = 1
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(ledger, f)
+        self.assertEqual(self.act("merge", 41, repo=other).returncode, 3)
+        self.assertEqual(self.merged, [])
 
     def test_a_merge_that_died_at_any_point_ends_right(self):
         """What the owner allowed is merged once. What they did not allow stays, also with a new commit in between."""
@@ -176,6 +221,22 @@ class Merging(BotHome):
         self.assertEqual(self.act("merge", 41).returncode, 1)
         self.assertEqual(self.turns(), ["close"])
         self.assertEqual(len(self.merged), 1)
+
+    def test_the_owner_reads_why_github_refused(self):
+        self.says(MERGE)
+        for why in ("Merge commits are not allowed on this repository. (HTTP 405)", "Not Found (HTTP 404)"):
+            self.set(fail={"gh merge": f"gh: {why}"})
+            self.says(MERGE)
+            self.assertEqual(self.turns(), ["merge"])
+            self.assertIn(why, self.last_comment())
+
+    def test_another_merge_just_before_leaves_the_answer(self):
+        self.says(MERGE)
+        self.set(fail={"gh merge": "gh: Base branch was modified. Review and try the merge again. (HTTP 405)"})
+        self.assertEqual(self.turn(), ["merge"])
+        self.set(fail={})
+        self.assertEqual(self.turns(), ["merge"])
+        self.assertEqual(self.merged, [[41, A, "merge"]])
 
     def test_a_merge_waits_for_github_to_compute(self):
         self.says(MERGE)

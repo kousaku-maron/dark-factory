@@ -17,6 +17,7 @@ REFUSED = "refused"      # this bot acted on the newest answer already, and did 
 NOT_ASKED = "not_asked"  # the newest question on the item is not this one
 FIELDS = (("changes", "何が変わるか"), ("before", "いま"), ("after", "マージした後"), ("notes", "注意点"))
 MAX_FIELD = 600
+MAX_NAMES = 10  # of checks. Orca takes no more than 8000 characters beside a question
 DONE_MEANS = "PR がマージされたか、閉じられた"
 WHY_NOT = {
     readiness.CLOSED: "PR が閉じられていた",
@@ -28,18 +29,18 @@ WHY_NOT = {
     readiness.CHECKS: "チェックが終わっていないか、失敗していた",
 }
 NEW_COMMIT = "聞いた後に、新しいコミットが積まれていた"
-OTHER_BASE = "聞いた後に、マージ先のブランチが変わっていた"
 NOT_MERGED = "マージしませんでした。"  # a comment of this bot that starts so uses up the answer before it
 MERGED_IT, ALREADY_MERGED = "PR をマージした", "PR はもうマージされていた"
 ENDED = {github.MERGED: "PR がマージされた", github.CLOSED: "PR が閉じられた"}
+TARGET = "**マージ先**: "
 ASK_AGAIN = "新しいコミットが積まれて、マージできる状態になったら、また聞きます。"
 SAME_COMMIT = f"同じコミットのままマージできる状態に戻ったときは、このアイテムに「{MERGE}」とだけ書けば、もう一度マージを試します。"
 
 
 @dataclasses.dataclass(frozen=True)
 class Answer:
-    choice: str        # one of OPTIONS, NOTHING, OTHER_WORDS, REFUSED, or NOT_ASKED
-    context: str = ""  # what the item showed with the question, when the owner answered it
+    choice: str       # one of OPTIONS, NOTHING, OTHER_WORDS, REFUSED, or NOT_ASKED
+    target: str = ""  # the target_line() that the owner had seen last when they answered
 
 
 def title(pr):
@@ -47,12 +48,17 @@ def title(pr):
 
 
 def prompt(number, sha):
-    """The question line. It names the commit, so an answer to it is about that commit."""
+    """The question line. Of the commit it has only the start, because the owner reads it; commit_line() has it all."""
     return f"#{number} のコミット {sha[:12]} をマージしますか？"
 
 
+def commit_line(name, sha):
+    """What the question is about, and nothing else has the same."""
+    return f"**コミット**: `{name.lower()}` の `{sha}`"
+
+
 def target_line(base):
-    return f"**マージ先**: `{base}`"
+    return f"{TARGET}`{base}`"
 
 
 def _inline(text):
@@ -68,12 +74,17 @@ def comment(look, text):
         lines += [f"**{heading}**: {' '.join(text[name].split())}", ""]
     for heading, names in (("失敗している、必須でないチェック", look.checks.failed), ("まだ動いている、必須でないチェック", look.checks.running)):
         if names:
-            lines += [f"**{heading}**: {', '.join(map(_inline, names))}", ""]
-    return "\n".join([*lines, target_line(pr.base)]) + "\n"
+            more = f"、ほか {len(names) - MAX_NAMES} 件" if len(names) > MAX_NAMES else ""
+            lines += [f"**{heading}**: {', '.join(map(_inline, names[:MAX_NAMES]))}{more}", ""]
+    return "\n".join([*lines, commit_line(pr.name, pr.sha), "", target_line(pr.base)]) + "\n"
 
 
 def refused(why):
     return f"{NOT_MERGED}{why}。\n\n{ASK_AGAIN}{SAME_COMMIT}\n"
+
+
+def other_target(base):
+    return refused("聞いた後に、マージ先のブランチが変わっていた") + f"\n{target_line(base)}\n"
 
 
 def by_github(error):
@@ -88,36 +99,41 @@ def postponed():
     return f"わかりました。{ASK_AGAIN}\n"
 
 
-def is_asked(events, number, sha):
-    """Whether the item has ever asked about this commit."""
-    return any(q.get("prompt") == prompt(number, sha) for e in events for q in _questions(e))
+def is_asked(events, pr):
+    """Whether the item has ever asked about the head of this PR."""
+    return any(_asks_about(e, pr.name, pr.number, pr.sha) for e in events)
 
 
-def read_answer(events, number, sha):
+def read_answer(events, name, number, sha):
     """The Answer to the question about this commit. The owner's newest comment since the question decides, so a later
     "wait" takes a yes back."""
-    asked = [i for i, e in enumerate(events) if _questions(e)]
-    if not asked or [q.get("prompt") for q in _questions(events[asked[-1]])] != [prompt(number, sha)]:
+    asked = [i for i, e in enumerate(events) if _ask(e)]
+    if not asked or not _asks_about(events[asked[-1]], name, number, sha):
         return Answer(NOT_ASKED)
-    question = events[asked[-1]]
-    context = question["data"]["ask"].get("context") or ""
-    for event in reversed(events[asked[-1] + 1:]):
+    question, answer = events[asked[-1]], Answer(NOTHING)
+    target = _target(_ask(question).get("context") or "")
+    for event in events[asked[-1] + 1:]:
         if event["kind"] != "commented":
             continue
         who, words = event["actor"]["kind"], (event["data"].get("text") or "").strip()
         if who == "bot" and words.startswith(NOT_MERGED):
-            return Answer(REFUSED)
-        if who == "owner":
+            answer, target = Answer(REFUSED), _target(words) or target
+        elif who == "owner":
             fits = words in OPTIONS and event["data"].get("answers", question["id"]) == question["id"]
-            return Answer(words if fits else OTHER_WORDS, context)
-    return Answer(NOTHING)
+            answer = Answer(words if fits else OTHER_WORDS, target)
+    return answer
 
 
-def shows_target(answer, base):
-    return target_line(base) in answer.context.splitlines()
+def _ask(event):
+    """The questions of the event with their context, or None."""
+    return (event.get("data") or {}).get("ask") if event["kind"] == "commented" and event["actor"]["kind"] == "bot" else None
 
 
-def _questions(event):
-    if event["kind"] != "commented" or event["actor"]["kind"] != "bot":
-        return []
-    return ((event.get("data") or {}).get("ask") or {}).get("questions") or []
+def _asks_about(event, name, number, sha):
+    ask = _ask(event)
+    return (ask is not None and [q.get("prompt") for q in ask.get("questions") or []] == [prompt(number, sha)]
+            and commit_line(name, sha) in (ask.get("context") or "").splitlines())
+
+
+def _target(text):
+    return next((line for line in text.splitlines() if line.startswith(TARGET)), "")

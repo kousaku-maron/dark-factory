@@ -41,6 +41,7 @@ PRIORITY = {MERGE: 1, ASK: 2, CLOSE: 3}
 PR_ACCESS = {MERGE: "changes", ASK: "reads", CLOSE: "none"}
 MAX_AGENTS = 1
 READERS = 8
+ITEMS_WITHIN_SECONDS = 10  # no read of an item begins later, because the factory stops a scan after 60 seconds
 BUSY_PENDING_SECONDS = 15 * 60
 BUSY_PROCESSING_SECONDS = 60 * 60
 RETRY_AFTER = datetime.timedelta(minutes=10)
@@ -61,10 +62,13 @@ def find(cfg, state):
         looks = {ledger.key_of(k.pr.name): k for k in pool.map(readiness.look, github.open_prs(cfg.repositories))}
         asked = [key for key, k in looks.items()
                  if key in entries and entries[key]["item"] and k.pr.sha in entries[key]["asked"]]
-        return Found(looks, dict(zip(asked, pool.map(lambda key: _item(entries[key]["item"]), asked))))
+        until = time.monotonic() + ITEMS_WITHIN_SECONDS
+        return Found(looks, dict(zip(asked, pool.map(lambda key: _item(entries[key]["item"], until), asked))))
 
 
-def _item(number):
+def _item(number, until):
+    if time.monotonic() > until:
+        return None
     try:
         return orca_items.show(number)
     except orca_items.OrcaError as e:
@@ -130,8 +134,8 @@ def _asked_job(look, entry, item, at):
     if item is None:
         return _job(ASK, pr.name, ASKING, since, sha=pr.sha, reason="the Orca item with the question cannot be read now")
     is_open, events = item
-    choice = merge_question.read_answer(events, pr.number, pr.sha).choice
-    if not is_open or choice in (merge_question.LATER, merge_question.REFUSED):
+    choice = merge_question.read_answer(events, pr.name, pr.number, pr.sha).choice
+    if not is_open or choice in (merge_question.LATER, merge_question.REFUSED, merge_question.NOT_ASKED):
         return None
     if choice == merge_question.MERGE:
         computing = look.verdict == readiness.UNKNOWN

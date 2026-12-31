@@ -11,8 +11,10 @@ import pr_checks
 
 TIMEOUT_SECONDS = 20
 AUTH_MARKS = ("gh auth login", "HTTP 401", "Bad credentials")  # read on stderr only: stdout carries what people wrote
-# GitHub read the request and will not merge: not mergeable, another head, or not allowed.
-REFUSED_MARKS = ("HTTP 403", "HTTP 405", "HTTP 409", "HTTP 422")
+# GitHub read the request and will not merge: not mergeable, another head, or not allowed. It says 404 for the last one too.
+REFUSED_MARKS = ("HTTP 403", "HTTP 404", "HTTP 405", "HTTP 409", "HTTP 422")
+# The same codes, but the same request may work soon. The second one comes when another PR was merged just before.
+FOR_NOW_MARKS = ("rate limit", "Base branch was modified")
 PAGE = 50
 OPEN, MERGED, CLOSED = "OPEN", "MERGED", "CLOSED"
 PR_FIELDS = """number url title state isDraft mergeable mergeStateStatus baseRefName headRefName headRefOid
@@ -53,10 +55,10 @@ class Pr:
 
 @dataclasses.dataclass(frozen=True)
 class Checks:
-    """The checks of the head that did not succeed."""
-    any_required: bool  # whether the repository requires a check on this PR at all
-    running: tuple      # the names, of those that are not required
-    failed: tuple
+    """The checks of the head that did not succeed, by name."""
+    running: tuple = ()
+    failed: tuple = ()
+    holds: bool = False  # whether one of them counts: a required one, or any where the repository requires none
 
 
 def _gh(*args):
@@ -89,6 +91,8 @@ def _graphql(query):
     except ValueError:
         raise GhError("api", _last_line(r)) from None
     errors = body.get("errors") or []
+    if not errors and not body.get("data"):
+        raise GhError("api", _last_line(r))
     if errors:
         missing = all(e.get("type") == "NOT_FOUND" for e in errors)
         raise GhError("config" if missing else "api", f"GitHub says: {errors[0].get('message', errors[0])}")
@@ -146,9 +150,9 @@ def checks_of(pr):
             break
         after = f", after: {json.dumps(page['endCursor'])}"
     newest = pr_checks.newest_runs(contexts)
-    optional = [c for c in newest if not c["isRequired"]]
-    return Checks(len(optional) < len(newest),
-                  _names(c for c in optional if pr_checks.is_running(c)), _names(pr_checks.unsuccessful(optional)))
+    running, failed = [c for c in newest if pr_checks.is_running(c)], pr_checks.unsuccessful(newest)
+    none_required = not any(c["isRequired"] for c in newest)
+    return Checks(_names(running), _names(failed), any(none_required or c["isRequired"] for c in running + failed))
 
 
 def _names(contexts):
@@ -162,7 +166,7 @@ def merge(pr, sha, method):
             "-f", f"sha={sha}", "-f", f"merge_method={method}")
     if r.returncode == 0:
         return
-    if any(mark in r.stderr for mark in REFUSED_MARKS) and "rate limit" not in r.stderr:
+    if any(mark in r.stderr for mark in REFUSED_MARKS) and not any(mark in r.stderr for mark in FOR_NOW_MARKS):
         raise MergeRefused(_last_line(r))
     _check_login(r)
     raise GhError("api", _last_line(r))
