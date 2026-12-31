@@ -1,0 +1,20 @@
+namespace dark_factory
+
+test "the unit starts the server, and paths are quoted" {
+    assert unit_text("/a b/100%/$$HOME/dark-factory", "/opt/gh", [("DARK_FACTORY_HOME", "/a$$b")]) == """
+[Unit]
+Description=dark-factory: looks at each box once a minute
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart="/a b/100%%/$$HOME/dark-factory" serve
+Environment="PATH=/opt/gh:/usr/local/bin:/usr/bin:/bin"
+Environment="DARK_FACTORY_HOME=/a$$b"
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+
+"""
+}

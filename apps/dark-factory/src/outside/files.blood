@@ -1,0 +1,79 @@
+namespace dark_factory
+
+pub struct Home { pub path: str }
+
+pub fn Home.find() -> Home needs { std.sys.Env } fails { CouldNot } {
+    if std.sys.Env.var_non_empty("DARK_FACTORY_HOME") is .Some(path) {
+        if !path.starts_with("/") { fail CouldNot { why: "DARK_FACTORY_HOME has to be a full path, and it is $path" } }
+        return Home { path }
+    }
+    Home { path: std.path.join(user_home()?, ".dark-factory") }
+}
+
+pub fn user_home() -> str needs { std.sys.Env } fails { CouldNot } {
+    if std.sys.Env.var_non_empty("HOME") is .Some(path) { return path }
+    fail CouldNot { why: "HOME is not set" }
+}
+
+pub fn service_name() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("DARK_FACTORY_SERVICE") ?? "dark-factory" }
+
+pub fn Home.program(h: Home) -> str { "${h.path}/bin/dark-factory" }
+pub fn Home.box_folder(h: Home, name: str) -> str { "${h.path}/factories/$name" }
+pub fn Home.config_path(h: Home, name: str) -> str { "${h.box_folder(name)}/config.yaml" }
+priv fn Home.state_path(h: Home) -> str { "${h.path}/state.json" }
+
+pub fn Home.config_files(h: Home) -> Vec<ConfigFile> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list("${h.path}/factories") catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => return [],
+        e => fail e,
+    }
+    let names = [e.name.clone() for e in entries if e.kind is .Dir]
+    names.sort()
+    let files: Vec<ConfigFile> = []
+    for name in names {
+        let path = h.config_path(name)
+        let text: Result<str, Mistake> = try { .Ok(std.sys.Fs.read_text(path)?) } catch {
+            std.sys.IoError { kind, .. } => .Err(Mistake { at: .None, what: "the file cannot be read (${kind.message()})" })
+            std.Malformed { .. } => .Err(Mistake { at: .None, what: "the file is not text in UTF-8" })
+        }
+        files.push(ConfigFile { name: name.clone(), path, text })
+    }
+    files
+}
+
+pub fn Home.write_config(h: Home, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(h.box_folder(name))?
+    std.sys.Fs.write_durable(h.config_path(name), std.bytes.of_str(text), .Ordered)?
+}
+
+pub fn Home.read_state(h: Home) -> Option<State> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.sys.Fs.read_text(h.state_path()) catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => return .None,
+        std.Malformed { .. } => return .None,
+        e => fail e,
+    }
+    State.parse(text)
+}
+
+pub fn Home.write_state(h: Home, state: State) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(h.path)?
+    std.sys.Fs.write_durable(h.state_path(), std.bytes.of_str(std.json.encode(state)), .Ordered)?
+}
+
+pub fn Home.config_file(h: Home, name: str) -> ConfigFile needs { std.sys.Fs } fails { std.sys.IoError, CouldNot } {
+    let files = h.config_files()?
+    for file in files { if file.name == name { return file.clone() } }
+    let there = if files.is_empty() { "There is none yet" } else { "There are: ${std.text.join([f.name.clone() for f in files], ", ")}" }
+    fail CouldNot { why: "there is no box \"$name\". $there" }
+}
+
+pub fn Home.install_program(h: Home) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let running = std.sys.Process.self_path()?
+    let program = h.program()
+    if std.sys.Fs.exists(program)? && std.sys.Fs.resolve(program)? == std.sys.Fs.resolve(running)? { return }
+    std.sys.Fs.make_dir_all("${h.path}/bin")?
+    let bytes = std.sys.Fs.read(running)?
+    let file = std.sys.AtomicFile.create(program, 0o755)?
+    file.write_all(bytes) catch { e => { file.abort(); fail e } }
+    file.commit_durable(.Ordered)?
+}
