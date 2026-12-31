@@ -241,6 +241,8 @@ With `issue`, a worker still gets the suggestions together with a blocking findi
 | `already_fixed` | A later change solved it | It is only recorded |
 | A question | It cannot tell, or the fix would change the spec or the design | It [asks you](#questions-to-the-owner), and your answer decides |
 
+**What you answered already.** The worker gets your answer with the suggestion, also one from before the merge whose fix was not recorded yet. When the problem is still there, it follows the answer and does not ask again: it opens an issue that says what you chose, or records that you leave it. That it follows the answer is only an instruction to an AI.
+
 **What an issue looks like.** The title says in one sentence what goes wrong. The body has these headings, in Japanese, and leaves out one the worker knows nothing about: the problem, the place, how it behaves once fixed, an idea for the fix, how to check it, what is out of scope, and the links to the PR and, with `report_to: notion`, the verification report. The body is refused over 2,000 characters. The issue has no label and no assignee.
 
 **What the program checks.** The worker gives the text to `state.py record-merged`, and only the program writes to GitHub. It refuses the whole round, and tells the worker where, when a title or a text has a path in someone's home folder, the shape of a token or a key, or a URL that is neither on GitHub nor the verification report. It looks at the text once more right before it writes.
@@ -256,7 +258,7 @@ python3 scripts/crazy-diamond/state.py --home . record-merged \
   --repo example-org/example-app --pr 42 --input-file round.json --dry-run
 ```
 
-`left-suggestions` prints what is left on a merged PR. `record-merged` records the worker's round, and with `--dry-run` only checks it and prints the questions and the issues. The fields are in `skills/crazy-diamond/SKILL.md`, under "Sorting suggestions after the merge".
+`left-suggestions` prints what is left on a merged PR, each suggestion with the id of its open `question` and with your newest `answer` about it. `record-merged` records the worker's round, and with `--dry-run` only checks it and prints the questions and the issues. The fields are in `skills/crazy-diamond/SKILL.md`, under "Sorting suggestions after the merge".
 
 ### Fixing a finding in another PR
 

@@ -241,6 +241,8 @@ worker の `wontfix` には `grounds` が要る。`skills/crazy-diamond/SKILL.md
 | `already_fixed` | その後の変更で、もう直っている | 記録するだけ |
 | 質問 | 判断できない。または、直すと仕様か設計が変わる | [オーナーに聞き](#オーナーへの質問)、答えに従う |
 
+**もう答えた質問。** worker は、提案と一緒にオーナーの答えを受け取る。マージの前に答えて、直した記録がまだない提案の答えも受け取る。問題がまだあれば答えに従い、聞き直さない。オーナーが選んだことを書いた issue を作るか、オーナーが見送ったと記録する。答えに従うことは、AI への指示でしかない。
+
 **issue の形。** 題名は、起きる困りごとを1文で書く。本文の見出しは「問題」「場所」「直った状態」「直し方の案」「確かめ方」「範囲の外」「証跡」で、分からない節は省く。証跡は PR へのリンクと、`report_to: notion` で検証レポートのページがあれば、そのリンク。本文が 2,000 文字を超えると拒否する。担当者もラベルも付けない。
 
 **プログラムが調べること。** worker は文面を `state.py record-merged` に渡し、GitHub に書くのはプログラムだけ。題名か本文に、個人のフォルダのパス、トークンや鍵の形、GitHub と検証レポート以外の URL があれば、何も記録せず、どこがだめかを worker に返す。書く直前にも、もう一度調べる。
@@ -256,7 +258,7 @@ python3 scripts/crazy-diamond/state.py --home . record-merged \
   --repo example-org/example-app --pr 42 --input-file round.json --dry-run
 ```
 
-`left-suggestions` は、マージされた PR に残った提案を出す。`record-merged` は worker の判断をまとめて記録する。`--dry-run` を付けると、調べて質問と issue を表示するだけで、何も記録しない。欄の説明は `skills/crazy-diamond/SKILL.md` の「Sorting suggestions after the merge」にある。
+`left-suggestions` は、マージされた PR に残った提案を出す。提案ごとに、答えていない質問の id（`question`）と、オーナーのいちばん新しい答え（`answer`）が付く。`record-merged` は worker の判断をまとめて記録する。`--dry-run` を付けると、調べて質問と issue を表示するだけで、何も記録しない。欄の説明は `skills/crazy-diamond/SKILL.md` の「Sorting suggestions after the merge」にある。
 
 ### 別の PR で直す指摘
 
