@@ -1,0 +1,22 @@
+namespace dark_factory
+
+pub fn setup() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find()?
+    let .Some(gh) = gh_folder() else {
+        fail CouldNot { why: "gh was not found on PATH. Install it (https://cli.github.com), run `gh auth login`, and run this again" }
+    }
+    home.install_program()?
+
+    let environment: Vec<(str, str)> = []
+    for name in ["DARK_FACTORY_HOME", "DARK_FACTORY_SERVICE"] {
+        if std.sys.Env.var_non_empty(name) is .Some(value) { environment.push((name.clone(), value)) }
+    }
+    let config = if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(path) { path } else { "${user_home()?}/.config" }
+    let units = "$config/systemd/user"
+    std.sys.Fs.make_dir_all(units)?
+    std.sys.Fs.write_durable("$units/${service_name()}.service", std.bytes.of_str(unit_text(home.program(), gh, environment)), .Ordered)?
+
+    start_service(service_name())?
+    start_with_the_pc()?
+    "The server runs, and it starts with this PC.\nThe command: ${home.program()}\nSee how it goes: ${home.program()} status"
+}
