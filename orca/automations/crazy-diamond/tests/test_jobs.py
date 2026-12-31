@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 
 from die_before import KILLED
@@ -405,6 +406,91 @@ class Stops(JobCase):
         self.take(COLUMNS)
         self.assertIsNone(self.state_file("pending.json"))
         self.assertEqual(self.states(), {COLUMNS: "running", fix(1): "running"})
+
+    def leave(self, number, name, minutes):
+        """An agent that was handed the conflict of this PR died and left the event in this file, so many minutes ago."""
+        self.take(fix(number))
+        if name == "processing.json":
+            self.assertEqual(self.run_script("state.py", "claim").returncode, 0)
+        path = os.path.join(self.state, name)
+        os.utime(path, (time.time() - minutes * 60,) * 2)
+        return path
+
+    def three_conflicts(self):
+        self.set_prs(pr_node(1, **CONFLICT), pr_node(2, **CONFLICT), pr_node(3, **CONFLICT))
+        self.scan()
+
+    def break_github(self):
+        self.write_fixture(dict(self.fx, fail={"exit": 1, "stderr": "HTTP 502"}))
+        self.assertEqual(self.states()[STOP], "ready")
+
+    def tell_of_the_stop(self):
+        """Takes the stop alone, and does what an agent that wakes without a pending.json does."""
+        calls = self.calls()
+        self.take(STOP)
+        self.assertEqual(self.calls(), calls, "it asks GitHub nothing")
+        self.assertIsNone(self.state_file("pending.json"))
+        self.assertEqual(self.states()[STOP], "running")
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"]).returncode, 0)
+
+    def assert_the_next_take_hands_over(self, *left):
+        """The stop is over, and the agent that is handed PR 3 gets the events that were left too."""
+        self.write_fixture({k: v for k, v in self.fx.items() if k != "fail"})
+        self.assertEqual(self.states(), {fix(1): "ready", fix(2): "ready", fix(3): "ready"})
+        self.take(fix(3))
+        self.assertEqual({e["pr"]["number"] for e in self.state_file("pending.json")["events"]}, {*left, 3})
+        self.assertEqual(self.agent_run()[0], [key(3)])
+        self.assertEqual(sorted(self.workers()), [key(n) for n in (*left, 3)])
+        self.assertEqual({k: [e["kind"] for e in r["events"]] for k, r in self.workers().items()},
+                         {key(n): ["conflict"] for n in (*left, 3)})
+
+    def test_a_stop_is_told_before_events_that_no_agent_claimed(self):
+        self.three_conflicts()
+        self.leave(1, "pending.json", 20)
+        self.break_github()
+        self.tell_of_the_stop()
+        self.assert_the_next_take_hands_over(1)
+
+    def test_a_stop_is_told_before_the_events_of_an_agent_that_died(self):
+        self.three_conflicts()
+        self.leave(1, "processing.json", 61)
+        self.break_github()
+        self.tell_of_the_stop()
+        self.assert_the_next_take_hands_over(1)
+
+    def test_a_stop_is_told_before_events_left_in_both_files(self):
+        self.three_conflicts()
+        claimed = self.leave(1, "processing.json", 61)
+        os.rename(claimed, claimed + ".aside")
+        self.leave(2, "pending.json", 20)
+        os.rename(claimed + ".aside", claimed)
+        self.break_github()
+        self.tell_of_the_stop()
+        self.assert_the_next_take_hands_over(1, 2)
+
+    def test_a_config_error_is_told_before_events_that_were_left(self):
+        self.three_conflicts()
+        self.leave(1, "pending.json", 20)
+        config = os.path.join(self.home, "config", "automations", "crazy-diamond.yaml")
+        with open(config, encoding="utf-8") as f:
+            good = f.read()
+        with open(config, "w", encoding="utf-8") as f:
+            f.write("bogus: 1\n")
+        self.assertEqual(self.states(), {STOP: "ready"})
+        self.tell_of_the_stop()
+        with open(config, "w", encoding="utf-8") as f:
+            f.write(good)
+        self.assert_the_next_take_hands_over(1)
+
+    def test_a_take_of_a_stop_that_dies_loses_no_event_and_can_be_done_again(self):
+        self.three_conflicts()
+        self.leave(1, "pending.json", 20)
+        self.break_github()
+        died = subprocess.run([sys.executable, os.path.join(HERE, "die_before.py"), "2", "jobs.py", "--home", self.home,
+                               "take", STOP], env=self.script_env(), capture_output=True, text=True)
+        self.assertEqual(died.returncode, KILLED, died.stderr)
+        self.tell_of_the_stop()
+        self.assert_the_next_take_hands_over(1)
 
     def test_the_arguments(self):
         self.assertEqual(self.run_script("jobs.py", "scan", "--bogus").returncode, 2)
