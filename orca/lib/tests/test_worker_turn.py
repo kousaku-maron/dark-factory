@@ -40,6 +40,43 @@ class WaitForTurn(unittest.TestCase):
             self.assertGreaterEqual(self.seconds(), 2)
         self.assertFalse(self.may_start())
 
+    def wait_while(self, happens):
+        """Waits as "me" on a clock that only its own sleep moves. happens: {second of the wait: what others do then}."""
+        clock = mock.Mock(now=0)
+
+        def sleep(seconds):
+            clock.now += seconds
+            self.machine.later(seconds)
+            happens.get(clock.now, lambda: None)()
+
+        with mock.patch.object(worker_turn, "time", mock.Mock(monotonic=lambda: clock.now, sleep=sleep)):
+            worker_turn.wait_for_turn("me")
+        return clock.now
+
+    def test_one_that_asks_during_the_wait_comes_after_it(self):
+        def other_asks():
+            return machine_gate.ask_for_worker(machine_gate.RESERVE, "other").start
+
+        self.machine.another_starts()
+        self.assertGreater(self.wait_while({10: other_asks, 40: other_asks}), 50)
+        self.assertFalse(other_asks())
+        self.assertTrue(self.may_start())
+        self.assertFalse(other_asks())
+        self.machine.later(machine_gate.LIMITS.start_gap)
+        self.assertTrue(other_asks())
+
+    def test_the_half_hour_without_room_counts_on(self):
+        def starts_although_idle():
+            return machine_gate.ask_for_worker(machine_gate.START, "me", idle=True).start
+
+        self.machine.memory(1)
+        self.assertFalse(starts_although_idle())
+        self.machine.later(machine_gate.LIMITS.worker_longest_wait - 60)
+        self.assertEqual(self.wait_while({}), 0)
+        self.assertFalse(starts_although_idle())
+        self.machine.later(60)
+        self.assertTrue(starts_although_idle())
+
     def test_there_is_none_without_room_or_behind_one_that_waited_longer(self):
         self.machine.another_starts()
         self.machine.memory(1)

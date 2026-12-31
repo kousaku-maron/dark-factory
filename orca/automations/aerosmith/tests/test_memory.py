@@ -56,7 +56,8 @@ class Memory(BotHome):
         self.write_config(dict(base_config(), max_parallel_workers="2"))
         self.assertEqual(self.start_all(), [A[0], D[0]])
         with open(os.path.join(self.machine.gate, "workers.jsonl"), encoding="utf-8") as f:
-            self.assertEqual([json.loads(line)["why"] for line in f], ["there is room"] * 2)
+            asked = [json.loads(line) for line in f]
+        self.assertEqual([line["why"] for line in asked if line["start"]], ["there is room"] * 2)
         self.assertIsNone(self.tick())
 
     def test_a_worker_that_another_automation_just_started_does_not_cost_half_an_hour(self):
