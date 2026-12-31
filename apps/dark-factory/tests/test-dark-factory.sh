@@ -151,7 +151,7 @@ for station in aerosmith moody-blues crazy-diamond harvest; do
   mkdir "$SCRIPTS/$station"
   echo '{"max_workers": 4, "jobs": []}' >"$SCRIPTS/$station/jobs.json"
   cat >"$SCRIPTS/$station/jobs.py" <<'FAKE'
-import os, signal, sys, time
+import json, os, signal, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(here, "../../calls"), "a") as calls:
@@ -166,9 +166,18 @@ if "take" in sys.argv:
     if is_set("kill-once"):
         os.unlink(os.path.join(here, "kill-once"))
         os.kill(os.getppid(), signal.SIGKILL)
+        sys.exit(1)
     if is_set("refuse"):
         print("it cannot start any more", file=sys.stderr)
         sys.exit(3)
+    # Like the real stations: from now on the job runs, with a reason until its worker has started.
+    with open(os.path.join(here, "jobs.json")) as f:
+        scan = json.load(f)
+    for job in scan["jobs"]:
+        if job["id"] in sys.argv[sys.argv.index("take") + 1:]:
+            job.update(state="running", reason="an agent has it")
+    with open(os.path.join(here, "jobs.json"), "w") as f:
+        json.dump(scan, f)
 elif is_set("broken"):
     sys.exit("Traceback:\nthe state is broken")
 elif is_set("hangs"):
@@ -406,10 +415,12 @@ write_jobs aerosmith "$(job verify 72 ready)"
 run_one_turn
 next 0
 says "in this order: /crazy-diamond, /moody-blues"
+run_one_turn
 starts_worker crazy-diamond
+write_jobs crazy-diamond "$(job fix 70 running)"
+run_one_turn
 run_one_turn
 starts_worker moody-blues
-write_jobs crazy-diamond "$(job fix 70 running)"
 write_jobs moody-blues "$(job verify 71 running)"
 run_one_turn
 exits 1 python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who x --look

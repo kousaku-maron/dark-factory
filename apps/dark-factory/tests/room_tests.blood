@@ -98,6 +98,27 @@ test "a job that a bot has not started yet is not held up by our place" {
     }
 }
 
+/// Whether we wait in line for the job that is left, when a station said this about another job `age` seconds ago.
+priv fn lines_up(job: Job, reason: Option<str>, age: i64) -> bool {
+    let other = job.clone()
+    other.reason = reason.clone()
+    let read = read_of(.CrazyDiamond, [other])
+    read.read_at_seconds = AT_NOON - age
+    let line = Line.of(Turn.empty(), roomy(1.0), [box_of("my-app", [read])], [], T)
+    let _ = line.ask()
+    line.left(.Server) is .Some(left) && left.waiting.contains("dark-factory")
+}
+
+test "a job that runs without its worker yet is not held up by our place" {
+    let running = as_state(fix_of_pr(1), .Running)
+    let has_it: Option<str> = .Some("an agent has it")
+    assert !lines_up(running, has_it, 12)
+    assert lines_up(running, .None, 12)
+    assert lines_up(as_state(tell(), .Running), has_it, 12)
+    assert lines_up(as_state(fix_of_pr(1), .Blocked), has_it, 12)
+    assert lines_up(running, has_it, 300)
+}
+
 test "the file of machine_gate.py" {
     let turn = Turn.parse("{\"who\": null, \"until\": 0, \"no_room\": {}, \"waiting\": {\"/a b\": {\"since\": 1767225500.5, \"asked\": 1767225600}}}")
     assert asks(turn, roomy(9.0)) == "no: another one has waited longer for room"
