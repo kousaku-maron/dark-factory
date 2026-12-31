@@ -57,8 +57,8 @@ actions:                        # What each kind of change makes the bot do. The
 # verifier_artifacts_dir: "state/verifications"  # Optional. Relative to bot home; omitted disables verifier events
 only_suggestions: fix           # What becomes of a PR whose verification has suggestions and nothing that blocks the merge
                                 # fix (default): the verifier action above gets them
-                                # issue: no worker. Once the PR is merged, one GitHub issue keeps what is left. In a
-                                # public repository it has no text of a finding
+                                # issue: no worker before the merge. After it, a worker makes one GitHub issue of each
+                                # suggestion that is worth fixing, with its text, also in a public repository
 report_to: none                 # Where the verification-triage report goes. none (default): nowhere
                                 # github: to the PR's Artifacts. A public repository in repositories stops the precheck
                                 # notion: to pages in Notion, and the commit status links to them
