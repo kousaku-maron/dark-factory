@@ -8,7 +8,7 @@
 
 スタンドのクレイジー・ダイヤモンドが壊れたものを直すように、壊れた PR を直す。
 
-- precheck（LLM を使わない）が定期的に GitHub の GraphQL を1回だけ呼ぶ（チェックが 100 件を超える PR があるときと、[コミットステータス](#pr-のコミットステータス)を書くときは、続きも読む）。設定したリポジトリにあるそれらの PR について、4種類の変化を探す。新しいコンフリクト、head コミットでまだ伝えていない CI 失敗、新しいコメントか編集されたコメント、および（`verifier_artifacts_dir` 設定時）head コミットの verifier artifact にある `blocking` 指摘か、まだ判断していない `suggestion` 指摘。[`only_suggestions: issue`](#提案を-issue-に残す) にすると、マージを止める指摘がないときの `suggestion` 指摘は除く。
+- precheck（LLM を使わない）が定期的に GitHub の GraphQL を1回だけ呼ぶ（チェックが 100 件を超える PR があるときと、[コミットステータス](#pr-のコミットステータス)を書くときは、続きも読む）。設定したリポジトリにあるそれらの PR について、4種類の変化を探す。新しいコンフリクト、head コミットでまだ伝えていない CI 失敗、新しいコメントか編集されたコメント、および（`verifier_artifacts_dir` 設定時）head コミットの verifier artifact にある `blocking` 指摘か、まだ判断していない `suggestion` 指摘。[`only_suggestions: issue`](#提案を-issue-に残す) にすると、マージを止める指摘がないときの `suggestion` 指摘は除き、PR がマージされてから、残ったものを worker に渡す。
 - 変化があるときだけ Automation のエージェントが起き、`skills/crazy-diamond/SKILL.md` に従って、変化をその PR の worker に渡す。worker は PR ごとに1つ。
 - 積み重なった PR は下から順に直す。同じスタックにない PR は並行して直す。[どの PR から始めるか](#どの-pr-から始めるか)を見る。worker は同時に `max_parallel_workers` 個（既定 4）まで動かす。worker が動いている PR の変化は、その worker に渡す。
 - worker は PR 自身の head ブランチ（または変更を連鎖取り込みする自分の open なスタック PR の head ブランチ）にだけ push し、force-push はしない。返信は既定では下書きにし、自分で送るか、[PR の item で認める](#オーナーが決めた後)。ただし、人の同意やお礼だけのコメントには、すぐ thumbs-up のリアクションを付ける。config の `replies` で、一部の返信を普通のコメントとして投稿させられる。レビューの Submit、承認、変更依頼、スレッドの解決はせず、PR を開く、ready にする、マージする、閉じることもしない。
@@ -33,7 +33,7 @@ hold 中の PR では、どの変化も待つ。CI がまだ動いている間�
 | `conflict` | `fix` | worker がベースブランチを PR にマージし（rebase ではなく merge）、チェックを走らせて push する。そのあと、上に積み上がった自分の open なスタック PR へ下から 1 本ずつ連鎖取り込みし、push ごとに CI を確認する。分岐、循環、hold、ほかの作業との重なり、新しい実装コードや設計の判断が要る衝突に当たったら止めて報告する |
 | `ci_failed` | `fix` | worker が、落ちたジョブを PR とベースブランチの前の実行と比べる。PR の差分とつながる原因だけを直して push する（コミットを積んだ場合は上のスタック PR にも連鎖取り込みする）。ベースでも出ている失敗と、原因が分からない失敗は、比べた実行のリンクを付けて報告だけする |
 | `comment` | `triage_fix` | worker が小さくはっきりした指摘を直し、各コメントに [返信](#返信) の設定どおりに答える（既定では pending レビューへの下書きで、同意だけのコメントには thumbs-up のリアクションを付ける）。コミットを積んだ場合は上のスタック PR にも連鎖取り込みする |
-| `verifier` | `triage_fix` | `verifier_artifacts_dir` が設定され、`<owner>__<repo>__<number>__<head_sha>.json` が `schema_version: 1`、`repo`/`pr_number`/`target_sha` 一致、対応の残る指摘 1 件以上を満たすとき、1 つの worker がその指摘をまとめて受け取る。対応の残る指摘とは、`verdict: "fail"` で `failure_path` が空でなく抑制もされていない `severity: "blocking"` 指摘と、`verdict` を問わず、まだ誰も判断していないか、[直した後にまた見つかった](#verifier-のトリアージ) `severity: "suggestion"` 指摘のこと。worker は `blocking` 指摘を直す。`suggestion` 指摘は、直す・[証拠](#suggestion-指摘の見送り)を付けて見送る・オーナーに聞くのどれにするかを worker が 1 件ずつ決める。チェックを走らせ、force-push や PR コメント投稿をせずに 1 回で push し、判断結果を `verifier-triage.jsonl` に記録する（コミットを積んだ場合は上のスタック PR にも連鎖取り込みする）。オーナーの判断が要る指摘は、Needs you の[質問](#オーナーへの質問)にする。[`only_suggestions: issue`](#提案を-issue-に残す) にすると、残りが `suggestion` 指摘だけで `blocking` 指摘のない証跡では worker を始めない |
+| `verifier` | `triage_fix` | `verifier_artifacts_dir` が設定され、`<owner>__<repo>__<number>__<head_sha>.json` が `schema_version: 1`、`repo`/`pr_number`/`target_sha` 一致、対応の残る指摘 1 件以上を満たすとき、1 つの worker がその指摘をまとめて受け取る。対応の残る指摘とは、`verdict: "fail"` で `failure_path` が空でなく抑制もされていない `severity: "blocking"` 指摘と、`verdict` を問わず、まだ誰も判断していないか、[直した後にまた見つかった](#verifier-のトリアージ) `severity: "suggestion"` 指摘のこと。worker は `blocking` 指摘を直す。`suggestion` 指摘は、直す・[証拠](#suggestion-指摘の見送り)を付けて見送る・オーナーに聞くのどれにするかを worker が 1 件ずつ決める。チェックを走らせ、force-push や PR コメント投稿をせずに 1 回で push し、判断結果を `verifier-triage.jsonl` に記録する（コミットを積んだ場合は上のスタック PR にも連鎖取り込みする）。オーナーの判断が要る指摘は、Needs you の[質問](#オーナーへの質問)にする。[`only_suggestions: issue`](#提案を-issue-に残す) にすると、残りが `suggestion` 指摘だけで `blocking` 指摘のない証跡では、PR がマージされるまで worker を始めない |
 
 どの種類にも、その種類の既定のアクションか、次の3つのどれかを書ける。それ以外の値を書くと、precheck が終了コード 10 で止まる。
 
@@ -176,7 +176,7 @@ python3 scripts/crazy-diamond/state.py --home . reset-rounds example-org/example
 
 verifier の証跡 Artifact は書き換えない。指摘ごとの判断結果は追記専用ログ `state/crazy-diamond/verifier-triage.jsonl` に `(repo, pr_number, fingerprint)` をキーとして記録する。
 
-各行には `severity`（`blocking`、`suggestion`、証跡から分からなければ `null`）、`disposition`（`fixed`、`needs_human`、`wontfix`、`false_positive`、`follow_up`、`not_triaged`）、`actor`（`worker`、`owner`、`precheck`）、`reason`、任意の `detail`、`artifact`（ベースネームのみ）、`target_sha`、任意の `commit_sha`（`fixed` では必須）を記録する。worker の `wontfix` には [`grounds`](#suggestion-指摘の見送り)、`follow_up` には [`item`](#別の-pr-で直す指摘) も付く。`reason` はレポートで指摘の下に見える文なので、`record-round` と `record-triage` は 110 文字を超えるものを拒否する。名前や細かい条件は `detail` に書く。レポートでは折りたたむ。`fingerprint` は正規化した `skill`、`file`、`summary` のハッシュで、`line`、`target_sha`、`id`、`failure_path` は含めない。
+各行には `severity`（`blocking`、`suggestion`、証跡から分からなければ `null`）、`disposition`（`fixed`、`needs_human`、`wontfix`、`false_positive`、`follow_up`、`not_triaged`。マージの後は `issue` と `already_fixed` も）、`actor`（`worker`、`owner`、`precheck`）、`reason`、任意の `detail`、`artifact`（ベースネームのみ）、`target_sha`、任意の `commit_sha`（`fixed` では必須）を記録する。worker の `wontfix` には [`grounds`](#suggestion-指摘の見送り)、`follow_up` には [`item`](#別の-pr-で直す指摘)、`issue` には [issue](#提案を-issue-に残す) の題名と本文も付く。`reason` はレポートで指摘の下に見える文なので、`record-round` と `record-triage` は 110 文字を超えるものを拒否する。名前や細かい条件は `detail` に書く。レポートでは折りたたむ。`fingerprint` は正規化した `skill`、`file`、`summary` のハッシュで、`line`、`target_sha`、`id`、`failure_path` は含めない。
 
 `severity` は、`record-triage` がその PR と `target_sha` の証跡 Artifact から調べる。だから worker が指摘の重さを書き換えることはできない。同じ指摘が両方の重さで載っていれば `blocking` とみなす。
 
@@ -220,20 +220,44 @@ worker の `wontfix` には `grounds` が要る。`skills/crazy-diamond/SKILL.md
 
 `output_file` は、今いるディレクトリからの相対パスで書ける。コマンドは 1 回読むだけで、パスは保存しない。`grounds` のない前からの `wontfix` の行は、そのまま有効。
 
+マージの後の `record-merged` では、2 つだけ違う。`not_wrong` に `fix_places` はない。後で直すときと比べる PR が、もうないから。`by_release` の `leaves_no_trace` には `no_trace_yet` も要る。間違ったコードがもう動いているので、すでに跡が残っていないかを、何を見て確かめたかを書く。
+
 ### 提案を issue に残す
 
 `only_suggestions` で、検証に残ったのが `suggestion` 指摘（提案）だけで、マージを止める指摘がない PR の扱いを決める。`verifier_artifacts_dir` の設定が要る。
 
 - **`fix`（既定）:** 提案は、`verifier` のアクションのとおりに扱う。PR は、worker の対応と、その push の CI と検証を待つ。
-- **`issue`:** 提案だけでは worker を始めない。ほかに残っているものがなければ、コミットステータスは `success` になる。マージの後、PR 1本につき1件の GitHub の issue に提案を残す。
+- **`issue`:** PR が開いている間は、提案だけでは worker を始めない。ほかに残っているものがなければ、コミットステータスは `success` になる。マージの後に worker が残りを仕分け、直すべき提案を1件ずつ GitHub の issue にする。
 
 `issue` でも、同じコミットに `blocking` 指摘があれば、worker は提案も一緒に受け取る。コンフリクト、CI 失敗、コメントと並んだ提案は渡さない。設定を変えたときに、提案のためにもう待っていた worker は、そのまま始まる。
 
-- **issue を作るとき:** precheck が PR のマージに気づき、その後の precheck が `scripts/suggestion_issues.py` を始める。AI は使わず、終わりを待たない。マージせずに閉じた PR、除外した PR、crazy-diamond が見張っていない間にマージされた PR では作らない。ラベルは付けない。
-- **載せるもの:** マージしたコミットにまだ残っている提案。オーナーか worker が見送ったもの、別の PR に回したもの、worker が直したものは載せない。ただし、直した後の検証がもう一度見つけたものは載せる。答えていない質問に入っている提案も載せる。マージしたコミットを検証していないときは、最後に検証したコミットの提案を載せる。
-- **公開リポジトリで見えるもの:** PR へのリンク、提案の件数、`report_to: notion` のときの[レポート](#公開するレポート)へのリンクだけ。指摘の中身は `verifier_artifacts_dir` のファイルにある。公開かどうかは書く直前に確かめ、分からなければ公開として扱う。private か internal のリポジトリでは、指摘ごとのファイル、要約、失敗の道筋も書く。GitHub に書ける長さを超えるときは書かない。
-- **PR 1本に1件:** 書く直前に、PR と、マージより後の issue を読む。この PR の隠し印で始まる自分の issue があれば、それを作ろうとしていた issue とみなす。だから、作った後、記録する前に落ちても、2件目は作らない。書き込みが届いたか分からないときは、次の書き込みまで 10 分待つ。
-- **失敗したとき:** PR は `suggestion-issues.json` に残り、後の実行がやり直す。precheck は stderr で警告する。Notion に書いている途中のレポートがあれば、最長 10 分待つ。
+**worker が始まるとき。** マージに気づいた precheck が、残った提案があれば PR を渡す。PR はほかの PR と同じ列で待ち、`max_parallel_workers` にも数える。残りがなければ、AI は起きない。残りに数えるのは、マージしたコミットにまだある提案。マージしたコミットを検証していないときは、最後に検証したコミットの提案。答えていない質問に入っている提案も数える。オーナーか worker が見送ったもの、別の PR に回したもの、worker が直したものは数えない。ただし、直した後の検証がもう一度見つけたものは数える。マージせずに閉じた PR、除外した PR、crazy-diamond が見張っていない間にマージされた PR では始まらない。`verifier` のアクションが `ignore` のときも始まらない。`notify` かスキルのときは始まる。
+
+**決めること。** worker は、最新のデフォルトブランチで提案を1件ずつ確かめる。コードは変えず、push もしない。仕分けの基準はマージの前と同じで、見送れる証拠がなければ直す。範囲は、PR ではなく issue 1件の範囲で考える。
+
+| 結果 | どんなとき | すること |
+|---|---|---|
+| `issue` | 問題がまだあり、直すべき。文書や画面の表示だけの誤りも、読んだ人が間違うなら数える | issue を1件作る |
+| `wontfix` | 動きがどこも間違わないか、間違いの跡が残らないことを、[証拠](#suggestion-指摘の見送り)で示せる。指摘がもともと誤りだったときも | 理由を記録するだけ |
+| `already_fixed` | その後の変更で、もう直っている | 記録するだけ |
+| 質問 | 判断できない。または、直すと仕様か設計が変わる | [オーナーに聞き](#オーナーへの質問)、答えに従う |
+
+**issue の形。** 題名は、起きる困りごとを1文で書く。本文の見出しは「問題」「場所」「直った状態」「直し方の案」「確かめ方」「範囲の外」「証跡」で、分からない節は省く。証跡は PR へのリンクと、`report_to: notion` で検証レポートのページがあれば、そのリンク。本文が 2,000 文字を超えると拒否する。担当者もラベルも付けない。
+
+**プログラムが調べること。** worker は文面を `state.py record-merged` に渡し、GitHub に書くのはプログラムだけ。題名か本文に、個人のフォルダのパス、トークンや鍵の形、GitHub と検証レポート以外の URL があれば、何も記録せず、どこがだめかを worker に返す。書く直前にも、もう一度調べる。
+
+**防げないこと。** 公開リポジトリの issue は誰でも読める。攻撃の方法や内部の情報を書かず、書かないと伝わらないならオーナーに聞く、というのは AI への指示でしかない。
+
+**指摘1つに issue 1件。** issue は、指摘ごとの隠し印で始まる。プログラムは書く前に、マージより後の issue からその印を探す。だから、作った後に落ちても、2件目は作らない。書き込みが届いたか分からないときは、次の書き込みまで 10 分待つ。作れなかったものは、後の precheck が AI を使わずにやり直し、stderr で警告する。
+
+```bash
+python3 scripts/crazy-diamond/state.py --home . left-suggestions --repo example-org/example-app --pr 42
+
+python3 scripts/crazy-diamond/state.py --home . record-merged \
+  --repo example-org/example-app --pr 42 --input-file round.json --dry-run
+```
+
+`left-suggestions` は、マージされた PR に残った提案を出す。`record-merged` は worker の判断をまとめて記録する。`--dry-run` を付けると、調べて質問と issue を表示するだけで、何も記録しない。欄の説明は `skills/crazy-diamond/SKILL.md` の「Sorting suggestions after the merge」にある。
 
 ### 別の PR で直す指摘
 
@@ -365,7 +389,7 @@ orca/automations/crazy-diamond/install.sh ~/.orca/bots/<bot> --bot "<ボット�
 | `replies` | 下書き。人の同意だけのコメントには thumbs-up | どのコメントを数え、worker がどう答えるか。[返信](#返信) を見る |
 | `actions` | [アクション](#アクション)のとおり | 変化の種類ごとのアクション |
 | `verifier_artifacts_dir` | 未設定（無効） | verifier の証跡 Artifact JSON（`<owner>__<repo>__<number>__<head_sha>.json`）を読むディレクトリ（ボットのホームからの相対パス。例: `state/verifications`） |
-| `only_suggestions` | `fix` | 検証に残ったのが提案だけの PR の扱い。`fix`（`verifier` のアクションのとおり）か `issue`（worker を始めず、マージの後に GitHub の issue を1件作る）。[提案を issue に残す](#提案を-issue-に残す) を見る |
+| `only_suggestions` | `fix` | 検証に残ったのが提案だけの PR の扱い。`fix`（`verifier` のアクションのとおり）か `issue`（マージまでは worker を始めず、マージの後に、直すべき提案を worker が1件ずつ GitHub の issue にする）。[提案を issue に残す](#提案を-issue-に残す) を見る |
 | `report_to` | `none` | 指摘の[レポート](#公開するレポート)を書く場所。`none`（書かない）、`github`（PR の Artifacts。`repositories` に public のリポジトリがあると precheck が止まる）、`notion` のどれか |
 | `notion.link_name`、`notion.data_source` | なし | `report_to: notion` のときに両方要る。Codex の Notion コネクタの名前と、ページを置くデータソースの URL か UUID。[Notion のレポート](../../README.ja.md#notion-のレポート)を見る |
 | `publish_commit_status` | `false` | `true` にすると、残っているものがあるかを precheck が PR に出す。[PR のコミットステータス](#pr-のコミットステータス) を見る |
@@ -568,7 +592,7 @@ precheck は変化ごとに1つのイベントを書く。`workers` は、いま
 
 Automation が書いたコミットステータス（[moody-blues](../moody-blues/README.ja.md#pr-のコミットステータス) のものなど）は、チェックとして数えない。worker を動かさず、失敗を待たせず、イベントにも入らない。precheck は、リンクの `#automation-status=` で見分ける。worker が CI を待つときに使う `state.py wait-checks` も、同じステータスを除く。
 
-`detail` は `conflict` では `{}`、`verifier` では `{"sha", "artifact", "verdict", "blocking": [{"fingerprint", "file", "line", "summary", "failure_path", "fixed_before"?}], "suggestions": [...]}`（`artifact` はボットのホームからの相対パス、`verdict` は証跡の値そのまま、`suggestions` の各項目のキーは `blocking` と同じ。`fixed_before` は、直した後にまた見つかった指摘に付く、前の修正の `{"recorded_at", "commit_sha", "reason"}`）、`comment` では `{"comments": [{"id", "type", "author", "class", "replies", "url", "updated_at", "edited", "thread_id"?, "path"?}]}`。`type` は `issue_comment`、`review`、`review_comment` のどれか。`class` は `machine` か `human`。`replies` は `{"needs_owner", "wont_fix", "fixed", "agree"}` で、それぞれ `post`、`draft`、`react`、`none` のどれか。`overrides` を当てた後の値。コメントの本文は写さない。worker が `gh` で読む。
+`detail` は `conflict` では `{}`、`verifier` では `{"sha", "artifact", "verdict", "blocking": [{"fingerprint", "file", "line", "summary", "failure_path", "fixed_before"?}], "suggestions": [...]}`（`artifact` はボットのホームからの相対パス、`verdict` は証跡の値そのまま、`suggestions` の各項目のキーは `blocking` と同じ。`fixed_before` は、直した後にまた見つかった指摘に付く、前の修正の `{"recorded_at", "commit_sha", "reason"}`）、マージされた PR の `verifier`（`action` は `open_issues`）では `{"sha", "merge_sha", "suggestions"}`（最後に検証したコミット、マージのコミットか `null`、残った提案の件数）、`comment` では `{"comments": [{"id", "type", "author", "class", "replies", "url", "updated_at", "edited", "thread_id"?, "path"?}]}`。`type` は `issue_comment`、`review`、`review_comment` のどれか。`class` は `machine` か `human`。`replies` は `{"needs_owner", "wont_fix", "fixed", "agree"}` で、それぞれ `post`、`draft`、`react`、`none` のどれか。`overrides` を当てた後の値。コメントの本文は写さない。worker が `gh` で読む。
 
 ## 状態ファイル
 
@@ -579,24 +603,24 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 | `seen.json` | precheck だけ | open な PR ごとの、最後の mergeable の状態、head コミットで伝えた CI 失敗、見たコメント、処理済みの verifier artifact SHA、`publish_commit_status` を設定したときは終わっていないコメント（`open_comments`） |
 | `heads.json` | precheck だけ | open な PR ごとの head コミット、ベースブランチ、ベースのコミット、head ブランチ、`exclude` に当たるか、その head でチェックが途切れずに実行中になった時刻（`checks_since`）、コンフリクトがあるかを GitHub が答えなくなった時刻（`unknown_since`）、そのコンフリクトで worker を始めるか（`may_conflict`）、worker を始める変化が hold の終わりを待っているか（`held_change`）、`due`。`due` は、チェックが実行中で、失敗すれば worker を始めるときに `ci`、もう失敗があって待っているときに `ci_failed`。precheck は `workers.json` と `pending.json` より先に書く |
 | `holds.json` | `state.py hold` と `release`。期限が切れた hold は、オーナーに知らせたあと `ack-event` が外す | hold と、それぞれの終わりの時刻 |
-| `workers.json` | `state.py`。失われた worker と、ほかの人の push で止まった worker の PR は、precheck が待ち行列に戻す | worker のある PR ごとに1件。`queued`、`running`、`moved`（ほかの人が push し、新しい head をまだどの precheck も読んでいない）のどれか、そのイベント、item、`run` と dispatch、`start_head_sha`、Orca に聞いた時刻、失われた worker、`moved` に続けて push で止まった worker |
+| `workers.json` | `state.py`。失われた worker と、ほかの人の push で止まった worker の PR は、precheck が待ち行列に戻す | worker のある PR ごとに1件。提案が残ったままマージされた PR も入る。`queued`、`running`、`moved`（ほかの人が push し、新しい head をまだどの precheck も読んでいない）のどれか、そのイベント、item、`run` と dispatch、`start_head_sha`、Orca に聞いた時刻、失われた worker、`moved` に続けて push で止まった worker |
 | `rounds.json` | `state.py` と precheck | PR ごとのバケット別 push 回数、`total`、`last_worker_head_sha`、`limit_notified`、未確定の `pending_round`、GitHub がまだ示していない push の `worker_push` |
 | `pending.json` | precheck | 1回分のイベント。エージェントを待つ |
 | `processing.json` | `state.py claim`。残っているものは上書きしない。消すのは `state.py finish <generated_at>` で、受け取ったエージェントのものだけを消す。まだ終わっていないイベントがあれば消さない | エージェントが扱っているイベント。PR の待ち行列に入ったもの、または `state.py ack-event` でオーナーか実行中の worker に伝え終えたと記録したものに、`routed` が付く。worker が起動の途中でまだ伝えられないイベントは、伝えられるまで残る。落ちた実行の残りは、precheck が次の実行に渡す。そのため、伝えた直後に実行が落ちると、同じ知らせが2回届くことがある |
 | `stop.json` | precheck。伝えた印は `state.py ack-stop <since>` が、その `since` の停止だけに付ける | 止まった理由と、エージェントが伝えたかどうか |
-| `verifier-questions.jsonl` | `state.py` の `record-round` と `answer-question` | オーナーへの質問と答え（追記専用） |
-| `verifier-triage.jsonl` | `state.py` の `record-round`・`answer-question`・`record-triage`。`not_triaged` の行は precheck | verifier 指摘の判断結果（追記専用）。`precheck.py` では、オーナー承認済みの `wontfix`、`false_positive`、`follow_up` が該当する `blocking` 指摘を抑制し、`not_triaged` 以外のどの行も該当する `suggestion` 指摘を止める（`fixed` は、その指摘がまた見つかるまで） |
+| `verifier-questions.jsonl` | `state.py` の `record-round`・`record-merged`・`answer-question` | オーナーへの質問と答え（追記専用） |
+| `verifier-triage.jsonl` | `state.py` の `record-round`・`record-merged`・`answer-question`・`record-triage`。`not_triaged` の行は precheck | verifier 指摘の判断結果（追記専用）。`precheck.py` では、オーナー承認済みの `wontfix`、`false_positive`、`follow_up` が該当する `blocking` 指摘を抑制し、`not_triaged` 以外のどの行も該当する `suggestion` 指摘を止める（`fixed` は、その指摘がまた見つかるまで） |
 | `triage-reports.json` | precheck と `state.py publish-triage` | PR ごとに、worker なしで最後に公開したレポートのコミットと出し先と、もとにしたログのハッシュ。リポジトリが private でないと GitHub が答えた日も |
 | `reports.json` | ページを書く対象にするのは `state.py` と precheck。ページを書くのは `send_reports.py`。ステータスにリンクを付けるのは precheck | `report_to: notion` のとき、PR とコミットごとに、Notion のページ、書いた文のハッシュ、書く必要があるか、最後のエラー、コミットステータスにページへのリンクがまだないかもしれないこと（`unlinked`） |
 | `columns.json` | `send_reports.py`。伝えた印は `state.py ack-columns <since>` が、その `since` のものだけに付ける。消すのは `state.py recheck-columns` と、レポートの出し先が変わったときの precheck | `report_to: notion` で、Notion の列が必要な構成と違う間だけある。違うところ、オーナーに見せる文、いつからか、最後に見た時刻、エージェントが伝えたかどうか |
 | `replies.json` | `replies.py` | PR とコメントごとの、指摘と返信の文面、それについてのオーナーの答えと元の Orca のイベント、GitHub にあるもの |
 | `reply-notices.json` | precheck と `state.py ack-event` | 残っていないかを調べた返信と、オーナーに知らせた返信 |
-| `suggestion-issues.json` | マージされた PR を足すのは precheck。ほかは `suggestion_issues.py` | `only_suggestions: issue` のとき、マージされた PR ごとに、precheck がマージに気づいた時刻、issue を最後に書き始めた時刻、issue の URL、最後のエラー。issue の要らない PR は消す |
+| `issues.json` | `suggestion_issues.py`。`state.py record-merged` もこれを動かす | `issue` と記録した指摘ごとに、issue を最後に書き始めた時刻、issue の URL、最後のエラー |
 | `outlook.json` | precheck。ほかのファイルを変える `state.py` のコマンドも書き直す | [moody-blues](../moody-blues/README.ja.md) が読む。このファイルのために最後に GitHub を読んだ precheck の開始時刻（`written_at`）、open な PR ごとの head コミットと、crazy-diamond がこのあと自分で行うこと（`work`。なければ `null`）と、実行中のチェックが失敗したら worker を始めるか（`ci`）、今は仕事がなくても後で始まる PR だけ、その時刻（`work_from`）、PR ごとの、見送ったかオーナーに質問した指摘（`decided`） |
 | `state.lock` | `state.py` と precheck | `replies.json` を除く、ここにあるすべてのファイルのロック |
 | `replies.lock` | `replies.py` | `replies.json` のロック。返信を GitHub に書く間も持ち続ける |
 | `reports.lock` | `send_reports.py` | Notion にページを書く間持ち続け、書くプロセスを1つにする。守るファイルはない |
-| `issues.lock` | `suggestion_issues.py` | 動いている間持ち続け、issue を作るプロセスを1つにする。守るファイルはない |
+| `issues.lock` | `suggestion_issues.py` | issue を作っている間持ち続け、issue を作るプロセスを1つにする。守るファイルはない |
 
 どれも `scripts/state_writer.py` が、それぞれのロックを取って書く。`state.lock` を 10 秒、`replies.lock` を 5 分待っても取れないコマンドは、`another process holds <ロック>` と出して終了コード 1 で終わり、それ以上何も変えない。そのときは、もう一度実行する。
 

@@ -108,8 +108,8 @@ class _Writer(Writer):
     def write_reply_notices(self, data):
         self._put(self._state.reply_notices, data)
 
-    def write_suggestion_issues(self, data):
-        self._put(self._state.suggestion_issues, data)
+    def write_issues(self, data):
+        self._put(self._state.issues, data)
 
     def append_triage(self, entries):
         self._append(self._state.verifier_triage, entries)

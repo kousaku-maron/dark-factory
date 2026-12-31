@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tests .github/scripts/auto-merge-gate.sh and .github/workflows/auto-merge.yml
-# against a fake gh that keeps the pull request's Auto-merge and label state:
+# Tests .github/scripts/auto-merge-gate.sh, .github/workflows/auto-merge.yml,
+# and .github/workflows/auto-merge-base-change.yml against a fake gh that keeps the pull request's Auto-merge and label state:
 # which pull requests get Auto-merge turned on, which get it turned off, and
 # when the gate changes nothing.
 #
@@ -384,6 +384,18 @@ report none "the status required again: Auto-merge stays off before"
 rm "$FAKE/rules"
 run_cmd "$GATE"
 report on "the status required again: the next event turns Auto-merge on"
+
+# A stacked pull request: its base becomes main once the one below it merges,
+# and later another branch again.
+BASE=below fresh "$README"
+run_cmd "$GATE"
+report none "a stacked pull request: Auto-merge stays off while its base is another branch"
+rm "$FAKE/base"
+run_cmd "$GATE"
+report on "a stacked pull request: deciding again after its base became main turns Auto-merge on"
+echo below > "$FAKE/base"
+run_cmd "$GATE"
+report off "a stacked pull request: deciding again after its base left main turns Auto-merge off"
 if grep -qE '^    types: \[.*synchronize, .*labeled, unlabeled\]$' "$WF"; then
   echo "ok   - auto-merge.yml runs on a push, labeled, and unlabeled"
 else
@@ -425,6 +437,52 @@ report on "workflow: the base script turns Auto-merge on for an allowed change"
 AUTO=1 fresh "$(f modified .github/scripts/auto-merge-gate.sh; f modified README.md)"
 run_cmd step "$WITH_SCRIPT"
 report off "workflow: a pull request that rewrites the base's held list is turned off"
+
+# A new base arrives as the event edited, and so does a new title or text. GitHub
+# reads a required check only from the newest run of its workflow, so a run of
+# auto-merge.yml for a new title would replace the gate's result, and a skipped
+# job counts as passed. So another workflow follows edited, and calls
+# auto-merge.yml only for a new base.
+BASE_WF="$ROOT/.github/workflows/auto-merge-base-change.yml"
+# same <want> <got> <description>
+same() {
+  if [ "$1" = "$2" ]; then
+    echo "ok   - $3"
+  else
+    printf 'FAIL - %s\n  want: %s\n  got:  %s\n' "$3" "$1" "$2"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+# part <file> <first line>: the lines under <first line> that are indented more
+# than it, without comments and blank lines.
+part() {
+  awk -v first="$2" '
+    { line = $0; sub(/[ ]*#.*/, "", line); if (line == "") next; match(line, /^ */) }
+    on && RLENGTH <= depth { exit }
+    on { print line }
+    line == first { on = 1; depth = RLENGTH }' "$1" 2>/dev/null || true
+}
+same 0 "$(part "$WF" on: | grep -c edited || true)" "auto-merge.yml does not run on edited, so a new title leaves the required check alone"
+same 1 "$(part "$WF" on: | grep -cx '  workflow_call:' || true)" "auto-merge.yml can be called"
+same "  pull_request:
+    types: [edited]" "$(part "$BASE_WF" on:)" "auto-merge-base-change.yml runs on edited and nothing else"
+same "  decide:
+    name: Decide again for the new base
+    if: github.event.changes.base
+    concurrency:
+      group: $(sed -n 's/^name: //p' "$WF")-\${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+$(part "$WF" '    permissions:')
+    uses: \$/.github/workflows/auto-merge.yml" "$(part "$BASE_WF" jobs:)" \
+  "auto-merge-base-change.yml only calls auto-merge.yml, for a new base, in turn with its runs, and with the gate job's permissions"
+if grep -qF '"context": "Decide again for the new base' "$ROOT/.github/rulesets/main.json"; then
+  echo "FAIL - main.json does not require the job of auto-merge-base-change.yml, which a new title skips"
+  FAILURES=$((FAILURES + 1))
+else
+  echo "ok   - main.json does not require the job of auto-merge-base-change.yml, which a new title skips"
+fi
 
 # The ruleset requires only checks some workflow job reports, by name, and the
 # status crazy-diamond writes. The gate lets a major update and the owner's

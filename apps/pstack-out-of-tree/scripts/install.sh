@@ -20,8 +20,10 @@ Options:
                    (isolated to that wrapper repo; leaves non-wrapper repos untouched)
   --force          Replace existing non-symlink files and locally modified shims
                    (backing them up as *.bak)
-  --check-only     Only run pstack-claude's check-playbooks.mjs verification
-                   (exits 1 when it finds no checker or no playbooks to check)
+  --check-only     Only check the installed pstack-claude: run its
+                   check-playbooks.mjs, and look for project skill folders that
+                   the cleanliness check does not know (exits 1 when a check
+                   fails, or when it finds no checker or no playbooks to check)
   -h, --help       Show this help
 EOF
 }
@@ -392,14 +394,14 @@ verify_playbooks() {
   local checker="$1"
   if [[ -n "$WRAPPER_DIR" ]]; then
     if [[ -z "$(find "$WRAPPER_DIR/.agents/playbooks/" -maxdepth 1 -name '*.md' 2>/dev/null)" ]]; then
-      echo "FAIL: Nothing was checked: $WRAPPER_DIR/.agents/playbooks/ has no playbooks. Link them with: $SCRIPT_DIR/install.sh --wrapper $WRAPPER_DIR" >&2
+      echo "FAIL: No playbook was checked: $WRAPPER_DIR/.agents/playbooks/ has no playbooks. Link them with: $SCRIPT_DIR/install.sh --wrapper $WRAPPER_DIR" >&2
       return 1
     fi
     echo "Verifying wrapper playbooks with: $checker"
     node "$checker" "$WRAPPER_DIR"
   else
     local stage rc=0
-    stage="$(mktemp -d)"
+    stage="$(mktemp -d)" || return 1
     mkdir -p "$stage/.agents"
     ln -s "$REPO_ROOT/playbooks" "$stage/.agents/playbooks"
     echo "Verifying repo playbooks with: $checker"
@@ -407,6 +409,47 @@ verify_playbooks() {
     rm -rf "$stage"
     return "$rc"
   fi
+}
+
+# project_skill_folders <mapping file>: the project skill folders it names, one
+# per line, such as .grok/skills/. A path that starts with ~, $ or / is a
+# personal folder, and :// marks a URL.
+project_skill_folders() {
+  awk '{
+    n = split($0, word, "[][ \t`\"\047(),|]+")
+    for (i = 1; i <= n; i++) {
+      if (word[i] ~ /^[~$\/]/ || word[i] ~ /:\/\//) continue
+      if (!match(word[i], /(^|\/)\.[A-Za-z0-9][^\/]*(\/[^\/]+)*\/skills(\/|$)/)) continue
+      folder = substr(word[i], RSTART, RLENGTH)
+      sub(/^\//, "", folder); sub(/\/$/, "", folder)
+      print folder "/"
+    }
+  }' "$1" | LC_ALL=C sort -u
+}
+
+# Reads the mapping files of the harnesses in README.md's table, where
+# pstack-claude says which project folder its skills write to on each.
+verify_skill_folders() {
+  local refs="${1%/scripts/check-playbooks.mjs}/references" name file folder rc=0
+  # shellcheck source=lib/cleanliness.sh
+  . "$SCRIPT_DIR/lib/cleanliness.sh"
+  echo "Verifying the cleanliness check against the skill folders in: $refs"
+  for name in codex-tools agy-tools grok opencode-tools; do
+    file="$refs/$name.md"
+    if [[ ! -f "$file" ]]; then
+      echo "FAIL: $file was not found, so its skill folders were not checked. If pstack-claude renamed it, update verify_skill_folders in $SCRIPT_DIR/install.sh." >&2
+      rc=1
+      continue
+    fi
+    while IFS= read -r folder; do
+      if [[ ! "${folder}name/SKILL.md" =~ $CLEANLINESS_FORBIDDEN_REGEX ]]; then
+        echo "FAIL: $file names the project skill folder $folder, which the cleanliness check lets into the team repository. Add it to CLEANLINESS_FORBIDDEN_REGEX in $SCRIPT_DIR/lib/cleanliness.sh." >&2
+        rc=1
+      fi
+    done < <(project_skill_folders "$file")
+  done
+  [[ "$rc" -ne 0 ]] || echo "The cleanliness check knows every project skill folder this pstack names."
+  return "$rc"
 }
 
 if [[ -n "$WRAPPER_DIR" ]]; then
@@ -440,7 +483,12 @@ else
 fi
 
 CHECKER="$(find_check_playbooks || true)"
-if [[ -n "$CHECKER" ]]; then
+if [[ -n "$CHECKER" && "$CHECK_ONLY" == "1" ]]; then
+  CHECK_RC=0
+  verify_playbooks "$CHECKER" || CHECK_RC=$?
+  verify_skill_folders "$CHECKER" || CHECK_RC=1
+  exit "$CHECK_RC"
+elif [[ -n "$CHECKER" ]]; then
   verify_playbooks "$CHECKER"
 elif [[ "$CHECK_ONLY" == "1" ]]; then
   echo "FAIL: Nothing was checked: pstack-claude's check-playbooks.mjs was not found." >&2

@@ -51,6 +51,17 @@
                                                                   verifier artifact: {"questions": [...],
                                                                   "records": [...], "not_landed": [...]}; --dry-run
                                                                   only checks it and prints the questions
+    state.py [--home DIR] left-suggestions --repo <OWNER/REPO> --pr <N>
+                                                                  prints the suggestions that nobody decided on a
+                                                                  merged PR: {"sha", "artifact", "suggestions":
+                                                                  [...]}, each with the open "question" that has it;
+                                                                  exit 1 when the PR is not merged or gh cannot tell
+    state.py [--home DIR] record-merged --repo <OWNER/REPO> --pr <N> --input-file <json> [--dry-run]
+                                                                  records all a worker decided about them,
+                                                                  {"questions": [...], "records": [...]}, opens the
+                                                                  issues, and prints "issues" and "not_opened", which
+                                                                  a later precheck opens; exit 1 as above; --dry-run
+                                                                  only checks it and prints the questions and issues
     state.py [--home DIR] needs-you --repo <OWNER/REPO> --pr <N> --comment-file <path>
                                                                   writes the open questions of the PR to the path and
                                                                   prints the arguments of their orca bot item set;
@@ -113,6 +124,7 @@ import cli_args
 import crazy_diamond
 import github
 import machine_gate
+import merged_suggestions
 import outlook
 import pr_holds
 import reply_leftovers
@@ -314,6 +326,9 @@ def done(cfg, state, writer, key, run=None, end_head_sha=None, moved=False):
     if run is not None and record.get("run") != run:
         print(f"run {run} is no longer the worker of {key}; its record stays as it is", file=sys.stderr)
         return 1
+    if moved and any(map(worker_queue.is_merged_event, record["events"])):
+        print(f"{key} is merged, so nobody's push stops its worker; nothing was changed, run it without --moved", file=sys.stderr)
+        return 1
     if run is not None and end_head_sha is None:
         workers[key] = worker_runs.without_report(record, state_files.utcnow())
         writer.write_workers(workers)
@@ -507,6 +522,12 @@ def run_command(argv):
             return hold(state, writer, target[0], target[1], delta)
     if cmd == "wait-checks":
         return wait_checks(args)
+    if cmd in ("left-suggestions", "record-merged"):
+        cfg = load_config(home)
+        state = state_files.State(cfg.state_dir)
+        if cmd == "left-suggestions":
+            return merged_suggestions.left_suggestions(cfg, state, args)
+        return merged_suggestions.record_merged(home, cfg, state, args)
     state = state_files.State(crazy_diamond.resolve_state_dir(home))
     if cmd == "claim" and not args:
         return claim(state)

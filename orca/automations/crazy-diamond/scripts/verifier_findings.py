@@ -78,6 +78,11 @@ def finding_detail(item):
     }
 
 
+def artifact_name(repo, number, sha):
+    owner, _, name = repo.partition("/")
+    return f"{owner}__{name}__{number}__{sha}.json"
+
+
 def load_verifier_artifact(artifacts_dir, repo, number, sha):
     """Reads the verifier artifact of that commit. Returns its (file name, JSON object), or None."""
     if "/" not in repo:
@@ -89,7 +94,7 @@ def load_verifier_artifact(artifacts_dir, repo, number, sha):
         print(f"warning: skipping verifier artifact lookup with unsafe PR identifier: {repo}#{number}@{sha}",
               file=sys.stderr)
         return None
-    filename = f"{owner}__{repo_name}__{number}__{sha}.json"
+    filename = artifact_name(repo, number, sha)
     candidate = os.path.join(artifacts_dir, filename)
     if not os.path.lexists(candidate):
         return None

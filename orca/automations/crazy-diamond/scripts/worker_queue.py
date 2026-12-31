@@ -3,6 +3,7 @@ It changes the records it is given and writes no file. Python standard library o
 """
 from __future__ import annotations
 
+import crazy_diamond
 import model
 import round_counts
 import worker_runs
@@ -13,8 +14,18 @@ QUEUED, RUNNING, MOVED = "queued", "running", "moved"
 
 
 def live_workers(workers, seen_prs):
-    """{key: record} of workers whose PR is still open (in seen.json)."""
-    return {k: r for k, r in workers.items() if k in seen_prs}
+    """{key: record} of workers whose PR is still open (in seen.json), or that sort the suggestions left on a merged one.
+    Nothing else is left to do on a merged PR."""
+    live = {}
+    for key, record in workers.items():
+        events = record["events"] if key in seen_prs else [e for e in record["events"] if is_merged_event(e)]
+        if key in seen_prs or events:
+            live[key] = dict(record, events=events)
+    return live
+
+
+def is_merged_event(event):
+    return event["action"] == crazy_diamond.OPEN_ISSUES
 
 
 def has_event(record, ev):

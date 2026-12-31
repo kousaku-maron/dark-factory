@@ -1007,6 +1007,69 @@ class Baseline(BotHome):
         self.assertEqual((self.tasks(F), self.tasks(G)), ({body(F): "bundled"}, {body(G): "baseline"}))
 
 
+class NoAssignee(BotHome):
+    """The owner takes notion.assignee_user_id out of the config. A and E are the owner's, C is another's, and F nobody's."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_fixture(dict(self.fx, rows=[row(A), row(B, status="Done"), row(C, assignees=(OTHER,)), row(E),
+                                               row(F, assignees=())]))
+
+    def without_assignee(self, **notion):
+        cfg = base_config()
+        del cfg["notion"]["assignee_user_id"]
+        cfg["notion"].update(notion)
+        self.write_config(cfg)
+
+    def triaged(self):
+        self.assertEqual(self.precheck().returncode, 0)
+        return [e["ticket"]["id"] for e in self.state_file("pending.json")["triage"]]
+
+    def test_every_ticket_that_passes_the_other_conditions_is_taken(self):
+        self.without_assignee()
+        self.assertEqual(self.triaged(), [A, C, E, F])
+
+    def test_an_empty_id_is_none_and_the_property_is_not_read(self):
+        self.without_assignee(assignee_user_id="", assignee_property="Gone")
+        self.assertEqual(self.triaged(), [A, C, E, F])
+
+    def test_without_an_excluded_status_nothing_is_left_out(self):
+        self.without_assignee(exclude_statuses=[])
+        self.assertEqual(self.triaged(), [A, B, C, E, F])
+        [query] = self.calls("notion.query-data-sources")[-1:]
+        self.assertNotIn("filter", query["arguments"]["data"])
+
+    def test_include_and_exclude_still_hold(self):
+        self.edit_rows(**{C: {"props": {"Priority": "High"}}, F: {"props": {"Priority": "Low"}}})
+        self.without_assignee(include={"Priority": ["High", "Low"]}, exclude={"Priority": ["Low"]})
+        self.assertEqual(self.triaged(), [C])
+
+    def test_a_running_bot_that_records_the_baseline_first_starts_on_no_old_ticket(self):
+        self.precheck()
+        self.agent_run()
+        self.start(), self.start()
+        before = self.tasks(A)
+        self.without_assignee()
+        self.assertIn("recorded 2 tickets", self.baseline().stdout)
+        self.assertEqual((self.tasks(C), self.tasks(F), self.tasks(A)),
+                         ({body(C): "baseline"}, {body(F): "baseline"}, before))
+        self.assertEqual(self.precheck().returncode, 1, "the workers are told of no change")
+        with open(self.fixture) as f:
+            fx = json.load(f)
+        self.write_fixture(dict(fx, rows=fx["rows"] + [row(G, assignees=(OTHER,))]))
+        self.assertEqual(self.triaged(), [G])
+
+    def test_open_work_of_a_ticket_that_left_the_owner_goes_on_unless_it_is_stopped(self):
+        self.assertEqual(self.triaged(), [A, E])
+        self.edit_rows(**{A: {"assignees": [OTHER]}, E: {"assignees": [OTHER]}})
+        self.ok("release", self.ok("claim")["generated_at"])
+        self.assertEqual(self.precheck().returncode, 1)
+        self.without_assignee()
+        self.baseline()
+        self.ok("stop-task", body(E), "somebody else does it")
+        self.assertEqual(self.triaged(), [A])
+
+
 class PropertyFilters(BotHome):
     def setUp(self):
         super().setUp()
@@ -1115,10 +1178,16 @@ class Stops(BotHome):
     def test_missing_config_key(self):
         cfg = base_config()
         del cfg["repository"]
-        del cfg["notion"]["assignee_user_id"]
+        del cfg["notion"]["title_property"]
         self.write_config(cfg)
         stop = self.assert_stop(10, "config", "repository: missing")
-        self.assertIn("notion.assignee_user_id: missing", stop["message"])
+        self.assertIn("notion.title_property: missing", stop["message"])
+
+    def test_an_assignee_needs_the_name_of_its_property(self):
+        cfg = base_config()
+        del cfg["notion"]["assignee_property"]
+        self.write_config(cfg)
+        self.assert_stop(10, "config", "notion.assignee_property: missing")
 
     def test_an_unknown_key_is_named(self):
         cfg = base_config()

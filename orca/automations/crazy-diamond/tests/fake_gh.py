@@ -22,9 +22,8 @@ has an "author"), "closed" (the same for closed PRs, which the search does not f
 "no_older" (true: GitHub does not give the older ones), "older_after" (a file without which it does not give them), "refuse_statuses" ({"o/r": what gh prints when it does not write
 a status there}), "gone" (heads GitHub no longer has), "omit" (PR keys the search leaves out), "issue_count", "states" ({"o/r#N": "OPEN"|"MERGED"|"CLOSED"}),
 "teams" ({"org/team": [member logins]}; a team not listed does not exist), "visibility" ({"o/r": "PUBLIC"|...}; a repository not listed is PRIVATE), "merged" ({"o/r#N": the PR node that is read
-once "states" has the PR closed}), "issues" ({"o/r": [issue nodes]}), "issue_page" (how many issues one answer has), "public_after_issues" (true: every repository is
-public once the issues were read),
-"issue_post" ({"lands": whether the issue is there all the same, "exit", "stderr"}, for the POST of an issue only), and "fail"
+once "states" has the PR closed, of which an answer has the fields that were asked for}), "issues" ({"o/r": [issue nodes]}), "issue_page" (how many issues one answer has),
+"issue_post" ({"lands": whether the issue is there all the same, "exit", "stderr", "title"?: only for an issue with this title}, for the POST of an issue only), and "fail"
 ({"exit", "stdout"?, "stderr"?}, returned for every call), "fail_put" (the same, for PUT calls only), or "fail_visibility"
 (the same, for the query for the visibility only). Each call is appended to the log. What replies.py reads and writes is in fake_reviews.py.
 """
@@ -108,12 +107,15 @@ def merged_pr(fx, query):
     start = int(after[1]) if after else 0
     end = start + fx.get("issue_page", PAGE_SIZE)
     return {"merged": {
-        "pullRequest": {**fx["merged"][f"{repo}#{number}"], "state": fx["states"][f"{repo}#{number}"]},
+        "pullRequest": {"mergedAt": fx["merged"][f"{repo}#{number}"]["mergedAt"]},
         "issues": {"nodes": issues[start:end], "pageInfo": {"hasNextPage": end < len(issues), "endCursor": str(end)}}}}
 
 
 def open_issue(fx, repo, fields):
-    answer, issues = fx.get("issue_post", {}), fx.setdefault("issues", {}).setdefault(repo, [])
+    answer = fx.get("issue_post", {})
+    if answer.get("title", fields["title"]) != fields["title"]:
+        answer = {}
+    issues = fx.setdefault("issues", {}).setdefault(repo, [])
     url = f"https://github.com/{repo}/issues/{1000 + len(issues)}"
     if answer.get("lands", True):
         issues.append({"url": url, "title": fields["title"], "body": fields["body"], "viewerDidAuthor": True,
@@ -184,8 +186,6 @@ def main(argv):
         return 0
 
     if "\n    issues(first:" in query:
-        if fx.get("public_after_issues"):
-            save({**fx, "visibility": dict.fromkeys(fx["repos"], "PUBLIC")})
         print(json.dumps({"data": merged_pr(fx, query)}))
         return 0
 
@@ -262,7 +262,9 @@ def main(argv):
         else:
             number = re.search(rf"{alias}: repository\([^)]*\) {{ pullRequest\(number: (\d+)\)", query).group(1)
             state = fx.get("states", {}).get(f"{repo}#{number}")
-            data[alias] = {"pullRequest": {"state": state} if state else None}
+            asked = re.search(rf"{alias}: repository[^\n]*", query)[0]
+            node = {k: v for k, v in fx.get("merged", {}).get(f"{repo}#{number}", {}).items() if re.search(rf"\b{k}\b", asked)}
+            data[alias] = {"pullRequest": {**node, "state": state} if state else None}
             if state and re.search(rf"{alias}: [^\n]* reviews\(states: PENDING", query):
                 data[alias]["pullRequest"]["reviews"] = fake_reviews.pending_reviews()
             if not state:

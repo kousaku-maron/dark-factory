@@ -1,6 +1,7 @@
-"""Reads the owner's tickets from Notion into the ledger it is given. Writes no file.
+"""Reads the tickets from Notion into the ledger it is given: those of the configured assignee, or, without one, of
+everybody. Writes no file.
 
-Detection reads the whole list of the owner's tickets every run, with each ticket's last_edited_time column.
+Detection reads the whole list of these tickets every run, with each ticket's last_edited_time column.
 Only a ticket that is new, or whose edit time differs from the one recorded, has its body read; an edit time
 that equals the one recorded right after aerosmith's own append is skipped. A body is judged changed by its
 fingerprint (the body without aerosmith's own sections, and the URL properties), so a status or assignee edit
@@ -48,6 +49,8 @@ def check_schema(cfg, properties):
     problems = []
     for key, want in REQUIRED_TYPES:
         name = getattr(cfg, key)
+        if not name:
+            continue  # the assignee, which is optional
         got = properties.get(name)
         if got is None:
             problems.append(f"notion.{key} {name!r} is not a property of the data source "
@@ -162,11 +165,13 @@ def changed_tickets(cfg, ledger, now_seen, fetched):
         else:
             ticket = now[0]
             record["gone"] = False
-            was_assigned = cfg.assignee_user_id.replace("-", "") in {a.replace("-", "") for a in before["assignees"]}
-            if was_assigned and not is_assigned(cfg, ticket):
-                reasons.append("assignee removed")
-            elif list(ticket.assignees) != before["assignees"]:
-                reasons.append("assignees changed")
+            if cfg.assignee_user_id:
+                assignee = cfg.assignee_user_id.replace("-", "")
+                was_assigned = assignee in {a.replace("-", "") for a in before["assignees"]}
+                if was_assigned and not is_assigned(cfg, ticket):
+                    reasons.append("assignee removed")
+                elif list(ticket.assignees) != before["assignees"]:
+                    reasons.append("assignees changed")
             if ticket.status != before["status"]:
                 reasons.append(f"status is now {ticket.status}" if ticket.status in cfg.exclude_statuses
                                else "status changed")

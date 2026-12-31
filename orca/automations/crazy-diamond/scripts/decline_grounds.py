@@ -16,38 +16,60 @@ from record_fields import TriageError, as_count, as_line, as_list, as_object, as
 NOT_WRONG, LEAVES_NO_TRACE = "not_wrong", "leaves_no_trace"
 SIDES = ("users", "operators", "other_code")
 KEYS = {
-    NOT_WRONG: ("step", "seen", *SIDES, "team_rules", "fix_places"),
+    NOT_WRONG: ("step", "seen", *SIDES, "team_rules"),
     LEAVES_NO_TRACE: ("step", "seen", "returns", "run"),
 }
+FIX_PLACES, NO_TRACE_YET, BY_RELEASE = "fix_places", "no_trace_yet", "by_release"
 RUN_KEYS = ("command", "wrong", "right")
 OUTPUT_FILE = "output_file"
 MIN_LINE = 10
 FILE_RE = re.compile(r"\S*[^\s./][./][^\s./]\S*|\.\S+")
 
 
-def _shape(raw, where, run_keys):
+def _before_merge(step, returns):
+    return ((*KEYS[step], FIX_PLACES) if step == NOT_WRONG else KEYS[step]), ()
+
+
+def _after_merge(step, returns):
+    """The merged code runs already. So it is late to compare a fix now with one later, and a mistake that ends with a
+    release may have left its trace."""
+    return ((*KEYS[step], NO_TRACE_YET) if returns == BY_RELEASE else KEYS[step]), ()
+
+
+def _saved(step, returns):
+    return KEYS[step], (FIX_PLACES,) if step == NOT_WRONG else (NO_TRACE_YET,) if returns == BY_RELEASE else ()
+
+
+def _shape(raw, where, run_keys, keys_of):
+    """The grounds in their shape. keys_of(step, returns) gives (the keys they need, those they may have)."""
     if not isinstance(raw, dict):
         raise TriageError(f"{where}: must be an object")
     step = raw.get("step")
     if step not in tuple(KEYS):
         raise TriageError(f"{where}.step: must be one of {', '.join(KEYS)}, got {step!r}")
-    as_object(raw, where, KEYS[step])
+    returns = raw.get("returns") if step == LEAVES_NO_TRACE else None
+    as_object(raw, where, *keys_of(step, returns))
     grounds = {"step": step, "seen": as_line(raw["seen"], f"{where}.seen")}
     if step == NOT_WRONG:
-        places = as_object(raw["fix_places"], f"{where}.fix_places", ("now", "later", "why"))
+        places = {}
+        if FIX_PLACES in raw:
+            places = as_object(raw[FIX_PLACES], f"{where}.fix_places", ("now", "later", "why"))
+            places = {FIX_PLACES: {**{key: as_count(places[key], f"{where}.fix_places.{key}") for key in ("now", "later")},
+                                   "why": as_line(places["why"], f"{where}.fix_places.why")}}
         return {
             **grounds,
             **{key: as_line(raw[key], f"{where}.{key}") for key in SIDES},
             "team_rules": [as_line(rule, f"{where}.team_rules[{i}]")
                            for i, rule in enumerate(as_list(raw["team_rules"], f"{where}.team_rules", 1))],
-            "fix_places": {**{key: as_count(places[key], f"{where}.fix_places.{key}") for key in ("now", "later")},
-                           "why": as_line(places["why"], f"{where}.fix_places.why")},
+            **places,
         }
-    if raw["returns"] not in verification_text.DECLINE_RETURNS:
+    if returns not in verification_text.DECLINE_RETURNS:
         raise TriageError(f"{where}.returns: must be one of {', '.join(verification_text.DECLINE_RETURNS)}, "
-                          f"got {raw['returns']!r}")
+                          f"got {returns!r}")
     run = as_object(raw["run"], f"{where}.run", run_keys)
-    return {**grounds, "returns": raw["returns"],
+    if NO_TRACE_YET in raw:
+        grounds[NO_TRACE_YET] = as_line(raw[NO_TRACE_YET], f"{where}.{NO_TRACE_YET}")
+    return {**grounds, "returns": returns,
             "run": {key: (as_line if key in ("wrong", "right") else as_text)(run[key], f"{where}.run.{key}")
                     for key in run_keys}}
 
@@ -73,16 +95,17 @@ def _run_problems(run, path, where):
 
 
 def _problems(grounds, where, reason):
-    lines = {key: grounds[key] for key in ("seen", *SIDES) if key in grounds}
+    lines = {key: grounds[key] for key in ("seen", *SIDES, NO_TRACE_YET) if key in grounds}
     problems = [too_long(grounds["seen"], f"{where}.seen", "the record's detail")]
     if grounds["step"] == NOT_WRONG:
-        places = grounds["fix_places"]
-        lines["fix_places.why"] = places["why"]
+        places = grounds.get(FIX_PLACES)
+        if places:
+            lines["fix_places.why"] = places["why"]
         problems += [f"{where}.team_rules[{i}]: must be the path of a file of rules you read, got {rule!r}"
                      for i, rule in enumerate(grounds["team_rules"]) if not FILE_RE.fullmatch(rule)]
         if len(set(grounds["team_rules"])) < len(grounds["team_rules"]):
             problems.append(f"{where}.team_rules: names a file twice")
-        if places["later"] > places["now"]:
+        if places and places["later"] > places["now"]:
             problems.append(f"{where}.fix_places: a later fix touches more places ({places['later']}) than one now "
                             f"({places['now']}), so step 1 does not allow the decline; go to step 3")
     problems += [f"{where}.{key}: at least {MIN_LINE} characters, got {len(text)}; say what you read or saw"
@@ -111,21 +134,25 @@ def parse_saved(raw, disposition, actor):
         return None
     if not _takes_grounds(disposition, actor):
         raise _misplaced("grounds", disposition, actor)
-    return _shape(raw, "grounds", RUN_KEYS)
+    return _shape(raw, "grounds", RUN_KEYS, _saved)
 
 
-def parse_given(raw, where, disposition, actor, reason):
-    """The grounds to save with a record that a command makes, or None when the record needs none. Raises TriageError
-    with every problem of well-formed grounds."""
+def parse_given(raw, where, disposition, actor, reason, *, after_merge=False):
+    """The grounds to save with a record that a command makes, or None when the record needs none. after_merge is for a
+    record about a merged PR. Raises TriageError with every problem of well-formed grounds."""
+    keys_of = _after_merge if after_merge else _before_merge
     if not _takes_grounds(disposition, actor):
         if raw is None:
             return None
         raise _misplaced(where, disposition, actor)
     if raw is None:
-        shapes = " or ".join(f"{{{', '.join(keys)}}} with step {step}" for step, keys in KEYS.items())
+        shapes = " or ".join(f"{{{', '.join(keys_of(step, None)[0])}}} with step {step}" for step in KEYS)
+        instead = (f"With returns {BY_RELEASE} they need {NO_TRACE_YET} too. Without them, make it an issue or ask the "
+                   "owner with a question" if after_merge else
+                   "Without them, and for a blocking finding, fix it or ask the owner with a question")
         raise TriageError(f"{where}: a worker's wontfix needs the step that allows it and its evidence: {shapes}. "
-                          "Without them, and for a blocking finding, fix it or ask the owner with a question")
-    grounds = _shape(raw, where, (*RUN_KEYS, OUTPUT_FILE))
+                          f"{instead}")
+    grounds = _shape(raw, where, (*RUN_KEYS, OUTPUT_FILE), keys_of)
     problems = _problems(grounds, where, reason)
     if grounds["step"] == LEAVES_NO_TRACE:
         output_file = grounds["run"].pop(OUTPUT_FILE)

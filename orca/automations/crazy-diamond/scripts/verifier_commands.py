@@ -103,6 +103,8 @@ def record_triage(home, state, args, report_to, verifier_artifacts_dir):
         if opts["--disposition"] == verifier_triage.NEEDS_HUMAN:
             raise ValueError(f"--disposition {verifier_triage.NEEDS_HUMAN} needs a question the owner can answer: "
                              f"use record-round with the finding in a question\n{RECORD_ROUND_USAGE}")
+        if opts["--disposition"] in verifier_triage.AFTER_MERGE:
+            raise ValueError(f"--disposition {opts['--disposition']} is only for a merged PR: use record-merged")
         too_long = record_fields.too_long(opts["--reason"], "--reason", "--detail")
         if too_long:
             raise ValueError(too_long)
@@ -166,6 +168,17 @@ def record_triage(home, state, args, report_to, verifier_artifacts_dir):
     return emit_published(state, recorded, report_to, logs, recorded, verifier_artifacts_dir)
 
 
+def save_round(writer, state, report_to, asked, recorded, written):
+    """Saves what plan_lines gave. written is the record whose commit gets the report, or None without records."""
+    if written:
+        queue_page(report_to, writer, state, written)
+    # A run that dies in between leaves questions without records, which the next round asks again.
+    if asked:
+        writer.append_questions(asked)
+    if recorded:
+        writer.append_triage(recorded)
+
+
 def record_round(home, state, args, report_to, verifier_artifacts_dir):
     dry_run = "--dry-run" in args
     try:
@@ -184,13 +197,7 @@ def record_round(home, state, args, report_to, verifier_artifacts_dir):
             # The report goes on the commit of a fix, when there is one.
             written = next((e for e in reversed(recorded) if e["disposition"] == "fixed"), recorded[-1] if recorded else None)
             if not dry_run:
-                if written:
-                    queue_page(report_to, writer, state, written)
-                # A run that dies in between leaves questions without records, which the next round asks again.
-                if asked:
-                    writer.append_questions(asked)
-                if recorded:
-                    writer.append_triage(recorded)
+                save_round(writer, state, report_to, asked, recorded, written)
     except record_fields.TriageError as e:
         return cli_args.usage_exit(f"invalid round, nothing was recorded: {e}")
 
