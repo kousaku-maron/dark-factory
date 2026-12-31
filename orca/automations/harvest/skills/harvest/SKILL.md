@@ -1,7 +1,6 @@
 ---
 name: harvest
-description: トラッカーのチケットと GitHub の issue・PR のずれ（チケットがない、ステータスが合わない、リンクがない）を受け取り、AI で結びつけを試してからオーナーに知らせ、オーナーが選んだフックのスキルを動かす。Orca Bot の Automation が起こしたときに使う。
-disable-model-invocation: true
+description: トラッカーのチケットと GitHub の issue・PR のずれ（チケットがない、ステータスが合わない、リンクがない）を受け取り、AI で結びつけを試してからオーナーに知らせ、オーナーが選んだフックのスキルを動かす。Orca Bot の Automation か、`dark-factory job next` の出力がこのスキルを名指ししたときだけ使う。それ以外では、自分の判断で始めない。
 ---
 
 # harvest
