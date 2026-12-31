@@ -128,3 +128,36 @@ test "only the jobs of the bot that asks, and why they start" {
     let found = plan(boxes, [], .Some("bot:abc"), AT_NOON, mut line)
     assert found[0].verdict is .Start(why) && why == "priority 1, ready for 10 min, 14.2 GB of memory free, 1 worker expected"
 }
+
+/// Whether the server leaves the line for room as it is, with a place of ours in it, when crazy-diamond last said this.
+priv fn keeps_place(read: StationJobs, handed: Vec<Handed>) -> bool {
+    let turn = Turn.empty()
+    turn.waiting.insert("dark-factory", Waiting { since: AT_NOON.to_f64() - 1200.0, asked: AT_NOON.to_f64() - 400.0 })
+    let boxes: Vec<BoxView> = [box_of("my-app", [read.clone()])]
+    let line = Line.of(turn, roomy(1.0), boxes, handed, AT_NOON.to_f64())
+    let _ = plan(boxes, handed, .None, AT_NOON, mut line)
+    line.left(.Server).is_none()
+}
+
+test "an old answer keeps the place in the line for room only when nothing else stops the job" {
+    let old = read_of(.CrazyDiamond, [fix_of_pr(41)])
+    old.read_at_seconds = AT_NOON - 400
+    assert keeps_place(old, [])
+    assert !keeps_place(old, [handed_job(fix_of_pr(41), .CrazyDiamond, 130, .Taken)])
+    assert !keeps_place(old, [handed_job(fix_of_pr(9), .CrazyDiamond, 130, .Taken)])
+    // The worker that a bot has yet to start would wait behind our place.
+    assert !keeps_place(old, [handed_job(verify_of_pr(9), .MoodyBlues, 130, .Taken)])
+    assert keeps_place(old, [handed_job(verify_of_pr(9), .MoodyBlues, 130, .Started { at_seconds: AT_NOON - 60 })])
+    let full = old.clone()
+    full.max_workers = 0
+    assert !keeps_place(full, [])
+    let failed = old.clone()
+    failed.failure = .Some(a_failure(.None))
+    assert !keeps_place(failed, [])
+    let without: Vec<Vec<Job>> = [[], [tell()], [as_state(fix_of_pr(41), .Blocked)], [on_top_of(fix_of_pr(41), [40]), as_state(fix_of_pr(40), .Running)]]
+    for jobs in without {
+        let other = read_of(.CrazyDiamond, jobs)
+        other.read_at_seconds = AT_NOON - 400
+        assert !keeps_place(other, [])
+    }
+}
