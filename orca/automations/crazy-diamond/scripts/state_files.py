@@ -24,7 +24,7 @@ FILE_NAMES = {
     "outlook": "outlook.json",
     "replies": "replies.json",
     "reply_notices": "reply-notices.json",
-    "suggestion_issues": "suggestion-issues.json",
+    "issues": "issues.json",
 }
 FILES = tuple(FILE_NAMES)
 

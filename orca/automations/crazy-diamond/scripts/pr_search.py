@@ -43,6 +43,10 @@ PR_FIELDS = f"""
       reviews(last: {MAX_REVIEWS}) {{ {OLDER} nodes {{ {TALK["reviews"]} }} }}
       reviewThreads(last: {MAX_THREADS}) {{ {OLDER} nodes {{ {TALK["reviewThreads"]} }} }}"""
 
+# What model.parse_pr and merged_suggestions.events read of a merged PR
+MERGED_FIELDS = ("number url title isDraft isCrossRepository headRefName headRefOid baseRefName "
+                 "repository { nameWithOwner } labels(first: 20) { nodes { name } } mergeCommit { oid }")
+
 
 def split_repo(repo):
     owner, name = repo.split("/", 1)
@@ -112,8 +116,8 @@ def complete_talk(pr_nodes, stop_at):
 
 def confirm_missing(cfg, seen_prs, new_seen, with_replies):
     """Adds to new_seen the PRs the search missed that are still open; prints the ones that closed. Returns ({key: node, or
-    None when it cannot be read} of the PRs in with_replies, each with the viewer's pending review, the keys of the PRs
-    that were merged)."""
+    None when it cannot be read} of the PRs in with_replies, each with the viewer's pending review, the nodes of the PRs
+    that were merged, with MERGED_FIELDS)."""
     missing = [k for k in seen_prs if k not in new_seen]
     asked = []
     for key in [*missing, *sorted(with_replies - set(missing))]:
@@ -124,8 +128,13 @@ def confirm_missing(cfg, seen_prs, new_seen, with_replies):
             print(f"dropped: {key} (its repository is no longer configured)")
     if not asked:
         return {}, []
+
+    def wanted(key):
+        return " ".join(["state", *([MERGED_FIELDS] if key in missing else []),
+                         *([reply_leftovers.FIELDS] if key in with_replies else [])])
+
     fields = "".join(f'\n  p{i}: repository(owner: "{split_repo(repo)[0]}", name: "{split_repo(repo)[1]}") '
-                     f"{{ pullRequest(number: {n}) {{ state{' ' + reply_leftovers.FIELDS if key in with_replies else ''} }} }}"
+                     f"{{ pullRequest(number: {n}) {{ {wanted(key)} }} }}"
                      for i, (key, repo, n) in enumerate(asked))
     data = github.graphql(f"query {{{fields}\n}}", missing_ok=True)
     pulls = {key: (data.get(f"p{i}") or {}).get("pullRequest") for i, (key, _, _) in enumerate(asked)}
@@ -137,5 +146,5 @@ def confirm_missing(cfg, seen_prs, new_seen, with_replies):
             new_seen[key] = seen_prs[key]
         else:
             print(f"closed: {key}")
-    merged = [key for key in missing if (pulls.get(key) or {}).get("state") == "MERGED"]
+    merged = [pulls[key] for key in missing if (pulls.get(key) or {}).get("state") == "MERGED"]
     return {key: pull for key, pull in pulls.items() if key in with_replies}, merged

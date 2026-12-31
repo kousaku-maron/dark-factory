@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import decline_grounds
 import follow_up_item
-from record_fields import TriageError
+from record_fields import TriageError, as_line, as_object, as_text
 from verifier_log import (
     BLOCKING, FINGERPRINT_RE, SUGGESTION, check_log_head, check_log_source, read_jsonl, safe_path_part,
 )
@@ -15,9 +15,12 @@ FIXED = "fixed"
 NEEDS_HUMAN = "needs_human"  # state.py record-round's: the finding is in a question to the owner
 NOT_TRIAGED = "not_triaged"  # the precheck's: no worker looked at the suggestion, and the reason says why
 FOLLOW_UP = "follow_up"  # the owner's: another PR fixes the finding, and an Orca item holds the work
+ISSUE = "issue"  # after the merge: the suggestion gets an issue of its own, with the title and body in the record
+ALREADY_FIXED = "already_fixed"  # after the merge: the code no longer behaves as the suggestion says
+AFTER_MERGE = (ISSUE, ALREADY_FIXED)  # only state.py record-merged records these
 SUPPRESSING_DISPOSITIONS = ("wontfix", "false_positive", FOLLOW_UP)
 PRECHECK = "precheck"
-DISPOSITIONS = (FIXED, NEEDS_HUMAN, "wontfix", "false_positive", FOLLOW_UP, NOT_TRIAGED)
+DISPOSITIONS = (FIXED, NEEDS_HUMAN, "wontfix", "false_positive", FOLLOW_UP, NOT_TRIAGED, *AFTER_MERGE)
 ACTORS = ("worker", "owner", PRECHECK)
 REQUIRED_KEYS = (
     "schema_version",
@@ -80,6 +83,15 @@ def validate_entry(raw):
         raise TriageError(f"disposition {disposition!r} requires actor 'owner' unless the verifier artifact of "
                           f"target_sha has the finding as a suggestion, got {actor!r}")
 
+    if disposition in AFTER_MERGE and (actor, severity, raw["commit_sha"]) != ("worker", SUGGESTION, None):
+        raise TriageError(f"disposition {disposition!r} is for a worker's record of a {SUGGESTION} without a commit")
+    issue = raw.get("issue")
+    if (disposition == ISSUE) != (issue is not None):
+        raise TriageError(f"disposition {ISSUE!r} and an issue only go together, got {disposition!r} and {issue!r}")
+    if issue is not None:
+        as_object(issue, "issue", ("title", "body"))
+        issue = {"title": as_line(issue["title"], "issue.title"), "body": as_text(issue["body"], "issue.body")}
+
     reason = raw["reason"]
     if not isinstance(reason, str) or not reason.strip():
         raise TriageError("reason must be a non-empty string")
@@ -109,6 +121,7 @@ def validate_entry(raw):
         "commit_sha": commit_sha,
         **({"detail": detail.strip()} if detail is not None else {}),
         **({"grounds": grounds} if grounds else {}),
+        **({"issue": issue} if issue else {}),
         **({"item": follow_up_item.parse_saved(item)} if item is not None else {}),
     }
 

@@ -166,8 +166,8 @@ SETTINGS = AutomationSettingsSpec(
         SettingFieldSpec(
             key="only_suggestions",
             label="提案だけが残った PR",
-            hint="fix は、提案も「対応: 検証指摘」のとおりに扱います。issue は worker を起こさず、マージされたら PR ごとに GitHub の "
-                 "issue を1件作ります。マージを止める指摘は、どちらでも直します。「検証結果の読み込み元」の設定も要ります。",
+            hint="fix は、提案も「対応: 検証指摘」のとおりに扱います。issue は、マージされるまで worker を起こさず、マージの後に "
+                 "worker が、直すべき提案を1件ずつ GitHub の issue にします。マージを止める指摘は、どちらでも直します。「検証結果の読み込み元」の設定も要ります。",
             group="general",
             field_type="enum",
             default=crazy_diamond.DEFAULT_ONLY_SUGGESTIONS,
