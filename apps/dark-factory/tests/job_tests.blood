@@ -100,3 +100,31 @@ test "what was read of another repository, bot, or station does not count" {
     let other_bot = Assignment { station: .Harvest, bot: Bot { id: "bot:other" } }
     assert BoxJobs.before(saved, other_bot, repository) == StationJobs.unread(other_bot)
 }
+
+test "an answer changes the jobs of its own station and bot only" {
+    let config = Config.parse("repository: OWNER/my-app\nbot: \"bot:abc\"\nstations:\n  crazy-diamond:\n  harvest:\n")?
+    let harvest = Assignment { station: .Harvest, bot: Bot { id: "bot:abc" } }
+    let saved: Option<BoxJobs> = .Some(BoxJobs { repository: HERE, stations: [read_of(.CrazyDiamond, [fix_of_pr(41)]), read_of(.Harvest, [tell()])] })
+    let other = fix_of_pr(7)
+    other.subject.repository = .Some("OWNER/other")
+
+    let answer = Answer { assignment: harvest.clone(), read_at_seconds: AT_NOON, scan: .Ok(Scan { max_workers: 2, jobs: [fix_of_pr(42), other] }) }
+    let box = BoxJobs.with(saved, config, answer)
+    assert box.stations[0] == read_of(.CrazyDiamond, [fix_of_pr(41)])
+    assert box.stations[1].jobs == [fix_of_pr(42)] && box.stations[1].read_at_seconds == AT_NOON
+    assert BoxJobs.with(.None, config, answer).stations[0].read_at_seconds == 0
+
+    answer.assignment.bot = Bot { id: "bot:other" }
+    assert BoxJobs.with(saved, config, answer).stations[1] == read_of(.Harvest, [tell()])
+}
+
+test "a station that failed keeps its last jobs, with the reason" {
+    let config = Config.parse("repository: OWNER/my-app\nbot: \"bot:abc\"\nstations:\n  harvest:\n")?
+    let harvest = Assignment { station: .Harvest, bot: Bot { id: "bot:abc" } }
+    let saved: Option<BoxJobs> = .Some(BoxJobs { repository: HERE, stations: [read_of(.Harvest, [tell()])] })
+    let failure = Failure { why: "x", fix: "y" }
+    let failed = BoxJobs.with(saved, config, Answer { assignment: harvest, read_at_seconds: AT_NOON, scan: .Err(failure.clone()) })
+    let kept = read_of(.Harvest, [tell()])
+    kept.failure = .Some(failure)
+    assert failed.stations == [kept]
+}
