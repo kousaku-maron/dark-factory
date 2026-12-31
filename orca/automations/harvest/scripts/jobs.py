@@ -3,7 +3,8 @@
 
     jobs.py [--home DIR] scan [--look]   does what a run of precheck.py does, also its writes to the tracker, and prints
                                          every job there is now, but leaves the events in untold.json and writes no
-                                         pending.json. --look writes nothing, and nothing to the tracker either
+                                         pending.json. The events of a drift go once a scan that read everything does not find it.
+                                         --look writes nothing, and nothing to the tracker either
     jobs.py [--home DIR] take <id>...    writes the pending.json that precheck.py would write for these jobs alone; exit 3
                                          and no change when one of them cannot start any more
 
@@ -131,6 +132,15 @@ def put_untold(writer, events, since):
     writer.write_untold({"events": events, "since": {e["key"]: since[e["key"]] for e in events}} if events else None)
 
 
+def still_true(events, result):
+    """The events of earlier runs without those of a drift that this run found gone. A run that did not read everything
+    finds none gone, and what a hook is told does not end with its drift."""
+    if not result.found["complete"]:
+        return events
+    there = {d.key for d in result.drifts}
+    return [e for e in events if e["key"] in there or e["kind"] in ("hook_due", "hook_outdated")]
+
+
 def read(home, cfg, state, look):
     mode = detection.DRY_RUN if look else detection.LIVE
     seen = harvest.read_json(state.seen)
@@ -146,16 +156,24 @@ def read(home, cfg, state, look):
             return []
         events, since = told(state, state.processing, state.pending)
         since = {**{e["key"]: result.now for e in fresh}, **since}
-        return open_cases(cfg, state, detection.told_again(events, fresh), since, result.new_seen, result.new_observed)
+        return open_cases(cfg, state, detection.told_again(still_true(events, result), fresh), since, result.new_seen,
+                          result.new_observed)
     with state_writer.locked(state) as writer:
         writer.write_last_run(result.last_run)
         if seen is None:
             detection.save_baseline(writer, result)
             return []
-        untold = harvest.read_json(state.untold) or {"events": [], "since": {}}
-        since = {**{e["key"]: result.now for e in fresh}, **untold["since"]}
-        detection.save(writer, result, detection.told_again(untold["events"], fresh),
-                       lambda events: put_untold(writer, events, since))
+        # an agent may have begun, or gone on after an hour, since this run looked: its batch stays as it is
+        agent_works = detection.at_hand(state) is not None
+        events, since = told(state) if agent_works else told(state, state.processing, state.pending)
+        events = detection.told_again(still_true(events, result), fresh)
+        since = {**{e["key"]: result.now for e in fresh}, **since}
+        detection.save(writer, result, events, lambda events: put_untold(writer, events, since))
+        if not events:
+            put_untold(writer, [], since)
+        if not agent_works:  # what is left of these two is in untold.json now
+            writer.write_pending(None)
+            writer.write_processing(None)
         return saved_cases(cfg, state)
 
 
