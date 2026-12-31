@@ -10,8 +10,8 @@ pending.json, and asks neither machine_gate.py nor how many workers run. While a
 saves nothing.
 
 take finds the work once more and writes pending.json with all changes of the PRs whose jobs it was given. What an agent run
-that died left there stays in it. chosen.json says which PRs `state.py next` may start; the next precheck that runs
-deletes it, and decides itself again.
+that died left there stays in it. chosen.json says which PRs `state.py next` may start, each once: a PR whose work comes
+back waits for another take. The next precheck that runs deletes it, and decides itself again.
 
     fix       a worker is to change the PR. ".../pr-41/more" is news for the worker that runs on it
     triage    a worker is to sort the suggestions left on a merged PR

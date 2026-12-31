@@ -575,7 +575,7 @@ python3 scripts/crazy-diamond/jobs.py --home . take <id>...  # この仕事の p
 
 - `scan` は precheck と同じものを読んで保存する。コミットステータスも書く。仕事になる変化は、hold の間と同じように、`take` まで記録しない。そのため、`scan` のたびにまた見つかる。
 - `take` は、もう始められない仕事が1つでもあれば、何も書かずに 3 で終わる。1つの PR の変化は全部まとめて渡す。PR の `tell` の仕事を渡すと、worker を待つ変化も一緒に渡る。その worker は、`fix` の仕事を渡すまで始まらない。
-- `chosen.json` は、`state.py next` が始めてよい PR を並べる。次に動いた precheck が消すので、Automation を有効に戻せば、基盤が止まったところから続く。
+- `chosen.json` は、`state.py next` が始めてよい PR を並べる。`next` は、worker を始めるときにその PR を外す。その worker が失われるか、ほかの人の push で止まると、PR はまた `ready` になり、次の `take` を待つ。次に動いた precheck が消すので、Automation を有効に戻せば、基盤が止まったところから続く。
 - precheck の停止と、Notion の列の間違いも仕事になる。それだけを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` と `columns.json` を見る。ほかの仕事と一緒に渡したときは、後の実行まで残る。
 - `automation-precheck.sh` が残すクラッシュの記録は、仕事にならない。`jobs.py` 自体がクラッシュすると、終了コード 1 で終わり、stderr に traceback が出る。
 
@@ -622,7 +622,7 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 | `holds.json` | `state.py hold` と `release`。期限が切れた hold は、オーナーに知らせたあと `ack-event` が外す | hold と、それぞれの終わりの時刻 |
 | `workers.json` | `state.py`。失われた worker と、ほかの人の push で止まった worker の PR は、precheck が待ち行列に戻す | worker のある PR ごとに1件。提案が残ったままマージされた PR も入る。`queued`、`running`、`moved`（ほかの人が push し、新しい head をまだどの precheck も読んでいない）のどれか、そのイベント、item、`run` と dispatch、`start_head_sha`、Orca に聞いた時刻、失われた worker、`moved` に続けて push で止まった worker |
 | `rounds.json` | `state.py` と precheck | PR ごとのバケット別 push 回数、`total`、`last_worker_head_sha`、`limit_notified`、未確定の `pending_round`、GitHub がまだ示していない push の `worker_push` |
-| `chosen.json` | `jobs.py`。precheck が消す | [基盤が決める](#仕事を始める時を基盤に任せる)間、`state.py next` が始めてよい PR。このファイルがなければ、始められる PR はどれも始めてよい |
+| `chosen.json` | `jobs.py`。`state.py next` が、始めた PR を外す。precheck が消す | [基盤が決める](#仕事を始める時を基盤に任せる)間、`state.py next` が1回ずつ始めてよい PR。このファイルがなければ、始められる PR はどれも始めてよい |
 | `pending.json` | precheck | 1回分のイベント。エージェントを待つ |
 | `processing.json` | `state.py claim`。残っているものは上書きしない。消すのは `state.py finish <generated_at>` で、受け取ったエージェントのものだけを消す。まだ終わっていないイベントがあれば消さない | エージェントが扱っているイベント。PR の待ち行列に入ったもの、または `state.py ack-event` でオーナーか実行中の worker に伝え終えたと記録したものに、`routed` が付く。worker が起動の途中でまだ伝えられないイベントは、伝えられるまで残る。落ちた実行の残りは、precheck が次の実行に渡す。そのため、伝えた直後に実行が落ちると、同じ知らせが2回届くことがある |
 | `stop.json` | precheck。伝えた印は `state.py ack-stop <since>` が、その `since` の停止だけに付ける | 止まった理由と、エージェントが伝えたかどうか |
