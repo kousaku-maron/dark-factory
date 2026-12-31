@@ -4,7 +4,7 @@
 
 > **English (`README.md`)** | [日本語 (`README.ja.md`)](./README.ja.md)
 
-An Automation in which an Orca Bot takes the work on the tickets assigned to you on a Notion kanban board and does it. Another bot can take the open issues of a GitHub repository instead ([Take issues from GitHub](#take-issues-from-github)); the rest of this page is about tickets.
+An Automation in which an Orca Bot takes the work on the tickets of a Notion kanban board, those assigned to you or [everybody's](#take-the-tickets-of-everybody), and does it. Another bot can take the open issues of a GitHub repository instead ([Take issues from GitHub](#take-issues-from-github)); the rest of this page is about tickets.
 
 Like the stand Aerosmith, whose carbon dioxide radar finds its targets, it finds the tickets that are yours.
 
@@ -42,7 +42,7 @@ When the pull request that caused the problem is your own draft, aerosmith adds 
 - A task with no goal yet waits (`awaiting_target`) while the agent asks you for it. Only that task waits.
 - The precheck follows each bundle's PR. When it merges, its tasks are merged. When it closes without merging, its tasks stop and the agent says so on the ticket's item; `state.py reopen-task <task>` opens one again.
 - A worker reports which tasks its PR holds. With a PR, the tasks it left out open again for a later bundle, and one that two workers did not finish stops. Without a PR, the bundle and its tasks stop, but those the report lists as left. A worker that did no work on a task (`left`, or `retarget` below) is not one of the two, but a task that three workers listed as left stops, until `state.py reopen-task` opens it again. A task the worker found under the wrong goal (`retarget` in the report) opens again with no goal, and the agent asks you for it.
-- A ticket that is no longer assigned to you, or is in a status in `notion.exclude_statuses`, is left alone. Its tasks are neither labeled nor routed.
+- A ticket that is no longer assigned to the person in `notion.assignee_user_id`, or is in a status in `notion.exclude_statuses`, is left alone. Its tasks are neither labeled nor routed.
 
 The precheck stores this in `state/aerosmith/state.json`, which the baseline creates.
 
@@ -154,7 +154,7 @@ After you check them, record the baseline.
 python3 scripts/aerosmith/precheck.py --home . --baseline
 ```
 
-The baseline records every matching ticket assigned to the owner now, with its body and the issues it names, as "do not process". The bot then works only on tickets that appear after it, and on issues added to any ticket after it.
+The baseline records every ticket that matches the config now, with its body and the issues it names, as "do not process". The bot then works only on tickets that appear after it, and on issues added to any ticket after it.
 
 - A baseline ticket's body and its issues at the baseline are never worked on. An issue added to it later is.
 - A ticket that `include` and `exclude` filtered out does not go into the baseline. If it matches the filters later, the bot picks it up as new.
@@ -202,12 +202,39 @@ An agent that dies after it told something and before it said so leaves it to th
 | `merge.draft`, `merge.review`, `merge.approved` | `auto`, `ask`, `ask` | Whether a new task joins the goal's open bundle, or the open goal PR, by itself (`auto`) or after you answer (`ask`), by its PR's state ([Adding to an open PR](#adding-to-an-open-pr)) |
 | `post_fix_comments` | `false` | When a bundle adds to a PR that was already open, comment on it once per issue it fixes, with a link to the lines that fix it and the reason. The run that opens a PR posts none |
 | `max_parallel_workers` | 2 | How many bundle workers run at once. While the limit is reached, bundles wait as queued and start oldest first on the next run after a worker finishes. `workers` in `pending.json` shows how many are running, how many are waiting, and how many have a free slot now, or 0 while they wait for room on the machine. The workers start one at a time |
+| `notion.assignee_user_id` | none | Take only the tickets assigned to this person, a Notion user ID. Needs `notion.assignee_property`, the name of the person property. Without it, the bot takes the tickets of everybody and nobody, and does not read `notion.assignee_property` ([Take the tickets of everybody](#take-the-tickets-of-everybody)) |
 | `notion.url_properties` | none | Properties whose values are read for issue URLs, besides the body |
 | `notion.include` | none | A list of values per property name. Picks up only tickets that have one of the listed values in every property given |
 | `notion.exclude` | none | A list of values per property name. Never picks up a ticket that has one of the listed values in any property given |
 | `worker_models` | none | Optional `default` mapping of agent ID to `model` and optional `effort` for bundle workers ([Worker models](#worker-models)) |
 
 In `include` and `exclude`, the value `""` means empty. For example, `Priority: [""]` under `exclude` skips tickets with no priority. When a property name is not in the data source, the precheck stops with exit code 12.
+
+### Take the tickets of everybody
+
+Without `notion.assignee_user_id`, the bot takes every ticket that passes `exclude_statuses`, `include`, and `exclude`. When you take the setting out of a bot that runs, first record the tickets there now, or it starts on all the old ones at once:
+
+1. Turn the Automation off, so that no precheck runs with the new config before the baseline.
+
+   ```bash
+   orca automations edit <id> --disabled
+   ```
+
+2. Take `assignee_user_id` out of the config, or empty it in Bot Config. `assignee_property` may stay.
+3. Record the tickets that the new config adds. When it prints `busy`, the agent is at work: run it again later.
+
+   ```bash
+   cd ~/.orca/bots/<bot>
+   python3 scripts/aerosmith/precheck.py --home . --baseline
+   ```
+
+4. Once it prints `baseline: recorded <N> tickets`, turn the Automation on.
+
+   ```bash
+   orca automations edit <id> --enabled
+   ```
+
+The baseline does not change a ticket that the bot already has. When it took a ticket before, and the ticket then left your hands with work open, that work goes on. To keep it from that, run `state.py stop-task <task> '<reason>'` before step 4; `state.py show` lists the tasks.
 
 `state.py next` starts a run of a bundle, and `state.py started` records the run's worker. The worker calls it too, before it does anything. A run that gets no worker in 15 minutes is given up, and the next precheck queues its bundle again. `started` takes one worker per run and refuses one of a run that was given up, and a refused worker changes nothing. `state.py done <bundle> --run <run> --report <file>` ends the run it names, and refuses a run that the bundle is no longer at, so that running it again never ends the run of a later worker.
 
@@ -310,7 +337,7 @@ Set `adapter` to an executable's path (relative to the bot's home is fine) to us
 |---|---|---|
 | `accounts` | none | `{"accounts": [{"name", "workspace"}]}` |
 | `schema` | none | `{"properties": {name: type}}` |
-| `query` | `{"edited_property"}` | `{"tickets": [ticket]}` (every one assigned to the owner and not in an excluded status; the precheck applies `include` and `exclude`) |
+| `query` | `{"edited_property"}` | `{"tickets": [ticket]}` (every one assigned to `notion.assignee_user_id`, if set, and not in an excluded status; the precheck applies `include` and `exclude`) |
 | `get` | `{"ids": [...]}` | `{"tickets": [ticket + "in_data_source"]}`; a missing page is `{"id", "missing": true}` |
 | `fetch` | `{"id"}` | `{"text"}` (the whole page) |
 | `bodies` | `{"ids": [...]}` | `{"bodies": {id: body}}` |

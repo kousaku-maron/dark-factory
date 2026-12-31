@@ -81,8 +81,9 @@ def filter_properties(cfg):
 
 
 def is_wanted(cfg, ticket):
-    """Assigned to the owner, not in an excluded status, and passing include/exclude."""
-    if cfg.assignee_user_id.replace("-", "") not in {a.replace("-", "") for a in ticket.assignees}:
+    """Assigned to the configured assignee, if there is one, not in an excluded status, and passing include/exclude."""
+    assignee = cfg.assignee_user_id.replace("-", "")
+    if assignee and assignee not in {a.replace("-", "") for a in ticket.assignees}:
         return False
     if ticket.status in cfg.exclude_statuses:
         return False

@@ -39,7 +39,7 @@ def append_markdown(heading, text, media):
 
 
 class Notion(NotionSession):
-    """aerosmith's view of the configured data source: tickets assigned to the owner."""
+    """aerosmith's view of the configured data source: the tickets of the configured assignee, or of everybody."""
 
     def __init__(self, home, cfg, server):
         super().__init__(server, cfg.link_name, cfg.data_source_id, ALLOWED_TOOLS)
@@ -63,16 +63,20 @@ class Notion(NotionSession):
 
     def query(self, edited_property):
         c = self.cfg
-        filters = [{"type": "property", "property": c.assignee_property, "propertyType": "person",
-                    "operator": "person_contains",
-                    "value": {"type": "exact", "value": f"user://{c.assignee_user_id}"}}]
+        filters = []
+        if c.assignee_user_id:
+            filters.append({"type": "property", "property": c.assignee_property, "propertyType": "person",
+                            "operator": "person_contains",
+                            "value": {"type": "exact", "value": f"user://{c.assignee_user_id}"}})
         for status in c.exclude_statuses:
             filters.append({"type": "property", "property": c.status_property, "propertyType": "status",
                             "operator": "status_is_not", "value": {"type": "is_option", "value": status}})
         data = {"mode": "rows", "data_source_url": f"collection://{c.data_source_id}", "limit": 100,
-                "filter_properties": [c.title_property, c.status_property, c.assignee_property, edited_property]
-                + list(c.url_properties) + notion_tickets.filter_properties(c),
-                "filter": {"type": "group", "operator": "and", "filters": filters}}
+                "filter_properties": [c.title_property, c.status_property, edited_property]
+                + ([c.assignee_property] if c.assignee_user_id else [])
+                + list(c.url_properties) + notion_tickets.filter_properties(c)}
+        if filters:
+            data["filter"] = {"type": "group", "operator": "and", "filters": filters}
         return {"tickets": [self.row_ticket(r, edited_property).to_dict() for r in self.query_rows(data)
                             if r.get("url")]}
 

@@ -1,6 +1,6 @@
 ---
 name: aerosmith
-description: Notion のカンバンでオーナーに割り当てられたチケットのタスク（チケット本文と、紐づいた issue）を受け取り、または設定したリポジトリの GitHub の issue を直接拾い、ラベルに従って作業束ごとに再現、修正、PR、チケット本文への追記まで進める。Orca Bot の Automation が起こしたときに使う。
+description: Notion のカンバンのチケットのタスク（チケット本文と、紐づいた issue）を受け取り、または設定したリポジトリの GitHub の issue を直接拾い、ラベルに従って作業束ごとに再現、修正、PR、チケット本文への追記まで進める。Orca Bot の Automation が起こしたときに使う。
 disable-model-invocation: true
 ---
 
@@ -120,7 +120,7 @@ For each ticket in `triage`, read the ticket as "Read a ticket" in [notion.md](n
 
 1. Check the stop conditions. If one holds, run `python3 S/state.py stop-task <task> '<reason>'`. Write nothing to Notion. Do not ask the owner about stopped tasks.
    - Someone else (the owner included) is already fixing it: an open PR, other than one of this bot's bundles, that fixes it.
-   - The owner is no longer assigned to the ticket, or the ticket is done or withdrawn.
+   - The ticket is done or withdrawn, or, when the config has `notion.assignee_user_id`, that person is no longer assigned to it.
    - An existing PR may fix it. In this case do not stop; label it, and have the worker check whether that PR fixes it.
 2. When `needs` has `label`: read the `description`s in `labels`, pick one, and run `python3 S/state.py label <task> <label>`. Always pick one. Even when unsure, do not ask the owner. `fix` and `improve` open the task for a bundle; `repair` opens it for a bundle of its own; `skip` records it as skipped (no item and no write to Notion). A task Jev labeled in the precheck is already open or skipped; you cannot relabel it.
 3. When `needs` has `target`, name the goal: the one PR that caused the issue. Skip this for a task you skipped or stopped, and for one whose label has the `action` `repair`.
