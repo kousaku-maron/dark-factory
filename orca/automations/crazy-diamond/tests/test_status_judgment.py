@@ -198,7 +198,8 @@ class World:
             cfg=self.cfg, workers={KEY: worker} if worker else {}, seen={KEY: {"verifier": {"sha": HEAD}}},
             heads={KEY: {"head_sha": HEAD, "head_ref": "feature/1", "base_ref": "main", "due": None}},
             holds={"h1": {"repo": REPO, "target": "1", "until": minutes_ago(-60)}} if held else {},
-            rounds={KEY: {"rounds": {"total": 20}}} if limited else {}, triage=triage, now=NOW,
+            rounds={KEY: {"rounds": {"total": 20}}} if limited else {}, triage=triage, questions=questions,
+            now=NOW,
             events=[{"kind": "conflict", "action": "fix", "pr": {"key": KEY}}] if event else [])
 
     def judge(self, **how):

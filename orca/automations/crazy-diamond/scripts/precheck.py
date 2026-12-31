@@ -84,6 +84,7 @@ import suggestion_issues
 import verification_text
 import verifier_findings
 import verifier_log
+import verifier_questions
 import verifier_triage
 import worker_queue
 import worker_runs
@@ -115,9 +116,9 @@ class Outcome:
 
 def leftover_entries(cfg, state, artifacts, prs, leftovers, rounds_prs):
     """A not_triaged entry for each suggestion of the PRs in leftovers (pr_events.plan) that has no entry yet, or that was
-    found again after the fix its latest one is about, so a run every minute writes it once. A suggestion left at a round
-    limit gets another when the setting now leaves it for an issue, and the reverse, because the report tells the owner
-    the reason of the latest."""
+    found again after the fix or the question its latest one is about, so a run every minute writes it once. A suggestion
+    left at a round limit gets another when the setting now leaves it for an issue, and the reverse, because the report
+    tells the owner the reason of the latest."""
     entries = verifier_triage.read_log(state.verifier_triage) if leftovers else []
     latest, new = {(e["repo"], e["pr_number"], e["fingerprint"]): e for e in entries}, []
     for pr in prs:
@@ -139,7 +140,8 @@ def leftover_entries(cfg, state, artifacts, prs, leftovers, rounds_prs):
             if known and known["disposition"] == verifier_triage.NOT_TRIAGED:
                 if (known["reason"] == verification_text.LEFT_FOR_ISSUE) == (bucket == crazy_diamond.ISSUE):
                     continue
-            elif known and known["recorded_at"] != finding.get("fixed_before", {}).get("recorded_at"):
+            elif known and known["recorded_at"] != (
+                    finding.get("fixed_before") or finding.get("asked_before") or {}).get("recorded_at"):
                 continue  # decided since the artifacts were read
             latest[key] = verifier_triage.validate_entry({
                 "schema_version": verifier_log.TRIAGE_SCHEMA_VERSION,
@@ -235,6 +237,7 @@ class Read:
     leftovers: dict = dataclasses.field(default_factory=dict)
     artifacts: dict = dataclasses.field(default_factory=dict)
     triage: list = dataclasses.field(default_factory=list)
+    questions: list = dataclasses.field(default_factory=list)  # verifier_questions.fold
     replies: dict = dataclasses.field(default_factory=dict)
     quiet: set = dataclasses.field(default_factory=set)
     found_replies: dict = dataclasses.field(default_factory=dict)
@@ -260,7 +263,8 @@ def read_all(cfg, state, *, dry_run=False):
         prev_heads = (state_files.read_json(state.heads) or {}).get("prs") or {}
         holds = (state_files.read_json(state.holds) or {}).get("holds") or {}
         triage_entries = verifier_triage.read_log(state.verifier_triage)
-        verifier_artifacts = verifier_findings.load_verifier_artifacts(cfg, prs, triage_entries)
+        questions = verifier_questions.fold(verifier_questions.read_log(state.verifier_questions), triage_entries)
+        verifier_artifacts = verifier_findings.load_verifier_artifacts(cfg, prs, triage_entries, questions)
         if seen is None:
             _, new_seen, _, _ = pr_events.plan(cfg, read.viewer, {}, prs, verifier_artifacts=verifier_artifacts)
             return Read(now=now, searched=read, seen=None, prev_heads=prev_heads, new_seen=new_seen,
@@ -310,8 +314,8 @@ def read_all(cfg, state, *, dry_run=False):
     events += merged_suggestions.events(cfg, merged, triage_entries)
     return Read(now=now, searched=read, seen=seen, prev_heads=prev_heads, heads=heads, new_seen=new_seen, holds=holds,
                 blocked=blocked, held_changes=held_changes, events=events, new_notified=new_notified,
-                leftovers=leftovers, artifacts=verifier_artifacts, triage=triage_entries, replies=replies, quiet=quiet,
-                found_replies=found, merged=merged, workers_before=workers_before, rounds_before=rounds_before,
+                leftovers=leftovers, artifacts=verifier_artifacts, triage=triage_entries, questions=questions, replies=replies,
+                quiet=quiet, found_replies=found, merged=merged, workers_before=workers_before, rounds_before=rounds_before,
                 answers=answers, plan=planned)
 
 
@@ -430,7 +434,7 @@ def find_work(cfg, state, read, settled):
     events = [e for e in stale if keep_stale(e)] + events
     return Found(events=events, stale=stale, given_up=given_up, board=outlook.Outlook(
         cfg=cfg, workers=settled.workers, heads=read.heads, seen=read.new_seen, holds=read.holds, rounds=settled.rounds,
-        events=events, triage=read.triage, now=read.now))
+        events=events, triage=read.triage, questions=read.questions, now=read.now))
 
 
 def with_launches(cfg, home, agent, workers, events):

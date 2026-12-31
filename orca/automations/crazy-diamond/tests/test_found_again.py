@@ -167,6 +167,14 @@ class QuestionClosedByAWorker(VerifiedHome):
         again, new = event["detail"]["suggestions"]
         self.assertEqual(self.before(again), (RENAME, "Q1", self.WHY))
         self.assertEqual((new["summary"], "asked_before" in new), (CRASH, False))
+        self.assert_quiet()
+
+    def test_the_commit_status_waits_for_that_worker_and_not_for_the_owner(self):
+        self.asked(RENAME)
+        self.close()
+        self.at(SHA2, RENAME)
+        self.precheck()
+        self.route_all()
         self.assertEqual(self.status(), ("pending", "対応の順番を待っています"))
 
     def test_a_blocking_one_says_the_same(self):
@@ -178,10 +186,10 @@ class QuestionClosedByAWorker(VerifiedHome):
 
     def test_what_the_worker_decides_then_settles_it_for_both_bots(self):
         self.asked(RENAME)
+        self.assertEqual(self.state_file("outlook.json")["decided"], {KEY: {fp(RENAME): "suggestion"}})
         self.close()
-        self.at(SHA2, RENAME)
-        self.precheck()
         self.assertEqual(self.state_file("outlook.json")["decided"], {})
+        self.at(SHA2, RENAME)
         self.assertIn(RENAME, self.round(sha=SHA2, code=2).stderr)
         self.worker(SHA2, record(RENAME, "wontfix"), pushes=SHA2)
         self.assertEqual(self.state_file("outlook.json")["decided"], {KEY: {fp(RENAME): "suggestion"}})
@@ -202,7 +210,7 @@ class QuestionClosedByAWorker(VerifiedHome):
     def test_an_open_question_and_an_answer_of_the_owner_still_wait(self):
         self.asked(RENAME)
         self.at(SHA2, RENAME)
-        for name, act in (("open", lambda: None), ("answered", lambda: self.answer("Q1", "--option", "A")),):
+        for name, act in (("open", lambda: None), ("answered", lambda: self.answer("Q1", "--option", "A"))):
             with self.subTest(name):
                 act()
                 self.assert_quiet()

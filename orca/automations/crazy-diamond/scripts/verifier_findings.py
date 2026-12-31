@@ -11,7 +11,7 @@ import sys
 import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
 from verification_artifacts import (
     SCHEMA_VERSION as VERIFIER_SCHEMA_VERSION, artifact_findings, finding_fingerprint, finding_label, finding_numbers,
-    finding_texts, list_pr_artifacts, said_about,
+    finding_texts, list_pr_artifacts, parse_iso_timestamp, said_about,
 )
 from verifier_log import BLOCKING, SUGGESTION, safe_path_part
 from verifier_triage import FIXED, has_fix, newest_decisions, suppressed_verifier_fingerprints
@@ -166,36 +166,52 @@ def finding_severity(artifacts_dir, repo, number, sha, fingerprint):
     return None
 
 
-def _found_again(artifacts_dir, repo, number, sha, fixed):
-    """The records out of fixed, {fingerprint: the record that says it is fixed}, whose finding the verification of that
-    commit raises although it saw the fix."""
-    artifacts = list_pr_artifacts(artifacts_dir, repo, number) if fixed else []
+def closed_by_worker(questions, repo, number):
+    """{fingerprint: the question} of the findings nobody decided on since a worker closed the question about them.
+    questions are what verifier_questions.fold returns."""
+    return {fp: q for q in questions if (q["repo"], q["pr_number"]) == (repo, number)
+            and q["answer"] and q["answer"]["actor"] == "worker" for fp in q["undecided"]}
+
+
+def _found_again(artifacts_dir, repo, number, sha, fixed, closed):
+    """{fingerprint: fixed_before or asked_before} of the findings that the verification of that commit raises although it
+    saw the fix, or is from after a worker closed the question. fixed is {fingerprint: the record that says it is fixed},
+    and closed is that of closed_by_worker."""
+    artifacts = list_pr_artifacts(artifacts_dir, repo, number) if fixed or closed else []
     artifact = next((a for a in artifacts if a["target_sha"] == sha), None)
-    raised = map(finding_fingerprint, artifact_findings(artifact)) if artifact else ()
-    return {fp: fixed[fp] for fp in raised if fp in fixed and has_fix(artifact, fixed[fp], artifacts)}
+    again = {}
+    for fp in map(finding_fingerprint, artifact_findings(artifact)) if artifact else ():
+        if fp in fixed and has_fix(artifact, fixed[fp], artifacts):
+            again[fp] = {"fixed_before": {key: fixed[fp][key] for key in ("recorded_at", "commit_sha", "reason")}}
+        elif fp in closed:
+            question, answer = closed[fp], closed[fp]["answer"]
+            if parse_iso_timestamp(artifact["created_at"]) >= parse_iso_timestamp(answer["recorded_at"]):
+                again[fp] = {"asked_before": {"recorded_at": question["recorded_at"], "question": question["id"],
+                                              "answer": answer["text"]}}
+    return again
 
 
-def left_to_handle(artifacts_dir, repo, number, sha, blocking, suggestions, triage_entries):
+def left_to_handle(artifacts_dir, repo, number, sha, blocking, suggestions, triage_entries, questions):
     """The findings of that commit left after triage, (blocking, suggestions): blocking ones the owner did not decline or
-    send to another PR, and suggestions with no decision yet, or found again after a fix. Each one found again after a fix
-    has fixed_before, what the record of the fix says."""
+    send to another PR, and suggestions with no decision yet, or found again after a fix or after a worker closed the
+    question about them. Each one found again has fixed_before, what the record of the fix says, or asked_before, the
+    question and why the worker closed it. questions are what verifier_questions.fold returns."""
     suppressed = suppressed_verifier_fingerprints(triage_entries)
     decided = {fp: e for (e_repo, e_number, fp), e in newest_decisions(triage_entries).items()
                if (e_repo, e_number) == (repo, number)}
     again = _found_again(artifacts_dir, repo, number, sha, {
         f["fingerprint"]: decided[f["fingerprint"]] for f in [*blocking, *suggestions]
-        if f["fingerprint"] in decided and decided[f["fingerprint"]]["disposition"] == FIXED})
+        if f["fingerprint"] in decided and decided[f["fingerprint"]]["disposition"] == FIXED},
+        closed_by_worker(questions, repo, number))
 
-    def with_fix(finding):
-        record = again.get(finding["fingerprint"])
-        return {**finding, "fixed_before": {key: record[key] for key in ("recorded_at", "commit_sha", "reason")}
-                } if record else finding
+    def with_before(finding):
+        return {**finding, **again.get(finding["fingerprint"], {})}
 
-    return ([with_fix(f) for f in blocking if (repo, number, f["fingerprint"]) not in suppressed],
-            [with_fix(f) for f in suggestions if f["fingerprint"] not in decided or f["fingerprint"] in again])
+    return ([with_before(f) for f in blocking if (repo, number, f["fingerprint"]) not in suppressed],
+            [with_before(f) for f in suggestions if f["fingerprint"] not in decided or f["fingerprint"] in again])
 
 
-def load_verifier_artifacts(cfg, prs, triage_entries=()):
+def load_verifier_artifacts(cfg, prs, triage_entries, questions):
     """Returns {pr.key: verifier event detail} for PRs whose head has findings left to handle."""
     if not cfg.verifier_artifacts_dir:
         return {}
@@ -212,7 +228,7 @@ def load_verifier_artifacts(cfg, prs, triage_entries=()):
             continue
         filename, verdict, blocking, suggestions = found
         blocking, suggestions = left_to_handle(cfg.verifier_artifacts_dir, pr.repo, pr.number, pr.head_sha, blocking,
-                                               suggestions, triage_entries)
+                                               suggestions, triage_entries, questions)
         if blocking or suggestions:
             details[pr.key] = {
                 "sha": pr.head_sha,

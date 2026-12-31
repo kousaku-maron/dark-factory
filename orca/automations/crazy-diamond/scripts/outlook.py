@@ -76,6 +76,7 @@ class Outlook:
     rounds: dict
     events: list
     triage: list
+    questions: list  # verifier_questions.fold
     now: datetime.datetime
 
     def __post_init__(self):
@@ -108,7 +109,8 @@ class Outlook:
         if found is None:
             return False
         blocking, suggestions = verifier_findings.left_to_handle(cfg.verifier_artifacts_dir, repo, int(number),
-                                                                 head["head_sha"], found[2], found[3], self.triage)
+                                                                 head["head_sha"], found[2], found[3], self.triage,
+                                                                 self.questions)
         return bool(blocking or (suggestions and cfg.only_suggestions != crazy_diamond.ISSUE))
 
     def coming_work(self, key):
@@ -204,28 +206,29 @@ def load(cfg, state, now):
     def prs(path):
         return (state_files.read_json(path) or {}).get("prs") or {}
 
-    seen = prs(state.seen)
+    seen, triage = prs(state.seen), verifier_triage.read_log(state.verifier_triage)
     return Outlook(
         cfg=cfg, workers=worker_queue.live_workers(state_files.read_json(state.workers, {}) or {}, seen),
         heads=prs(state.heads), seen=seen, holds=(state_files.read_json(state.holds) or {}).get("holds") or {},
         rounds=prs(state.rounds), events=unrouted_events(state),
-        triage=verifier_triage.read_log(state.verifier_triage), now=now)
+        triage=triage, questions=verifier_questions.fold(verifier_questions.read_log(state.verifier_questions), triage),
+        now=now)
 
 
 def report(cfg, state, now):
     """What moody-blues asks: {"prs": {key: {"head_sha", "work", "ci"}}, "decided": {key: {fingerprint: severity}}}.
     A PR has "work_from" too when it will have work at that time with no record changing. decided names the findings
     somebody declined or asked the owner about, with the severity they had then. A finding said to be fixed is not among
-    them, because only a verification can tell, and neither is one whose question the owner answered with a change."""
+    them, because only a verification can tell, and neither is one whose question the owner answered with a change or a
+    worker closed."""
     board = load(cfg, state, now)
     newest = {(f"{e['repo']}#{e['pr_number']}", e["fingerprint"]): e for e in board.triage}
-    questions = verifier_questions.fold(verifier_questions.read_log(state.verifier_questions), board.triage)
-    to_change = {(f"{q['repo']}#{q['pr_number']}", fingerprint) for q in questions
+    open_again = {(f"{q['repo']}#{q['pr_number']}", fingerprint) for q in board.questions
                  if q["state"] == verifier_questions.ANSWERED for fingerprint in q["undecided"]}
     decided = {}
     for (key, fingerprint), entry in newest.items():
         if entry["disposition"] not in (verifier_triage.FIXED, verifier_triage.NOT_TRIAGED) and (
-                key, fingerprint) not in to_change:
+                key, fingerprint) not in open_again:
             decided.setdefault(key, {})[fingerprint] = entry.get("severity")
     prs = {}
     for key, head in board.heads.items():
