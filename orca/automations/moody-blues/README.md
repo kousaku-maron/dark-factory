@@ -472,7 +472,7 @@ python3 scripts/moody-blues/state.py --home . earlier-findings <OWNER/REPO> <PR_
 python3 scripts/moody-blues/state.py --home . show-artifact <OWNER/REPO> <PR_NUMBER> <SHA>
 ```
 
-`next` marks the first PR of `pending.json` running in `workers.json` and prints what its worker needs, or exits `1` when no PR is left, no slot is free, or a worker has to wait for room on the machine. When `pending.json` has `outlook_unreadable`, it prints only that, until `ack-outlook-unreadable` marks it reported. `started` records the worker's dispatch, and `done` deletes the record. Both exit `1` and change nothing when `<run>` is no longer the PR's worker.
+`next` marks the first PR of `pending.json` running in `workers.json` and prints what its worker needs, or exits `1` when no PR is left, no slot is free, or a worker has to wait for room on the machine. When another worker has only just started, it first waits up to 90 seconds. When `pending.json` has `outlook_unreadable`, it prints only that, until `ack-outlook-unreadable` marks it reported. `started` records the worker's dispatch, and `done` deletes the record. Both exit `1` and change nothing when `<run>` is no longer the PR's worker.
 
 `write-original` saves [the original](#originals) from `--input-file` or stdin and prints its path. It exits `0` on success, `3` when that original already exists, `1` when the input is no JSON, the review has no folder, or `<run>` is no longer the PR's worker, and `2` on usage error.
 

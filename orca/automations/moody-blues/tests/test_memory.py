@@ -30,22 +30,34 @@ class Memory(test_stack_order.TurnCase):
         r = self.precheck(*NODES)
         self.assertIn(r.returncode, (0, 1), r.stderr)
         self.said = r.stdout
-        return None if r.returncode else [self.numbered(record["key"]) for record in self.start_all()]
+        return None if r.returncode else self.start()
 
-    def test_with_room_they_start_one_by_one_up_to_the_limit(self):
+    def start(self):
+        with self.machine.time_flies():
+            return [self.numbered(record["key"]) for record in self.start_all()]
+
+    def test_with_room_one_agent_run_starts_them_a_minute_apart_up_to_the_limit(self):
         self.config("max_parallel_workers: 2")
-        self.assertEqual([self.later() for _ in range(3)], [[1], [2], None])
+        self.assertEqual([self.later() for _ in range(2)], [[1, 2], None])
         self.assertEqual(self.waiting(3), "ready: waits for a free slot")
 
+    def test_a_worker_that_another_automation_just_started_does_not_cost_the_run(self):
+        self.assertEqual(self.precheck(*NODES).returncode, 0)
+        self.machine.later(120)  # the turn that the precheck kept is over
+        self.machine.another_starts()
+        self.assertEqual(self.start(), [1, 2, 3])
+
     def test_without_room_they_wait_and_wake_no_agent_until_there_is_room(self):
+        self.config("max_parallel_workers: 1")
         self.assertEqual(self.later(), [1])
+        self.config("max_parallel_workers: 3")
         self.machine.memory(2.9)
         for _ in range(3):  # its worker still runs, so no time makes it start another one
             self.assertIsNone(self.later(minutes=20))
         self.assertEqual(self.said, f"nothing to do: 2 PRs may be verified, 2 worker slots are free, but {NO_ROOM}\n")
         self.assertEqual(self.waiting(2), f"ready: {NO_ROOM}")
         self.machine.memory(3.1)
-        self.assertEqual(self.later(), [2])
+        self.assertEqual(self.later(), [2, 3])
         self.assertIn("less than 3 GB of memory is free 3", self.machine.report())
 
     def test_the_agent_that_the_precheck_wakes_starts_one_although_it_takes_memory_itself(self):
@@ -60,7 +72,7 @@ class Memory(test_stack_order.TurnCase):
         r = self.run_script("state.py", "next")
         self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"{NO_ROOM}; 3 PRs wait for the next precheck\n"))
         self.machine.memory(8)
-        self.assertEqual(self.later(minutes=2), [1])
+        self.assertEqual(self.later(minutes=2), [1, 2, 3])
 
     def test_when_none_runs_one_starts_after_half_an_hour_also_without_room(self):
         self.machine.memory(1)

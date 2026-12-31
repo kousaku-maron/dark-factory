@@ -392,6 +392,32 @@ said="$(python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who x --look)
 [[ "$said" == *"another one has waited longer"* ]] || fail "machine_gate.py cannot read the line for workers: $said: $(cat "$SANDBOX/gate/worker-turn")"
 next 0
 python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who x --look >"$SANDBOX/said" || fail "dark-factory did not leave the line: $(cat "$SANDBOX/said")"
+
+# What the skill of a station does when it starts its worker, once the minute after the last start is over.
+starts_worker() {
+  sed 's/"until": [0-9.]*/"until": 0/' "$SANDBOX/gate/worker-turn" >"$SANDBOX/turn"
+  cp "$SANDBOX/turn" "$SANDBOX/gate/worker-turn"
+  exits 0 python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who "$1"
+}
+free_memory 8
+write_jobs crazy-diamond "$(job fix 70 ready)"
+write_jobs moody-blues "$(job verify 71 ready)"
+write_jobs aerosmith "$(job verify 72 ready)"
+run_one_turn
+next 0
+says "in this order: /crazy-diamond, /moody-blues"
+starts_worker crazy-diamond
+run_one_turn
+starts_worker moody-blues
+write_jobs crazy-diamond "$(job fix 70 running)"
+write_jobs moody-blues "$(job verify 71 running)"
+run_one_turn
+exits 1 python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who x --look
+grep -q '"waiting":{"dark-factory":' "$SANDBOX/gate/worker-turn" || fail "the job that is left does not wait in line: $(cat "$SANDBOX/gate/worker-turn")"
+free_memory 64
+write_jobs moody-blues
+write_jobs aerosmith
+rm "$HOME_FOLDER/handed.json"
 echo "test-dark-factory: a broken station, and the line for workers passed."
 
 write_jobs crazy-diamond

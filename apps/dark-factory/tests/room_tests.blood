@@ -62,7 +62,7 @@ test "without room for half an hour, one starts when nothing runs" {
     assert says(other.ask()).starts_with("no: ")
 }
 
-test "a refusal keeps our place, and a yes gives it up only when the bot has the job" {
+test "a refusal keeps our place, and a yes gives it up once the bot has the job" {
     let place = in_line("dark-factory", 90.0, 60.0)
     place.until = T - 1.0
     let refused = line_in(place, roomy(1.0))
@@ -81,11 +81,21 @@ test "a refusal keeps our place, and a yes gives it up only when the bot has the
     assert granted.left(.Bot) is .Some(left) && left.waiting.len() == 0
     let _ = granted.ask()
     assert granted.left(.Server).is_none()
-    assert granted.left(.Bot) is .Some(left) && left.waiting.get_cloned("dark-factory") == .Some(Waiting { since: T, asked: T })
+    assert granted.left(.Bot) is .Some(left) && left.waiting.len() == 0
 
     let nobody = line_in(place, roomy(4.0))
     assert nobody.left(.Server) is .Some(left) && left.waiting.len() == 0
     assert nobody.left(.Bot).is_none()
+}
+
+test "a job that a bot has not started yet is not held up by our place" {
+    for (phase, enters) in [(Phase.Taken, false), (Phase.Started { at_seconds: AT_NOON }, true)] {
+        let line = Line.of(Turn.empty(), roomy(1.0), [], [handed_job(fix_of_pr(1), .CrazyDiamond, 60, phase)], T)
+        assert says(line.ask()).starts_with("no: ")
+        for asker in [Asker.Server, .Bot] {
+            assert (line.left(asker) is .Some(left) && left.waiting.contains("dark-factory")) == enters
+        }
+    }
 }
 
 test "the file of machine_gate.py" {

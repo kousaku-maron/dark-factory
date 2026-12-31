@@ -184,13 +184,23 @@ class OneMachine(unittest.TestCase):
 
     def test_when_both_ask_at_once_one_starts_a_worker_and_the_other_a_minute_later(self):
         [first], [second] = self.ask_at_once()
-        r = second.run_script("state.py", "next")
-        self.assertEqual((r.returncode, r.stdout), (1, ""))
         self.assertEqual(len(first.start_all()), 1)
         self.assertEqual(second.precheck().returncode, 1)
         self.machine.later(60)
         self.assertEqual(second.precheck().returncode, 0)
         self.assertEqual(len(second.start_all()), 1)
+
+    def test_an_agent_of_crazy_diamond_that_asks_in_the_turn_of_moody_blues_starts_its_worker_after_it(self):
+        crazy_diamond, moody_blues = self.bots
+        self.assertEqual(moody_blues.precheck().returncode, 0)
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            asked = pool.submit(crazy_diamond.start_all)
+            time.sleep(3)  # so that it asks before moody-blues starts its worker
+            self.assertEqual(crazy_diamond.workers()[key(1)]["state"], "queued")
+            self.assertEqual(len(moody_blues.start_all()), 1)
+            self.assertEqual(crazy_diamond.workers()[key(1)]["state"], "queued")
+            self.machine.later(60)
+            self.assertEqual(len(asked.result()), 1)
 
     def test_a_bot_that_asks_and_starts_none_stops_the_other_for_two_minutes_at_most(self):
         for first, second in ((0, 1), (1, 0)):
