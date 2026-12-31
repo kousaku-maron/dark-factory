@@ -180,6 +180,7 @@ wait_for() { # wait_for WHAT COMMAND...
     sleep 0.1
   done
 }
+is_asked() { grep -q "^$1 .* scan" "$BOT_HOME/calls" 2>/dev/null; }
 run_one_turn() {
   start_server
   python3 "$SANDBOX/one-turn.py" "$HOME_FOLDER" "$CALLS" "$SANDBOX/serve.log" "$server" "$started" || fail "see above"
@@ -479,6 +480,48 @@ free_memory 64
 write_jobs moody-blues
 write_jobs aerosmith
 rm "$HOME_FOLDER/handed.json"
+
+# The answer gets too old, as when the PC slept. crazy-diamond has the job that waits.
+our_since() {
+  python3 -c 'import json, sys; t = json.load(open(sys.argv[1])); print(*(t[k].get("dark-factory", {}).get("since") for k in ("waiting", "no_room")))' "$SANDBOX/gate/worker-turn"
+}
+free_memory 1
+write_jobs crazy-diamond "$(job fix 80 ready)"
+run_one_turn
+python3 - "$(jobs my-app)" "$SANDBOX/gate/worker-turn" <<'OLDER'
+import json, sys
+
+def older(value):
+    if isinstance(value, list):
+        return [older(v) for v in value]
+    if isinstance(value, dict):
+        return {k: v - 400 if k in ("read_at_seconds", "since", "asked") else older(v) for k, v in value.items()}
+    return value
+
+for path in sys.argv[1:]:
+    with open(path) as file:
+        value = older(json.load(file))
+    with open(path, "w") as file:
+        json.dump(value, file)
+OLDER
+since="$(our_since)"
+[[ "$since" != *None* ]] || fail "dark-factory does not wait for room: $since"
+rm "$BOT_HOME/calls"
+touch "$SCRIPTS/crazy-diamond/hangs"
+before="$(ran_at)"
+start_server
+wait_for "a question to the station with the old answer" is_asked crazy-diamond
+has_saved() { [[ "$(ran_at)" != "$before" ]]; }
+wait_for "a turn with the old answer" has_saved
+equal "the place in the line while the answer is old" "$(our_since)" "$since"
+stop_server
+rm "$SCRIPTS/crazy-diamond/hangs"
+run_one_turn
+equal "the place in the line after the station answered again" "$(our_since)" "$since"
+write_jobs crazy-diamond
+run_one_turn
+equal "the place in the line when no job waits any more" "$(our_since)" "None None"
+free_memory 64
 echo "test-dark-factory: a broken station, and the line for workers passed."
 
 write_jobs crazy-diamond
@@ -515,7 +558,6 @@ write_jobs aerosmith "$(job fix 70 ready)"
 rm -f "$HOME_FOLDER/handed.json" "$BOT_HOME/calls"
 touch "$SCRIPTS/crazy-diamond/hangs"
 before="$(ran_at)"
-is_asked() { grep -q "^$1 .* scan" "$BOT_HOME/calls" 2>/dev/null; }
 start_server
 wait_for "a question to the station that does not answer" is_asked crazy-diamond
 wait_for "the answer of the other station" grep -q '"id":"fix-70"' "$(jobs my-app)"
