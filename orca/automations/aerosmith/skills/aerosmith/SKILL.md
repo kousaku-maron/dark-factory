@@ -1,7 +1,6 @@
 ---
 name: aerosmith
-description: Notion のカンバンのチケットのタスク（チケット本文と、紐づいた issue）を受け取り、または設定したリポジトリの GitHub の issue を直接拾い、ラベルに従って作業束ごとに再現、修正、PR、チケット本文への追記まで進める。Orca Bot の Automation が起こしたときに使う。
-disable-model-invocation: true
+description: Notion のカンバンのチケットのタスク（チケット本文と、紐づいた issue）を受け取り、または設定したリポジトリの GitHub の issue を直接拾い、ラベルに従って作業束ごとに再現、修正、PR、チケット本文への追記まで進める。Orca Bot の Automation か、`dark-factory job next` の出力がこのスキルを名指ししたときだけ使う。それ以外では、自分の判断で始めない。
 ---
 
 # aerosmith

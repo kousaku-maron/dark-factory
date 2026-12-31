@@ -1,7 +1,6 @@
 ---
 name: crazy-diamond
-description: 見張っている open な PR のコンフリクト、CI 失敗、新しいコメント、verifier の指摘（blocking と suggestion）を受け取り、PR ごとのワーカーに解消させる。マージ後に残った suggestion は、ワーカーに仕分けさせて issue にする。Orca Bot の Automation が起こしたときに使う。
-disable-model-invocation: true
+description: 見張っている open な PR のコンフリクト、CI 失敗、新しいコメント、verifier の指摘（blocking と suggestion）を受け取り、PR ごとのワーカーに解消させる。マージ後に残った suggestion は、ワーカーに仕分けさせて issue にする。Orca Bot の Automation か、`dark-factory job next` の出力がこのスキルを名指ししたときだけ使う。それ以外では、自分の判断で始めない。
 ---
 
 # crazy-diamond
