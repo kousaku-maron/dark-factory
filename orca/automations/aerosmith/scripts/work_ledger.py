@@ -200,7 +200,7 @@ def give_up_run(ledger, bid, why):
     GitHub stops there and at the MAX_UNSTARTED-th start that got no worker, and stop_and_ask sees to it. The others wait
     with the bundle for its next run. But when the bundle has a PR they open again, because that PR may have landed or
     closed, and the owner may want them in another one. A task whose ticket is no longer one to work on opens again
-    too."""
+    too. The next run is only for the tickets of the tasks that wait, so that it does not report to one that stopped."""
     b, tasks = ledger["bundles"][bid], ledger["tasks"]
     uncount_unstarted(ledger, b)
     issue = issue_of(ledger, b)
@@ -228,7 +228,7 @@ def give_up_run(ledger, bid, why):
         b["unreported"] = True
     if waiting:
         join_bundle(ledger, bid, waiting)
-        b["tickets"] = [t for t in b["tickets"] if t in {tasks[tid]["ticket"] for tid in b["tasks"]}]
+        b["tickets"] = [t for t in b["tickets"] if t in {tasks[tid]["ticket"] for tid in waiting}]
         b.update(state=QUEUED, run=b["run"] + 1, dispatch=None)
     elif b["pr"]:
         b.update(state=PR_OPEN, dispatch=None)
