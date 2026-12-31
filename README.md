@@ -53,19 +53,21 @@ The READMEs of [aerosmith](./orca/automations/aerosmith/README.md#the-flow-in-de
 
 | Part | What it does |
 |---|---|
+| [`sticky-fingers`](./orca/automations/sticky-fingers/README.md) | Asks you once about each pull request that waits only for your approval, and merges the commit you say yes to. It runs only through `dark-factory` |
 | [`hierophant-green`](./orca/automations/hierophant-green/README.md) | Answers in the Slack threads you register, as you, until a deadline. It does not ask before it posts |
 | [`bot-network`](./apps/bot-network/README.md) | A small Cloudflare Worker through which bots of different vendors send each other requests and replies |
 | `openai-image`, `nano-banana`, `x-read`, and `add-formal-verification-oracle` in [`mstack`](./plugins/README.md) | Make images, read posts on X, and use a TLA+ model as a test oracle |
 
 ## What you decide
 
-- **Merging.** In a repository without auto-merge, you merge. No Automation holds code that merges a pull request, and the workers of aerosmith, moody-blues, and crazy-diamond are told not to. An instruction is not a lock, though. To make sure, use a GitHub ruleset.
+- **Merging.** In a repository without auto-merge, you merge. Of the Automations, only sticky-fingers holds code that merges a pull request, and it merges only the commit for which you picked "merge" on the Orca item. The workers of aerosmith, moody-blues, and crazy-diamond are told not to merge. An instruction is not a lock, though. To make sure, use a GitHub ruleset.
 - **Marking a draft ready.** You mark aerosmith's drafts ready. Its pull requests for `repair` tasks and for issues it took from GitHub are ready from the start, so with auto-merge set up they may merge before you look. crazy-diamond is told never to mark one ready and never to resolve a review thread.
 - **The questions that arrive as Needs you.**
   - `aerosmith`: a ticket when it cannot tell which pull request caused the problem, and whether to add to an open pull request.
   - `moody-blues`: only what keeps it from verifying, such as a missing skill or a wrong setting, and a commit status it cannot write. It never asks about a finding.
   - `crazy-diamond`: a comment or finding that sets the direction, a CI failure that the pull request did not cause, whether to post a drafted reply, the limit on rounds of fixes, a worker that stopped, and a commit status it cannot write. Only you can decline a `blocking` finding.
   - `harvest`: each disagreement that you have not set to be fixed on its own.
+  - `sticky-fingers`: whether to merge a pull request whose checks passed and for which auto-merge is off.
 
 Once you enable them, the bots do these without asking: open a pull request, as a draft or ready for review, push to the branch of your own pull request or of an author you list, write draft replies, add text to a ticket, and react to a comment in which a person agrees.
 

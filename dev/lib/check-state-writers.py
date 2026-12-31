@@ -33,6 +33,7 @@ WRITERS = (
     "orca/automations/harvest/scripts/state_writer.py",
     "orca/automations/hierophant-green/scripts/state_writer.py",
     "orca/automations/moody-blues/scripts/state_writer.py",
+    "orca/automations/sticky-fingers/scripts/state_writer.py",
 )
 SHARED = "orca/lib/locked_files.py"
 SHARED_NAME = os.path.basename(SHARED)[:-3]

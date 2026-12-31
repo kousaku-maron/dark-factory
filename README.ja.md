@@ -53,19 +53,21 @@
 
 | 部品 | すること |
 |---|---|
+| [`sticky-fingers`](./orca/automations/sticky-fingers/README.ja.md) | 人の承認だけを待っている PR を1件につき1回だけ聞き、「マージする」と答えたコミットをマージする。`dark-factory` からだけ動く |
 | [`hierophant-green`](./orca/automations/hierophant-green/README.ja.md) | 登録した Slack のスレッドに、期限まで自分の名前で答える。投稿の前に確認はない |
 | [`bot-network`](./apps/bot-network/README.ja.md) | ベンダーの違う Bot が頼み事と返事をやり取りする、小さな Cloudflare Worker |
 | [`mstack`](./plugins/README.ja.md) の `openai-image`、`nano-banana`、`x-read`、`add-formal-verification-oracle` | 画像を作る、X の投稿を読む、TLA+ のモデルをテストの判定役にする |
 
 ## 人が決めること
 
-- **マージ。** auto-merge を設定していないリポジトリでは、人がマージします。どの Automation にも、PR をマージするコードはありません。aerosmith、moody-blues、crazy-diamond の worker には、指示でも禁じています。ただし、指示は機械の鍵ではありません。確実に止めるには、GitHub の ruleset を使います。
+- **マージ。** auto-merge を設定していないリポジトリでは、人がマージします。PR をマージするコードがある Automation は sticky-fingers だけで、Orca の item で「マージする」と答えたコミットだけをマージします。aerosmith、moody-blues、crazy-diamond の worker には、マージを指示で禁じています。ただし、指示は機械の鍵ではありません。確実に止めるには、GitHub の ruleset を使います。
 - **draft を ready にすること。** aerosmith が draft で開いた PR は、人が ready にします。`repair` のタスクの PR と、GitHub から拾った issue の PR は初めから Ready なので、auto-merge を設定していれば、人が見る前にマージされることがあります。crazy-diamond には、ready にすることと、レビューのスレッドを解決済みにすることを禁じています。
 - **Needs you で届く質問。**
   - `aerosmith`: 原因の PR が分からないチケットと、開いている PR に足すかどうか。
   - `moody-blues`: スキルがない、設定が誤っているなど、検証できない原因と、コミットステータスを書けないことだけ。指摘については聞きません。
   - `crazy-diamond`: 方針を決めるコメントや指摘、原因が PR にない CI の失敗、下書きの返信を出すかどうか、直す回数の上限、止まった worker、コミットステータスを書けないこと。`blocking` の指摘を見送れるのは人だけです。
   - `harvest`: 食い違いのうち、自動で直すと決めていないもの。
+  - `sticky-fingers`: チェックが通っていて、auto-merge がオフの PR をマージするかどうか。
 
 次のことは、有効にすると聞かずに進みます。PR を draft か Ready で作る、自分の PR と、設定に載せた作者の PR のブランチに push する、返信の下書きを書く、チケットに追記する、人の同意のコメントにリアクションを付ける。
 

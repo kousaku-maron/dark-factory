@@ -196,6 +196,7 @@ hold mark "the code that writes a commit status" "$(f modified orca/lib/commit_s
 hold mark "the state of each bot's commit status" "$(f modified orca/automations/crazy-diamond/scripts/pr_statuses.py; f modified orca/automations/moody-blues/scripts/pr_statuses.py)"
 hold mark "whose pull requests a worker takes" "$(f modified orca/lib/pr_authors.py)"
 hold mark "whose issues a worker takes" "$(f modified orca/automations/aerosmith/scripts/issue_trust.py)"
+hold mark "what the owner allowed sticky-fingers to merge" "$(for i in actions github merge_question readiness; do f modified "orca/automations/sticky-fingers/scripts/$i.py"; done)"
 hold mark "a held file renamed out of the list" "$(f renamed orca/lib/status_free.py orca/lib/commit_status.py)" orca/lib/commit_status.py
 hold mark "a free file renamed into the list" "$(f renamed orca/lib/commit_status.py orca/lib/other.py)" orca/lib/commit_status.py
 hold leak "whether a report may reach GitHub" "$(f modified orca/lib/pr_artifact.py; f modified orca/lib/repo_visibility.py; f modified orca/lib/report_to.py)"

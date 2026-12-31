@@ -2,9 +2,9 @@
 
 > [English (`README.md`)](./README.md) | **日本語 (`README.ja.md`)**
 
-`dark-factory` は、aerosmith、moody-blues、crazy-diamond、harvest の仕事を、リポジトリごとの「箱」でまとめて回すコマンドです。コマンドの中では、箱を factory と呼びます。この4つが箱の持ち場です。持ち場は今ある仕事を答え、`dark-factory` が[次に始める仕事](#次に始める仕事)を決めて、担当の Bot に渡します。
+`dark-factory` は、aerosmith、moody-blues、crazy-diamond、harvest、sticky-fingers の仕事を、リポジトリごとの「箱」でまとめて回すコマンドです。コマンドの中では、箱を factory と呼びます。この5つが箱の持ち場です。持ち場は今ある仕事を答え、`dark-factory` が[次に始める仕事](#次に始める仕事)を決めて、担当の Bot に渡します。
 
-**新しい箱は、止まった状態で始まります。** その間は、今ある仕事と、自分ならどの順に始めるかを見せるだけです。[切り替える](#箱を切り替える)までは、4つの [Automation](../../orca/README.ja.md) がこれまでどおり動きます。
+**新しい箱は、止まった状態で始まります。** その間は、今ある仕事と、自分ならどの順に始めるかを見せるだけです。[切り替える](#箱を切り替える)までは、[Automation](../../orca/README.ja.md) がこれまでどおり動きます。[sticky-fingers](../../orca/automations/sticky-fingers/README.ja.md) は自分では動かないので、止まっていない箱の中でだけ働きます。
 
 ## 入れ方
 
@@ -47,7 +47,7 @@ my-app
   jobs, read 3 s ago: none
 
 Problems:
-- ~/.dark-factory/factories/my-app/config.yaml:7:3: there is no station "harvset". Write below `stations:`, indented, one or more of aerosmith, moody-blues, crazy-diamond, harvest, each with a colon.
+- ~/.dark-factory/factories/my-app/config.yaml:7:3: there is no station "harvset". Write below `stations:`, indented, one or more of aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers, each with a colon.
   Fix: write it right and save the file. Until then the server goes on with the last right config.
 ```
 
@@ -57,7 +57,7 @@ Problems:
 
 | コマンド | すること |
 |---|---|
-| `factory add <OWNER/REPO> --bot <ID>` | リポジトリの名前で箱を作り、4つの持ち場を全部入れる。今ある箱は上書きしない |
+| `factory add <OWNER/REPO> --bot <ID>` | リポジトリの名前で箱を作り、5つの持ち場を全部入れる。今ある箱は上書きしない |
 | `factory remove <名前>` | 箱のフォルダを、設定ごと消す |
 | `status [名前]` | サーバーが最後に動いた時刻、箱ごとの担当の Bot、リポジトリを読めたか、箱の仕事、問題と直し方を出す |
 | `resume <名前>` | 箱が仕事を渡すようにする |
@@ -86,7 +86,7 @@ stations:
 |---|---|
 | `repository` | GitHub のリポジトリ |
 | `bot` | 担当の Bot。持ち場に別の Bot を書かなければ、全部の持ち場を担当する |
-| `stations` | 箱の持ち場。`aerosmith`、`moody-blues`、`crazy-diamond`、`harvest` から選ぶ。書かなかった持ち場は動かない |
+| `stations` | 箱の持ち場。`aerosmith`、`moody-blues`、`crazy-diamond`、`harvest`、`sticky-fingers` から選ぶ。書かなかった持ち場は動かない |
 | 持ち場の下の `bot` | その持ち場だけを担当する別の Bot |
 | 持ち場の下の `every` | サーバーが仕事を聞く間隔。書かなければ `1m` |
 | 持ち場の下の `timeout` | サーバーが答えを待つ長さ。書かなければ、harvest は `5m`、aerosmith は `2m`、ほかは `1m` |
@@ -154,7 +154,7 @@ Problems:
 2. 積み重なった PR を変える仕事は、下から順に始めます。
 3. PR を読む仕事は、その PR か下の PR を変える仕事が終わるまで待ちます。待つのは最長6時間です。積み重なった PR の順番待ちも同じです。
 4. あなたの返事を待っている PR は、ほかの仕事を待たせません。
-5. 残った仕事は、優先順位の数字が小さい順、同じなら長く待っている順です。優先順位は持ち場が付けます。壊れた PR を直す、検証する、マージ後に残った物を仕分ける、新しい issue を直す、の順です。
+5. 残った仕事は、優先順位の数字が小さい順、同じなら長く待っている順です。優先順位は持ち場が付けます。壊れた PR を直すか、人が許した PR をマージする、検証するか、マージしてよいかを人に聞く、マージ後に残った物を仕分ける、新しい issue を直す、の順です。
 6. worker が要る仕事は、持ち場の空きと PC の空きも待ちます。
 
 PC の空きを待つ列は1つです。全部の箱と、[`machine_gate.py`](../../orca/README.ja.md) で手で始める worker が、同じ列に並びます。空きの基準も同じです。始めたばかりの worker のメモリはすぐには表れないので、渡したばかりの仕事を1件3GB と見込みます。渡した仕事を Bot がまだ始めていない間は、残りの仕事のために `dark-factory` が列に並ぶことはありません。並ぶと、渡した仕事の worker がその後ろで待たされるためです。worker が始まったことが持ち場に出ると、また並びます。持ち場は、仕事を agent に渡しただけの間は理由を付けて `running` と答え、worker が始まると理由を付けずに `running` と答えます。
@@ -166,7 +166,7 @@ PC の空きを待つ列は1つです。全部の箱と、[`machine_gate.py`](..
 ## 箱を切り替える
 
 1. しばらく `status` を見ます。箱は止まっているので、出てくる順番は「自分ならこうする」という予定だけです。
-2. 同じ仕事が二重に始まらないように、4つの持ち場の Automation を無効にします。
+2. 同じ仕事が二重に始まらないように、持ち場の Automation を無効にします。
 3. 箱の Bot ごとに、仕事を取りに行く Automation を1つ作ります。事前チェックは `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek` です。起きた agent は、`--peek` なしの同じコマンドを実行し、出てきた内容に従います。
 4. `~/.dark-factory/bin/dark-factory resume <名前>` を実行します。
 

@@ -65,8 +65,9 @@ test "a mistake is shown where it is" {
 
 test "each station has its own interval and time to answer" {
     let head = "repository: OWNER/my-app\nbot: bot:abc\nstations:\n"
-    assert Config.parse("${head}  aerosmith:\n  moody-blues:\n  crazy-diamond:\n  harvest:\n")?.assignments ==
-        [paced(.Aerosmith, 60, 120), paced(.MoodyBlues, 60, 60), paced(.CrazyDiamond, 60, 60), paced(.Harvest, 60, 300)]
+    assert Config.parse("${head}  aerosmith:\n  moody-blues:\n  crazy-diamond:\n  harvest:\n  sticky-fingers:\n")?.assignments ==
+        [paced(.Aerosmith, 60, 120), paced(.MoodyBlues, 60, 60), paced(.CrazyDiamond, 60, 60), paced(.Harvest, 60, 300),
+         paced(.StickyFingers, 60, 60)]
     assert Config.parse("${head}  harvest: {every: 15m, timeout: 90s}\n  aerosmith: {every: 24h}\n")?.assignments ==
         [paced(.Harvest, 900, 90), paced(.Aerosmith, 86400, 120)]
     for time in ["5", "0m", "-5m", "1.5h", "5 m", "5min", "m", "25h", "86401s", "99999999999999999999s", "分"] {
@@ -78,7 +79,7 @@ test "each station has its own interval and time to answer" {
 
 test "a mistake says how to write it right" {
     assert what_of("bot: bot:abc\nstations: {harvest: }\n") == "the item repository is missing. Write repository: OWNER/my-app"
-    assert what_of("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvst: }\n").contains("aerosmith, moody-blues, crazy-diamond, harvest")
+    assert what_of("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvst: }\n").contains("aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers")
 }
 
 test "a repository is OWNER/REPO in the characters of GitHub" {

@@ -10,9 +10,10 @@ Parts that go into an Orca bot. Read this when you own a bot and want to choose 
 | [`moody-blues`](./automations/moody-blues/README.md) | Has a worker in a separate context, told not to change code, verify your open PRs, and records what it finds | minute |
 | [`crazy-diamond`](./automations/crazy-diamond/README.md) | Watches your open PRs and has workers handle new conflicts, CI failures, and comments | minute |
 | [`harvest`](./automations/harvest/README.md) | Links tickets, PRs, and issues, and tracks the status of the tickets. It fixes a wrong status on its own only for the causes you set, and asks you about the others | 15 minutes |
+| [`sticky-fingers`](./automations/sticky-fingers/README.md) | Asks you once about each PR that waits only for your approval, and merges the commit you say yes to | never on its own: only [`dark-factory`](../apps/dark-factory/README.md) starts it |
 | [`hierophant-green`](./automations/hierophant-green/README.md) | Answers for you, until a deadline, the messages that need an answer in the Slack threads you register | minute |
 
-Each one starts with a precheck that uses no LLM. The agent wakes only when there is something to do.
+Each one but sticky-fingers starts with a precheck that uses no LLM. The agent wakes only when there is something to do.
 
 The other folders:
 
@@ -73,7 +74,7 @@ The pictures in the README of every Automation read the same way. A card with th
 
 ### One run
 
-Every Automation starts with its precheck, on a schedule. The precheck is a program that uses no AI by default, and the run ends there when there is nothing to do. A worker's report or your answer wakes the agent again. harvest and hierophant-green have no workers, and their agents do the work themselves. The precheck of hierophant-green reads Slack, not Notion or GitHub.
+Every Automation but sticky-fingers starts with its precheck, on a schedule. The precheck is a program that uses no AI by default, and the run ends there when there is nothing to do. A worker's report or your answer wakes the agent again. harvest, hierophant-green, and sticky-fingers have no workers, and their agents do the work themselves. The precheck of hierophant-green reads Slack, not Notion or GitHub.
 
 ![The precheck, a program, runs on a schedule and reads Notion or GitHub. When there is nothing to do, the run ends there and no AI wakes up. When there is work, or an error stopped the precheck, the agent wakes and sorts the work. The queue, a program, picks one that may start, and a worker, an AI, does that work and reports to the agent. When the agent needs you, it asks on the Orca item, and your answer goes back to it.](./assets/one-run.svg)
 

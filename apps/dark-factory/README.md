@@ -2,9 +2,9 @@
 
 > **English (`README.md`)** | [日本語 (`README.ja.md`)](./README.ja.md)
 
-`dark-factory` runs the work of aerosmith, moody-blues, crazy-diamond, and harvest from one place, with one box for each repository. The command calls such a box a factory. These four are its stations. Each one says which jobs it has, and `dark-factory` decides [which job starts next](#which-job-starts-next) and hands it to the bot in charge.
+`dark-factory` runs the work of aerosmith, moody-blues, crazy-diamond, harvest, and sticky-fingers from one place, with one box for each repository. The command calls such a box a factory. These five are its stations. Each one says which jobs it has, and `dark-factory` decides [which job starts next](#which-job-starts-next) and hands it to the bot in charge.
 
-**A new box is paused.** It then only shows which jobs there are and in which order it would start them. The four [Automations](../../orca/README.md) run as before until you [switch over](#switch-a-box-over).
+**A new box is paused.** It then only shows which jobs there are and in which order it would start them. The [Automations](../../orca/README.md) run as before until you [switch over](#switch-a-box-over). [sticky-fingers](../../orca/automations/sticky-fingers/README.md) has none of its own, so it works only in a box that is not paused.
 
 ## Set it up
 
@@ -47,7 +47,7 @@ my-app
   jobs, read 3 s ago: none
 
 Problems:
-- ~/.dark-factory/factories/my-app/config.yaml:7:3: there is no station "harvset". Write below `stations:`, indented, one or more of aerosmith, moody-blues, crazy-diamond, harvest, each with a colon.
+- ~/.dark-factory/factories/my-app/config.yaml:7:3: there is no station "harvset". Write below `stations:`, indented, one or more of aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers, each with a colon.
   Fix: write it right and save the file. Until then the server goes on with the last right config.
 ```
 
@@ -57,7 +57,7 @@ Run `setup.sh` again after you pull a change, or whenever something is missing. 
 
 | Command | What it does |
 |---|---|
-| `factory add <OWNER/REPO> --bot <ID>` | Creates the box, named after the repository, with all four stations. It never overwrites a box |
+| `factory add <OWNER/REPO> --bot <ID>` | Creates the box, named after the repository, with all five stations. It never overwrites a box |
 | `factory remove <name>` | Deletes the folder of the box, with its settings |
 | `status [name]` | Shows when the server last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
 | `resume <name>` | Lets the box hand out jobs |
@@ -86,7 +86,7 @@ stations:
 |---|---|
 | `repository` | The repository on GitHub |
 | `bot` | The bot in charge of every station that names no other |
-| `stations` | The stations of the box: `aerosmith`, `moody-blues`, `crazy-diamond`, `harvest`. A station you leave out does not run |
+| `stations` | The stations of the box: `aerosmith`, `moody-blues`, `crazy-diamond`, `harvest`, `sticky-fingers`. A station you leave out does not run |
 | `bot` under a station | Another bot that is in charge of it |
 | `every` under a station | How often the server asks it for its jobs. `1m` when you write none |
 | `timeout` under a station | How long the server waits for its answer. When you write none, `5m` for harvest, `2m` for aerosmith, and `1m` for the others |
@@ -154,7 +154,7 @@ These rules look only at what a station says about a job, never at which station
 2. In a stack, the jobs that change a pull request go from the bottom up.
 3. A job that reads a pull request waits for the jobs that change it or one below it, for at most 6 hours. The same limit holds for a stack.
 4. A pull request that waits for you holds up nobody.
-5. Of the jobs that are left, the one with the smaller priority number goes first, then the one that has waited longer. The station sets the priority: repair a broken pull request, then verify, then sort what is left after a merge, then fix new issues.
+5. Of the jobs that are left, the one with the smaller priority number goes first, then the one that has waited longer. The station sets the priority: repair a broken pull request or merge one that you allowed, then verify or ask you about a merge, then sort what is left after a merge, then fix new issues.
 6. A job that needs a worker also waits for a free place at its station and for room on the PC.
 
 There is one line for the room on the PC, for all boxes and for the workers that you start by hand with [`machine_gate.py`](../../orca/README.md). The limits are the same as there. The memory of a new worker shows only after a while, so each job that was just handed out counts as 3 GB. While a bot has not started a job that it got, `dark-factory` keeps no place in the line for the jobs that are left, because that place would hold up the worker of that job. They line up again once the station shows that the worker started. A station that has only passed the job on to its agent says `running` with a reason, and `running` without one from the start of the worker.
@@ -166,7 +166,7 @@ There is one line for the room on the PC, for all boxes and for the workers that
 ## Switch a box over
 
 1. Look at `status` for a while. The box is paused, so its order is only what it would do.
-2. Turn off the Automations of the four stations, so that no job starts twice.
+2. Turn off the Automations of the stations, so that no job starts twice.
 3. Give each bot of the box one Automation that asks for work: its precheck is `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek`, and its agent runs the same command without `--peek` and does what it prints.
 4. Run `~/.dark-factory/bin/dark-factory resume <name>`.
 

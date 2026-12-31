@@ -197,7 +197,7 @@ echo '{"id": "abc", "name": "a bot"}' >"$BOT_HOME/bot.json"
 echo "MemAvailable: 67108864 kB" >"$DARK_FACTORY_GATE_PROC/meminfo"
 echo "some avg10=0.00 avg60=0.00 avg300=0.00 total=0" >"$DARK_FACTORY_GATE_PROC/pressure/memory"
 echo "0.10 0.10 0.10 1/100 100" >"$DARK_FACTORY_GATE_PROC/loadavg"
-for station in aerosmith moody-blues crazy-diamond harvest; do
+for station in aerosmith moody-blues crazy-diamond harvest sticky-fingers; do
   mkdir "$SCRIPTS/$station"
   echo '{"max_workers": 4, "jobs": []}' >"$SCRIPTS/$station/jobs.json"
   cat >"$SCRIPTS/$station/jobs.py" <<'FAKE'

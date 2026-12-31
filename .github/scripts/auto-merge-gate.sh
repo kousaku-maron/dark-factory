@@ -47,7 +47,10 @@ DEPENDABOT="dependabot[bot]"
 #   could let every later pull request merge unverified. Also the code that
 #   decides whose pull requests a worker takes, and so whose code runs on the
 #   owner's computer, and the code that decides whose issues it takes, and so
-#   whose words it follows. The files that only supply the facts are not listed.
+#   whose words it follows. Also the code of sticky-fingers that reads the owner's
+#   answer, checks that a pull request may be merged, and merges it. A mistake
+#   there could merge what the owner never allowed. The files that only supply
+#   the facts are not listed.
 # - leak: the code that decides whether a report about a pull request may reach
 #   GitHub. A report says how to reproduce each finding, and what a public
 #   repository has shown cannot be taken back. The code that writes the reports
@@ -71,6 +74,10 @@ mark	orca/lib/pr_authors.py
 mark	orca/automations/aerosmith/scripts/issue_trust.py
 mark	orca/automations/crazy-diamond/scripts/pr_statuses.py
 mark	orca/automations/moody-blues/scripts/pr_statuses.py
+mark	orca/automations/sticky-fingers/scripts/actions.py
+mark	orca/automations/sticky-fingers/scripts/github.py
+mark	orca/automations/sticky-fingers/scripts/merge_question.py
+mark	orca/automations/sticky-fingers/scripts/readiness.py
 leak	orca/lib/pr_artifact.py
 leak	orca/lib/repo_visibility.py
 leak	orca/lib/report_to.py
