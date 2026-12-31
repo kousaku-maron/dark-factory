@@ -90,7 +90,7 @@ def call(fx, tool, args):
     if tool == "notion.query-data-sources":
         data = args["data"]
         picked = [r for r in fx.get("rows", []) if r.get("in_data_source", True)]
-        for flt in data["filter"]["filters"]:
+        for flt in data.get("filter", {}).get("filters", []):
             if flt["property"] not in fx["schema"]:
                 return text_result(f"Cannot apply the filter on {flt['property']}", True)
             value = flt["value"]["value"]

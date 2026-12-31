@@ -4,7 +4,7 @@
 
 > [English (`README.md`)](./README.md) | **日本語 (`README.ja.md`)**
 
-Notion のカンバンで自分に割り当てられたチケットの作業を、Orca Bot が受け取って進める Automation。別の bot に、GitHub のリポジトリの開いている issue を拾わせることもできる（[GitHub の issue を拾う](#github-の-issue-を拾う)）。それ以外の節は、チケットの話である。
+Notion のカンバンのチケットの作業を、Orca Bot が受け取って進める Automation。自分に割り当てられたチケットだけを対象にすることも、[全員のチケット](#全員のチケットを拾う)を対象にすることもできる。別の bot に、GitHub のリポジトリの開いている issue を拾わせることもできる（[GitHub の issue を拾う](#github-の-issue-を拾う)）。それ以外の節は、チケットの話である。
 
 スタンドのエアロスミスが二酸化炭素レーダーで相手を見つけるように、自分のチケットを見つける。
 
@@ -42,7 +42,7 @@ Notion には Codex の Notion 連携で、モデルを動かさずに接続す�
 - 目的がまだ決まらないタスクは、エージェントがオーナーに聞く間、待つ（`awaiting_target`）。待つのはそのタスクだけ。
 - precheck は作業束の PR を追う。マージされたら、そのタスクはマージ済みになる。マージされずに閉じられたら、そのタスクは止まり、エージェントがチケットの item で知らせる。`state.py reopen-task <task>` でもう一度開ける。
 - worker は、PR に入れたタスクを報告する。PR があるときは、報告に出なかったタスクを開き直し、あとの作業束に回す。2人の worker が終えられなかったタスクは止める。PR がないときは、作業束とそのタスクを止める。報告で `left` に挙げたタスクだけは開き直す。タスクに手をつけなかった worker（`left` か、後に書く `retarget`）は、この2人に数えない。ただし、3人が `left` に挙げたタスクは止め、`state.py reopen-task` で開けるまで動かさない。worker が目的が違うと報告したタスク（報告の `retarget`）は、目的を空にして開き直し、エージェントがオーナーに聞く。
-- オーナーの担当から外れたチケットや、`notion.exclude_statuses` のステータスのチケットには手を出さない。そのタスクにラベルも付けず、作業束にも入れない。
+- `notion.assignee_user_id` の人の担当から外れたチケットや、`notion.exclude_statuses` のステータスのチケットには手を出さない。そのタスクにラベルも付けず、作業束にも入れない。
 
 precheck はこれを `state/aerosmith/state.json` に持つ。基準線がこのファイルを作る。
 
@@ -154,7 +154,7 @@ python3 scripts/aerosmith/notion_codex_adapter.py --home . raw links notion
 python3 scripts/aerosmith/precheck.py --home . --baseline
 ```
 
-基準線は、今オーナーに割り当てられている対象チケットを、その本文と書かれた issue ごと「処理しない」として記録する。ボットが作業するのは、このあとに現れたチケットと、このあとにどれかのチケットへ足された issue だけになる。
+基準線は、今の設定に合うチケットを全部、その本文と書かれた issue ごと「処理しない」として記録する。ボットが作業するのは、このあとに現れたチケットと、このあとにどれかのチケットへ足された issue だけになる。
 
 - 基準線のチケットの本文と、基準線のときに書かれていた issue には作業しない。あとから足された issue には作業する。
 - `include` と `exclude` で外れていたチケットは基準線に入らない。あとで絞り込みに当たるようになったら、新しいチケットとして拾う。
@@ -202,12 +202,39 @@ precheck は、Notion と GitHub を読んでいる間はロックを持たな�
 | `merge.draft`、`merge.review`、`merge.approved` | `auto`、`ask`、`ask` | 新しいタスクを、目的の開いた作業束か開いている目的の PR にそのまま入れる（`auto`）か、オーナーの答えのあとに入れる（`ask`）か。PR の状態ごとに決める（[開いている PR への合流](#開いている-pr-への合流)） |
 | `post_fix_comments` | `false` | すでに開いていた PR に作業束が足したとき、直した issue ごとに1回、直した行へのリンクと理由を PR にコメントする。PR を新しく開いた回には付けない |
 | `max_parallel_workers` | 2 | 同時に動かす作業束の worker の数。上限に達している間は、作業束は待ちになり、worker が終わったら次の回に古い順に始める。`pending.json` の `workers` に、動いている数、待っている数、今枠がある数が出る。マシンの空きを待つ間は、枠がある数は 0 になる。始めるのは1人ずつ |
+| `notion.assignee_user_id` | なし | この人（Notion のユーザー ID）に割り当てられたチケットだけを拾う。担当者のプロパティの名前を書く `notion.assignee_property` も要る。書かなければ、だれが担当でも、担当がいなくても拾い、`notion.assignee_property` は読まない（[全員のチケットを拾う](#全員のチケットを拾う)） |
 | `notion.url_properties` | なし | 本文のほかに、issue の URL を読むプロパティ |
 | `notion.include` | なし | プロパティ名ごとの値の一覧。書いたプロパティすべてで、一覧のどれかの値を持つチケットだけを拾う |
 | `notion.exclude` | なし | プロパティ名ごとの値の一覧。どれかのプロパティで、一覧のどれかの値を持つチケットは拾わない |
 | `worker_models` | なし | 作業束 worker 用の任意設定。`default` の下でエージェント ID ごとに `model` と任意の `effort` を指定する（[worker のモデル設定](#worker-のモデル設定)） |
 
 `include` と `exclude` の値の `""` は空を表す。たとえば `exclude` に `Priority: [""]` を書くと、優先度が空のチケットを拾わない。プロパティ名がデータソースにないときは、precheck は終了コード 12 で止まる。
+
+### 全員のチケットを拾う
+
+`notion.assignee_user_id` がなければ、`exclude_statuses`、`include`、`exclude` に合うチケットを全部拾う。動いている bot からこの設定を外すときは、先に、今あるチケットを基準線に記録する。記録しないと、古いチケットを一度に拾い始める。
+
+1. Automation を無効にする。基準線を記録する前に、新しい設定で precheck が動かないようにするため。
+
+   ```bash
+   orca automations edit <id> --disabled
+   ```
+
+2. 設定から `assignee_user_id` を消すか、Bot Config で空にする。`assignee_property` は残してよい。
+3. 新しい設定で増えるチケットを記録する。`busy` と出たら、エージェントが作業中なので、後でもう一度実行する。
+
+   ```bash
+   cd ~/.orca/bots/<bot>
+   python3 scripts/aerosmith/precheck.py --home . --baseline
+   ```
+
+4. `baseline: recorded <N> tickets` と出たら、Automation を有効にする。
+
+   ```bash
+   orca automations edit <id> --enabled
+   ```
+
+基準線は、bot がもう持っているチケットを変えない。前に拾い、作業が残ったまま担当から外れたチケットは、その続きを始める。始めさせたくなければ、手順 4 の前に `state.py stop-task <task> '<理由>'` を実行する。タスクは `state.py show` で見る。
 
 `state.py next` が作業束の1回の作業を始め、`state.py started` がその回の worker を記録する。worker も、何かをする前に自分で `started` を呼ぶ。15 分たっても worker が記録されない回は取りやめになり、次の precheck が作業束を待ちに戻す。`started` は 1 回につき worker を 1 人だけ受け付け、取りやめた回の worker は断る。断られた worker は何も変えない。`state.py done <bundle> --run <run> --report <file>` は、名指した回を終わらせる。作業束がもうその回でなければ断るので、流し直しても、後の worker の回を終わらせない。
 
@@ -310,7 +337,7 @@ orca automations edit <id> --enabled
 |---|---|---|
 | `accounts` | なし | `{"accounts": [{"name", "workspace"}]}` |
 | `schema` | なし | `{"properties": {名前: 型}}` |
-| `query` | `{"edited_property"}` | `{"tickets": [チケット]}`（担当がオーナーで、除外しない状態のもの全部。`include` と `exclude` は precheck が見る） |
+| `query` | `{"edited_property"}` | `{"tickets": [チケット]}`（`notion.assignee_user_id` があればその人が担当で、除外しない状態のもの全部。`include` と `exclude` は precheck が見る） |
 | `get` | `{"ids": [...]}` | `{"tickets": [チケット + "in_data_source"]}`、ないページは `{"id", "missing": true}` |
 | `fetch` | `{"id"}` | `{"text"}`（ページ全体） |
 | `bodies` | `{"ids": [...]}` | `{"bodies": {id: 本文}}` |

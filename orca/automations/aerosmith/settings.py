@@ -12,7 +12,7 @@ SOURCE_FIELD = SettingFieldSpec(
     options=aerosmith.SOURCES,
     option_labels={aerosmith.NOTION: "Notion (notion)", aerosmith.GITHUB: "GitHub (github)"},
     option_descriptions={
-        aerosmith.NOTION: "担当チケットと、そこに書かれた issue を拾う。先に設定ファイルへ codex と notion を書いておく。"
+        aerosmith.NOTION: "チケットと、そこに書かれた issue を拾う。先に設定ファイルへ codex と notion を書いておく。"
                           "動かし始めた bot で変えると、bot は止まる",
         aerosmith.GITHUB: "対象リポジトリの issue を直接拾う。設定ファイルの codex・notion・jev・adapter はコメントになる。"
                           "動かし始めた bot で変えると、bot は止まる",
@@ -93,7 +93,8 @@ NOTION_FIELDS = (
         group="notion",
         field_type="string",
         default="",
-        required=True,
+        hint="この人が担当のチケットだけを拾います。空なら、だれが担当かを見ずに拾います。動いている bot で空にする前に、"
+             "README の手順で、今あるチケットを基準線に記録してください。",
     ),
     SettingFieldSpec(key="adapter", label="カスタムアダプタ", group="general", field_type="string", default=""),
 )

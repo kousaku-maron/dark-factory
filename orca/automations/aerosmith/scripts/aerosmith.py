@@ -96,8 +96,8 @@ class Config:
     data_source_id: str
     title_property: str
     status_property: str
-    assignee_property: str
-    assignee_user_id: str
+    assignee_property: str  # "" without an assignee_user_id
+    assignee_user_id: str  # whose tickets are taken, or "" for the tickets of anybody and nobody
     exclude_statuses: tuple
     include: dict  # property name -> tuple of values; a ticket must have one of them ("" = empty)
     exclude: dict  # property name -> tuple of values; a ticket with one of them is skipped
@@ -262,11 +262,14 @@ def parse_config(data, home):
             problems.append(f"{name + '.' if name else ''}{key}: must be true or false, not {value}")
         return value == "true"
 
-    def uuid(name, key):
-        value = text(name, key, required=on_notion)
+    def uuid(name, key, required):
+        value = text(name, key, required=required)
         if value and not re.fullmatch(r"[0-9a-f]{32}", value.replace("-", "").lower()):
             problems.append(f"{name}.{key}: not a UUID: {value}")
         return value.lower()
+
+    assignee_user_id = uuid("notion", "assignee_user_id", required=False)
+    assignee_property = text("notion", "assignee_property", required=bool(assignee_user_id))
 
     excluded = sections["notion"].get("exclude_statuses") or []
     if not isinstance(excluded, list):
@@ -343,11 +346,11 @@ def parse_config(data, home):
         codex_home=text("codex", "home", required=False),
         link_name=text("codex", "link_name", required=on_notion),
         workspace_name=text("codex", "workspace_name", required=False),
-        data_source_id=uuid("notion", "data_source_id"),
+        data_source_id=uuid("notion", "data_source_id", required=on_notion),
         title_property=text("notion", "title_property", required=on_notion),
         status_property=text("notion", "status_property", required=on_notion),
-        assignee_property=text("notion", "assignee_property", required=on_notion),
-        assignee_user_id=uuid("notion", "assignee_user_id"),
+        assignee_property=assignee_property if assignee_user_id else "",
+        assignee_user_id=assignee_user_id,
         exclude_statuses=tuple(str(s) for s in excluded),
         include=property_values("include"),
         exclude=property_values("exclude"),

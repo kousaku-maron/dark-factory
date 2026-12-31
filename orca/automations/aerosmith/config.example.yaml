@@ -12,8 +12,9 @@ notion:                         # The data source needs a "Last edited time" pro
   data_source_id: "00000000-0000-0000-0000-000000000000"
   title_property: "Name"
   status_property: "Status"
-  assignee_property: "Assignee"
-  assignee_user_id: "00000000-0000-0000-0000-000000000000"   # The person who owns the tickets (the owner)
+  assignee_property: "Assignee"   # Needed with assignee_user_id, and not read without it
+  assignee_user_id: "00000000-0000-0000-0000-000000000000"   # Take only this person's tickets (the owner). Empty: everybody's
+  # Before you empty it in a bot that runs, read "Take the tickets of everybody" in README.md.
   exclude_statuses:
     - Done
     - Canceled

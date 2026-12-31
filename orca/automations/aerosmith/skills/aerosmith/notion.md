@@ -13,7 +13,7 @@ python3 S/notion_codex_adapter.py --home . append  <<<'{"id": "<page>", "bundle"
 Put each on the stop's item, as step 1 of "0. Check why you woke" says.
 
 - `16` (the data source has no last edited time property): ask the owner to add a "Last edited time" property to the ticket database. It may stay hidden in every view. Say that the bot does nothing until it is added and starts on its own once it is (`--option` that it was added, `--option` to wait). `ack-stop` records that you asked; the precheck clears the record when the property is there.
-- `14` (no baseline yet): do not run `--baseline` yourself. Deciding not to process the tickets assigned now is the owner's call: the stop's item asks whether to record the baseline (`--option` to record it, `--option` to wait). Run `python3 S/precheck.py --home . --baseline` only after the owner answers to record it.
+- `14` (no baseline yet): do not run `--baseline` yourself. Deciding not to process the tickets there now is the owner's call: the stop's item asks whether to record the baseline (`--option` to record it, `--option` to wait). Run `python3 S/precheck.py --home . --baseline` only after the owner answers to record it.
 
 ## Read a ticket
 

@@ -317,7 +317,7 @@ def run(home, cfg, state, take_baseline=False, agent=None):
             raise Stop("config", f"state.json holds work from another source than {cfg.source}; use a new bot for it")
         if saved is None and not take_baseline and not from_github:
             raise Stop("baseline", "no baseline yet; run `precheck.py --home <bot home> --baseline` first, so the "
-                                   "tickets already assigned are not all picked at once")
+                                   "tickets already there are not all picked at once")
         is_busy = busy(state)
     if is_busy:
         print("busy: a run is in progress or about to start")
