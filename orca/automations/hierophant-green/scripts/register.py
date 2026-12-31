@@ -81,11 +81,12 @@ def ended_waits(p):
                 unmatched_reply=hierophant.unmatched_reply(claim["text"], claim["at"]))
 
 
-def dropped(home, cfg, old, p, at):
-    """The links of the messages that the old registration would still answer after its deadline, as far as the thread was
-    read. A new registration answers none of them."""
+def dropped(home, cfg, old, p):
+    """The links of the unanswered messages from before the old registration's deadline, as far as the thread was read. A
+    new registration answers none of them, and no run tells of the old one's end any more. None when the owner was told of
+    that end already."""
     owner = hierophant.known_owner(home, cfg, old)
-    if not owner or not hierophant.answers(old, p, at):
+    if not owner or hierophant.end_told(old, p):
         return []
     new = hierophant.new_messages(cfg, old, owner, hierophant.mirrored(home, old["id"]), p)
     return [f"https://{old['workspace']}.slack.com/archives/{old['channel']}/p{m['ts'].replace('.', '')}"
@@ -120,7 +121,7 @@ def add(home, args, at):
         active = [r for r in threads if hierophant.is_active(r, at) and not progress.get(r["id"], {}).get("stopped")]
         if len(active) >= cfg.max_active:
             raise Problem(f"{len(active)} threads are registered, the most max_active allows; stop one first")
-        left = dropped(home, cfg, old, progress.get(reg_id, {}), at) if old and not extends else []
+        left = dropped(home, cfg, old, progress.get(reg_id, {})) if old and not extends else []
         writer.write_threads(threads + [reg])
         if reg_id in progress:
             waits = {} if extends else ended_waits(progress[reg_id])
