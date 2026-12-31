@@ -1,35 +1,31 @@
 """Whether aerosmith takes an issue, and why not: whose words an AI worker may follow. In doubt, it does not take one.
 
     names = trusted(authors, viewer)
-    verdict = judge(issue, closers, mentions, names)
+    verdict = judge(issue, closers, mentions, names, account(assignee, viewer))
 
-authors are what orca/lib/pr_authors.py parsed, and viewer is the user gh is logged in as. It reads nothing itself. It
-takes the GraphQL nodes as GitHub gives them, read with the *_FIELDS below, and indexes them, so that a query that lost
-a field raises KeyError here instead of trusting somebody. Python standard library only.
+authors are what orca/lib/pr_authors.py parsed, assignee is written like one of them or "" for none, and viewer is
+the user gh is logged in as. Whether somebody changed an issue later is not looked at: only people with write access can
+change the issue of another, and they are trusted.
+
+It reads nothing itself. It takes the GraphQL nodes as GitHub gives them, read with the *_FIELDS below, and indexes them,
+so that a query that lost a field raises KeyError here instead of trusting somebody. Python standard library only.
 """
 from __future__ import annotations
 
 import dataclasses
 
 import aerosmith  # noqa: F401  (puts orca/lib on sys.path)
-import issue_marks
 from closing_refs import closing_refs, part_refs
 from pr_authors import ME
 
 ACTOR = "{ __typename login }"  # null for a deleted account
-_TEXT_FIELDS = f"""author {ACTOR} body lastEditedAt
-  userContentEdits(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ editor {ACTOR} }} }}"""
-COMMENT_FIELDS = f"{_TEXT_FIELDS} createdAt"
-ISSUE_FIELDS = f"""number state title repository {{ nameWithOwner }} {_TEXT_FIELDS}
-  renames: timelineItems(first: 100, itemTypes: [RENAMED_TITLE_EVENT]) {{
-    pageInfo {{ hasNextPage }} nodes {{ ... on RenamedTitleEvent {{ actor {ACTOR} }} }} }}
-  assignedActors(first: 1) {{ totalCount }}"""
+ISSUE_FIELDS = f"""number state title body author {ACTOR} repository {{ nameWithOwner }}
+  assignedActors(first: 100) {{ nodes {{ ... on Actor {ACTOR} }} }}"""
 PULL_FIELDS = f"url state body author {ACTOR} repository {{ nameWithOwner }} headRepository {{ nameWithOwner }}"
 
 TAKE, WAIT, IGNORE = "take", "wait", "ignore"
-# Why an issue is not taken. The author, or somebody who changed the text, is not listed; or not every change was read.
-UNLISTED, EDITED, EDITS_UNREAD = "unlisted", "edited", "edits_unread"
-MARKED, CLOSED, ASSIGNED, PULL_OPEN = "marked", "closed", "assigned", "pull_open"
+# Why an issue is not taken. UNLISTED: its author is not listed.
+UNLISTED, CLOSED, UNASSIGNED, PULL_OPEN = "unlisted", "closed", "unassigned", "pull_open"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -39,8 +35,13 @@ class Verdict:
     pulls: tuple = ()    # the URLs of the pull requests behind PULL_OPEN
 
 
+def account(name, viewer):
+    """The account that a name in the config stands for, as is_listed compares it."""
+    return (viewer if name == ME else name).lower()
+
+
 def trusted(authors, viewer):
-    return frozenset((viewer if author == ME else author).lower() for author in authors)
+    return frozenset(account(author, viewer) for author in authors)
 
 
 def actor_name(actor):
@@ -55,46 +56,24 @@ def is_listed(actor, names):
     return name is not None and name.lower() in names
 
 
-def issue_problem(issue, names):
-    """Why the title and the body of an issue are not to be followed, or None. One change by somebody who is not listed
-    is enough, whoever changed the text after that."""
-    return _text_problem(issue, [(issue["userContentEdits"], "editor"), (issue["renames"], "actor")], names)
+def _is_assigned(issue, assignee):
+    """Whether assignee is one of those whom GitHub names. A null list or a null in it names nobody."""
+    actors = issue["assignedActors"]
+    return actors is not None and any(is_listed(actor, {assignee}) for actor in actors["nodes"] or ())
 
 
-def comment_problem(comment, names):
-    """The same for the body of a comment."""
-    return _text_problem(comment, [(comment["userContentEdits"], "editor")], names)
-
-
-def _text_problem(node, history, names):
-    if not is_listed(node["author"], names):
-        return UNLISTED
-    edits = node["userContentEdits"]
-    unread = node["lastEditedAt"] is not None and (edits is None or not edits["nodes"])
-    for changes, by in history:
-        if changes is None or changes["nodes"] is None:
-            unread = True
-            continue
-        if any(change is not None and not is_listed(change[by], names) for change in changes["nodes"]):
-            return EDITED
-        unread = unread or None in changes["nodes"] or changes["pageInfo"]["hasNextPage"] is not False
-    return EDITS_UNREAD if unread else None
-
-
-def judge(issue, closers, mentions, names):
-    """closers are the pull requests that GitHub links as closing the issue, mentions those whose text names it."""
+def judge(issue, closers, mentions, names, assignee):
+    """closers are the pull requests that GitHub links as closing the issue, mentions those whose text names it.
+    With "" as the assignee, it does not matter who is assigned."""
     if not is_listed(issue["author"], names):
         return Verdict(IGNORE, (UNLISTED,))
-    if issue_marks.is_marked(issue["body"]):
-        return Verdict(IGNORE, (MARKED,))
     repository = issue["repository"]["nameWithOwner"]
     key = f"{repository}#{issue['number']}".lower()
     pulls = [p["url"] for p in closers if _counts(p, repository, names)]
     pulls += [p["url"] for p in mentions if _counts(p, repository, names) and _works_on(p, key)]
-    problem = issue_problem(issue, names)
     reasons = [reason for reason, holds in ((CLOSED, issue["state"] != "OPEN"),
-                                            (ASSIGNED, issue["assignedActors"]["totalCount"] != 0),
-                                            (PULL_OPEN, pulls), (problem, problem)) if holds]
+                                            (UNASSIGNED, assignee and not _is_assigned(issue, assignee)),
+                                            (PULL_OPEN, pulls)) if holds]
     return Verdict(WAIT if reasons else TAKE, tuple(reasons), tuple(dict.fromkeys(pulls)))
 
 

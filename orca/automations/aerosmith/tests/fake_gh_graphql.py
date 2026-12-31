@@ -19,6 +19,7 @@ import os
 import re
 import sys
 
+INTERFACES = {"Actor": ("User", "Bot", "Mannequin", "Organization")}
 TOKEN = re.compile(r"\s*(\.\.\.|\$?[A-Za-z_]\w*|\d+|[{}()\[\]:!])[\s,]*")
 
 
@@ -102,7 +103,7 @@ class Answer:
         out = {}
         for alias, name, arguments, inner in selection:
             if alias is None:
-                out.update(self.select(node, inner) if node["__typename"] == name else {})
+                out.update(self.select(node, inner) if node["__typename"] in INTERFACES.get(name, (name,)) else {})
             elif (self.asked_issue, name) == self.broken:
                 out[alias] = None
                 self.errors.append({"message": f"Something went wrong with {name}"})
