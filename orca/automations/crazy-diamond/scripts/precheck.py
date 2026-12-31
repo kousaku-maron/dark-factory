@@ -219,7 +219,7 @@ def check_can_start(cfg, home, agent=None):
 class Read:
     """What GitHub, Orca, and the state files said before the run took the lock to save, and what plan made of it."""
     now: datetime.datetime
-    open: pr_search.Found
+    searched: pr_search.Found  # the open PRs
     seen: dict | None  # seen.json; None on the first run, which only has new_seen, heads, and prev_heads besides
     prev_heads: dict
     heads: dict
@@ -260,7 +260,7 @@ def read_all(cfg, state, *, dry_run=False):
         verifier_artifacts = verifier_findings.load_verifier_artifacts(cfg, prs, triage_entries)
         if seen is None:
             _, new_seen, _, _ = pr_events.plan(cfg, read.viewer, {}, prs, verifier_artifacts=verifier_artifacts)
-            return Read(now=now, open=read, seen=None, prev_heads=prev_heads, new_seen=new_seen,
+            return Read(now=now, searched=read, seen=None, prev_heads=prev_heads, new_seen=new_seen,
                         heads=pr_heads.track_heads(prev_heads, prs, now))
         with state_writer.locked(state, dry_run=dry_run):
             workers_now = state_files.read_json(state.workers, {}) or {}
@@ -305,7 +305,7 @@ def read_all(cfg, state, *, dry_run=False):
                 for key, head in prev_heads.items()}, **heads}
     events += pr_events.expired_holds(holds, now)
     events += merged_suggestions.events(cfg, merged, triage_entries)
-    return Read(now=now, open=read, seen=seen, prev_heads=prev_heads, heads=heads, new_seen=new_seen, holds=holds,
+    return Read(now=now, searched=read, seen=seen, prev_heads=prev_heads, heads=heads, new_seen=new_seen, holds=holds,
                 blocked=blocked, held_changes=held_changes, events=events, new_notified=new_notified,
                 leftovers=leftovers, artifacts=verifier_artifacts, triage=triage_entries, replies=replies, quiet=quiet,
                 found_replies=found, merged=merged, workers_before=workers_before, rounds_before=rounds_before,
@@ -326,7 +326,7 @@ class Settled:
 
 def settle(cfg, state, read):
     """The Settled of now. Call it with the lock held, and save in the same block. It saves nothing itself."""
-    now, prs, open_keys = read.now, read.open.prs, {pr.key for pr in read.open.prs}
+    now, prs, open_keys = read.now, read.searched.prs, {pr.key for pr in read.searched.prs}
     notices = state_files.read_json(state.reply_notices, {})
     reply_leftovers.check(read.replies, notices, read.found_replies, now)
     events = read.events + reply_leftovers.events(read.replies, notices, open_keys, read.quiet, now)
@@ -493,8 +493,8 @@ def run(cfg, state, home, agent=None):
         save(writer, read, settled)
         writer.write_chosen(None)
     found = find_work(cfg, state, read, settled)
-    events, board, now, prs = found.events, found.board, read.now, read.open.prs
-    judged = pr_statuses.Judged(board, read.open, read.prev_heads)
+    events, board, now, prs = found.events, found.board, read.now, read.searched.prs
+    judged = pr_statuses.Judged(board, read.searched, read.prev_heads)
     running, ready = board.running(), [key for key, blocker in board.queue() if blocker is None]
     startable = min(len(ready), max(0, cfg.max_parallel_workers - running))
     if startable:
@@ -546,13 +546,30 @@ def write_heads(writer, heads, new_seen):
     writer.write_heads({"prs": {k: heads[k] for k in new_seen if k in heads}})
 
 
+def stop_record(state, stop):
+    """What stop.json says about the Stop. One that goes on keeps its time, whether the owner has heard of it, and when
+    jobs.py handed it to an agent."""
+    previous = state_files.read_json(state.stop) or {}
+    same = previous.get("code") == stop.code and previous.get("message") == stop.message
+    return {"code": stop.code, "kind": stop.kind, "message": stop.message,
+            "since": previous["since"] if same else state_files.now_iso(),
+            "reported": bool(previous.get("reported")) if same else False,
+            **({"taken_at": previous["taken_at"]} if same and "taken_at" in previous else {})}
+
+
 def record_stop(state, stop):
     with state_writer.locked(state) as writer:
-        previous = state_files.read_json(state.stop) or {}
-        same = previous.get("code") == stop.code and previous.get("message") == stop.message
-        writer.write_stop({"code": stop.code, "kind": stop.kind, "message": stop.message,
-                           "since": previous["since"] if same else state_files.now_iso(),
-                           "reported": bool(previous.get("reported")) if same else False})
+        writer.write_stop(stop_record(state, stop))
+
+
+def stop_of(state, look):
+    """What stop.json would say after look(), which saves nothing, or None."""
+    try:
+        look()
+    except Stop as e:
+        return stop_record(state, e)
+    saved = state_files.read_json(state.stop)
+    return saved if saved and saved["kind"] == "status" else None  # only a run that writes the statuses knows better
 
 
 def main(argv):
