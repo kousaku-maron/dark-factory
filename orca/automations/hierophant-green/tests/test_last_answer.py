@@ -253,6 +253,39 @@ class LastAnswer(OneReply):
         self.assertIn(f"/p{self.first['ts'].replace('.', '')}?thread_ts=", told)
         self.assertNotIn("no answer", self.ok("register.py", "add", LINK).stdout)
 
+    def assert_named_until_the_end_is_told(self, end, ack):
+        """Registering again after that end names the question, unless the owner was told of the end by then."""
+        for owner_told in (False, True):
+            with self.subTest(owner_told=owner_told):
+                self.start_over()
+                end()
+                if owner_told:
+                    self.assertEqual(self.precheck().returncode, 0)
+                    ack()
+                    self.end_run()
+                told = self.ok("register.py", "add", LINK).stdout
+                self.assertEqual(f"/p{self.first['ts'].replace('.', '')}?thread_ts=" in told, not owner_told, told)
+
+    def test_registering_again_days_after_the_deadline_tells_which_messages_get_no_answer(self):
+        for days in (1, 3):
+            with self.subTest(days=days):
+                self.first = self.asked((days * 24 + 2) * 60, "question?")
+
+                def end():
+                    self.agent_down(hours=days * 24 + 6)
+                    self.end(minutes_ago=days * 24 * 60 + 5)
+                self.assert_named_until_the_end_is_told(end, self.ack_expired)
+
+    def test_registering_again_after_a_stop_tells_which_messages_get_no_answer(self):
+        def end():
+            self.agent_down()
+            self.end()
+            self.fail_op("read_thread", kind="permanent", message="channel_not_found")
+            self.assertEqual(self.precheck().returncode, 0)
+            self.assertEqual([e["id"] for e in self.state("pending.json")["stopped"]], [ID])
+            self.sit_still()
+        self.assert_named_until_the_end_is_told(end, self.ack_stopped)
+
     def test_a_late_reply_with_no_ts_leaves_the_other_question_from_before_the_deadline(self):
         self.registered_hours_ago(self.first)
         second = self.asked(2, "asked right before it?")
