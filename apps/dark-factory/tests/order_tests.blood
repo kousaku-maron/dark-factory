@@ -16,6 +16,20 @@ test "status takes one name or none" {
     assert refused(["status", "my-app", "other"])
 }
 
+test "job next takes a bot, and shows only when asked to" {
+    assert Order.parse(["job", "next", "--bot", "bot:abc"])? is .JobNext { bot, peek } && bot.id == "bot:abc" && !peek
+    assert Order.parse(["job", "next", "--bot", "bot:abc", "--peek"])? is .JobNext { peek, .. } && peek
+    assert refused(["job", "next"])
+    assert refused(["job", "next", "--bot", "bot:abc", "--look"])
+}
+
+test "pause and resume take one name" {
+    assert Order.parse(["pause", "my-app"])? is .Pause(name) && name == "my-app"
+    assert Order.parse(["resume", "my-app"])? is .Resume(name) && name == "my-app"
+    assert refused(["pause"])
+    assert refused(["resume", "my-app", "other"])
+}
+
 test "anything else is refused" {
     assert Order.parse(["--help"])? is .Help
     assert refused([])

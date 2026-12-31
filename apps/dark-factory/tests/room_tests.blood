@@ -1,0 +1,95 @@
+namespace dark_factory
+
+const T: f64 = 1_767_225_600.25
+
+priv fn in_line(who: str, since: f64, asked: f64) -> Turn {
+    let turn = Turn.empty()
+    turn.waiting.insert(who.clone(), Waiting { since: T - since, asked: T - asked })
+    turn
+}
+
+priv fn line_in(turn: Turn, machine: Machine) -> Line { Line.of(turn, machine, [], [], T) }
+
+priv fn says(verdict: Verdict) -> str { match verdict { .Start(why) => "yes: $why", .Wait(why) => "no: $why" } }
+
+priv fn asks(turn: Turn, machine: Machine) -> str {
+    let line = line_in(turn, machine)
+    says(line.ask())
+}
+
+test "the one that waited longest and still asks goes first" {
+    let other = "no: another one has waited longer for room"
+    assert asks(in_line("x", 60.0, 10.0), roomy(9.0)) == other
+    assert asks(in_line("x", 900.0, 300.0), roomy(9.0)) == "yes: 9.0 GB of memory free, 0 workers expected"
+    let turn = in_line("x", 60.0, 10.0)
+    turn.waiting.insert("dark-factory", Waiting { since: T - 90.0, asked: T - 70.0 })
+    let line = line_in(turn, roomy(64.0))
+    assert says(line.ask()).starts_with("yes: ")
+    assert says(line.ask()) == other
+}
+
+test "a turn that somebody keeps takes the memory of one worker" {
+    let turn = Turn.empty()
+    turn.who = .Some("x")
+    turn.until = T + 60.0
+    assert asks(turn, roomy(6.0)) == "yes: 6.0 GB of memory free, 1 worker expected"
+    assert asks(turn, roomy(5.9)).starts_with("no: less than 3 GB of memory is free for one more worker")
+    turn.until = T
+    assert asks(turn, roomy(5.9)).starts_with("yes: ")
+}
+
+test "a busy machine" {
+    let machine = roomy(9.0)
+    machine.memory = .Some(Memory { free: 9.0e9, pressure: .Some(5.0) })
+    assert asks(Turn.empty(), machine).starts_with("no: programs wait for memory")
+    machine = roomy(9.0)
+    machine.cpu = .Some(400.0)
+    assert asks(Turn.empty(), machine).starts_with("no: the CPU has been too busy")
+    machine.open = true
+    assert asks(Turn.empty(), machine) == "yes: DARK_FACTORY_GATE is set"
+    machine = Machine { open: false, memory: .None, cpu: .None }
+    assert asks(Turn.empty(), machine) == "yes: the free memory cannot be read"
+}
+
+test "without room for half an hour, one starts when nothing runs" {
+    let turn = Turn.empty()
+    turn.no_room.insert("dark-factory", Waiting { since: T - 1800.0, asked: T - 60.0 })
+    let line = line_in(turn, roomy(1.0))
+    assert says(line.ask()).starts_with("yes: there was no room for too long")
+    assert says(line.ask()).starts_with("no: ")
+    let running = box_of("my-app", [read_of(.Harvest, [as_state(fix_of_pr(1), .Running)])])
+    let other = Line.of(turn, roomy(1.0), [running], [], T)
+    assert says(other.ask()).starts_with("no: ")
+}
+
+test "a refusal keeps our place, and a yes gives it up only when the bot has the job" {
+    let place = in_line("dark-factory", 90.0, 60.0)
+    place.until = T - 1.0
+    let refused = line_in(place, roomy(1.0))
+    let _ = refused.ask()
+    for asker in [Asker.Server, .Bot] {
+        let .Some(left) = refused.left(asker) else { assert false }
+        assert left.waiting.get_cloned("dark-factory") == .Some(Waiting { since: T - 90.0, asked: T })
+        assert left.no_room.get_cloned("dark-factory") == .Some(Waiting { since: T, asked: T })
+        assert left.until == T - 1.0
+    }
+    assert refused.left(.Look).is_none()
+
+    let granted = line_in(place, roomy(4.0))
+    let _ = granted.ask()
+    assert granted.left(.Server).is_none()
+    assert granted.left(.Bot) is .Some(left) && left.waiting.len() == 0
+    let _ = granted.ask()
+    assert granted.left(.Server).is_none()
+    assert granted.left(.Bot) is .Some(left) && left.waiting.get_cloned("dark-factory") == .Some(Waiting { since: T, asked: T })
+
+    let nobody = line_in(place, roomy(4.0))
+    assert nobody.left(.Server) is .Some(left) && left.waiting.len() == 0
+    assert nobody.left(.Bot).is_none()
+}
+
+test "the file of machine_gate.py" {
+    let turn = Turn.parse("{\"who\": null, \"until\": 0, \"no_room\": {}, \"waiting\": {\"/a b\": {\"since\": 1767225500.5, \"asked\": 1767225600}}}")
+    assert asks(turn, roomy(9.0)) == "no: another one has waited longer for room"
+    assert Turn.parse("{\"who\": nu").waiting.len() == 0
+}

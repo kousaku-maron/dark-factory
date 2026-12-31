@@ -14,14 +14,14 @@ pub struct Problem {
     pub fix: str
 }
 
-pub fn status_text(files: Vec<ConfigFile>, last: Option<State>, jobs: Map<str, Jobs>, now: Now, program: str, service: str) -> str {
+pub fn status_text(files: Vec<ConfigFile>, last: Option<State>, seen: Seen, now: Now, program: str, service: str) -> str {
     let problems: Vec<Problem> = []
     let text = server_text(last, now, program, service, mut problems)
     if files.is_empty() { text.push("\nThere is no box yet. Add one: $program factory add OWNER/REPO --bot ID\n") }
     for file in files {
         let reading = Reading.of(file, last)
         text.push(box_text(file, reading, program, mut problems))
-        if reading.in_force is .Some(right) { text.push(jobs_text(file.name, right.config, jobs.lookup(file.name), now, mut problems)) }
+        if reading.in_force.is_some() { text.push(jobs_text(file.name, seen, now, program, mut problems)) }
     }
     if problems.is_empty() { return text }
     text.push("\nProblems:\n")

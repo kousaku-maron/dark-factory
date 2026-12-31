@@ -1,7 +1,7 @@
 namespace dark_factory
 
-pub fn unit_text(program: str, gh_folder: str, environment: Vec<(str, str)>) -> str {
-    let variables = "Environment=${quoted("PATH=$gh_folder:/usr/local/bin:/usr/bin:/bin")}\n"
+pub fn unit_text(program: str, path: str, environment: Vec<(str, str)>) -> str {
+    let variables = "Environment=${quoted("PATH=$path")}\n"
     for (name, value) in environment { variables.push("Environment=${quoted("$name=$value")}\n") }
     """
 [Unit]

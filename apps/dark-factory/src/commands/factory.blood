@@ -5,12 +5,38 @@ pub fn factory_add(repository: Repository, bot: Bot) -> str needs { std.sys.Env,
     let path = home.config_path(repository.name)
     if std.sys.Fs.exists(path)? { fail CouldNot { why: "this box is already there, and nothing was changed: $path" } }
     home.write_config(repository.name, Config.text(repository, bot))?
-    "Added the box ${repository.name}. Its config, to change as you like: $path"
+    """
+Added the box ${repository.name}. Its config, to change as you like: $path
+It is paused: no job is handed out. See the order it would choose with: ${home.program()} status ${repository.name}
+Start it with: ${home.program()} resume ${repository.name}
+
+"""
 }
 
 pub fn factory_remove(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, CouldNot } {
     let home = Home.find()?
     let folder = home.box_folder(home.config_file(name)?.name)
+    let lock = home.lock()?
+    defer lock.release()
     std.sys.Fs.remove_tree(folder)?
     "Removed the box $name: $folder"
+}
+
+pub fn pause(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, CouldNot } {
+    let home = set_paused(name, true)?
+    "$name is paused: no job is handed out. The jobs that a bot already has go on.\nStart it again with: ${home.program()} resume $name"
+}
+
+pub fn resume(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, CouldNot } {
+    let home = set_paused(name, false)?
+    "$name is not paused: its jobs are handed out to its bots.\nStop that with: ${home.program()} pause $name"
+}
+
+priv fn set_paused(name: str, paused: bool) -> Home needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find()?
+    let box = home.config_file(name)?.name.clone()
+    let lock = home.lock()?
+    defer lock.release()
+    home.set_paused(box, paused)?
+    home
 }

@@ -5,7 +5,7 @@ namespace dark_factory
 
 pub struct CouldNot { pub why: str }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } {
     let order = Order.parse(std.os.args()) catch {
         BadValue { why } => {
             std.sys.Stdio.eprintln("dark-factory: $why.\n\n$USAGE")
@@ -17,6 +17,16 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             .FactoryAdd { repository, bot } => factory_add(repository, bot)?,
             .FactoryRemove(name) => factory_remove(name)?,
             .Status(name) => status(name)?,
+            .Pause(name) => pause(name)?,
+            .Resume(name) => resume(name)?,
+            .JobNext { bot, peek } => {
+                let line = job_next(bot, peek)?
+                if line.is_empty() {
+                    std.sys.Stdio.write_out("No job may start now.\n")?
+                    return 1
+                }
+                line
+            }
             .Setup => setup()?,
             .Serve => { serve(); "" }
             .Help => USAGE,

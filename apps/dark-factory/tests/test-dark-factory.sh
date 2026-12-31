@@ -23,10 +23,8 @@ stop_server() {
 trap 'stop_server; rm -rf "${SANDBOX:?}"' EXIT
 export HOME="$SANDBOX/home" XDG_CACHE_HOME="$SANDBOX/cache" XDG_CONFIG_HOME="$SANDBOX/config" TMPDIR="$SANDBOX/tmp"
 mkdir -p "$HOME" "$TMPDIR" "$SANDBOX/bin"
-unset DARK_FACTORY_BLOOD DARK_FACTORY_HOME DARK_FACTORY_SERVICE
-
-# shellcheck source=bot-fixtures.sh
-. "$SCRIPT_DIR/bot-fixtures.sh"
+unset DARK_FACTORY_BLOOD DARK_FACTORY_HOME DARK_FACTORY_SERVICE DARK_FACTORY_GATE
+export DARK_FACTORY_GATE_DIR="$SANDBOX/gate" DARK_FACTORY_GATE_PROC="$SANDBOX/proc"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 equal() { [[ "$2" == "$3" ]] || fail "$1: expected '$3', got '$2'"; }
@@ -94,7 +92,7 @@ says "sudo loginctl enable-linger $(id -un)"
 rm "$SANDBOX/linger-refused"
 [[ -x "$COMMAND" ]] || fail "the command is not there or cannot be run"
 grep -qxF "ExecStart=\"$COMMAND\" serve" "$UNIT" || fail "the unit does not start $COMMAND: $(cat "$UNIT")"
-grep -qF "Environment=\"PATH=$SANDBOX/bin:" "$UNIT" || fail "the unit does not find gh: $(cat "$UNIT")"
+grep -qxF "Environment=\"PATH=$PATH\"" "$UNIT" || fail "the unit does not have the PATH of setup: $(cat "$UNIT")"
 first="$(installed)"
 : >"$CALLS"
 exits 0 "$COMMAND" setup
@@ -131,12 +129,48 @@ config() { echo "$HOME_FOLDER/factories/$1/config.yaml"; }
 jobs() { echo "$HOME_FOLDER/factories/$1/jobs.json"; }
 asks() { called "gh api --method GET repos/$1 --jq .full_name"; }
 
-make_bot
+BOT_HOME="$HOME/.orca/bots/a bot"
+SCRIPTS="$BOT_HOME/scripts"
+mkdir -p "$SCRIPTS" "$HOME/.orca/bots/no-bot" "$DARK_FACTORY_GATE_PROC/pressure"
+echo '{"id": "abc", "name": "a bot"}' >"$BOT_HOME/bot.json"
+echo "MemAvailable: 67108864 kB" >"$DARK_FACTORY_GATE_PROC/meminfo"
+echo "some avg10=0.00 avg60=0.00 avg300=0.00 total=0" >"$DARK_FACTORY_GATE_PROC/pressure/memory"
+echo "0.10 0.10 0.10 1/100 100" >"$DARK_FACTORY_GATE_PROC/loadavg"
+for station in aerosmith moody-blues crazy-diamond harvest; do
+  mkdir "$SCRIPTS/$station"
+  echo '{"max_workers": 4, "jobs": []}' >"$SCRIPTS/$station/jobs.json"
+  cat >"$SCRIPTS/$station/jobs.py" <<'FAKE'
+import os, signal, sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(here, "../../calls"), "a") as calls:
+    calls.write(f"{os.path.basename(here)} {' '.join(sys.argv[1:])} in {os.getcwd()}\n")
+
+
+def is_set(name):
+    return os.path.exists(os.path.join(here, name))
+
+
+if "take" in sys.argv:
+    if is_set("kill-once"):
+        os.unlink(os.path.join(here, "kill-once"))
+        os.kill(os.getppid(), signal.SIGKILL)
+    if is_set("refuse"):
+        print("it cannot start any more", file=sys.stderr)
+        sys.exit(3)
+elif is_set("broken"):
+    sys.exit("Traceback:\nthe state is broken")
+else:
+    print(open(os.path.join(here, "jobs.json")).read())
+FAKE
+done
 exits 0 "$COMMAND" status
 says "The server never ran."
 says "Fix: $COMMAND setup"
 exits 0 "$COMMAND" factory add OWNER/my-app --bot bot:abc
 says "$(config my-app)"
+says "It is paused: no job is handed out."
+says "$COMMAND resume my-app"
 cp "$(config my-app)" "$SANDBOX/right"
 exits 1 "$COMMAND" factory add OTHER/my-app --bot bot:other
 says "$(config my-app)"
@@ -205,54 +239,166 @@ asks OWNER/never
 exits 0 "$COMMAND" status
 silent_on "Problems"
 
-lists() {
-  tr -s ' ' <"$SANDBOX/said" | grep -qE "^ $1 $2 $3 $4( [0-9]+ days)? ?$5\$" || fail "expected the job '$*' in: $(cat "$SANDBOX/said")"
+write_jobs() { # write_jobs STATION JOB...
+  local station="$1" list=""
+  shift
+  while [[ $# -gt 0 ]]; do list="$list${list:+,}$1"; shift; done
+  echo "{\"max_workers\": 4, \"jobs\": [$list]}" >"$SCRIPTS/$station/jobs.json"
 }
-give_the_bot_work
-before="$(bot_files)"
-run_one_turn
-equal "the homes of the bots after a turn" "$(bot_files)" "$before"
-exits 0 "$COMMAND" status my-app
-lists aerosmith repair "issue #5" running ""
-lists aerosmith repair "issue #6" waiting "queued for a worker"
-lists moody-blues verify "PR #41" running ""
-lists moody-blues verify "PR #42" waiting "its checks still run"
-lists crazy-diamond fix "PR #41" running ""
-lists crazy-diamond fix "PR #42" waiting "queued for a worker"
-lists crazy-diamond fix "PR #44" asking "1 question to you"
-lists harvest settle "issue #8" running ""
-lists harvest settle "issue #9" waiting "- issue left open"
-says "harvest        1 job names only a ticket"
-silent_on "#7"
-silent_on "#43"
-silent_on "Problems"
+job() { # job ACTION PR STATE [BELOW [WAITS_FOR_OWNER]]
+  local access=changes priority=1
+  if [[ "$1" == verify ]]; then access=reads priority=2; fi
+  printf '{"id": "%s-%s", "action": "%s", "subject": {"repository": "OWNER/my-app", "pr": %s, "sha": "1e85841"}, "state": "%s", "reason": null, "since_seconds": %s, "priority": %s, "needs_worker": true, "pr_access": "%s", "below": [%s], "waits_for_owner": %s}' \
+    "$1" "$2" "$1" "$2" "$3" "$(($(date +%s) - 600))" "$priority" "$access" "${4:-}" "${5:-false}"
+}
+TELL='{"id": "tell", "action": "tell", "subject": {}, "state": "ready", "priority": 0, "needs_worker": false, "pr_access": "none", "waits_for_owner": false}'
+free_memory() { echo "MemAvailable: $(($1 * 1024 * 1024)) kB" >"$DARK_FACTORY_GATE_PROC/meminfo"; }
+lists() {
+  tr -s ' ' <"$SANDBOX/said" | grep -qxF -- " $1" || fail "expected the job '$1' in: $(cat "$SANDBOX/said")"
+}
+log_of() { cat "$HOME_FOLDER/factories/$1/log.jsonl"; }
+# Everything that a look must not change.
+files() {
+  find "$HOME_FOLDER" "$SANDBOX/gate" "$BOT_HOME" 2>/dev/null | sort
+  find "$HOME_FOLDER" "$SANDBOX/gate" "$BOT_HOME" -type f -exec cksum {} + 2>/dev/null | sort
+}
+stations_called() { grep -c " $1" "$BOT_HOME/calls" || true; }
+next() { exits "$1" "$COMMAND" job next --bot bot:abc; }
 
-echo '{"prs": ' >"$STATES/crazy-diamond/heads.json"
-rm "$STATES/crazy-diamond/outlook.json" "$STATES/aerosmith/state.json"
+exits 0 "$COMMAND" factory remove never
+write_jobs crazy-diamond "$(job fix 41 ready 40)" "$(job fix 40 ready)"
+write_jobs moody-blues "$(job verify 41 ready 40)" "$(job verify 50 ready)"
+rm -f "$BOT_HOME/calls"
+run_one_turn
+equal "the scans without --look of a paused box" "$(grep -vc -- ' scan --look in ' "$BOT_HOME/calls" || true)" 0
+grep -qxF "crazy-diamond --home $BOT_HOME scan --look in $BOT_HOME" "$BOT_HOME/calls" || fail "the scan was not called right: $(cat "$BOT_HOME/calls")"
+next 1
+says "No job may start now."
+equal "the takes of a paused box" "$(stations_called "--home $BOT_HOME take")" 0
+exits 0 "$COMMAND" status my-app
+says "  paused: no job is handed out. This is the order it would choose. Start it with: $COMMAND resume my-app"
+lists "1 crazy-diamond fix PR #40 next 10 min"
+lists "2 moody-blues verify PR #50 next 10 min"
+lists "crazy-diamond fix PR #41 waiting 10 min crazy-diamond fix of PR #40 goes first"
+lists "moody-blues verify PR #41 waiting 10 min crazy-diamond fix of PR #41 goes first"
+
+exits 1 "$COMMAND" resume other
+exits 0 "$COMMAND" resume my-app
+says "my-app is not paused"
+exits 0 "$COMMAND" resume my-app
+rm "$BOT_HOME/calls"
+run_one_turn
+equal "the scans with --look of a box that runs" "$(stations_called "--home $BOT_HOME scan --look")" 0
+exits 0 "$COMMAND" status my-app
+silent_on "paused"
+before="$(files)"
+exits 0 "$COMMAND" job next --bot bot:abc --peek
+says "Run these skills one at a time, in this order: /crazy-diamond, /moody-blues"
+exits 1 "$COMMAND" job next --bot bot:other --peek
+exits 0 "$COMMAND" status
+equal "the files after job next --peek and status" "$(files)" "$before"
+
+rm "$BOT_HOME/calls"
+"$COMMAND" job next --bot bot:abc >"$SANDBOX/first" 2>&1 &
+first=$!
+"$COMMAND" job next --bot bot:abc >"$SANDBOX/second" 2>&1 &
+second=$!
+got=""
+if wait "$first"; then got="${got}first"; fi
+if wait "$second"; then got="${got}second"; fi
+[[ "$got" == first || "$got" == second ]] || fail "two bots at once: '$got' got the jobs: $(cat "$SANDBOX/first" "$SANDBOX/second")"
+equal "the order for the bot" "$(cat "$SANDBOX/$got")" "Run these skills one at a time, in this order: /crazy-diamond, /moody-blues"
+equal "the takes" "$(grep ' take ' "$BOT_HOME/calls")" "crazy-diamond --home $BOT_HOME take fix-40 in $BOT_HOME
+moody-blues --home $BOT_HOME take verify-50 in $BOT_HOME"
+log_of my-app | grep -qE '^\{"at_seconds":[0-9]+,"event":"handed","bot":"bot:abc","id":"fix-40","why":"priority 1, ready for 10 min, 64.0 GB of memory free, 0 workers expected"\}$' || fail "the log does not say what was handed out: $(log_of my-app)"
+exits 0 "$COMMAND" status my-app
+grep -qE 'fix     PR #40  waiting  10 min  handed to bot:abc [0-9]+ s ago, not started yet$' "$SANDBOX/said" || fail "a job that was handed out is not shown: $(cat "$SANDBOX/said")"
+
+write_jobs crazy-diamond "$(job fix 41 ready 40)" "$(job fix 40 running)"
+write_jobs moody-blues
+run_one_turn
+grep -q '"id":"fix-40".*"started"' "$HOME_FOLDER/handed.json" || fail "a job that runs did not count as started: $(cat "$HOME_FOLDER/handed.json")"
+exits 0 "$COMMAND" status my-app
+lists "crazy-diamond fix PR #40 running 10 min"
+lists "crazy-diamond fix PR #41 waiting 10 min crazy-diamond fix of PR #40 goes first"
+next 1
+
+write_jobs crazy-diamond "$(job fix 41 ready 40)" "$(job fix 40 running "" true)"
+run_one_turn
+touch "$SCRIPTS/crazy-diamond/refuse"
+next 1
+says "No job may start now."
+log_of my-app | grep -q '"event":"refused","bot":"bot:abc","id":"fix-41","why":".*exit code 3: it cannot start any more"' || fail "the log does not say what was refused: $(log_of my-app)"
+rm "$SCRIPTS/crazy-diamond/refuse"
+touch "$SCRIPTS/crazy-diamond/kill-once"
+"$COMMAND" job next --bot bot:abc >"$SANDBOX/said" 2>&1 && fail "job next did not die: $(cat "$SANDBOX/said")"
+[[ ! -s "$SANDBOX/said" ]] || fail "job next told the bot something before it died: $(cat "$SANDBOX/said")"
+[[ ! -e "$SCRIPTS/crazy-diamond/kill-once" ]] || fail "take was not called"
+exits 1 "$COMMAND" job next --bot bot:abc --peek
+next 0
+says "in this order: /crazy-diamond"
+log_of my-app | grep -q '"event":"given_back","bot":"bot:abc","id":"fix-41"' || fail "the log does not say what came back: $(log_of my-app)"
+next 1
+write_jobs crazy-diamond
+run_one_turn
+if grep -q fix-41 "$HOME_FOLDER/handed.json"; then fail "a job that is gone is still handed out: $(cat "$HOME_FOLDER/handed.json")"; fi
+echo "test-dark-factory: handing out jobs passed."
+
+write_jobs crazy-diamond "$(job fix 60 ready)"
+write_jobs moody-blues "$(job verify 61 ready)"
+touch "$SCRIPTS/crazy-diamond/broken"
+run_one_turn
+exits 0 "$COMMAND" status my-app
+says "crazy-diamond  cannot be read, last read "
+says "my-app: the jobs of crazy-diamond cannot be read: scripts/crazy-diamond/jobs.py ended with exit code 1: the state is broken."
+says "Fix: see what this says: cd $BOT_HOME && python3 scripts/crazy-diamond/jobs.py --home $BOT_HOME scan --look"
+lists "1 moody-blues verify PR #61 next 10 min"
+next 0
+says "in this order: /moody-blues"
+rm "$SCRIPTS/crazy-diamond/broken"
 sed 's/^  harvest:/  harvest: {bot: "bot:other"}/' "$SANDBOX/right" >"$(config my-app)"
-before="$(bot_files)"
 run_one_turn
-equal "the homes of the bots after a turn with broken files" "$(bot_files)" "$before"
 exits 0 "$COMMAND" status my-app
-says "aerosmith      cannot be read"
-says "my-app: the jobs of aerosmith cannot be read: $STATES/aerosmith/state.json: it is not there."
-says "Fix: see whether the Automation aerosmith of bot:abc runs"
-lists moody-blues verify "PR #41" running ""
-lists crazy-diamond fix "PR #41" running ""
-says "crazy-diamond  cannot be read in part"
-says "$STATES/crazy-diamond/heads.json: it is not JSON."
-says "$STATES/crazy-diamond/outlook.json: it is not there; crazy-diamond takes it away while it works"
-says "my-app: the jobs of harvest cannot be read: $BOTS: no bot there has the ID bot:other."
+says "my-app: the jobs of harvest cannot be read: no bot in $HOME/.orca/bots has the ID bot:other."
 says "Fix: check the bot ID in config.yaml"
-rm "$BOT_HOME/config/automations/moody-blues.yaml"
-echo '{"ran_at"' >"$(jobs never)"
-exits 0 "$COMMAND" status never
-says "  jobs: not read yet"
+cp "$SANDBOX/right" "$(config my-app)"
+
+free_memory 1
+write_jobs moody-blues
+rm "$HOME_FOLDER/handed.json"
 run_one_turn
-exits 0 "$COMMAND" status my-app
-says "moody-blues    cannot be read"
-says "$BOT_HOME/config/automations/moody-blues.yaml: it is not there."
-echo "test-dark-factory: the jobs passed."
+next 1
+free_memory 64
+said="$(python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who x --look)" && fail "the other one does not see that dark-factory waits: $said"
+[[ "$said" == *"another one has waited longer"* ]] || fail "machine_gate.py cannot read the line for workers: $said: $(cat "$SANDBOX/gate/worker-turn")"
+next 0
+python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who x --look >"$SANDBOX/said" || fail "dark-factory did not leave the line: $(cat "$SANDBOX/said")"
+echo "test-dark-factory: a broken station, and the line for workers passed."
+
+write_jobs crazy-diamond
+write_jobs harvest "$TELL"
+exits 0 "$COMMAND" factory add OWNER/second --bot bot:abc
+says "It is paused"
+exits 0 "$COMMAND" resume second
+run_one_turn
+rm "$BOT_HOME/calls"
+next 0
+says "in this order: /harvest"
+next 1
+run_one_turn
+next 1
+equal "the takes of a job without a repository" "$(grep ' take ' "$BOT_HOME/calls")" "harvest --home $BOT_HOME take tell in $BOT_HOME"
+exits 0 "$COMMAND" pause second
+exits 0 "$COMMAND" pause second
+says "second is paused"
+exits 0 "$COMMAND" factory remove second
+
+echo '[{"bot": ' >"$HOME_FOLDER/handed.json"
+next 1
+says "$HOME_FOLDER/handed.json is broken"
+silent_on "No job may start now."
+rm "$HOME_FOLDER/handed.json"
+echo "test-dark-factory: a job without a repository and a broken handed.json passed."
 
 if [[ "$(id -u)" -ne 0 ]]; then
   before="$(cat "$HOME_FOLDER/state.json")"
