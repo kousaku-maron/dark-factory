@@ -13,6 +13,8 @@ With tracker.append_links, a live run writes each owner link whose URL a listed 
 body, once (append_plan).
 The first run after a hook run is done reads again the bodies of the tickets in its drift or writes (hook_rechecks),
 and the first run after an append the bodies of the tickets it appended to.
+With no tracker section in the config, a run reads only GitHub, never calls the tracker adapter, and finds only
+issue_left_open (findings.plan_without_tracker).
 --dry-run computes everything, prints one line per drift, per event, per answered hook run, and per write it would
 make, and writes nothing. --config FILE dry-runs another config (such as the production one) in this home.
 --shadow runs beside another bot: it keeps its own state, writes <state>/snapshot.jsonl (normalized.py),
@@ -91,15 +93,17 @@ def run(home, cfg, state, mode):
         told = (harvest.read_json(state.pending) or {}).get("events", [])
     started = time.time()
     reader = reading.Reader(home, cfg)
-    tracker_reads.check_account(cfg, reader.adapter("accounts").get("accounts") or [])
-    reader.id_pattern = tracker_reads.check_schema(cfg, reader.adapter("schema"))
+    if cfg.has_tracker:
+        tracker_reads.check_account(cfg, reader.adapter("accounts").get("accounts") or [])
+        reader.id_pattern = tracker_reads.check_schema(cfg, reader.adapter("schema"))
     decisions = harvest.read_json(state.decisions) or {}
     observed = harvest.read_json(state.observed) or {}
     today = harvest.today()
     now = harvest.now_iso()
     read_at = status_fixes.stamp()  # before the tracker is read: the next run reads the version history from here
 
-    found = findings.plan(reader, cfg, decisions, observed, today)
+    found = findings.plan(reader, cfg, decisions, observed, today) if cfg.has_tracker \
+        else findings.plan_without_tracker(reader, cfg, today)
     read_by = status_fixes.stamp()  # after the tracker is read, and before its version history is
     drifts = found["drifts"]
     new_observed = found["observed"]
@@ -161,7 +165,8 @@ def run(home, cfg, state, mode):
     if observed["pending"] and not found["complete"]:
         new_observed["pending"] = observed["pending"]
     if seen is not None and mode != SHADOW:
-        tracker_reads.get_tickets(reader, found["tickets"], hook_runs.written_tickets(decisions, observed))
+        if cfg.has_tracker:
+            tracker_reads.get_tickets(reader, found["tickets"], hook_runs.written_tickets(decisions, observed))
         occurrences = {k: v["occurrence"] for k, v in new_seen["drifts"].items()}
         hooks, new_observed["hooks"] = hook_runs.hook_events(cfg, decisions, observed, found, occurrences)
         detected, new_observed["detect"] = hook_runs.detect_events(cfg, found, new_keys, occurrences, decisions,

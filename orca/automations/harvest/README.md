@@ -6,7 +6,7 @@
 
 An Automation in which an Orca Bot maps tracker tickets (Notion first) to GitHub issues and PRs, finds where the two disagree, and asks you about it on Orca items. The name comes from a swarm that gathers things from many places.
 
-- A precheck (no LLM) runs on a schedule. It reads the issues and PRs in scope with GitHub GraphQL searches, page by page to the end, reads the tickets in your scope view through a tracker adapter, links each issue and PR to at most one ticket, and computes drift in three fields: `existence`, `status`, and `link`.
+- A precheck (no LLM) runs on a schedule. It reads the issues and PRs in scope with GitHub GraphQL searches, page by page to the end, reads the tickets in your scope view through a tracker adapter, links each issue and PR to at most one ticket, and computes drift in three fields: `existence`, `status`, and `link`. Tickets are optional: see [Repositories without tickets](#repositories-without-tickets).
 - The Automation's agent wakes only for new drift. It follows `skills/harvest/SKILL.md`: it tries to link an item that has no ticket with AI, then asks you about the rest on Orca items.
 - harvest makes two writes itself. It sets a ticket's status to `status_map[<ticket state>].set_to` when `fix_status` says so for the cause of a status drift (see [Fixing ticket status](#fixing-ticket-status)). With `tracker.append_links: "true"`, it adds the URLs of your links to the end of the ticket's body (see [Writing your links into tickets](#writing-your-links-into-tickets)). It never changes an issue, a PR, or anything else on a ticket. Every drift kind's action is `notify` or `ignore`.
 - Other work after you answer a drift, such as creating a ticket, after harvest writes a status, such as announcing the fix, or on its own when a drift is found, such as adding a missing PR link to a ticket, is done by skills in your bot's home that you name as hooks (see [Hooks](#hooks)). harvest stays silent about the status edits of the people you name in `ignored_setters` (see [Ignored setters](#ignored-setters)).
@@ -56,6 +56,33 @@ A ticket outside the view is not listed. The precheck still fetches one when an 
 - An issue or PR in scope that only such a ticket links, through its URL properties or body, gets no URL link. It shows as `ticket_missing` or `merged_without_ticket`, unless `find_by_url` finds it. Example: your PR is linked only from a teammate's ticket.
 - A ticket that is not listed is not checked for `status_mismatch`, `all_prs_closed`, or `pr_link_missing`, even when one of your items links it. Only `ticket_gone` is checked for it.
 - `issue_missing` (`masters.existence: tracker`) covers only the tickets in the view.
+
+## Repositories without tickets
+
+For a repository that tracks its work only in GitHub issues, leave out the whole `tracker` section. harvest then reads GitHub alone, never calls Codex or Notion, and finds one kind of drift, `issue_left_open`: a landed PR says it closes an issue, and the issue is still open. GitHub can leave such an issue open when GitHub Actions merged the PR.
+
+```yaml
+repositories:
+  example-org/example-app:
+    issues: ""
+    prs: "is:pr"
+landed_bases:
+  - "^main$"
+hooks:
+  close-issue:
+    when: "detect"
+    kinds:
+      - "issue_left_open"
+    skill: "example-close-issue"
+```
+
+- The PRs decide which issues are checked. harvest reads each issue that a PR in scope says it closes by its number, so the issue needs no assignee and `issues` can be `""`. The issue must be in a repository under `repositories`.
+- `prs: "is:pr"` reads the PRs of every author. The default, `author:@me`, misses an issue whose PR someone else or another account opened. A merged PR is read for `window_days`.
+- harvest itself never closes an issue. The example gives each new drift to a skill in your bot's home (see [On detection](#on-detection)). With no hook for it, the agent puts it on an Orca item for you.
+- An issue that someone reopens while its PR is still read is a new drift, so a skill that closes issues must check for that first.
+- `masters`, `status_map`, `untracked_statuses`, `fix_status`, `ignored_setters`, and the `actions` and hooks of other kinds are not needed, and do nothing when they are there.
+- Only a config with no `tracker` key works this way. A `tracker` section that is empty or lacks a required key stops the precheck with 10.
+- When you add `tracker` to such a bot later, give it a new `state_dir`, so that its first run records the baseline. With the old one, every drift about a ticket is new and wakes the agent.
 
 ## Drift kinds
 
@@ -243,7 +270,7 @@ When a status drift's kind, ticket state, and status match an entry, and every e
 
 - Python 3 (standard library only)
 - The GitHub CLI (`gh`), logged in with `gh auth login` as you
-- Codex with a Notion connector, for the bundled adapter (see `orca/lib/codex_connector`)
+- Codex with a Notion connector, for the bundled adapter (see `orca/lib/codex_connector`). A bot with no `tracker` section needs none
 - The Orca CLI (`orca`)
 
 ## Install
@@ -270,7 +297,7 @@ Edit `<bot home>/config/automations/harvest.yaml`. The comments in `config.examp
 | `repositories.<OWNER/REPO>` | none (required) | `issues` and `prs` are search qualifiers for what is in scope (default `assignee:@me` and `author:@me`, `""` reads none), `exclude_prs` lists PR numbers never checked, `window_days` (14) keeps closed issues and closed or merged PRs that recent |
 | `landed_bases` | `^main$` | Regexes for the branches where a merged PR has landed |
 | `follow_parent_pr` | `"true"` | A PR merged into another PR's branch takes that PR's state |
-| `tracker` | none (required) | The adapter, the Codex link, and the property names. `url_properties` are read for GitHub links. `scope.view_url` is the Notion view whose rows are the tickets (see [Which tickets are read](#which-tickets-are-read)). `append_links` (`"false"`) writes your links into ticket bodies (see [Writing your links into tickets](#writing-your-links-into-tickets)) |
+| `tracker` | none | Leave it out for a repository without tickets (see [Repositories without tickets](#repositories-without-tickets)). The adapter, the Codex link, and the property names. `url_properties` are read for GitHub links. `scope.view_url` is the Notion view whose rows are the tickets (see [Which tickets are read](#which-tickets-are-read)). `append_links` (`"false"`) writes your links into ticket bodies (see [Writing your links into tickets](#writing-your-links-into-tickets)) |
 | `masters` | `github`, `github_pr`, `github` | Who is right for `existence` (`github` or `tracker`), `status`, and `link` |
 | `status_map` | none | For each ticket state (`no_pr`, `draft`, `open_pr`, `landed`, `all_closed`), the statuses allowed. `set_to` is the status written to fix a status drift; with none, the drift is only reported |
 | `untracked_statuses` | none | Tickets in these statuses are never checked for status |
@@ -320,6 +347,8 @@ When it stops with 10 or above, the reason stays in `state/harvest/stop.json`.
 | Tracker: `accounts`, `schema`, `list` (one Notion call per 100 rows of the view) | 3 |
 | Tracker: `get` (linked tickets that `list` left out, and written tickets a `then` hook after an `after_write` hook waits on), `find_by_url` (new items with no link; a miss is asked again the next day), `body` (tickets whose PR links must be checked, or that may need your links appended; read again when the ticket's last-edited time changes, after a hook is done, and after an append) | 0 to 3 |
 | Tracker: `self` (a run where a status changed and the last editor decides the cause), `set_status` (one per ticket written; each reads the version history and the page again first), `append` (one per ticket appended to) | usually 0 |
+
+With no `tracker` section there are no tracker calls, and every issue that a PR in scope closes and the searches did not return is read again each run.
 
 Measured on one repository with 54 to 80 issues and PRs in scope: one GraphQL call costing 4 rate-limit points, so a run every 15 minutes uses under 400 points a day of the 5000 an hour. Each tracker call starts Codex, so the Automation gives the precheck 300 seconds. The first run is slower: 107 seconds measured on one bot, mostly Codex starting for the tracker calls. `last-run.json` keeps the counts of the last run.
 
