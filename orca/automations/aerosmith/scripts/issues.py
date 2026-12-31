@@ -241,7 +241,7 @@ def main(argv):
         "number", type=_number)
     args = parser.parse_args(argv)
     problems = []
-    authors, ledger = parse_authors(args.author, problems), work_ledger.empty_ledger()
+    authors, ledger = parse_authors(args.author, problems), work_ledger.empty_ledger(aerosmith.GITHUB)
     if args.home:
         if args.author or args.assignee:
             parser.error("--author と --assignee は --home と一緒に書けない。設定の issues.authors と issues.assignee に書く")

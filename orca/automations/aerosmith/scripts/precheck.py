@@ -287,7 +287,7 @@ def untold(state, key, fresh):
 
 
 def baseline(home, cfg, state, saved, edited, now):
-    ledger = copy.deepcopy(saved) or work_ledger.empty_ledger()
+    ledger = copy.deepcopy(saved) or work_ledger.empty_ledger(cfg.source)
     count = notion_source.record_baseline(home, cfg, ledger, edited, now)
     with state_writer.locked(state) as writer:
         if overtaken(state, saved):
@@ -327,7 +327,7 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     now = state_files.now_iso()
     if take_baseline:
         return baseline(home, cfg, state, saved, edited, now)
-    ledger = copy.deepcopy(saved) or work_ledger.empty_ledger()
+    ledger = copy.deepcopy(saved) or work_ledger.empty_ledger(cfg.source)
     if from_github:
         changed = issue_source.take_in(cfg, ledger, now)
     else:
