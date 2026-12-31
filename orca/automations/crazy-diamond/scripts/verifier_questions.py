@@ -41,7 +41,7 @@ ID_RE = re.compile(r"Q[1-9][0-9]*")
 
 # ---------------------------------------------------------------- the shape of a question
 
-def _fingerprint(value, where):
+def as_fingerprint(value, where):
     fingerprint = as_text(value, where).lower()
     if not verifier_log.FINGERPRINT_RE.fullmatch(fingerprint):
         raise TriageError(f"{where}: must be the fingerprint of a finding, got {value!r}")
@@ -57,7 +57,7 @@ def _example(raw, where):
     return {
         "title": as_text(raw["title"], f"{where}.title"),
         "steps": steps,
-        "findings": [_fingerprint(fp, f"{where}.findings[{i}]")
+        "findings": [as_fingerprint(fp, f"{where}.findings[{i}]")
                      for i, fp in enumerate(as_list(raw["findings"], f"{where}.findings"))],
     }
 
@@ -270,7 +270,7 @@ def _record(raw, where):
                           "a finding the owner must decide goes in a question")
     if disposition != "fixed" and raw.get("commit_sha") is not None:
         raise TriageError(f"{where}.commit_sha: only for fixed")
-    record = {"fingerprint": _fingerprint(raw["fingerprint"], f"{where}.fingerprint"), "disposition": disposition,
+    record = {"fingerprint": as_fingerprint(raw["fingerprint"], f"{where}.fingerprint"), "disposition": disposition,
               "reason": raw["reason"], "commit_sha": raw.get("commit_sha"), "detail": raw.get("detail")}
     problems = [too_long(raw["reason"], f"{where}.reason", "detail")]
     try:
@@ -283,8 +283,9 @@ def _record(raw, where):
     return record
 
 
-def _check_coverage(used, labels, left):
-    """used are the fingerprints of the input, labels every finding of the artifact, left the ones a round must cover."""
+def check_coverage(used, labels, left, places):
+    """used are the fingerprints of the input, labels every finding it may name, left the ones it must cover, and places
+    says where the input takes one."""
     def named(fingerprints):
         return "".join(f"\n  {fp} {labels[fp]['file']}: {labels[fp]['summary']}" if fp in labels else f"\n  {fp}"
                        for fp in fingerprints)
@@ -297,24 +298,34 @@ def _check_coverage(used, labels, left):
         raise TriageError(f"in the input more than once:{named(repeated)}")
     missing = [fp for fp in left if fp not in used]
     if missing:
-        raise TriageError("not in the input; put each in a question, in records, or, when its fix did not land, in "
-                          f"not_landed:{named(missing)}")
+        raise TriageError(f"not in the input; put each in {places}:{named(missing)}")
+
+
+def parse_input(raw, parse_record, optional=()):
+    """(questions, records) of the input of a round, or TriageError with the problems of all its records.
+    parse_record(raw record, where) checks one."""
+    as_object(raw, "input", ("questions", "records"), optional)
+    questions = [parse_question(q, f"questions[{i}]") for i, q in enumerate(as_list(raw["questions"], "questions"))]
+    records, problems = [], []
+    for i, record in enumerate(as_list(raw["records"], "records")):
+        try:
+            records.append(parse_record(record, f"records[{i}]"))
+        except TriageError as e:
+            problems.append(str(e))
+    if problems:
+        raise TriageError("\n".join(problems))
+    return questions, records
+
+
+def used_findings(questions, records):
+    return [fp for q in questions for fp in question_findings(q)] + [r["fingerprint"] for r in records]
 
 
 def plan_round(raw, artifacts_dir, repo, pr_number, target_sha, lines, entries):
     """Checks a worker's whole round against the artifact and the logs, and returns the lines to append to each,
     (questions, triage entries), or raises TriageError."""
-    as_object(raw, "input", ("questions", "records"), ("not_landed",))
-    questions = [parse_question(q, f"questions[{i}]") for i, q in enumerate(as_list(raw["questions"], "questions"))]
-    records, problems = [], []
-    for i, record in enumerate(as_list(raw["records"], "records")):
-        try:
-            records.append(_record(record, f"records[{i}]"))
-        except TriageError as e:
-            problems.append(str(e))
-    if problems:
-        raise TriageError("\n".join(problems))
-    not_landed = [_fingerprint(fp, f"not_landed[{i}]")
+    questions, records = parse_input(raw, _record, ("not_landed",))
+    not_landed = [as_fingerprint(fp, f"not_landed[{i}]")
                   for i, fp in enumerate(as_list(raw.get("not_landed", []), "not_landed"))]
 
     found = verifier_findings.read_verifier_artifact(artifacts_dir, repo, pr_number, target_sha) if artifacts_dir else None
@@ -329,9 +340,18 @@ def plan_round(raw, artifacts_dir, repo, pr_number, target_sha, lines, entries):
     left = [f["fingerprint"] for found_left in
             verifier_findings.left_to_handle(repo, pr_number, blocking, suggestions, entries)
             for f in found_left if f["fingerprint"] not in recorded]
-    used = [fp for q in questions for fp in question_findings(q)] + [r["fingerprint"] for r in records] + not_landed
-    _check_coverage(used, context["findings"], left)
+    check_coverage(used_findings(questions, records) + not_landed, context["findings"], left,
+                   "a question, in records, or, when its fix did not land, in not_landed")
+    severity = {f["fingerprint"]: name for name, findings in
+                ((verifier_log.SUGGESTION, suggestions), (verifier_log.BLOCKING, blocking)) for f in findings}
+    return plan_lines(questions, records, artifacts_dir, source, severity, lines, entries)
 
+
+def plan_lines(questions, records, artifacts_dir, source, severity, lines, entries):
+    """The lines that these checked questions and records append to each log, (questions, triage entries), or TriageError.
+    source names the PR and the artifact that all of them are about, and severity is {fingerprint: that of the finding}."""
+    repo, pr_number = source["repo"], source["pr_number"]
+    context = verifier_findings.question_context(artifacts_dir, source, {})
     head = {"schema_version": verifier_log.TRIAGE_SCHEMA_VERSION, "recorded_at": state_files.now_iso(), **source}
     last_id = max((int(line["id"][1:]) for line in lines if (line["repo"], line["pr_number"]) == (repo, pr_number)),
                   default=0)
@@ -351,8 +371,6 @@ def plan_round(raw, artifacts_dir, repo, pr_number, target_sha, lines, entries):
         waiting += [{"fingerprint": fp, "disposition": NEEDS_HUMAN, "reason": f"{line['id']}: {line['ask']}",
                      "commit_sha": None} for fp in question_findings(line)]
 
-    severity = {f["fingerprint"]: name for name, findings in
-                ((verifier_log.SUGGESTION, suggestions), (verifier_log.BLOCKING, blocking)) for f in findings}
     new_entries = []
     for record in waiting + records:
         try:
