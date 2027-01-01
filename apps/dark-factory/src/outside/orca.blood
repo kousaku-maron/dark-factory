@@ -3,7 +3,11 @@ namespace dark_factory
 
 const ORCA_TIMEOUT_NS: u64 = 20_000_000_000
 
-pub struct NoOrca { pub why: str }
+pub struct NoOrca {
+    pub why: str
+    /// Of the error, when Orca itself gave one.
+    pub code: Option<str> = .None
+}
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
@@ -78,10 +82,10 @@ pub fn close_item(item: i64, reason: str) needs { std.sys.Process } fails { NoOr
     change_item(["done", "$item", "--force", "--reason", reason.clone()])?
 }
 
-priv fn change_item(args: Vec<str>) needs { std.sys.Process } fails { NoOrca } { let _ = run_orca(args)? }
+priv fn change_item(args: Vec<str>) needs { std.sys.Process } fails { NoOrca } { let _ = run_item(args)? }
 
 priv fn ask_orca(args: Vec<str>) -> Found needs { std.sys.Process } fails { NoOrca } {
-    let text = run_orca(args)?
+    let text = run_item(args)?
     let said = std.json.decode<Said>(text) catch { bad => fail NoOrca { why: "orca bot item ${args[0]}: ${bad.format()}" } }
     let .Some(found) = said.result else { fail NoOrca { why: "orca bot item ${args[0]} gave no result" } }
     found
@@ -94,17 +98,25 @@ priv struct IsOk {
 }
 
 @derive(std.Json)
-priv struct OrcaError { message: str }
+priv struct OrcaError {
+    message: str
+    code: Option<str>
+}
 
-priv fn run_orca(args: Vec<str>) -> str needs { std.sys.Process } fails { NoOrca } {
-    let what = "orca bot item ${args[0]}"
+priv fn run_item(args: Vec<str>) -> str needs { std.sys.Process } fails { NoOrca } { run_orca("bot item ${args[0]}", args.slice(1, args.len()))? }
+
+pub fn run_orca(verb: str, args: Vec<str>) -> str needs { std.sys.Process } fails { NoOrca } {
+    let what = "orca $verb"
     let command = std.sys.command("orca")
-    for a in ["bot", "item"] { std.sys.arg(mut command, a) }
+    for word in verb.split(" ") { std.sys.arg(mut command, word) }
     for a in args { std.sys.arg(mut command, a) }
     std.sys.arg(mut command, "--json")
     std.sys.timeout(mut command, ORCA_TIMEOUT_NS)
     let output = std.sys.Process.run_status(command) catch { std.sys.IoError { kind, .. } => fail NoOrca { why: "$what: ${kind.message()}" } }
     let is = std.json.decode<IsOk>(output.stdout) catch { std.json.Bad { .. } => fail NoOrca { why: "$what: ${first_line(output.stderr)}" } }
-    if !is.ok { fail NoOrca { why: "$what: ${if is.error is .Some(e) { e.message.clone() } else { "it failed" }}" } }
+    if !is.ok {
+        let .Some(error) = is.error else { fail NoOrca { why: "$what: it failed" } }
+        fail NoOrca { why: "$what: ${error.message}", code: error.code.clone() }
+    }
     output.stdout.clone()
 }

@@ -1,0 +1,155 @@
+/// What the server learns from Orca about the jobs that the bots have: whether who has one is still there, and what the owner
+/// wrote on the items of the questions.
+namespace dark_factory
+
+/// How long a run that ended may still be reported.
+const REPORT_WITHIN: i64 = 10 * 60
+const SILENT_FOR: i64 = 6 * 3600
+/// Orca tells of a chat only when a turn begins and when it ends. The longest turn of a bot so far took 28 minutes.
+const QUIET_FOR: i64 = 60 * 60
+
+/// What Orca says of the worker of a run, or of its chat when it has no worker.
+@derive(Copy, Eq)
+pub enum Life {
+    Alive
+    Ended
+    /// Orca gave no answer, or cannot tell.
+    Unknown
+}
+
+/// As `orca orchestration worker-show` prints it.
+@derive(std.Json)
+pub struct WorkerState {
+    pub state: str
+    pub stage: Option<str>
+    pub liveness: Option<str>
+}
+
+/// One that failed while its terminal lives may still be at work: Orca also calls a worker failed that was slow to start.
+pub fn WorkerState.life(w: WorkerState) -> Life {
+    let liveness = w.liveness ?? ""
+    if w.state == "succeeded" || liveness == "exited" { return .Ended }
+    if w.stage == .Some("settled") || w.state == "failed" || w.state == "abandoned" || w.state == "stopped" {
+        return if liveness == "live" || liveness == "unverifiable" { .Unknown } else { .Ended }
+    }
+    if liveness == "unverifiable" { .Unknown } else { .Alive }
+}
+
+/// As `orca bot chats` prints it.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Chat {
+    pub id: str
+    /// In milliseconds.
+    pub last_activity_at: i64
+    pub closed: bool
+}
+
+/// The life of the chat of a run without a worker. `chats` are those of its bot.
+pub fn JobRun.life_in(r: JobRun, chats: Vec<Chat>, now_seconds: i64) -> Life {
+    let (.Some(id), .Working(heard)) = (r.chat.clone(), r.state.clone()) else { return .Unknown }
+    let active = heard
+    for c in chats {
+        if c.id != id { continue }
+        if c.closed { return .Ended }
+        active = std.num.max(active, c.last_activity_at / 1000)
+    }
+    if now_seconds - active >= QUIET_FOR { .Ended } else { .Alive }
+}
+
+/// Since when Orca says that a run ended, or says nothing of it. Only the memory of the server has it: after the PC went down
+/// Orca needs 10 minutes to find its workers again, and a server that starts without signs waits that long.
+@derive(Eq)
+pub struct Sign {
+    pub run: str
+    pub ended_since: Option<i64>
+    pub silent_since: Option<i64>
+}
+
+/// `lives` has each run that is at work now. The signs of all others go.
+pub fn signs_after(before: Vec<Sign>, lives: Vec<(str, Life)>, now_seconds: i64) -> Vec<Sign> {
+    let signs: Vec<Sign> = []
+    for (run, life) in lives {
+        let sign = Sign { run: run.clone(), ended_since: .None, silent_since: .None }
+        for b in before { if b.run == run { sign = b.clone() } }
+        match life {
+            .Alive => {
+                sign.ended_since = .None
+                sign.silent_since = .None
+            }
+            .Ended => {
+                sign.ended_since = .Some(sign.ended_since ?? now_seconds)
+                sign.silent_since = .None
+            }
+            .Unknown => sign.silent_since = .Some(sign.silent_since ?? now_seconds),
+        }
+        signs.push(sign)
+    }
+    signs
+}
+
+/// Why this run is lost by these signs.
+priv fn JobRun.lost_by(r: JobRun, signs: Vec<Sign>, now_seconds: i64) -> Option<str> {
+    let .Working(heard) = r.state else { return .None }
+    for s in signs {
+        if s.run != r.run { continue }
+        if s.silent_since is .Some(since) {
+            if now_seconds - std.num.max(since, heard) < SILENT_FOR { return .None }
+            return .Some("Orca could say nothing about it for ${duration(SILENT_FOR)}")
+        }
+        if s.ended_since is .Some(since) && now_seconds - std.num.max(since, heard) >= REPORT_WITHIN {
+            return .Some("the ${if r.dispatch.is_some() { "worker" } else { "chat" }} ended, and nobody reported")
+        }
+    }
+    .None
+}
+
+/// A comment of the owner on the item of a question.
+@derive(Eq, std.Json)
+pub struct OwnerSaid {
+    /// The id of the event.
+    pub event: str
+    pub text: str
+    /// The id of the event with the question, when the owner pressed one of its buttons.
+    pub answers: Option<str>
+}
+
+/// What the owner wrote below the newest question, or everything when a bot asked none.
+pub fn said_below_question(events: Vec<ItemEvent>) -> Vec<OwnerSaid> {
+    let said: Vec<OwnerSaid> = []
+    for e in events {
+        if e.kind != "commented" { continue }
+        let .Some(data) = e.data else { continue }
+        if e.actor.kind == "bot" && data.ask.is_some() { said = [] }
+        if e.actor.kind == "owner" { said.push(OwnerSaid { event: e.id.clone(), text: (data.text ?? "").clone(), answers: data.answers.clone() }) }
+    }
+    said
+}
+
+pub struct ItemNews {
+    pub item: i64
+    pub is_open: bool
+    pub said: Vec<OwnerSaid>
+}
+
+pub struct News {
+    pub signs: Vec<Sign> = []
+    pub items: Vec<ItemNews> = []
+}
+
+/// True when something changed. The news may be older than the record: a run that reported since is not lost.
+pub fn Work.learn(mut w: Work, news: News, now_seconds: i64) -> bool {
+    let was = std.json.encode(w)
+    w.lose_unstarted(now_seconds)
+    for i in 0..w.runs.len() {
+        if w.runs[i].lost_by(news.signs, now_seconds) is .Some(why) { w.runs[i].state = .Lost { at_seconds: now_seconds, why } }
+    }
+    for i in 0..w.questions.len() {
+        for n in news.items {
+            if n.item != w.questions[i].item { continue }
+            w.questions[i].is_open = n.is_open
+            for s in n.said { if !(w.questions[i].said.any { known => known.event == s.event }) { w.questions[i].said.push(s.clone()) } }
+        }
+    }
+    std.json.encode(w) != was
+}

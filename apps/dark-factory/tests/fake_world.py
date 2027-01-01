@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import signal
+import subprocess
 import sys
 
 
@@ -34,6 +35,8 @@ def answered(path, call, act):
             world["hooks"].remove(hook)
             if "owner_says" in hook:
                 add_event(world, 1, "owner", hook["owner_says"])
+    if hook and "runs" in hook:
+        subprocess.run(hook["runs"], check=True)
     if hook and hook.get("kill"):
         os.kill(os.getppid(), signal.SIGKILL)
         sys.exit(1)
