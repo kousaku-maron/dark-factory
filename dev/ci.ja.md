@@ -6,7 +6,14 @@ CI がどのテストを動かすか、どの PR が自動でマージされる�
 
 ## main で動くテスト
 
-`.github/workflows/check.yml` は、テストをシャードに分けて実行します。シャードごとのジョブが `./dev/run-all.sh --shard <k>/<n>` を実行します。`main` へのマージのたびと、毎日 03:00（日本時間）の定期実行では、Ubuntu と macOS ですべてのテストを実行します。`orca/` の下のテストは Ubuntu でだけ実行します。Bot は Linux でしか動かないためです。
+`.github/workflows/check.yml` は、テストをシャードに分けて実行します。シャードごとのジョブが `./dev/run-all.sh --shard <k>/<n>` を実行します。`main` では、すべてのテストを Ubuntu で実行します。起動するのは `.github/workflows/main-hourly.yml` で、1 時間に 1 回、`main` の先頭のコミットにまだ実行がないときだけ起動します。そのため、1 時間の間に重なったマージは 1 回の実行にまとまります。取り消された実行は数えません。macOS では、`.github/workflows/main-macos.yml` が毎日 03:30（日本時間）に実行します。`orca/` の下のテストは Ubuntu でだけ実行します。Bot は Linux でしか動かないためです。
+
+GitHub は、定期実行を遅らせたり飛ばしたりすることがあります。飛ばされた分は、次の回が補います。手で起動するときは、次のコマンドを使います。
+
+```bash
+gh workflow run check.yml --ref main   # Ubuntu
+gh workflow run main-macos.yml         # macOS
+```
 
 ## PR で動くテスト
 
@@ -67,13 +74,13 @@ spec = importlib.util.spec_from_file_location("settings", path)
 - 書き足りない `test-reads:` のコメント
 - シンボリックリンクを通した使い方と、名前にタブ、引用符、バックスラッシュを含むファイルの中の使い方
 
-こうして漏れたテストは、マージのあとの `main` と、毎日の定期実行で動きます。選ばれたテストごとの理由は、`./dev/select-tests.sh --branch --why` で確認できます。
+こうして漏れたテストも、`main` では動きます。Ubuntu では 1 時間ごと、macOS では毎日の、次の実行です。選ばれたテストごとの理由は、`./dev/select-tests.sh --branch --why` で確認できます。
 
 `orca/` の外のシェルスクリプト（`.sh` のファイルか、bash か sh のシバンを持つファイル）を変えた PR では、場所にかかわらず Bash 3.2 のジョブも実行します。このジョブが確かめるのは Bash 3.2 で、macOS の BSD のツールではありません。そのツールでだけ出る違いは `main` で落ちます。
 
 ## main でテストが落ちたとき
 
-`main` のテストのジョブが、Ubuntu か macOS で落ちるか、終わらなかったときは、`main-alert` のジョブが issue「Tests fail on main」を開きます（`.github/scripts/main-alert.sh`）。issue には、そのジョブの名前と実行へのリンクを書きます。その issue が開いている間にまた落ちると、コメントします。`main` の先頭でなくなったコミットの実行は、何も知らせません。
+`main` のテストのジョブが、Ubuntu か macOS で落ちるか、終わらなかったときは、そのワークフローの `main-alert` のジョブが issue「Tests fail on main」を開きます（`.github/scripts/main-alert.sh`）。issue には、そのジョブの名前と、実行へのリンクと、同じワークフローが最後に成功した実行からあとのコミットへのリンクを書きます。その issue が開いている間にまた落ちると、コメントします。この issue は、`check.yml` と `main-macos.yml` で 1 つです。もう一方も落ちると、その実行へのリンクを issue の本文に足します。`main` の先頭でなくなったコミットの失敗も知らせますが、同じワークフローの新しい実行が成功していれば知らせません。
 
 CI は issue を閉じません。落ちた原因を直す PR が、説明に `Closes #N` と書いて閉じます。worker が直すものを見つけられず、そのままにすると決めたときのように、直す PR がないまま「Tests fail on main」の作業が終わったら、issue を手で閉じてください。開いたままだと、次の失敗はその issue へのコメントになるだけで、aerosmith はコメントでは修正を始めません。閉じてあれば、次の失敗は、下の上限の範囲で新しい issue になります。
 
@@ -83,7 +90,7 @@ runner に一度も割り当たらなかった macOS のシャードは、失敗
 
 `security.yml`、`deploy-bot-network.yml`、`review-desk.yml` が `main` で成功しなかったときは、`.github/workflows/main-alert.yml` が issue を開きます。タイトルは「The security workflow fails on main」のように、ワークフローの名前を含みます。issue に書くのは、成功しなかったジョブの名前と実行へのリンクだけです。その issue が開いている間にまた落ちると、コメントします。直す PR が説明に `Closes #N` と書いて閉じます。デプロイのトークンの更新のように PR が要らないときは、手で閉じます。
 
-テストと違い、`main` の先頭でなくなったコミットの実行も知らせます。これらのワークフローは Auto-merge のあとには動かないので、`main` の先頭のコミットの実行があとに続くとは限りません。また、秘密情報の検査はその push のコミットだけを読むので、あとの実行が成功しても、秘密情報がなくなったとはいえません。
+テストと違い、新しい実行が成功していても、落ちた実行を知らせます。秘密情報の検査はその push のコミットだけを読むので、あとの実行が成功しても、秘密情報がなくなったとはいえません。
 
 知らせるジョブは、テストのものも含めて 1 つずつ動きます。順番を待てるのは 100 個までで、それを超えた分は GitHub が取り消します。
 
@@ -96,7 +103,7 @@ runner に一度も割り当たらなかった macOS のシャードは、失敗
 | `CI_ISSUES_PER_HOUR` | 直近 1 時間 | 1 |
 | `CI_ISSUES_PER_DAY` | 直近 24 時間 | 3 |
 
-どちらかの上限に達していると、issue を開く代わりに、そのうちいちばん新しい issue に、開いていても閉じていてもコメントします。コメントには、どちらの上限か、どの issue を開かなかったか、何が落ちたかを書きます。テストの知らせでは、コメントは上限とタイトルの組ごとに 1 回だけで、そのあとの実行はログにだけ書きます。ほかのワークフローでは、落ちた実行ごとに、そのコミットと実行へのリンクをコメントします。そのコミットを、あとの実行が知らせるとは限らないためです。数が上限より少なくなったあと、`main` で次に落ちた実行が issue を開きます。すでに開いている issue へのコメントに、上限はありません。
+どちらかの上限に達していると、issue を開く代わりに、そのうちいちばん新しい issue に、開いていても閉じていてもコメントします。コメントには、どちらの上限か、どの issue を開かなかったか、何が落ちたかを書きます。テストの知らせでは、コメントは上限とタイトルとワークフローの組ごとに 1 回だけで、そのあとの実行はログにだけ書きます。ほかのワークフローでは、落ちた実行ごとに、そのコミットと実行へのリンクをコメントします。そのコミットを、あとの実行が知らせるとは限らないためです。数が上限より少なくなったあと、`main` で次に落ちた実行が issue を開きます。すでに開いている issue へのコメントに、上限はありません。
 
 上限を変えるには、変数を設定します。既定値に戻すには、変数を消します。
 
@@ -126,7 +133,7 @@ gh workflow run model-drift.yml
 
 `dev/select-tests.sh` は、コストの予算ごとに 1 つのシャードを割り当てます。上限は Ubuntu で 10、macOS で 2、Bash 3.2 で 3 です。Ubuntu の 10 個のジョブはすべて同時に始まり、それぞれが `dev/select-tests.sh --ubuntu-shard <k>` で自分のシャードを求めます。PR に必要なシャードの数を超えたジョブは何も実行しません。Select tests のジョブを待つのは macOS と Bash 3.2 のジョブだけです。
 
-ジョブは、外から取ってくる物を、テストの前に `Fetch ...` という名前の手順で取ります。取るのは、そのシャードに要る物だけです。そのため、失敗した手順の名前で、取得の失敗かテストの失敗かが分かります。各テストに要る物は `dev/select-tests.sh` の `needs_of` にあります。新しいテストが外からほかの物を取るときは、そこに足し、`check.yml` に手順を足します。手元では、足りない物はこれまでどおりテストが自分で取ります。
+ジョブは、外から取ってくる物を、テストの前に `Fetch ...` という名前の手順で取ります。取るのは、そのシャードに要る物だけです。そのため、失敗した手順の名前で、取得の失敗かテストの失敗かが分かります。各テストに要る物は `dev/select-tests.sh` の `needs_of` にあります。新しいテストが外からほかの物を取るときは、そこに足し、`check.yml` に手順を足します。macOS でも動くテストなら、`main-macos.yml` にも足します。手元では、足りない物はこれまでどおりテストが自分で取ります。
 
 各テストのコストと分割数は `dev/lib/take-turn.sh` の `cost_of` にあります。`dev/test-check-repo.sh`、`apps/pstack-out-of-tree/tests/test-pre-tool-use.sh`、`apps/pstack-out-of-tree/tests/test-guardrail-runner.sh`、`orca/` の下のテストは `TEST_PART=<k>/<n>` を読み、その部分のケースだけを実行します。`--shard` は、コストの大きい部分から順に、その時点でコストの合計がいちばん小さいシャードへ割り当てます。
 
@@ -179,4 +186,6 @@ ruleset は `crazy-diamond` のステータスを必須にします。書くの�
 
 PR のマージ先が変わると、`.github/workflows/auto-merge-base-change.yml` がゲートをもう一度動かします。積み上げた PR で、下の PR がマージされてマージ先が `main` に変わったときなどです。題名や本文だけの編集では判定しません。このチェックの名前は `Decide again for the new base / Auto-merge gate` で、必須ではありません。必須の `Auto-merge gate` には、`auto-merge.yml` の最後の実行の結果が残ります。そのため、マージ先が変わったときの実行が失敗すると、Auto-merge は前の状態のままです。その実行をもう一度動かしてください。1 つの PR の判定は 1 つずつ順番に動くので、最後に動いた判定は、その時点のマージ先とラベルを読みます。`auto-merge.yml` の新しい実行は、同じワークフローの古い実行を取り消しますが、マージ先が変わったときの判定は何にも取り消されません。取り消されたチェックは head に残り、crazy-diamond と moody-blues が「成功していないチェック」に数えるからです。
 
-Auto-merge は `GITHUB_TOKEN` でマージするので、GitHub は push のワークフローを起動しません。そこで `.github/workflows/main-tests.yml` が、必須のチェックを持つワークフローか `auto-merge-base-change.yml` が PR で終わるたびと、コミットステータスが `success` になるたびに動きます。ステータスの名前は問いません。マージを最大 3 分待ち（`.github/scripts/wait-for-auto-merge.sh`）、`main` で `check.yml` を起動します（`.github/scripts/start-main-tests.sh`）。起動は 1 つずつ行います。`GITHUB_TOKEN` で書いたステータスはワークフローを起動しないので、必須にしないでください。ruleset を変えただけでは、GitHub は何もマージしません。新しい条件を満たした PR は、次のチェックかステータスが届いたときにマージされます。Auto-merge がマージしなかったときと、`main` の先頭にもう実行があるときは起動しません。起動できなかったときは失敗します。`main` への push で動くほかのワークフロー（`security.yml`、`review-desk.yml`、`deploy-bot-network.yml`、`release-dark-factory.yml`）は、このマージのあとには動きません。デプロイされるものを変える PR は Auto-merge の対象にならないので、`deploy-bot-network.yml` が動かなくて困ることはほとんどありません。`scripts/deploy.ts` は、`main` に中継の新しい版があるとそのコミットを飛ばしますが、Auto-merge がマージしてよいファイルは新しい版に数えません。手で起動するのは、デプロイの前に失敗した実行があり、中継のテストだけを直すような修正を Auto-merge がマージしたときです。起動のしかたは[あとから中継を変える](../apps/bot-network/README.ja.md#あとから中継を変える)にあります。
+Auto-merge は `GITHUB_TOKEN` でマージするので、GitHub は push のワークフローを起動しません。テストは、`main-hourly.yml` が `main` の先頭を見て起動するので、困りません。`main` への push で動くワークフロー（`security.yml`、`review-desk.yml`、`deploy-bot-network.yml`、`release-dark-factory.yml`）は、このマージのあとには動きません。デプロイされるものを変える PR は Auto-merge の対象にならないので、`deploy-bot-network.yml` が動かなくて困ることはほとんどありません。`scripts/deploy.ts` は、`main` に中継の新しい版があるとそのコミットを飛ばしますが、Auto-merge がマージしてよいファイルは新しい版に数えません。手で起動するのは、デプロイの前に失敗した実行があり、中継のテストだけを直すような修正を Auto-merge がマージしたときです。起動のしかたは[あとから中継を変える](../apps/bot-network/README.ja.md#あとから中継を変える)にあります。
+
+ruleset を変えただけでは、GitHub は何もマージしません。新しい条件を満たした PR は、次のチェックかステータスが届いたときにマージされます。

@@ -87,7 +87,7 @@ Automation が保存するものは、1つのファイルだけが書きます�
 
 ## PR を出したあと
 
-CI は、PR ではその変更に当たるテストだけを、`main` ではすべてのテストを動かします。`main` で落ちると、issue「Tests fail on main」が開きます。
+CI は、PR ではその変更に当たるテストだけを、`main` ではすべてのテストを、Ubuntu で 1 時間に 1 回、macOS で 1 日に 1 回動かします。`main` で落ちると、issue「Tests fail on main」が開きます。
 
 オーナーの PR は、止めるファイル（held file）に触れず、draft でもなければ、必須のチェックが通ったあとに GitHub が自動でマージします。GitHub の ruleset が `crazy-diamond` のステータスを必須にしていない間は、どの PR も自動ではマージせず、オーナーがマージします。自分でマージしたい PR には、出す前に `no-auto-merge` ラベルを付けてください。止めるファイルを変える PR は、人がマージします。
 
