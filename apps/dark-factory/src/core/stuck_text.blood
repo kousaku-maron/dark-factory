@@ -113,6 +113,8 @@ pub fn Stuck.issue_text(s: Stuck) -> str {
 pub const WITHDRAWN: str = "聞いた後に状態が変わったので、何もせずにこの質問を終えた"
 /// The item has the reason above, in the comment with ENDS.
 pub const ENDED_ABOVE: str = "上のコメントのとおりに、この質問を終えた"
+/// On the item of a question of a job.
+pub const DONE_WITHOUT_ANSWER: str = "答えの前に、この質問で聞いていた仕事が全部済んだ"
 pub const LEFT: str = "このまま置く。状態が変わるまで、もう聞かない"
 
 pub fn done_text(choice: Choice, kind: Kind) -> str {

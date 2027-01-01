@@ -51,6 +51,35 @@ pub fn show_item(number: i64) -> Item needs { std.sys.Process } fails { NoOrca }
     }
 }
 
+/// One that Orca does not have is closed, and nobody can answer it.
+pub fn news_of_item(number: i64) -> ItemNews needs { std.sys.Process } fails { NoOrca } {
+    let shown = show_item(number) catch {
+        NoOrca { code, .. } if code == .Some("not_found") => return ItemNews { item: number, is_open: false, said: [] },
+        e => fail e,
+    }
+    shown.news(number)
+}
+
+priv fn Item.news(shown: Item, number: i64) -> ItemNews {
+    ItemNews { item: number, is_open: shown.is_open, closed_by_owner: closed_by_owner(shown.events), said: said_below_question(shown.events) }
+}
+
+/// The items of this bot that link this and ask the owner something, also the closed ones.
+pub fn questions_with(bot: str, link: str) -> Vec<ItemNews> needs { std.sys.Process } fails { NoOrca } {
+    let .Some(heads) = ask_orca(["list", "--bot", orca_id(bot), "--all", "--link", link.clone(), "--limit", "100"])?.items else {
+        fail NoOrca { why: "Orca does not list the items of $bot" }
+    }
+    let questions: Vec<ItemNews> = []
+    for head in heads {
+        let shown = show_item(head.number)?
+        if asks_owner(shown.events) { questions.push(shown.news(head.number)) }
+    }
+    questions
+}
+
+/// Orca knows a bot without the "bot:".
+fn orca_id(bot: str) -> str { if bot.starts_with("bot:") { bot[4..bot.len()].clone() } else { bot.clone() } }
+
 /// The open item of this bot for the stuck one. `link` and the title tell it from every other item.
 pub fn item_for(link: str, title: str) -> i64 needs { std.sys.Process } fails { NoOrca } {
     let there = items_with(link, title)?

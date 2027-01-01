@@ -99,6 +99,7 @@ test "a worker that ended without a report is lost 10 minutes later, and goes ou
     assert found(w, [.Ended], ended, ended + 10 * MINUTE - 1) == "working"
     assert found(w, [.Ended], ended, ended + 10 * MINUTE) == WORKER_ENDED
     let _ = w.learn(News { signs: [Sign { run: "r1", ended_since: .Some(ended), silent_since: .None }] }, ended + 10 * MINUTE)
+    nothing_left(mut w, ended + 10 * MINUTE)
     assert w.standing(ID, ["ci"], ended + 10 * MINUTE) == .Free
 }
 
@@ -245,4 +246,58 @@ test "a question that was closed without an answer keeps no input back, and one 
     let answered = w.clone()
     assert w.learn(news_of([], false), AT_NOON) && w.standing(ID, ["ci"], AT_NOON) == .Free
     assert answered.learn(news_of([event("e1", "owner", "yes", false)], false), AT_NOON) && answered.standing(ID, ["ci"], AT_NOON) == .Asked
+}
+
+/// The run `r1` is `lost` or `failed` at noon, and Orca shows these items with its link, each with its number.
+priv fn ended_with(ended: str, items: Vec<ItemNews>) -> Work fails { BadValue } {
+    let w = with_worker()?
+    w.runs[0].state = if ended == "lost" { .Lost { at_seconds: AT_NOON, why: "x" } } else { .Failed { at_seconds: AT_NOON, why: "x", result: .None } }
+    let _ = w.learn(News { left: [Left { run: "r1", items: items.clone() }] }, AT_NOON)
+    w
+}
+
+test "a run that ended after it made the item of its question leaves the record that `asking` makes" {
+    let asked = with_worker()?
+    assert answer_to(mut asked, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON) == "taken"
+    for ended in ["lost", "failed"] {
+        let w = ended_with(ended, [ItemNews { item: 88, is_open: true, said: [] }])?
+        assert is_same(w, asked)
+        assert answer_to(mut w, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON) == "had it"
+        assert answer_to(mut w, "r1", .Working([]), AT_NOON) == "stop"
+
+        let yes = OwnerSaid { event: "e3", text: "yes", answers: .None }
+        let answered = ended_with(ended, [ItemNews { item: 88, is_open: false, said: [yes.clone()] }, ItemNews { item: 87, is_open: true, said: [] }])?
+        assert [q.item for q in answered.questions] == [88, 87] && answered.questions[0].said == [yes]
+        assert answered.standing(ID, ["ci"], AT_NOON) == .Asked && answered.standing(ID, ["ci", "answer:88"], AT_NOON) == .Free
+
+        let none = ended_with(ended, [])?
+        assert none.questions.is_empty() && none.unknown_runs().is_empty() && none.standing(ID, ["ci"], AT_NOON + HOUR) == .Free
+    }
+}
+
+test "what Orca had of a run says nothing once the run goes on" {
+    let w = with_worker()?
+    let before = w.clone()
+    let (one, none): (Vec<ItemNews>, Vec<ItemNews>) = ([ItemNews { item: 88, is_open: true, said: [] }], [])
+    for items in [one, none] { assert !w.learn(News { left: [Left { run: "r1", items: items.clone() }] }, AT_NOON) }
+    assert is_same(w, before)
+}
+
+/// An event that changed the status of an item.
+priv fn moved(actor: str, to: str) -> ItemEvent fails { std.json.Bad } {
+    std.json.decode<ItemEvent>("{\"id\":\"s\",\"kind\":\"status\",\"actor\":{\"kind\":\"$actor\"},\"data\":{\"to\":\"$to\"}}")?
+}
+
+test "who closed an item is who changed its status last, and without a sign of the owner it was not them" {
+    for to in ["done", "canceled"] { assert closed_by_owner([moved("bot", "needs_you")?, moved("owner", to)?]) }
+    assert closed_by_owner([moved("bot", "done")?, moved("owner", "in_progress")?, moved("owner", "done")?])
+    assert !closed_by_owner([moved("owner", "done")?, moved("owner", "planned")?, moved("bot", "done")?])
+    assert !closed_by_owner([])
+    for e in [moved("owner", "in_progress")?, moved("bot", "done")?, moved("orca", "done")?, event("e1", "owner", "done", false)] { assert !closed_by_owner([e.clone()]) }
+}
+
+test "an item asks the owner when a bot put a question on it or moved it to them" {
+    assert asks_owner([event("e1", "bot", "which?", true), event("e2", "owner", "A", false)])
+    assert asks_owner([moved("bot", "needs_you")?, moved("owner", "in_progress")?])
+    assert !asks_owner([moved("bot", "planned")?, event("e1", "bot", "I begin", false)])
 }

@@ -1,0 +1,58 @@
+/// The part of `job next` that closes the item of a question whose work was all done before the owner answered.
+namespace dark_factory
+
+fn to_close_now(home: Home, box: BoxView, bot: Bot, now: i64) -> Vec<JobQuestion> needs { std.sys.Stdio, std.sys.Fs } {
+    if box.paused { return [] }
+    let work = home.read_work(box.name) catch {
+        CouldNot { why } => {
+            say_of_work(box.name, why)
+            return []
+        }
+        std.sys.IoError { kind, path } => {
+            say_of_work(box.name, "$path: ${kind.message()}")
+            return []
+        }
+    }
+    work.to_close(bot.id, now)
+}
+
+/// Adds a line for each to `said`. False when one failed or the time is up, and then the rest waits for the next call.
+fn close_questions(home: Home, bot: Bot, boxes: Vec<BoxView>, timer: std.time.Timer, mut said: Vec<str>) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for box in boxes {
+        for q in to_close_now(home, box, bot, seconds_of(std.sys.Clock.wall())) {
+            if timer.elapsed_ns() > STEPS_WITHIN.to_u64() * 1_000_000_000 { return false }
+            let failed: Option<str> = try { said.push(home.end_question(box.name, q)?); .None } catch {
+                NoOrca { why } | CouldNot { why } => .Some(why),
+                std.sys.IoError { kind, path } => .Some("$path: ${kind.message()}"),
+            }
+            if failed is .Some(why) {
+                std.sys.Stdio.eprintln("dark-factory: ${box.name}: $why. It is tried again in ${duration(TRY_AGAIN_AFTER)}")
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Only what Orca says of the item takes the question out of the record. So when this dies after it closed the item, the
+/// server does the rest the next time that it reads the item.
+priv fn Home.end_question(home: Home, box_name: str, q: JobQuestion) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot, NoOrca } {
+    let now = seconds_of(std.sys.Clock.wall())
+    home.try_to_close(box_name, q.item, now)?
+    let news = news_of_item(q.item)?
+    if news.is_open && news.said.is_empty() {
+        close_item(q.item, DONE_WITHOUT_ANSWER)?
+        // The owner may have answered right before that.
+        news = news_of_item(q.item)?
+    }
+    record_news(home, box_name, News { items: [news.clone()] }, now)?
+    if news.said.is_empty() { "- Closed item ${q.item}, because all that it asked about is done." } else { "- Item ${q.item} has an answer, which goes to its station." }
+}
+
+priv fn Home.try_to_close(home: Home, box_name: str, item: i64, now: i64) needs { std.sys.Fs } fails { std.sys.IoError, CouldNot } {
+    let lock = home.lock()?
+    defer lock.release()
+    let work = home.read_work(box_name)?
+    work.try_to_close(item, now)
+    home.write_work(box_name, work)?
+}

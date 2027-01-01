@@ -19,20 +19,23 @@ def flags(argv):
 def act(world, command, args):
     given = flags(args)
     if command == "list":
+        assert given.get("--bot", ["abc"]) == ["abc"], args
         return {"items": [e["item"] for e in world["items"].values()
-                          if e["item"]["closedAt"] is None and given["--link"][0] in e["item"]["links"]], "nextCursor": None}
+                          if ("--all" in given or e["item"]["closedAt"] is None) and given["--link"][0] in e["item"]["links"]], "nextCursor": None}
     if command == "add":
         number = len(world["items"]) + 1
         world["items"][str(number)] = {"events": [{"id": "e1", "kind": "made", "actor": {"kind": "bot"}, "data": None}], "item": {
             "number": number, "title": given["--title"][0], "status": "planned", "closedAt": None, "links": given["--link"]}}
         return {}
-    entry = world["items"][args[0]]
+    entry = world["items"].get(args[0])
+    if entry is None:
+        return None
     if command == "show":
         start = [e["id"] for e in entry["events"]].index(given["--after"][0]) + 1 if "--after" in given else 0
         page = entry["events"][start:start + PAGE]
         return {"item": entry["item"], "events": page, "nextCursor": page[-1]["id"] if start + PAGE < len(entry["events"]) else None}
     if command == "done":
-        entry["item"].update(status="done", closedAt=1)
+        fake_world.close_item(world, args[0], "bot")
         entry["reason"] = given["--reason"][0]
         return {}
     if command == "comment":
@@ -73,7 +76,7 @@ def main(argv):
     result = fake_world.answered(os.environ["WORLD"], f"orca {' '.join([command, *args])}",
                                  lambda world: (act if is_item else act_on_lives)(world, command, args))
     if result is None:
-        refuse("dispatch_not_found", "There is no such dispatch")
+        refuse(*(("not_found", "There is no such item") if is_item else ("dispatch_not_found", "There is no such dispatch")))
     print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
 
 

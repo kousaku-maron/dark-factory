@@ -25,6 +25,13 @@ def add_event(world, item, actor, text, **data):
     events.append({"id": f"e{len(events) + 1}", "kind": "commented", "actor": {"kind": actor}, "data": {"text": text, **data}})
 
 
+def close_item(world, item, actor):
+    entry = world["items"][str(item)]
+    entry["events"].append({"id": f"e{len(entry['events']) + 1}", "kind": "status", "actor": {"kind": actor},
+                            "data": {"from": entry["item"]["status"], "to": "done"}})
+    entry["item"].update(status="done", closedAt=1)
+
+
 def answered(path, call, act):
     """What act(world) returns for this call. A hook of the world whose words are all in the call happens once, after it."""
     with changing(path) as world:
@@ -35,6 +42,8 @@ def answered(path, call, act):
             world["hooks"].remove(hook)
             if "owner_says" in hook:
                 add_event(world, 1, "owner", hook["owner_says"])
+            if "owner_closes" in hook:
+                close_item(world, hook["owner_closes"], "owner")
             if "changes" in hook:
                 kind, number, fields = hook["changes"]
                 next(x for x in world["github"]["repository"][kind] if x["number"] == number).update(fields)
