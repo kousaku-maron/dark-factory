@@ -198,7 +198,7 @@ moody-blues reads the crazy-diamond states from the file `crazy_diamond_outlook`
 - A PR with an open PR below it waits until the file can be read. `waiting` says why. The other PRs are verified as usual.
 - A PR waits too when it could be [carried over](#carrying-a-result-over) only if somebody decided on its earlier findings. No worker starts on it.
 - A file that is gone for a moment does not start the 6 hours of a wait again. After 30 minutes without it, a wait for crazy-diamond starts from zero.
-- After 30 minutes in a row, the agent puts a Needs you item on `state/moody-blues/outlook_unreadable.json`, once each time this happens. Get crazy-diamond running again, or remove the setting to let moody-blues work alone.
+- After 30 minutes in a row, the agent puts a Needs you item on `state/moody-blues/outlook_unreadable.json`, and runs `state.py ack-outlook-unreadable <item>`. You are reminded [once a day](../../README.md#what-still-waits-for-you-comes-back-each-day) until the file can be read. Get crazy-diamond running again, or remove the setting to let moody-blues work alone.
 
 ### A worker that ends without a result
 
@@ -464,7 +464,7 @@ python3 scripts/moody-blues/state.py --home . recheck-columns
 python3 scripts/moody-blues/state.py --home . ack-missing-skills <item>
 python3 scripts/moody-blues/state.py --home . reminder-due
 python3 scripts/moody-blues/state.py --home . remind
-python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
+python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable <item>
 python3 scripts/moody-blues/state.py --home . show
 python3 scripts/moody-blues/state.py --home . blood-trial
 python3 scripts/moody-blues/state.py --home . write-original <OWNER/REPO> <PR_NUMBER> <SHA> <review> [--run R] [--input-file PATH]

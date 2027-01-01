@@ -16,7 +16,7 @@ which writes in a folder of its own under /tmp).
 
 What crazy-diamond will still do on the PRs is in the file `crazy_diamond_outlook` names. While that cannot be read, the
 PRs it matters for wait. <state>/outlook_unreadable.json says since when, and after 30 minutes pending.json has
-`outlook_unreadable`, next to the PRs that may start (maybe none), until `state.py ack-outlook-unreadable`.
+`outlook_unreadable`, next to the PRs that may start (maybe none), until `state.py ack-outlook-unreadable <item>`.
 
 It asks Orca about the workers that workers.json says run (worker_runs.py), so that a worker that died holds neither a
 slot nor its PR.
@@ -177,16 +177,17 @@ def check_workers(cfg, workers, answers, now):
 
 def track_unreadable(state, outlook, path, now, *, dry_run):
     """The outlook that facts.read_outlook gave. An unreadable one gets the time since which it has been so without a
-    break, and whether the owner has heard of it, from outlook_unreadable.json."""
+    break, and whether the owner has heard of it, from outlook_unreadable.json, which keeps what state.py noted in it."""
     with state_writer.locked(state, dry_run=dry_run) as writer:
         if outlook is None or outlook["state"] != "unreadable":
             writer.write_outlook_unreadable(None)
             return outlook
-        print(f"warning: crazy-diamond's {path} cannot be read: {outlook['why']}", file=sys.stderr)
-        known = state_files.read_json(state.outlook_unreadable) or {"since": now.isoformat(), "reported": False}
-        writer.write_outlook_unreadable(
-            {"since": known["since"], "why": outlook["why"], "path": path, "reported": known["reported"]})
-    return {**outlook, "since": known["since"], "reported": known["reported"]}
+        record = {"since": now.isoformat(), "reported": False, **(state_files.read_json(state.outlook_unreadable) or {}),
+                  "why": outlook["why"], "path": path,
+                  "message": f"crazy-diamond's {path} cannot be read: {outlook['why']}"}
+        print(f"warning: {record['message']}", file=sys.stderr)
+        writer.write_outlook_unreadable(record)
+    return {**outlook, "since": record["since"], "reported": record["reported"]}
 
 
 def try_carry_over(cfg, pr, decided, stop_at, dry_run) -> turns.Compared:

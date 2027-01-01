@@ -71,6 +71,7 @@ While something waits for you, the Automation writes to the same item again, 24 
 | The precheck stopped on a wrong setting or a failed connection | all five | it is fixed |
 | Wrong columns in Notion | moody-blues, crazy-diamond | they are fixed |
 | Missing skills | moody-blues | they are installed |
+| The state of crazy-diamond cannot be read | moody-blues | it can be read, or `crazy_diamond_outlook` is removed |
 | A question about a PR that reached a round limit, or whose workers were lost | crazy-diamond | you answer, the counts are reset or another worker starts on it, or the PR is closed |
 | A question about tasks that stopped at a limit, or whose workers were lost | aerosmith | you answer, or the task is open again |
 

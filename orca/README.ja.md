@@ -71,6 +71,7 @@ precheck の Python が落ちたときも、どの Automation も item で1回�
 | 設定や接続の誤りで precheck が止まった | 5つすべて | 直るまで |
 | Notion の列の間違い | moody-blues、crazy-diamond | 直るまで |
 | 足りないスキル | moody-blues | 入れるまで |
+| crazy-diamond の状態が読めない | moody-blues | 読めるようになるか、`crazy_diamond_outlook` の設定を消すまで |
 | 回数の上限に達した PR と、worker が続けて失われた PR の質問 | crazy-diamond | 答えるか、回数を戻すか別の worker が始めるか、PR が閉じるまで |
 | 上限で止まったタスクと、worker が失われたタスクの質問 | aerosmith | 答えるか、タスクを開き直すまで |
 

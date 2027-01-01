@@ -36,7 +36,7 @@ First run `ls state/moody-blues/crashes/*.txt`, whether there is something else 
 
 Then go on. When a `python3` command of this skill prints a traceback instead of its answer, its exit code means nothing: put the traceback on that same item, unless it is there already, and finish. When the owner answers that the cause is fixed, run `rm -f state/moody-blues/crashes/*.told`, so that a crash that is still there comes up again, and close the item with `orca bot item done <n>`.
 
-Next, run `python3 S/state.py remind`. It writes to the same Orca item again about a stop, wrong columns, or missing skills that the owner heard of a day ago or more. Never write such a reminder yourself, and never repeat a stop whose `reported` is `true`. When it says `its item is gone`, `reported` is `false` again, and a run tells them on a new item. When it exits 1, Orca failed: go on, and a later run tries again. When it printed anything and there is no `state/moody-blues/pending.json`, this run was for the reminder: do step 1, and then finish without step 2, which could start work that nobody chose.
+Next, run `python3 S/state.py remind`. It writes to the same Orca item again about a stop, wrong columns, missing skills, or an unreadable state of crazy-diamond that the owner heard of a day ago or more. Never write such a reminder yourself, and never repeat a stop whose `reported` is `true`. When it says `its item is gone`, `reported` is `false` again, and a run tells them on a new item. When it exits 1, Orca failed: go on, and a later run tries again. When it printed anything and there is no `state/moody-blues/pending.json`, this run was for the reminder: do step 1, and then finish without step 2, which could start work that nobody chose.
 
 1. If `state/moody-blues/pending.json` does not exist, handle each of these files that is there and unreported. When you handled one, finish.
    - `stop.json` has `reported` set to `false`: put the stop reason (`message`) on the stop's item with Needs you, asking whether the cause is fixed. When its `kind` is `status`, say that only the commit status cannot be written and that verification goes on. Run `python3 S/state.py ack-stop <since> <n>` with the `since` that you read together with that `message`, and the number of the item. When it exits 1 and says `stop.json is about another stop`, a precheck stopped again meanwhile: read `stop.json` again, put that reason on the item too, and run `ack-stop` with its `since` and the item.
@@ -74,7 +74,7 @@ If `next` prints only `outlook_unreadable` (`{"why", "since", "path"}`), moody-b
 
 1. Find or create the Orca item linked to `$PWD/state/moody-blues/outlook_unreadable.json`.
 2. Set it to `--status needs-you`. Name the `path`, the `why`, and since when. Say that until the file can be read, PRs stacked on another PR wait, and so do PRs that only took in their base branch while earlier findings are open. The other PRs are still verified. Ask what to do (`--ask '<one question>?' --option 'crazy-diamond runs again' --option 'Remove crazy_diamond_outlook from config/automations/moody-blues.yaml, so that moody-blues works alone'`).
-3. Run `python3 S/state.py ack-outlook-unreadable`, and go on with `next`. The PRs that may start come after it.
+3. Run `python3 S/state.py ack-outlook-unreadable <n>` with the number of the item, and go on with `next`. The PRs that may start come after it.
 
 ## 2. When a worker reports
 
