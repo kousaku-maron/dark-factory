@@ -155,14 +155,22 @@ priv fn Desk.tell_it_waits(d: Desk, question: Question, item: i64, choice: Choic
     "- Item $item waits for ${std.text.join([s.station.name.clone() for s in silent], ", ")}."
 }
 
-priv fn Desk.act(d: Desk, stuck: Stuck, choice: Choice) needs { std.sys.Fs, std.sys.Process } fails { NoAnswer, Refused, Failure } {
+priv fn Desk.act(d: Desk, stuck: Stuck, choice: Choice) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { NoAnswer, Refused, Failure } {
     match choice {
         .Rerun => for run in stuck.runs { rerun(d.repository, run)? },
-        .Retry => if stuck.given_up is .Some(given_up) { retry(d.bots, given_up)? },
+        .Retry => if stuck.given_up is .Some(given_up) { d.retry(given_up)? },
         .Report => open_issue(d.repository, stuck.issue_title(), stuck.issue_text())?,
         .Close => if stuck.kind == .Issue { close_issue(d.repository, stuck.number)? } else { close_pull(d.repository, stuck.number)? },
         .Leave => {}
     }
+}
+
+priv fn Desk.retry(d: Desk, given_up: GivenUp) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Failure } {
+    for a in d.box.assignments {
+        if !a.per_box || a.station != given_up.station || a.bot.id != given_up.bot { continue }
+        return d.home.retry_in_box(d.bots, Ask { assignment: a.clone(), look: false, box_names: [d.box.name.clone()] }, given_up.id)?
+    }
+    retry(d.bots, given_up)?
 }
 
 priv enum Still {
