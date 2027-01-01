@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Tests install.sh with releases in a folder and a stand-in for the program, so it needs no Blood.
+#
+#   ./apps/dark-factory/tests/test-install.sh
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+. "$SCRIPT_DIR/../../../dev/lib/system-bash.sh"
+INSTALL="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)/install.sh"
+SANDBOX="$(mktemp -d)"
+trap 'rm -rf "${SANDBOX:?}"' EXIT
+export HOME="$SANDBOX/a home" SANDBOX TMPDIR="$SANDBOX/tmp"
+mkdir -p "$HOME" "$TMPDIR" "$SANDBOX/bin" "$SANDBOX/elsewhere"
+unset DARK_FACTORY_HOME DARK_FACTORY_RELEASES
+ARCHIVE=dark-factory-linux-x86_64.tar.gz
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+equal() { [[ "$2" == "$3" ]] || fail "$1: expected '$3', got '$2'"; }
+exits() {
+  local want="$1" got=0
+  shift
+  "$@" >"$SANDBOX/said" 2>&1 || got=$?
+  [[ "$got" -eq "$want" ]] || fail "$*: expected exit $want, got $got: $(cat "$SANDBOX/said")"
+}
+says() { grep -qF -- "$1" "$SANDBOX/said" || fail "expected '$1' in: $(cat "$SANDBOX/said")"; }
+silent_on() { if grep -qF -- "$1" "$SANDBOX/said"; then fail "did not expect '$1' in: $(cat "$SANDBOX/said")"; fi; }
+
+if [[ "$(uname -s) $(uname -m)" != "Linux x86_64" ]]; then
+  exits 1 sh "$INSTALL"
+  says "Linux with x86-64 only"
+  equal "what a refusal leaves" "$(ls -A "$HOME")" ""
+  echo "test-install: SKIPPED the rest, because install.sh runs on Linux with x86-64 only."
+  exit 0
+fi
+
+# Nothing of this may run.
+for name in systemctl loginctl; do
+  printf '#!/bin/sh\necho "%s $*" >>"$SANDBOX/forbidden"\n' "$name" >"$SANDBOX/bin/$name"
+  chmod +x "$SANDBOX/bin/$name"
+done
+CLEAN_PATH="$SANDBOX/bin:$PATH"
+export PATH="$SANDBOX/bin:$HOME/.local/bin:$PATH"
+
+RELEASES="$SANDBOX/releases"
+NEWEST="$RELEASES/latest/download"
+export DARK_FACTORY_RELEASES="file://$RELEASES"
+release() { # release VERSION [EXIT CODE OF CHECK]: a new newest release, as GitHub Releases shows it
+  rm -rf "${SANDBOX:?}/version"
+  mkdir -p "$SANDBOX/version" "$NEWEST" "$RELEASES/download/v$1"
+  cat >"$SANDBOX/version/dark-factory" <<FAKE
+#!/bin/sh
+echo "$1 \$*" >>"\$SANDBOX/calls"
+echo "version $1 says \$*"
+[ "\$1" != check ] || exit ${2:-0}
+FAKE
+  chmod +x "$SANDBOX/version/dark-factory"
+  cp "$INSTALL" "$SANDBOX/version/"
+  echo "$1" >"$SANDBOX/version/VERSION"
+  tar -czf "$NEWEST/$ARCHIVE" -C "$SANDBOX/version" dark-factory install.sh VERSION
+  (cd "$NEWEST" && sha256sum "$ARCHIVE" >"$ARCHIVE.sha256")
+  cp "$NEWEST/"* "$RELEASES/download/v$1/"
+}
+ROOT="$HOME/.dark-factory"
+files() { (cd "$HOME" && find . ! -name .lock | sort && find . -type f ! -name .lock -exec cksum {} + | sort && readlink .local/bin/dark-factory .dark-factory/bin/dark-factory); }
+
+release 0.1.0
+echo "# mine" >"$HOME/.bashrc"
+exits 0 sh "$INSTALL"
+says "dark-factory 0.1.0 is installed."
+says "No server was started."
+says "  dark-factory factory add OWNER/REPO --bot ID"
+silent_on "PATH"
+equal "what was called" "$(cat "$SANDBOX/calls")" "0.1.0 check"
+equal "what is there" "$(cd "$HOME" && find . ! -type d | sort)" "./.bashrc
+./.dark-factory/bin/dark-factory
+./.dark-factory/versions/.lock
+./.dark-factory/versions/0.1.0/VERSION
+./.dark-factory/versions/0.1.0/dark-factory
+./.dark-factory/versions/0.1.0/install.sh
+./.local/bin/dark-factory"
+cd "$SANDBOX/elsewhere"
+exits 0 dark-factory status
+says "version 0.1.0 says status"
+first="$(files)"
+exits 0 sh "$INSTALL"
+says "dark-factory 0.1.0 is installed already."
+equal "the files after a second run" "$(files)" "$first"
+: >"$ROOT/versions/0.1.0/dark-factory"
+exits 0 sh "$INSTALL"
+equal "the files after the program was broken" "$(files)" "$first"
+exits 0 env PATH="$CLEAN_PATH" sh "$INSTALL"
+# shellcheck disable=SC2016
+says 'export PATH="$HOME/.local/bin:$PATH"'
+equal "the file of the shell" "$(cat "$HOME/.bashrc")" "# mine"
+echo "test-install: installing passed."
+
+mkdir -p "$ROOT/factories/my-app"
+echo "repository: OWNER/my-app" >"$ROOT/factories/my-app/config.yaml"
+release 0.2.0
+exits 0 sh "$ROOT/versions/0.1.0/install.sh" --update
+says "dark-factory 0.2.0 is installed and replaces 0.1.0."
+silent_on "What to do next"
+exits 0 dark-factory status
+says "version 0.2.0 says status"
+equal "the versions" "$(ls "$ROOT/versions")" 0.2.0
+[[ -s "$ROOT/factories/my-app/config.yaml" ]] || fail "the settings of a box are gone"
+
+exits 0 sh "$ROOT/versions/0.2.0/install.sh" --update 0.1.0
+says "dark-factory 0.1.0 is installed and replaces 0.2.0."
+equal "the versions after going back" "$(ls "$ROOT/versions")" 0.1.0
+exits 0 dark-factory status
+says "version 0.1.0 says status"
+exits 0 sh -s 0.2.0 <"$INSTALL"
+says "dark-factory 0.2.0 is installed and replaces 0.1.0."
+says "What to do next"
+for wrong in v0.1.0 0.1 ../0.1.0 latest ""; do
+  exits 1 sh "$INSTALL" "$wrong"
+  says "usage: install.sh"
+done
+
+before="$(files)"
+stays() { # stays WHY [VERSION]
+  exits 1 sh "$INSTALL" --update ${2:+"$2"}
+  says "$1"
+  says "The installed version 0.2.0 stays."
+  equal "the files after: $1" "$(files)" "$before"
+}
+release 0.3.0 1
+stays "version 0.3.0 cannot be used here: version 0.3.0 says check"
+release 0.3.0
+echo x >>"$NEWEST/$ARCHIVE"
+stays "the checksum of $ARCHIVE is wrong"
+release 0.3.0
+: >"$NEWEST/$ARCHIVE.sha256"
+stays "the checksum of $ARCHIVE is wrong"
+stays "download/v0.9.0/$ARCHIVE could not be fetched" 0.9.0
+cp "$RELEASES/download/v0.1.0/"* "$RELEASES/download/v0.3.0/"
+stays "holds version 0.1.0 instead of 0.3.0" 0.3.0
+rm "$NEWEST/$ARCHIVE"
+stays "$ARCHIVE could not be fetched"
+release 0.3.0/x
+stays "does not say which version it is"
+echo "test-install: updating, and each way it can fail, passed."
+
+release 0.3.0
+rm "$HOME/.local/bin/dark-factory"
+echo "another program" >"$HOME/.local/bin/dark-factory"
+exits 0 sh "$INSTALL"
+says "$HOME/.local/bin/dark-factory is something else and stays as it is"
+says "  $ROOT/bin/dark-factory serve"
+equal "the other program" "$(cat "$HOME/.local/bin/dark-factory")" "another program"
+rm "$HOME/.local/bin/dark-factory"
+printf '#!/bin/sh\n' >"$SANDBOX/bin/dark-factory"
+chmod +x "$SANDBOX/bin/dark-factory"
+exits 0 sh "$INSTALL"
+says "\`dark-factory\` starts $SANDBOX/bin/dark-factory, which comes earlier in your PATH."
+rm "$SANDBOX/bin/dark-factory" "$HOME/.local/bin/dark-factory"
+mkdir "$SANDBOX/no-folder"
+: >"$SANDBOX/no-folder/.local"
+exits 0 env HOME="$SANDBOX/no-folder" sh "$INSTALL" --update
+says "$SANDBOX/no-folder/.local/bin/dark-factory could not be made. Call $SANDBOX/no-folder/.dark-factory/bin/dark-factory."
+exits 0 env DARK_FACTORY_HOME="$SANDBOX/trial" sh "$INSTALL"
+says "  $SANDBOX/trial/bin/dark-factory serve"
+[[ ! -e "$HOME/.local/bin/dark-factory" ]] || fail "a trial home got a link in ~/.local/bin"
+[[ ! -e "$SANDBOX/forbidden" ]] || fail "install.sh called: $(cat "$SANDBOX/forbidden")"
+echo "test-install: all passed."

@@ -1,0 +1,44 @@
+name: main-alert
+
+# Opens an issue when one of the workflows below does not pass on main. check.yml
+# has an alert job of its own for the tests.
+on:
+  # It runs main's copy of this file and of the script, and checks out nothing of
+  # the run it reports.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [security, Deploy bot-network, review-desk]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  alert:
+    name: main alert
+    # A pull request's branch in a fork may be called main too.
+    if: github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # to check out the script
+      issues: write # to open and comment on the alert issues
+      actions: read # to read which jobs of the run did not pass
+    # The group of main-alert in check.yml, which says why there is one.
+    concurrency:
+      group: main-alert
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}/attempts/${{ github.event.workflow_run.run_attempt }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          ISSUES_PER_HOUR: ${{ vars.CI_ISSUES_PER_HOUR }}
+          ISSUES_PER_DAY: ${{ vars.CI_ISSUES_PER_DAY }}
+        run: .github/scripts/main-alert.sh

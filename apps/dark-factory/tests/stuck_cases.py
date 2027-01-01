@@ -73,7 +73,7 @@ class Factory:
             "workflows": [], "open_issues": [], "has_issues": True,
             "stations": {"aerosmith": {"max_workers": 4, "jobs": [], "stuck": []}, "moody-blues": {"max_workers": 4, "jobs": []}}}))
         self.env = dict(os.environ, HOME=self.home, WORLD=self.world_path, PATH=f"{folder}/bin:{os.environ['PATH']}",
-                        PYTHONPATH=HERE, DARK_FACTORY_HOME=f"{folder}/dark-factory", DARK_FACTORY_SERVICE="df-test",
+                        PYTHONPATH=HERE, DARK_FACTORY_HOME=f"{folder}/dark-factory",
                         DARK_FACTORY_GATE_DIR=f"{folder}/gate", DARK_FACTORY_GATE_PROC=f"{folder}/proc")
         self.run("factory", "add", "OWNER/my-app", "--bot", "bot:abc")
         write(f"{self.box}/config.yaml", 'repository: OWNER/my-app\nbot: "bot:abc"\nstations:\n  aerosmith:\n  moody-blues:\n')
@@ -165,6 +165,11 @@ class Factory:
 
     def ten_minutes_later(self):
         self.rewrite("questions", lambda questions: [q.update(tried_at_seconds=q["tried_at_seconds"] - 600) for q in questions])
+
+    def an_hour_after_the_question(self):
+        """An hour after a question ended that may be asked again. One that the owner ended stays so."""
+        self.rewrite("questions", lambda questions: [
+            q["state"]["over"].update(at_seconds=int(time.time()) - 3600) for q in questions if "over" in q["state"]])
 
     def say(self, text, item=1, actor="owner", **data):
         with self.change() as world:
@@ -507,8 +512,31 @@ class NothingIsDone(Case):
             world["stations"]["moody-blues"]["jobs"] = []
         f.after_an_hour()
         self.assertEqual(f.next(), "")
-        f.rewrite("questions", lambda questions: [q["state"]["over"].update(at_seconds=int(time.time()) - 3600) for q in questions])
+        f.an_hour_after_the_question()
         self.assertIn("Asked on item 2", f.next())
+
+    def test_it_is_asked_again_when_it_dies_while_it_withdraws_the_question(self):
+        for at in ("orca done", "orca comment"):
+            with self.subTest(at):
+                f = self.asked_about(pull(7, CANCELLED))
+                f.say(CLOSE_PR)
+                f.look()
+                with f.change() as world:
+                    world["stations"]["moody-blues"]["jobs"] = [job(7, "running")]
+                    world["hooks"] = [{"at": [at], "kill": True}]
+                f.ask_stations()
+                self.assertEqual(f.next(), "")
+                self.assertEqual(f.world["hooks"], [])
+                # The same state is back before the next try.
+                with f.change() as world:
+                    world["stations"]["moody-blues"]["jobs"] = []
+                f.ten_minutes_later()
+                f.after_an_hour()
+                self.assertIn("Closed item 1", f.next())
+                self.assertIsNotNone(f.item()["item"]["closedAt"])
+                f.an_hour_after_the_question()
+                self.assertIn("Asked on item 2", f.next())
+                self.assertEqual(f.world["writes"], [])
 
     def test_when_the_issue_changed_after_the_answer(self):
         def closes(world):

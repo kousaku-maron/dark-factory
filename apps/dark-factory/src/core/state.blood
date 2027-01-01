@@ -19,6 +19,7 @@ pub struct Factory {
 
 @derive(std.Json)
 pub struct State {
+    pub version: str
     pub ran_at_seconds: i64
     pub factories: Vec<Factory>
 }

@@ -9,8 +9,11 @@ Usage: dark-factory COMMAND
   pause NAME                        hand out no job of a box, and only show the order it would choose
   resume NAME                       hand out the jobs of a box to its bots
   job next --bot ID [--peek]        give a bot the jobs that it may start now, or only show them (the bots run this)
-  setup                             install the command and the server that starts with this PC, again at any time
-  serve                             look at each box once a minute (the server runs this)
+  check                             read the config.yaml of each box and show what is wrong
+  update [VERSION]                  change to the newest version, or to the one you name, such as 0.0.1
+  version                           show the installed version
+  serve                             the server: look at the boxes and ask their stations, until Ctrl+C
+  serve --supervise                 the server for a service manager: it starts again after a failure and after an update
   help                              show this text
 """
 
@@ -21,8 +24,12 @@ pub enum Order {
     Pause { name: str }
     Resume { name: str }
     JobNext { bot: Bot, peek: bool }
-    Serve
-    Setup
+    Check
+    Update { version: Option<str> }
+    Version
+    /// `supervisor`: the process that started it, with the internal `serve --supervised PID`.
+    Serve { supervisor: Option<u64> }
+    Supervise
     Help
 }
 
@@ -39,13 +46,27 @@ pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
         return .JobNext { bot: Bot.parse(args[3])?, peek: count == 5 }
     }
     if first == "status" && count <= 2 { return .Status(args.get_cloned(1)) }
+    if first == "serve" && count == 2 && args[1] == "--supervise" { return .Supervise }
+    if first == "serve" && count == 3 && args[1] == "--supervised" {
+        let pid = std.num.parse_u64(args[2].clone()) ?? 0
+        if pid > 0 { return .Serve(.Some(pid)) }
+    }
+    if first == "update" && (count == 1 || (count == 2 && is_version(args[1]))) { return .Update(args.get_cloned(1)) }
     if count == 1 {
         match first {
-            "serve" => return .Serve,
-            "setup" => return .Setup,
+            "check" => return .Check,
+            "version" | "--version" => return .Version,
+            "serve" => return .Serve(.None),
             "help" | "--help" | "-h" => return .Help,
             _ => {}
         }
     }
     fail BadValue { why: if count == 0 { "a command is missing" } else { "there is no command \"${std.text.join(args, " ")}\"" } }
+}
+
+/// As the releases are numbered: three numbers with dots between them.
+priv fn is_version(text: str) -> bool {
+    let parts = text.split(".")
+    for part in parts { if part.is_empty() || ![c for c in std.bytes.of_str(part) if c < '0' || c > '9'].is_empty() { return false } }
+    parts.len() == 3
 }

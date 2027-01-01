@@ -3,13 +3,29 @@
 namespace dark_factory
 
 const TURN_NS: i64 = 60_000_000_000
-const DUE_CHECK_NS: u64 = 1_000_000_000
+const SECOND_NS: u64 = 1_000_000_000
 /// How many stations can be asked at the same time. One that waits for its answer costs a sleeping thread.
 const ASKERS: u64 = 32
 
-pub fn serve() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { CouldNot } {
+/// The exit code that tells the supervisor that another server runs.
+pub const OTHER_SERVER: u8 = 3
+
+pub fn serve(supervisor: Option<u64>) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { std.sys.IoError, CouldNot } {
     let home = Home.find()?
     let bots = bots_folder()?
+    let lock = home.lock_server() catch {
+        std.sys.IoError { kind, .. } if kind is .TimedOut => {
+            if supervisor.is_none() { std.sys.Stdio.eprintln("dark-factory: ${home.other_server()}. One is enough.") }
+            return OTHER_SERVER
+        }
+        e => fail e,
+    }
+    defer lock.release()
+    home.write_server(supervisor.is_some())?
+    home.remove_gave_up()?
+    let version = own_version()
+    std.sys.Stdio.write_out("dark-factory $version looks at each box once a minute. Ctrl+C stops it.\nSee how it goes: ${home.program()} status\n")?
+
     let asks: std.sync.Channel<Ask> = std.sync.Channel.new(0)
     defer std.sync.Channel.release(move asks)
     let answered: std.sync.Channel<Ask> = std.sync.Channel.new(0)
@@ -28,25 +44,40 @@ pub fn serve() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, 
                 }
             }
         }
+        let looked = false
         while true {
             let timer = std.time.Timer.start()
             try {
-                let factories = turn(home)?
-                while saves.recv_timeout(left_of_turn(timer)) is .Ok(_) { save(home, factories)? }
+                let factories = turn(home, version)?
+                if !looked { std.sys.Stdio.write_out("Looked at ${boxes(factories.len())}. From now on only errors are shown here.\n")? }
+                looked = true
+                while left_of_turn(timer) > 0 {
+                    end_without(supervisor)
+                    if saves.recv_timeout(std.num.min(left_of_turn(timer), SECOND_NS)) is .Ok(_) { save(home, version, factories)? }
+                }
             } catch {
                 CouldNot { why } => std.sys.Stdio.eprintln("dark-factory: this turn failed: $why"),
                 std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: this turn failed: $path: ${kind.message()}"),
             }
-            std.sys.Clock.sleep(std.time.Duration { ns: left_of_turn(timer).to_i64() })
+            while left_of_turn(timer) > 0 {
+                end_without(supervisor)
+                std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(left_of_turn(timer), SECOND_NS).to_i64() })
+            }
         }
         asking.join_ok()
     }
+    0
 }
 
 priv fn left_of_turn(timer: std.time.Timer) -> u64 needs { std.sys.Clock } { std.num.max(TURN_NS - timer.elapsed_ns().to_i64(), 0).to_u64() }
 
+/// A server without its supervisor would stay with an old version. It ends here and not by a return, because its other threads never end.
+priv fn end_without(supervisor: Option<u64>) needs { std.sys.Fs, std.sys.Process } {
+    if supervisor is .Some(pid) && parent_pid() != pid { std.sys.Process.exit(0) }
+}
+
 /// Asks GitHub about the boxes one after the other. Each may take a while, so each answer is saved before the next question.
-priv fn turn(home: Home) -> Vec<Factory> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+priv fn turn(home: Home, version: str) -> Vec<Factory> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let last = home.read_state()?
     let factories: Vec<Factory> = []
     let repositories: Vec<Option<Repository>> = []
@@ -61,21 +92,21 @@ priv fn turn(home: Home) -> Vec<Factory> needs { std.sys.Stdio, std.sys.Env, std
         factories.push(Factory { name: file.name.clone(), last_right_config: text, access: reading.access.clone() })
         repositories.push(repository)
     }
-    save(home, factories)?
+    save(home, version, factories)?
     for i in 0..repositories.len() {
         let .Some(repository) = repositories[i].clone() else { continue }
         factories[i].access = .Some(ask_gh(repository))
-        save(home, factories)?
+        save(home, version, factories)?
     }
     factories
 }
 
 /// Saves that the server runs and what it knows of the boxes by now, and settles what follows from the answers for the jobs.
-priv fn save(home: Home, factories: Vec<Factory>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+priv fn save(home: Home, version: str, factories: Vec<Factory>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let lock = home.lock()?
     defer lock.release()
     let now = seconds_of(std.sys.Clock.wall())
-    let state = State { ran_at_seconds: now, factories: factories.clone() }
+    let state = State { version: version.clone(), ran_at_seconds: now, factories: factories.clone() }
     let boxes = home.boxes(home.config_files()?, .Some(state.clone()))
     let settled = settle(home.read_handed()?, boxes, now)
     home.write_handed(settled.stays)?
@@ -96,7 +127,7 @@ priv fn ask_when_due(home: Home, asks: std.sync.Channel<Ask>, answered: std.sync
             asked.push(Asked { ask: ask.clone(), at_seconds: now, answered: false })
             let _ = asks.send(ask.clone())
         }
-        if answered.recv_timeout(DUE_CHECK_NS) is .Ok(done) {
+        if answered.recv_timeout(SECOND_NS) is .Ok(done) {
             for i in 0..asked.len() { if asked[i].ask.is_same(done) { asked[i].answered = true } }
         }
     }

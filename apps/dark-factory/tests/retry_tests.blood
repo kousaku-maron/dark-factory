@@ -1,0 +1,17 @@
+namespace dark_factory
+
+test "each failure is waited out twice as long, and the 6th gives up" {
+    let failed_at: Vec<i64> = []
+    for seconds in [1i64, 2, 4, 8, 16] {
+        failed_at.push(100)
+        assert after_failures(failed_at) == .WaitSeconds(seconds)
+    }
+    failed_at.push(100)
+    assert after_failures(failed_at) == .GiveUp
+}
+
+test "failures older than 15 minutes do not count" {
+    assert after_failures([0, 1, 2, 3, 4, 899]) == .GiveUp
+    assert after_failures([0, 1, 2, 3, 4, 900]) == .WaitSeconds(16)
+    assert after_failures([0, 1, 2, 3, 4, 10_000]) == .WaitSeconds(1)
+}

@@ -195,6 +195,32 @@ class PersonTest(IssuesHome):
         self.assertEqual(self.events(), {})
         self.assert_closes(9)
 
+    def merge_a_stacked_pr_after_a_reopen(self):
+        """#9 is reopened, and then a PR that closes it merges into the branch of an open PR for #8."""
+        self.reopened_by(SOMEONE)
+        self.gh["items"][0]["events"][0]["createdAt"] = hours_ago(2)
+        self.gh["items"] += [issue(8), pr(11, body="Closes #8"), pr(12, base="feature/11", body="Closes #9")]
+        self.assertEqual(self.events(), {})
+        self.gh["items"][4] = pr(12, state="MERGED", base="feature/11", merged_at=hours_ago(1), body="Closes #9")
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.mutations(), [])
+
+    def test_a_reopened_issue_is_asked_about_again_when_a_stacked_pr_never_lands(self):
+        self.merge_a_stacked_pr_after_a_reopen()
+        self.gh["items"][3] = pr(11, state="CLOSED", body="Closes #8")
+        events = self.events()
+        self.assertEqual(self.mutations(), [])
+        self.assertEqual(sorted(ev["kind"] for ev in events.values()), ["all_prs_closed", "status_mismatch"])
+        ev = events[LANDED_OPEN]
+        self.assertEqual((ev["action"], ev["cause"]), ("ask", "unknown"))
+        self.assertIn(SOMEONE, ev["cause_detail"])
+
+    def test_a_reopened_issue_is_closed_without_asking_when_a_stacked_pr_lands(self):
+        self.merge_a_stacked_pr_after_a_reopen()
+        self.gh["items"][3] = pr(11, state="MERGED", merged_at=stamp(), body="Closes #8")
+        self.assertEqual(self.events(), {})
+        self.assert_closes(8, 9)
+
 
 class AiTest(IssuesHome):
     """A PR that says no issue number."""

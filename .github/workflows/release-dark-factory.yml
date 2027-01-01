@@ -1,0 +1,97 @@
+name: Release dark-factory
+
+# Releases dark-factory when a change of its version, apps/dark-factory/VERSION,
+# reaches main: it builds the archive and puts it, its checksum, and install.sh
+# on GitHub Releases as v<version>. install.sh and `dark-factory update` take
+# them from there. No other change starts it on main. A pull request only builds
+# and tests, and fails when it lowers the version.
+#
+# auto-merge-gate.sh holds a change of the version for the owner, whose merge is
+# the approval of the release. Auto-merge would start no push workflow either.
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/dark-factory/VERSION
+  pull_request:
+    paths:
+      - apps/dark-factory/**
+      - "!apps/dark-factory/**.md"
+      - .github/workflows/release-dark-factory.yml
+      - .github/scripts/install-blood.sh
+      - .github/scripts/release-dark-factory.sh
+
+permissions: {}
+
+# Each push to main gets a group of its own, because GitHub keeps only one
+# pending run per group and would drop a waiting one even with
+# cancel-in-progress: false.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build dark-factory
+    # Has Clang 16 or newer, which Blood needs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read # to check out the code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: .github/scripts/release-dark-factory.sh check
+      - run: .github/scripts/install-blood.sh
+      - run: blood check
+        working-directory: apps/dark-factory
+      # Runs `blood test`, then builds the command and tests it.
+      - run: ./apps/dark-factory/tests/test-dark-factory.sh
+      - run: ./apps/dark-factory/tests/test-stuck.sh
+      - run: ./apps/dark-factory/tests/test-server.sh
+      - name: Build what is released
+        run: ./apps/dark-factory/build.sh "$RUNNER_TEMP/releases/latest/download"
+      # ubuntu:22.04 has glibc 2.35 and neither Blood nor curl.
+      - name: Install it on an older Linux without Blood
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/releases:/releases:ro" \
+            ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f sh -euc '
+              apt-get update -qq && apt-get install -qq --yes curl > /dev/null
+              DARK_FACTORY_RELEASES=file:///releases sh /releases/latest/download/install.sh
+              cd / && PATH="$HOME/.local/bin:$PATH" dark-factory status'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dark-factory
+          path: ${{ runner.temp }}/releases/latest/download/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish dark-factory
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # One at a time, so that two never compare their numbers at once. By default
+    # GitHub keeps one waiting job, and "queue: max" keeps all.
+    concurrency:
+      group: publish-dark-factory
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write # to create the release and its tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags, and the pull requests since the last one
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dark-factory
+          path: release
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: .github/scripts/release-dark-factory.sh publish release

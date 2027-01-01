@@ -1,0 +1,23 @@
+/// What install.sh puts into the home: versions/<version>/ with everything of one version, and bin/dark-factory, a link to
+/// the program in it.
+namespace dark_factory
+
+/// The file that runs when somebody calls the installed command, or "" when there is none.
+pub fn Home.installed_program(h: Home) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(h.program()) ?? "" }
+
+pub fn Home.is_installed(h: Home, file: str) -> bool needs { std.sys.Fs } {
+    let home = std.sys.Fs.resolve(h.path) ?? h.path.clone()
+    file.starts_with("$home/versions/")
+}
+
+pub fn Home.installed_version(h: Home) -> Option<str> needs { std.sys.Fs } { version_of(h.installed_program()) }
+
+pub fn own_version() -> str needs { std.sys.Fs, std.sys.Process } { version_of(std.sys.Process.self_path() ?? "") ?? "dev" }
+
+/// The file `name` of the version that this program belongs to.
+pub fn beside(program: str, name: str) -> str { std.path.join(std.path.parent(program) ?? "", name) }
+
+priv fn version_of(program: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(beside(program, "VERSION")) catch { _ => return .None }
+    .Some(text.trim())
+}
