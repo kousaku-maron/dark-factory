@@ -63,33 +63,34 @@ class Races(RaceCase):
     def test_ack_stop_does_not_overwrite_the_next_stop(self):
         self.save("stop.json", stop("the old stop"))
         self.github(fail={"exit": 1, "stderr": "the new stop"})
-        self.race(("state.py", "ack-stop", LONG_AGO), "stop.json", ("precheck.py",))
+        self.race(("state.py", "ack-stop", LONG_AGO, "7"), "stop.json", ("precheck.py",))
         found = self.saved("stop.json")
         self.assertEqual((found["message"], found["reported"]), ("gh exited 1: the new stop", False))
 
     def test_a_precheck_that_stops_again_does_not_undo_ack_stop(self):
         self.github(fail={"exit": 1, "stderr": "down"})
         self.run_script("precheck.py")
-        ack = ("state.py", "ack-stop", self.saved("stop.json")["since"])
+        ack = ("state.py", "ack-stop", self.saved("stop.json")["since"], "7")
         self.assertEqual(self.race(("precheck.py",), "stop.json", ack), (12, 0))
         self.assertIs(self.saved("stop.json")["reported"], True)
 
     def test_ack_stop_does_not_bring_back_a_stop_that_is_over(self):
         self.save("stop.json", stop("over"))
-        self.race(("state.py", "ack-stop", LONG_AGO), "stop.json", ("precheck.py",))
+        self.race(("state.py", "ack-stop", LONG_AGO, "7"), "stop.json", ("precheck.py",))
         self.assertIsNone(self.saved("stop.json"))
 
     def test_ack_stop_does_not_mark_a_stop_the_agent_has_not_read(self):
         self.save("stop.json", stop("the old stop"))
         self.github(fail={"exit": 1, "stderr": "the new stop"})
         self.assertEqual(self.run_script("precheck.py").returncode, 12)
-        ack = self.run_script("state.py", "ack-stop", LONG_AGO)  # the agent read and told the old stop
+        ack = self.run_script("state.py", "ack-stop", LONG_AGO, "7")  # the agent read and told the old stop
         found = self.saved("stop.json")
         self.assertEqual((found["message"], found["reported"]), ("gh exited 1: the new stop", False))
         self.assert_run(ack, 1, "", f"stop.json is about another stop, since {found['since']}: {found['message']}; "
                                     "nothing was acknowledged\n")
-        self.assertEqual(self.run_script("state.py", "ack-stop", found["since"]).returncode, 0)
-        self.assertEqual(self.saved("stop.json"), dict(found, reported=True))
+        self.assertEqual(self.run_script("state.py", "ack-stop", found["since"], "7").returncode, 0)
+        told = self.saved("stop.json")
+        self.assertEqual(told, dict(found, reported=True, told={"item": 7, "at": told["told"]["at"]}))
 
     def missing(self, *skills):
         self.save("missing_skills.json", {"agent": "claude", "skills": list(skills), "searched": [], "since": LONG_AGO,
@@ -98,14 +99,14 @@ class Races(RaceCase):
 
     def test_ack_missing_skills_does_not_overwrite_what_the_next_precheck_misses(self):
         self.missing("thermos")
-        self.race(("state.py", "ack-missing-skills"), "missing_skills.json", ("precheck.py", "--agent", "claude"))
+        self.race(("state.py", "ack-missing-skills", "7"), "missing_skills.json", ("precheck.py", "--agent", "claude"))
         found = self.saved("missing_skills.json")
         self.assertEqual((found["skills"], found["reported"]), (["interrogate"], False))
         self.assertEqual(self.saved("pending.json")["missing_skills"]["skills"], ["interrogate"])
 
     def test_a_precheck_that_misses_the_same_skills_does_not_undo_the_ack(self):
         self.missing("interrogate")
-        self.race(("precheck.py", "--agent", "claude"), "missing_skills.json", ("state.py", "ack-missing-skills"))
+        self.race(("precheck.py", "--agent", "claude"), "missing_skills.json", ("state.py", "ack-missing-skills", "7"))
         self.assertIs(self.saved("missing_skills.json")["reported"], True)
         self.assertIsNone(self.saved("pending.json"))
 
@@ -180,9 +181,9 @@ class Waiting(RaceCase):
             fcntl.flock(held, fcntl.LOCK_EX)
             before = self.state_files()
             for run, args in (
-                    (state_command, ("next",)), (state_command, ("ack-stop", LONG_AGO)),
-                    (state_command, ("ack-columns", LONG_AGO)), (state_command, ("recheck-columns",)),
-                    (state_command, ("ack-missing-skills",)), (state_command, ("ack-outlook-unreadable",)),
+                    (state_command, ("next",)), (state_command, ("ack-stop", LONG_AGO, "7")),
+                    (state_command, ("ack-columns", LONG_AGO, "7")), (state_command, ("recheck-columns",)),
+                    (state_command, ("ack-missing-skills", "7",)), (state_command, ("ack-outlook-unreadable",)),
                     (state_command, ("started", KEY, "--run", "r", "--dispatch", "d")),
                     (state_command, ("done", KEY, "--run", "r")),
                     (state_command, ("write-artifact", "--input-file", saved)),

@@ -43,7 +43,7 @@ class Rounds(GitHubHome):
             item = self.ledger()["tickets"][ONE]["item"]
             self.assertEqual(entry, {"ticket": ONE, "item": item, "tasks": [ONE], "pr": pr_url})
             self.assertEqual(self.state_of(), "stopped")
-        self.ok("ack-idle", ONE)
+        self.ok("ack-idle", ONE, *self.ask_about())
         self.assertIsNone(self.tick())
 
 

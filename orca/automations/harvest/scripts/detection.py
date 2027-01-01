@@ -260,14 +260,12 @@ def save_baseline(state, writer, result):
 
 
 def stop_entry(state, stop):
-    """stop.json for this Stop. A stop for the same reason as the one there is that stop, and keeps its since, and when
-    jobs.py handed it to an agent."""
+    """stop.json for this Stop. A stop for the same reason as the one there is that stop, and keeps its since, and what
+    state.py and jobs.py noted in it."""
     previous = harvest.read_json(state.stop) or {}
     same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    taken = {"taken_at": previous["taken_at"]} if same and "taken_at" in previous else {}
-    return {"code": stop.code, "kind": stop.kind, "message": stop.message,
-            "since": previous["since"] if same else harvest.now_iso(),
-            "reported": bool(previous.get("reported")) if same else False, **taken}
+    return {"since": harvest.now_iso(), "reported": False, **(previous if same else {}),
+            "code": stop.code, "kind": stop.kind, "message": stop.message}
 
 
 def record_stop(state, stop):

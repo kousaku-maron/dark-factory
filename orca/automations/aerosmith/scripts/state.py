@@ -54,18 +54,29 @@
                                                          run R's worker D ended without a report: the next precheck
                                                          gives the run up, as it does when Orca says that the worker
                                                          ended. Exit 1 and no change when D is not the worker of R
-    state.py [--home DIR] ack-idle <task>...             the owner has been asked about these tasks, which `done` named
-                                                         in `idle`; without it, a later run is told of them
+    state.py [--home DIR] ack-idle <task>... --item N --question TEXT
+                                                         the owner has been asked about these tasks, which `done` named
+                                                         in `idle`, with this --ask text on the Orca item N. Without
+                                                         it, a later run is told of them. `remind` reminds the owner
+                                                         until they answer
     state.py [--home DIR] stop <bundle> <reason>         stops a bundle and its tasks
     state.py [--home DIR] release <generated_at>         deletes the processing.json that claim printed with this
                                                          generated_at; exit 1 when another claim replaced it
-    state.py [--home DIR] ack-event <generated_at> <id>  the owner or the workers have been told about this event of
+    state.py [--home DIR] ack-event <generated_at> <id> [--item N --question TEXT]
+                                                         the owner or the workers have been told about this event of
                                                          the claim, or about each change of this ticket in it; without
                                                          it, those of an agent that died go to the next one. Exit 1
-                                                         when another claim replaced it
-    state.py [--home DIR] ack-stop <since>               the owner has been told about the stop.json with this since;
-                                                         exit 1 when it is about another stop by now
+                                                         when another claim replaced it. A worker_lost event needs
+                                                         the item and the --ask text of its question, as ack-idle
+    state.py [--home DIR] ack-stop <since> <item>        the owner has been told about the stop.json with this since,
+                                                         on the Orca item with this number; exit 1 when it is about
+                                                         another stop by now
     state.py [--home DIR] unreported-stop                exit 0 when stop.json is not reported yet
+    state.py [--home DIR] reminder-due                   exit 0 when the owner was told a day ago or more of stop.json
+                                                         or of a question without an answer
+    state.py [--home DIR] remind                         then tells them again, on the same item
+    state.py [--home DIR] answered <item>                the owner answered the questions on the item in words of their
+                                                         own, so `remind` leaves them
     state.py [--home DIR] show
 """
 import json
@@ -77,6 +88,7 @@ import aerosmith
 import github
 import machine_gate
 import own_work
+import owner_questions
 import reports
 import routing
 import state_files
@@ -84,7 +96,10 @@ import state_writer
 import work_ledger
 import worker_turn
 from ledger_args import bundle_of, emit, fail, task_of
-from notion_codex import normalize_id  # aerosmith puts orca/lib on sys.path
+
+import orca_items  # aerosmith puts orca/lib on sys.path
+import reminders
+from notion_codex import normalize_id
 
 USAGE = __doc__.split("\n\n", 1)[1]
 
@@ -113,8 +128,26 @@ def release(state, generated_at):
     return 0
 
 
-def ack_event(state, generated_at, told):
+def question_args(args):
+    """(the other arguments, the item, the question) of `... --item N --question TEXT`, or (args, None, None)."""
+    flags = dict(zip(args[-4::2], args[-3::2]))
+    if len(args) > 4 and set(flags) == {"--item", "--question"} and flags["--item"].isdigit():
+        return args[:-4], flags["--item"], flags["--question"]
+    return args, None, None
+
+
+def ack_event(state, args):
     """Another claim may hold a later change of the same ticket, which this agent did not see."""
+    rest, item, prompt = question_args(args)
+    if len(rest) != 2:
+        return aerosmith.usage_exit(USAGE)
+    generated_at, told = rest
+    question, claimed = None, state_files.read_json(state.processing) or {}
+    event = next((e for e in claimed.get("events", []) if e["id"] == told), None)
+    if event and claimed["generated_at"] == generated_at:
+        if (event["kind"] == owner_questions.WORKER_LOST) != (item is not None):
+            return aerosmith.usage_exit("a worker_lost event, and no other, needs --item <N> --question <its --ask text>")
+        question = item and owner_questions.find(event["tasks"], item, prompt)
     with state_writer.locked(state) as writer:
         processing = state_files.read_json(state.processing) or {}
         if processing.get("generated_at") != generated_at:
@@ -124,6 +157,8 @@ def ack_event(state, generated_at, told):
             return fail(f"{told} is neither an event nor a changed ticket of processing.json")
         for e in entries:
             e["told"] = True
+        if question:
+            owner_questions.of(state).keep(writer, told, question)
         writer.write_processing(processing)
     print(f"acknowledged: {told}")
     return 0
@@ -158,7 +193,7 @@ def stop_task(writer, ledger, args):
     return {"id": tid, "state": task["state"]}
 
 
-def reopen_task(writer, ledger, args):
+def reopen_task(state, writer, ledger, args):
     if len(args) != 1:
         return aerosmith.usage_exit(USAGE)
     tid, task = task_of(ledger, args[0])
@@ -166,6 +201,7 @@ def reopen_task(writer, ledger, args):
         return fail(f"{tid} is {task['state']}; only a stopped task opens again")
     work_ledger.retry(ledger, tid, state_files.now_iso("microseconds"))
     writer.write_ledger(ledger)
+    owner_questions.of(state).prune(writer)
     return {"id": tid, "state": task["state"]}
 
 
@@ -340,17 +376,27 @@ def ack_handoff(home, writer, ledger, args):
     return {"bundle": bid, "tasks": {t: ledger["tasks"][t]["state"] for t in tids}}
 
 
-def ack_idle(writer, ledger, args):
-    if not args:
-        return aerosmith.usage_exit(USAGE)
+def idle_tasks(ledger, args):
     tids = [task_of(ledger, raw)[0] for raw in args]
     other = [t for t in tids if not work_ledger.stopped_idle(ledger["tasks"][t])]
     if other:
-        return fail(f"{', '.join(other)} did not stop because no worker touched it; nothing was acknowledged")
-    for t in tids:
-        ledger["tasks"][t]["idle_told"] = True
-    writer.write_ledger(ledger)
-    return {"tasks": tids}
+        raise SystemExit(fail(f"{', '.join(other)} did not stop because no worker touched it; nothing was acknowledged"))
+    return tids
+
+
+def ack_idle(state, args):
+    args, item, prompt = question_args(args)
+    if item is None:
+        return aerosmith.usage_exit(USAGE)
+    question = owner_questions.find(idle_tasks(work_ledger.read_ledger(state), args), item, prompt)
+    with state_writer.locked(state) as writer:
+        ledger = work_ledger.read_ledger(state)
+        tids = idle_tasks(ledger, args)
+        owner_questions.of(state).keep(writer, owner_questions.idle_name(tids), question)
+        for t in tids:
+            ledger["tasks"][t]["idle_told"] = True
+        writer.write_ledger(ledger)
+    return emit({"tasks": tids})
 
 
 def answer(writer, ledger, args):
@@ -522,7 +568,7 @@ def stop(writer, ledger, args):
     return {"bundle": args[0], "state": b["state"]}
 
 
-def ack_stop(state, since):
+def ack_stop(state, since, item):
     with state_writer.locked(state) as writer:
         stop_file = state_files.read_json(state.stop)
         if not stop_file:
@@ -531,7 +577,7 @@ def ack_stop(state, since):
         if stop_file.get("since") != since:
             return fail(f"stop.json is about another stop, since {stop_file.get('since')}: {stop_file.get('message')}; "
                         "nothing was acknowledged")
-        writer.write_stop(dict(stop_file, reported=True))
+        writer.write_stop(dict(stop_file, reported=True, told=reminders.told_on(item)))
     print(f"acknowledged: {stop_file.get('message')}")
     return 0
 
@@ -541,6 +587,8 @@ def main(argv):
         return run_command(argv)
     except state_writer.LockBusy as e:
         return fail(f"nothing was changed: {e}")
+    except (reminders.NotAsked, orca_items.OrcaError) as e:
+        return fail(f"nothing was acknowledged: {e}")
 
 
 def run_command(argv):
@@ -553,19 +601,26 @@ def run_command(argv):
         return claim(state)
     if cmd == "release" and len(args) == 1:
         return release(state, args[0])
-    if cmd == "ack-event" and len(args) == 2:
-        return ack_event(state, *args)
-    if cmd == "ack-stop" and len(args) == 1:
-        return ack_stop(state, args[0])
+    if cmd == "ack-event" and len(args) in (2, 6):
+        return ack_event(state, args)
+    if cmd == "ack-stop" and len(args) == 2 and args[1].isdigit():
+        return ack_stop(state, *args)
+    if cmd in ("reminder-due", "remind") and not args:
+        told = owner_questions.of(state)
+        return told.send() if cmd == "remind" else 0 if told.due() else 1
+    if cmd == "answered" and len(args) == 1 and args[0].isdigit():
+        owner_questions.of(state).answered(args[0])
+        return 0
     if cmd == "unreported-stop" and not args:
         stop_file = state_files.read_json(state.stop)
         return 0 if stop_file and not stop_file.get("reported") else 1
     if cmd == "show" and not args:
         print(json.dumps({name: state_files.read_json(getattr(state, name))
-                          for name in ("ledger", "pending", "processing", "stop")}, ensure_ascii=False, indent=2))
+                          for name in ("ledger", "pending", "processing", "stop", "owner_questions")}, ensure_ascii=False, indent=2))
         return 0
     waiting = {"next": lambda: next_cmd(home, state, args),  # each takes the lock only after what it waits for
                "target": lambda: target(home, state, args),
+               "ack-idle": lambda: ack_idle(state, args),
                "done": lambda: done(home, state, args)}
     # Each returns what to print as JSON, or an exit code when it already said why not.
     commands = {"label": lambda writer, ledger: label(home, writer, ledger, args),
@@ -573,11 +628,10 @@ def run_command(argv):
                                                  else aerosmith.usage_exit(USAGE)),
                 "ack-ask": lambda writer, ledger: ack_ask(writer, ledger, args),
                 "ack-handoff": lambda writer, ledger: ack_handoff(home, writer, ledger, args),
-                "ack-idle": lambda writer, ledger: ack_idle(writer, ledger, args),
                 "answer": lambda writer, ledger: answer(writer, ledger, args),
                 "ask-target": lambda writer, ledger: ask_target(writer, ledger, args),
                 "stop-task": lambda writer, ledger: stop_task(writer, ledger, args),
-                "reopen-task": lambda writer, ledger: reopen_task(writer, ledger, args),
+                "reopen-task": lambda writer, ledger: reopen_task(state, writer, ledger, args),
                 "started": lambda writer, ledger: started(writer, ledger, args),
                 "take-handed": lambda writer, ledger: take_handed(writer, ledger, args),
                 "stop": lambda writer, ledger: stop(writer, ledger, args)}
