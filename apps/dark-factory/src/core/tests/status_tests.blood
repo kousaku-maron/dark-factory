@@ -2,15 +2,15 @@ namespace dark_factory
 
 priv const NOW: Now = Now { seconds: 1_767_225_600, zone_seconds: 9 * 3600 }
 
-priv fn config(repository: str) -> str { "repository: $repository\nbot: bot:abc\nstations:\n  aerosmith:\n  harvest: {bot: bot:other}\n" }
+priv fn config(repository: str) -> str { "repository: $repository\nsource: github\nbot: bot:abc\nstations:\n  aerosmith:\n  harvest: {bot: bot:other}\n" }
 
-priv fn file(text: str) -> ConfigFile { ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(text.clone()) } }
+priv fn file(text: str) -> ConfigFile { ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(text.clone()), sources: sources_file(SOURCES) } }
 
 priv fn state(ago: i64, access: Access) -> State {
     State {
         version: "12"
         ran_at_seconds: NOW.seconds - ago
-        factories: [Factory { name: "my-app", last_right_config: .Some(config("OWNER/my-app")), access: .Some(access.clone()) }]
+        factories: [Factory { name: "my-app", last_right: .Some(SettingsTexts { sources: SOURCES, config: config("OWNER/my-app") }), access: .Some(access.clone()) }]
     }
 }
 
@@ -18,7 +18,7 @@ priv fn nothing() -> Seen { Seen { boxes: [], handed: [], turn: Turn.empty(), ma
 
 priv fn server(last: State) -> Server { Server { runs: true, last: .Some(last.clone()), gave_up: .None, installed: .Some("12") } }
 
-priv fn status_of(files: Vec<ConfigFile>, server: Server) -> str { status_text(files, server, nothing(), NOW, "/f/bin/dark-factory", SAMPLES) }
+priv fn status_of(files: Vec<ConfigFile>, server: Server) -> str { status_text(files, sources_file(SOURCES), server, nothing(), NOW, "/f/bin/dark-factory", SAMPLES) }
 
 test "all is well" {
     assert status_of([file(config("OWNER/my-app"))], server(state(12, .Readable))) == """
@@ -44,10 +44,18 @@ my-app
   jobs: not read yet
 
 Problems:
-- /f/my-app/config.yaml:2:1: there is no item "bots". Write the three items repository, bot, and stations.
+- /f/my-app/config.yaml:2:1: there is no item "bots". Write the items repository, source, bot, and stations, and when you need them authors, max_workers, tickets, and reports.
   Fix: write it right and save the file. Until then the server goes on with the last right config.
 
 """
+}
+
+test "wrong sources are said once, for all boxes" {
+    let wrong = SourcesFile { path: "/f/config.yaml", text: .Ok("sources:\n  github:\n") }
+    let box = ConfigFile { sources: wrong.clone(), ..file(config("OWNER/my-app")) }
+    let text = status_text([box.clone(), ConfigFile { name: "new", ..box }], wrong, server(state(0, .Readable)), nothing(), NOW, "/f/bin/dark-factory", SAMPLES)
+    assert text.split("Problems:\n")[1] == "- /f/config.yaml:2:3: this is not a list of `key: value`. $SOURCE_SHAPE.\n  Fix: write it right and save the file. Until then each box goes on with the last right sources, and one that never had any does not run.\n"
+    assert text.contains("OWNER/my-app (can be read)") && text.contains("new: does not run")
 }
 
 test "a box that never had a right config does not run" {

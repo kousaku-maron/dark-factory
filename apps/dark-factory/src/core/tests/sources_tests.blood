@@ -1,0 +1,37 @@
+namespace dark_factory
+
+priv fn wrong_sources(text: str) -> str {
+    try { sources_of(text)?; "right" } catch {
+        Mistake { at, what } => "${if at is .Some(p) { "${p.line}:${p.column}" } else { "-" }} $what"
+    }
+}
+
+test "each source has its kind, its login, and how often it is read" {
+    let github = Source { name: "github", kind: .Github, connection: .Some("my-login"), pace: Pace { every_seconds: 60, timeout_seconds: 60 } }
+    let notion = Source { name: "team-notion", kind: .Notion, connection: .Some("Team Notion"), pace: Pace { every_seconds: 1800, timeout_seconds: 300 } }
+    assert sources_of(SOURCES)? == [github, notion.clone()]
+    assert sources_of("sources:\n  team-notion: {kind: notion, connection: Team Notion}\n")? == [notion]
+}
+
+test "the first sources need no login, and no file registers nothing" {
+    let sources = sources_of(FIRST_SOURCES)?
+    assert sources.len() == 1 && sources[0].name == "github" && sources[0].connection.is_none()
+    assert sources_of("")?.is_empty() && sources_of("# Nothing yet\n")?.is_empty()
+}
+
+test "a mistake in the sources is shown where it is, with how to write it right" {
+    for (text, place, says) in [
+        ("source:\n  github: {kind: github}\n", "1:1 ", "there is no item \"source\""),
+        ("sources:\n", "1:1 ", "a name for each connection"),
+        ("sources:\n  github:\n", "2:3 ", "as in `github: {kind: github}`"),
+        ("sources:\n  github:\n    connection: my-login\n", "2:3 ", "Write `kind: github` or `kind: notion`"),
+        ("sources:\n  github:\n    kind: gitlab\n", "3:11 ", "Write github or notion"),
+        ("sources:\n  github:\n    kind: github\n    evry: 1m\n", "4:5 ", "a source has no item \"evry\""),
+        ("sources:\n  github:\n    kind: github\n    every: 1\n", "4:12 ", "as in 5m"),
+        ("sources:\n  team-notion:\n    kind: notion\n", "2:3 ", "as in `connection: \"Team Notion\"`"),
+        ("sources:\n  a: {kind: github}\n  a: {kind: github}\n", "3:3 ", "not YAML"),
+    ] {
+        let found = wrong_sources(text)
+        std.test.assert_msg(found.starts_with(place) && found.contains(says), "$text gives: $found")
+    }
+}

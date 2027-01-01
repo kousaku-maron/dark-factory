@@ -1,0 +1,120 @@
+/// What a box takes from the sources: its repository, its tickets, and the place for its reports.
+namespace dark_factory
+
+pub struct Tickets {
+    pub source: Source
+    /// None: the issues of the repository are the tickets.
+    pub table: Option<TicketTable>
+}
+
+/// A database of Notion with one row for each ticket.
+@derive(std.Json)
+pub struct TicketTable {
+    pub database: str
+    /// Only the rows of this view count, when there is one.
+    pub view: Option<str>
+    pub mapping: Mapping
+}
+
+/// The names of the columns.
+@derive(std.Json)
+pub struct Mapping {
+    pub title: str
+    pub status: str
+    pub assignee: Option<str>
+    pub urls: Vec<str>
+}
+
+pub struct Reports {
+    pub source: Source
+    /// None: a report goes to its pull request.
+    pub database: Option<str>
+}
+
+/// The registered source that `pair` names.
+priv fn SettingsText.registered(s: SettingsText, pair: Pair, sources: Vec<Source>) -> Source fails { Mistake } {
+    let name = s.value(pair)?
+    for source in sources { if source.name == name { return source.clone() } }
+    fail s.mistake(pair.value, "there is no source \"$name\". ${how_to_name(sources)}")
+}
+
+fn SettingsText.repository_source(s: SettingsText, pair: Pair, sources: Vec<Source>) -> Source fails { Mistake } {
+    let source = s.registered(pair, sources)?
+    if source.kind != .Github {
+        fail s.mistake(pair.value, "${source.name} is of the kind ${source.kind.text()}, and a repository is on GitHub. Write a source of the kind github")
+    }
+    source
+}
+
+/// The source that the items of tickets or reports name, which says what the other items may be.
+priv fn SettingsText.source_in(s: SettingsText, pair: Pair, items: Vec<Pair>, sources: Vec<Source>) -> Source fails { Mistake } {
+    for item in items { if item.name == "source" { return s.registered(item, sources)? } }
+    fail s.mistake(pair.key, "${pair.name} has no source below it. ${how_to_name(sources)}")
+}
+
+/// Fails for the first item that is none of `allowed`.
+priv fn SettingsText.only_items(s: SettingsText, pair: Pair, items: Vec<Pair>, source: Source, allowed: Vec<str>) fails { Mistake } {
+    for item in items {
+        if allowed.contains(item.name) { continue }
+        fail s.mistake(item.key, "${pair.name} from ${source.name}, which is of the kind ${source.kind.text()}, has no item \"${item.name}\". Write only: ${std.text.join(allowed, ", ")}")
+    }
+}
+
+const TICKETS_SHAPE: str = "Write below `tickets:`, indented, source, and for Notion also database, mapping, and when you need it view"
+const REPORTS_SHAPE: str = "Write below `reports:`, indented, source, and for Notion also database"
+const MAPPING_SHAPE: str = "Write which column is which, as in `mapping: {title: Name, status: Status, assignee: Assignee, urls: [PR URL]}`. assignee and urls may be left out"
+
+fn SettingsText.tickets(s: SettingsText, pair: Pair, sources: Vec<Source>) -> Tickets fails { Mistake } {
+    let items = s.pairs(pair, TICKETS_SHAPE)?
+    let source = s.source_in(pair, items, sources)?
+    if source.kind == .Github {
+        s.only_items(pair, items, source, ["source"])?
+        return Tickets { source, table: .None }
+    }
+    s.only_items(pair, items, source, ["source", "database", "mapping", "view"])?
+    let database: Option<str> = .None
+    let view: Option<str> = .None
+    let mapping: Option<Mapping> = .None
+    for item in items {
+        match item.name {
+            "database" => database = .Some(s.value(item)?),
+            "view" => view = .Some(s.value(item)?),
+            "mapping" => mapping = .Some(s.mapping(item)?),
+            _ => {}
+        }
+    }
+    let .Some(database) = database else { fail s.mistake(pair.key, "tickets has no database. $TICKETS_SHAPE") }
+    let .Some(mapping) = mapping else { fail s.mistake(pair.key, "tickets has no mapping. $MAPPING_SHAPE") }
+    Tickets { source, table: .Some(TicketTable { database, view, mapping }) }
+}
+
+priv fn SettingsText.mapping(s: SettingsText, pair: Pair) -> Mapping fails { Mistake } {
+    let title: Option<str> = .None
+    let status: Option<str> = .None
+    let assignee: Option<str> = .None
+    let urls: Vec<str> = []
+    for item in s.pairs(pair, MAPPING_SHAPE)? {
+        match item.name {
+            "title" => title = .Some(s.value(item)?),
+            "status" => status = .Some(s.value(item)?),
+            "assignee" => assignee = .Some(s.value(item)?),
+            "urls" => urls = [e.text.clone() for e in s.entries(item, "[PR URL]")?],
+            other => fail s.mistake(item.key, "mapping has no item \"$other\". $MAPPING_SHAPE"),
+        }
+    }
+    let .Some(title) = title else { fail s.mistake(pair.key, "mapping has no title. $MAPPING_SHAPE") }
+    let .Some(status) = status else { fail s.mistake(pair.key, "mapping has no status. $MAPPING_SHAPE") }
+    Mapping { title, status, assignee, urls }
+}
+
+fn SettingsText.reports(s: SettingsText, pair: Pair, sources: Vec<Source>) -> Reports fails { Mistake } {
+    let items = s.pairs(pair, REPORTS_SHAPE)?
+    let source = s.source_in(pair, items, sources)?
+    if source.kind == .Github {
+        s.only_items(pair, items, source, ["source"])?
+        return Reports { source, database: .None }
+    }
+    s.only_items(pair, items, source, ["source", "database"])?
+    for item in items { if item.name == "database" { return Reports { source, database: .Some(s.value(item)?) } } }
+    fail s.mistake(pair.key, "reports has no database. $REPORTS_SHAPE")
+}

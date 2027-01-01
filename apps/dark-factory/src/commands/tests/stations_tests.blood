@@ -1,9 +1,10 @@
 namespace dark_factory
 
 test "a new box has every station, and each has its own time to answer" {
-    let text = Config.text(Repository { owner: "OWNER", name: "my-app" }, Bot { id: "bot:abc" }, STATIONS)
+    let text = Config.text(Repository { owner: "OWNER", name: "my-app" }, "github", Bot { id: "bot:abc" }, STATIONS)
     assert text == """
 repository: OWNER/my-app
+source: "github"
 bot: "bot:abc"
 stations: # Delete the ones that shall not run.
   aerosmith:
@@ -13,7 +14,7 @@ stations: # Delete the ones that shall not run.
   sticky-fingers:
 
 """
-    assert ["${a.station.name} ${a.pace.every_seconds} ${a.pace.timeout_seconds}" for a in Config.parse(text, STATIONS)?.assignments] ==
+    assert ["${a.station.name} ${a.pace.every_seconds} ${a.pace.timeout_seconds}" for a in Config.parse(text, STATIONS, sources_of(FIRST_SOURCES)?)?.assignments] ==
         ["aerosmith 60 120", "moody-blues 60 60", "crazy-diamond 60 60", "harvest 60 300", "sticky-fingers 60 60"]
 }
 

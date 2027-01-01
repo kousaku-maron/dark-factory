@@ -1,0 +1,134 @@
+/// The items of a box that are for its stations, and what each station is told.
+namespace dark_factory
+
+/// The example of the design, and as the README shows it.
+priv const BOX: str = """
+repository: OWNER/my-app
+source: github                          # A name from above. Always needed
+bot: "bot:abc"
+authors: ["@me", "dependabot[bot]"]     # For each station that has none of its own
+max_workers: 4
+
+tickets:
+  source: team-notion                   # With github the issues of the repository are the tickets
+  database: "00000000-0000-0000-0000-000000000000"
+  mapping: {title: Name, status: Status, assignee: Assignee, urls: [PR URL]}
+reports:
+  source: team-notion                   # With github a report goes to its pull request
+  database: "11111111-1111-1111-1111-111111111111"
+
+stations:
+  aerosmith:
+    max_workers: 1
+    authors: ["@me", "github-actions[bot]"]
+  moody-blues:
+    checks: {codex_review: true}
+  crazy-diamond:
+    only_suggestions: issue
+    actions: {comment: ignore}
+  harvest:
+    landed_bases: ["^main$"]
+
+"""
+
+priv fn context_of(text: str, station: str) -> str {
+    try {
+        let config = config_of(text)?
+        config.context("my-app", config.assignment_of("my-app", station)?, "/b/a/state/$station")
+    } catch { Mistake { what, .. } => what, BadValue { why } => why }
+}
+
+/// What the station gets as its settings when this is written below it.
+priv fn settings_of(below: str) -> str {
+    context_of("repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations:\n  harvest:\n$below", "harvest").split("\"settings\":")[1].clone()
+}
+
+/// Without the item `source`, which the texts add.
+priv fn wrong(text: str) -> str {
+    try { config_of("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: }\n$text")?; "right" } catch {
+        Mistake { at, what } => "${if at is .Some(p) { "${p.line}:${p.column}" } else { "-" }} $what"
+    }
+}
+
+test "a station is told the whole box, and its own items as they are written" {
+    assert context_of(BOX, "crazy-diamond") == std.text.join([
+        "{\"box\":\"my-app\",\"repository\":\"OWNER/my-app\",\"bot\":\"bot:abc\",\"memory\":\"/b/a/state/crazy-diamond\",\"source\":{\"kind\":\"github\",\"connection\":\"my-login\"},"
+        "\"tickets\":{\"kind\":\"notion\",\"connection\":\"Team Notion\",\"table\":{\"database\":\"00000000-0000-0000-0000-000000000000\",\"view\":null,"
+        "\"mapping\":{\"title\":\"Name\",\"status\":\"Status\",\"assignee\":\"Assignee\",\"urls\":[\"PR URL\"]}}},"
+        "\"reports\":{\"kind\":\"notion\",\"connection\":\"Team Notion\",\"database\":\"11111111-1111-1111-1111-111111111111\"},"
+        "\"settings\":{\"authors\":[\"@me\",\"dependabot[bot]\"],\"max_workers\":4,\"only_suggestions\":\"issue\",\"actions\":{\"comment\":\"ignore\"}}}"
+    ], "")
+    assert context_of(BOX, "aerosmith").ends_with("\"settings\":{\"authors\":[\"@me\",\"github-actions[bot]\"],\"max_workers\":1}}")
+    assert context_of(BOX, "sticky-fingers") == "the box my-app has no station \"sticky-fingers\". It has: aerosmith, moody-blues, crazy-diamond, harvest"
+}
+
+test "what nobody set is left to the station, and the issues and pull requests of GitHub need no more than the source" {
+    let text = "repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations: {harvest: {bot: bot:other, every: 5m, timeout: 1m}}\n"
+    assert context_of(text, "harvest").ends_with("\"bot\":\"bot:other\",\"memory\":\"/b/a/state/harvest\",\"source\":{\"kind\":\"github\",\"connection\":\"my-login\"},\"tickets\":null,\"reports\":null,\"settings\":{}}")
+    assert context_of("${text}tickets: {source: github}\nreports: {source: github}\n", "harvest").contains("\"tickets\":{\"kind\":\"github\",\"connection\":\"my-login\",\"table\":null},\"reports\":{\"kind\":\"github\",\"connection\":\"my-login\",\"database\":null}")
+}
+
+test "each value of YAML is the same in JSON" {
+    assert settings_of("    a: [1, -2, 0.5, true, null, yes, \"1\", 2026-01-01]\n    b: {c: {d: []}, e: }\n    f: |\n      1\n      \"2\"\n") ==
+        "{\"a\":[1,-2,0.5,true,null,\"yes\",\"1\",\"2026-01-01\"],\"b\":{\"c\":{\"d\":[]},\"e\":null},\"f\":\"1\\n\\\"2\\\"\\n\"}}"
+    for broken in ["1e85841", ".nan", "12345678901234567890123"] { assert settings_of("    sha: \"$broken\"\n") == "{\"sha\":\"$broken\"}}" }
+}
+
+test "a mistake in the box is shown where it is, with how to write it right" {
+    let notion = "source: github\ntickets:\n  source: team-notion\n"
+    for (text, place, says) in [
+        ("", "- ", "one of: github, team-notion"),
+        ("source: githb\n", "4:9 ", "there is no source \"githb\". Write one of: github, team-notion"),
+        ("source: team-notion\n", "4:9 ", "Write a source of the kind github"),
+        ("source: github\nauthor: [\"@me\"]\n", "5:1 ", "there is no item \"author\""),
+        ("source: github\nauthors: \"@me\"\n", "5:1 ", "as in `authors: [\"@me\", \"dependabot[bot]\"]`"),
+        ("source: github\nauthors: [\"@me\", \"my login\"]\n", "5:18 ", "\"my login\" is not an author"),
+        ("source: github\nauthors: []\n", "5:1 ", "Write a list of one or more"),
+        ("source: github\nmax_workers: many\n", "5:14 ", "Write a whole number from 1"),
+        ("source: github\ntickets: {source: notion}\n", "5:19 ", "there is no source \"notion\""),
+        ("source: github\ntickets: {database: x}\n", "5:1 ", "tickets has no source"),
+        ("source: github\ntickets: {source: github, database: x}\n", "5:27 ", "which is of the kind github, has no item \"database\". Write only: source"),
+        ("source: github\nreports: {source: github, database: x}\n", "5:27 ", "has no item \"database\""),
+        ("source: github\nreports: {source: team-notion}\n", "5:1 ", "reports has no database"),
+        ("source: github\nreports: {source: team-notion, database: x, mapping: {}}\n", "5:45 ", "has no item \"mapping\""),
+        ("$notion  mapping: {title: a, status: b}\n", "5:1 ", "tickets has no database"),
+        ("$notion  database: x\n", "5:1 ", "tickets has no mapping"),
+        ("$notion  database: x\n  mapping: {title: a}\n", "8:3 ", "mapping has no status"),
+        ("$notion  database: x\n  mapping: {title: a, status: b, url: [c]}\n", "8:34 ", "mapping has no item \"url\""),
+        ("$notion  databse: x\n", "7:3 ", "has no item \"databse\". Write only: source, database, mapping, view"),
+    ] {
+        let found = wrong(text)
+        std.test.assert_msg(found.starts_with(place) && found.contains(says), "$text gives: $found")
+    }
+}
+
+test "a box without any registered source says how to register one" {
+    let found = try { Config.parse("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: }\n", SAMPLES, [])?; "right" } catch { Mistake { what, .. } => what }
+    assert found.contains("Write `source: github`, and register it in ~/.dark-factory/config.yaml: `sources: {github: {kind: github}}`")
+    assert sources_of("sources: {github: {kind: github}}\n")?.len() == 1
+}
+
+test "what JSON cannot hold is a mistake, and so is an alias, which could have no end" {
+    for (value, says) in [("1e85841", "Put it in quotes"), (".nan", "Put it in quotes"), ("12345678901234567890123", "Put it in quotes"), ("&a [*a]", "an alias")] {
+        let found = context_of("repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations: {harvest: {sha: $value}}\n", "harvest")
+        std.test.assert_msg(found.contains(says), "$value gives: $found")
+    }
+}
+
+test "a mistake in one of the two files keeps the last right settings, and the other file can still change" {
+    let file = ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(BOX), sources: sources_file(SOURCES) }
+    let last = State { version: "12", ran_at_seconds: 0, factories: [Factory { name: "my-app", last_right: .Some(SettingsTexts { sources: SOURCES, config: BOX }), access: .None }] }
+    let gone = sources_file("sources:\n  other: {kind: github}\n")
+    let unregistered = Reading.of(ConfigFile { sources: gone, ..file.clone() }, .Some(last.clone()), SAMPLES)
+    assert unregistered.in_force is .Some(right) && right.config.source.name == "github"
+    assert unregistered.mistake is .Some(mistake) && mistake.text(file.path).starts_with("/f/my-app/config.yaml:2:9: there is no source \"github\"")
+
+    let broken = sources_file("sources:\n  github: {knd: github}\n")
+    assert broken.mistake() is .Some(mistake) && mistake.text(broken.path).starts_with("/f/config.yaml:2:12: a source has no item \"knd\"")
+    let changed = ConfigFile { text: .Ok(BOX.replace("max_workers: 4", "max_workers: 7")), sources: broken, ..file.clone() }
+    let reading = Reading.of(changed, .Some(last), SAMPLES)
+    assert reading.mistake.is_none()
+    assert reading.in_force is .Some(right) && right.config.settings[1].max_workers == .Some(7) && right.texts.sources == SOURCES
+    let first = Reading.of(changed, .None, SAMPLES)
+    assert first.in_force.is_none() && first.mistake.is_none()
+}
