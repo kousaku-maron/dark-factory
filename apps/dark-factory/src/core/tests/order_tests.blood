@@ -23,6 +23,11 @@ test "job next takes a bot, and shows only when asked to" {
     assert refused(["job", "next", "--bot", "bot:abc", "--look"])
 }
 
+test "context takes a box and a station" {
+    assert Order.parse(["context", "my-app", "harvest"])? is .Context { box_name, station } && box_name == "my-app" && station == "harvest"
+    assert refused(["context", "my-app"])
+}
+
 test "pause and resume take one name" {
     assert Order.parse(["pause", "my-app"])? is .Pause(name) && name == "my-app"
     assert Order.parse(["resume", "my-app"])? is .Resume(name) && name == "my-app"
