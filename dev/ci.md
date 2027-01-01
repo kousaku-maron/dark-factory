@@ -147,7 +147,7 @@ What a job downloads, it downloads before the tests, in steps named `Fetch ...`,
 
 ## Run heavy tests and TLA+ on GitHub
 
-Before you open a pull request, let GitHub's machines run the tests your branch needs, and do the same with a TLA+ config that takes long. When a test you run uses the compiler Blood, the run installs it, so that test runs in full. The command waits for the run and gives you the result as its exit code, with the log of what failed. Every log is saved in `.cache/remote-run/<run id>/`.
+Before you open a pull request, let GitHub's machines run the tests your branch needs, and do the same with a TLA+ config that takes long. When a test you run uses the compiler Blood, the run installs it, so that test runs in full. Such a run fails when the `toolchain:` lines of this repository name different versions. The command waits for the run and gives you the result as its exit code, with the log of what failed. Every log is saved in `.cache/remote-run/<run id>/`.
 
 ```bash
 ./dev/remote-run.sh tests --changed                      # what your branch needs
