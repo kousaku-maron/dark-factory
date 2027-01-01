@@ -77,6 +77,19 @@ test "each failure of gh has a fix" {
     ] { assert status_of([file(config("OWNER/my-app"))], server(state(0, access))).contains("  Fix: $fix") }
 }
 
+test "without a login, a box that names an account shows which one, and another box does not" {
+    let sources = "sources:\n  github:\n    kind: github\n    connection: no-login\n"
+    let last = state(0, .NotLoggedIn)
+    last.factories[0].last_right = .Some(SettingsTexts { sources: sources.clone(), config: config("OWNER/my-app") })
+    let named = status_of([ConfigFile { sources: sources_file(sources), ..file(config("OWNER/my-app")) }], server(last))
+    assert named.contains("OWNER/my-app (gh is not logged in as no-login)\n")
+    assert named.contains("- my-app: gh is not logged in as no-login.\n  Fix: compare `connection` in ~/.dark-factory/config.yaml with the accounts that `gh auth status` lists.")
+    assert named.contains("log in as no-login: gh auth login\n")
+    let usual = status_of([file(config("OWNER/my-app"))], server(state(0, .NotLoggedIn)))
+    assert usual.contains("OWNER/my-app (gh is not logged in)\n")
+    assert usual.contains("- my-app: gh is not logged in.\n  Fix: gh auth login\n")
+}
+
 test "a server that never ran or stopped is a problem" {
     let never = status_of([], Server { runs: false, last: .None, gave_up: .None, installed: .None })
     assert never.contains("The server never ran.\n  Fix: /f/bin/dark-factory serve, or start the service that runs it")
