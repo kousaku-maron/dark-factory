@@ -54,6 +54,14 @@ actions:                        # What each kind of change makes the bot do. The
                                 # ignore: record it and wake nobody
                                 # skill:<name>: a worker runs that project skill on the event
 
+# ci_reruns:                    # Optional. Omitted: no failed CI is run again. Per repository, which failures
+#   example-org/example-app:    # are outside the PR. They are run again once, without a worker or a question
+#     setup_steps:              # Globs on the names of steps that only prepare the machine. Never list a test
+#       - "Set up job"          # A job that got no machine needs no entry
+#       - "Run actions/checkout@*"
+#     summary_jobs:             # Globs on the names of jobs that only repeat the results of others
+#       - "all tests passed"
+
 # verifier_artifacts_dir: "state/verifications"  # Optional. Relative to bot home; omitted disables verifier events
 only_suggestions: fix           # What becomes of a PR whose verification has suggestions and nothing that blocks the merge
                                 # fix (default): the verifier action above gets them

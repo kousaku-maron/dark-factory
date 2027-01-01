@@ -10,6 +10,7 @@ Supports:
   - `gh api --method POST repos/<owner>/<repo>/issues -f title=... -f body=...`, which saves the issue in the fixture
   - the reads of one PR and of the statuses of one commit (orca/lib/tests/fake_pr_reads.py)
   - `gh pr checks <number> --repo <owner>/<repo> --json name,bucket,link`
+  - `gh api repos/<owner>/<repo>/actions/runs/<run>/jobs?per_page=100`, and the POST that starts its failed jobs again
   - `gh api --method PUT /repos/<owner>/<repo>/pulls/<number>/artifacts/<identifier> --input -`
   - `gh api "/repos/<owner>/<repo>/pulls/<number>/artifacts?commit_oid=<sha>&per_page=100"`, which lists the artifacts
     the PUT calls in the log published and did not fail
@@ -23,6 +24,7 @@ has an "author"), "closed" (the same for closed PRs, which the search does not f
 a status there}), "gone" (heads GitHub no longer has), "omit" (PR keys the search leaves out), "issue_count", "states" ({"o/r#N": "OPEN"|"MERGED"|"CLOSED"}),
 "teams" ({"org/team": [member logins]}; a team not listed does not exist), "visibility" ({"o/r": "PUBLIC"|...}; a repository not listed is PRIVATE), "merged" ({"o/r#N": the PR node that is read
 once "states" has the PR closed, of which an answer has the fields that were asked for}), "issues" ({"o/r": [issue nodes]}), "issue_page" (how many issues one answer has),
+"runs" ({"o/r/<run>": [jobs as REST gives them]}), "refuse_reruns" (what gh prints when it starts no run again),
 "issue_post" ({"lands": whether the issue is there all the same, "exit", "stderr", "title"?: only for an issue with this title}, for the POST of an issue only), and "fail"
 ({"exit", "stdout"?, "stderr"?}, returned for every call), "fail_put" (the same, for PUT calls only), or "fail_visibility"
 (the same, for the query for the visibility only). Each call is appended to the log. What replies.py reads and writes is in fake_reviews.py.
@@ -128,6 +130,15 @@ def open_issue(fx, repo, fields):
     return 0
 
 
+def actions_run(fx, run, start_again):
+    if run not in fx.get("runs", {}) or (start_again and "refuse_reruns" in fx):
+        print(fx.get("refuse_reruns", "gh: Not Found (HTTP 404)"), file=sys.stderr)
+        return 1
+    jobs = fx["runs"][run]
+    print("{}" if start_again else json.dumps({"total_count": len(jobs), "jobs": jobs[:PAGE_SIZE]}))
+    return 0
+
+
 def is_by(node, terms, viewer):
     """Whether one of the author: terms of a search finds the node."""
     if "author" not in node:
@@ -188,6 +199,10 @@ def main(argv):
     if "\n    issues(first:" in query:
         print(json.dumps({"data": merged_pr(fx, query)}))
         return 0
+
+    run = re.fullmatch(r"repos/([^/]+/[^/]+)/actions/runs/(\d+)/(jobs\?per_page=100|rerun-failed-jobs)", argv[-1])
+    if run:
+        return actions_run(fx, f"{run[1]}/{run[2]}", start_again="POST" in argv)
 
     issue = re.fullmatch(r"repos/([^/]+/[^/]+)/issues", argv[3] if argv[1:3] == ["--method", "POST"] else "")
     if issue:

@@ -129,6 +129,9 @@ class _Writer(Writer):
     def write_issues(self, data):
         self._put(self._state.issues, data)
 
+    def write_reruns(self, data):
+        self._put(self._state.reruns, data)
+
     def append_triage(self, entries):
         self._append(self._state.verifier_triage, entries)
 
