@@ -60,12 +60,14 @@ def issue(number, state="OPEN", **more):
             "closedByPullRequestsReferences": [], "comments": [], **more}
 
 
-class Reading(unittest.TestCase):
+class Box(unittest.TestCase):
+    """The box my-app in a home of its own, whose server reads the GitHub of the world."""
     maxDiff = None
 
     def setUp(self):
         self.folder = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.folder)
+        # A call of the killed server can still write here. The test-*.sh that runs this deletes what is left.
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
         (self.folder / "bin").mkdir()
         (self.folder / "bin/gh").symlink_to(HERE / "fake_github.py")
         (self.folder / "home/.orca/bots").mkdir(parents=True)
@@ -121,6 +123,8 @@ class Reading(unittest.TestCase):
     def calls(self):
         return json.loads(pathlib.Path(self.world_path).read_text())["calls"]
 
+
+class Reading(Box):
     def test_everything_that_the_stations_read_is_there(self):
         linked = {"repository": {"nameWithOwner": "OWNER/other"}, "headRepository": None}
         reopened = {"__typename": "ReopenedEvent", "createdAt": CHANGED, "actor": None}

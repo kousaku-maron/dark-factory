@@ -1,0 +1,92 @@
+/// The connections to the outside, which the config.yaml of the whole PC registers under a name. It holds no key and no token:
+/// `connection` only names a login that is there already.
+namespace dark_factory
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum SourceKind { Github, Notion }
+
+priv fn SourceKind.parse(text: str) -> SourceKind fails { BadValue } {
+    match text {
+        "github" => .Github,
+        "notion" => .Notion,
+        _ => fail BadValue { why: "there is no kind \"$text\". Write github or notion" },
+    }
+}
+
+pub fn SourceKind.text(k: SourceKind) -> str { match k { .Github => "github", .Notion => "notion" } }
+
+priv fn SourceKind.usual_pace(k: SourceKind) -> Pace {
+    match k {
+        .Github => Pace { every_seconds: USUAL_EVERY_SECONDS, timeout_seconds: 60 },
+        .Notion => Pace { every_seconds: 30 * 60, timeout_seconds: 5 * 60 },
+    }
+}
+
+@derive(Eq)
+pub struct Source {
+    pub name: str
+    pub kind: SourceKind
+    /// The account of `gh`, where none stands for the one it uses now, or the name of the connection to Notion in Codex.
+    pub connection: Option<str>
+    pub pace: Pace
+}
+
+const SOURCES_SHAPE: str = "Write one item, sources, and indented below it a name for each connection"
+const SOURCE_SHAPE: str = "Write below the name, indented, kind, and when you need them connection, every, and timeout, as in `github: {kind: github}`"
+
+/// What `factory add` writes when there is no such file yet.
+pub const FIRST_SOURCES: str = """
+# The connections to the outside that the boxes use, for this whole PC. Write no key and no token here.
+sources:
+  github:
+    kind: github
+
+"""
+
+/// An empty file registers nothing.
+pub fn sources_of(text: str) -> Vec<Source> fails { Mistake } {
+    let settings = SettingsText.parse(text)?
+    let sources: Vec<Source> = []
+    for item in settings.items(SOURCES_SHAPE)? {
+        if item.name != "sources" { fail settings.mistake(item.key, "there is no item \"${item.name}\". $SOURCES_SHAPE") }
+        for pair in settings.pairs(item, SOURCES_SHAPE)? { sources.push(settings.source(pair)?) }
+    }
+    sources
+}
+
+priv fn SettingsText.source(s: SettingsText, pair: Pair) -> Source fails { Mistake } {
+    let kind: Option<SourceKind> = .None
+    let connection: Option<str> = .None
+    let every: Option<i64> = .None
+    let timeout: Option<i64> = .None
+    for item in s.pairs(pair, SOURCE_SHAPE)? {
+        match item.name {
+            "kind" => {
+                let text = s.value(item)?
+                kind = .Some(SourceKind.parse(text) catch { BadValue { why } => fail s.mistake(item.value, why) })
+            }
+            "connection" => connection = .Some(s.value(item)?),
+            "every" => every = .Some(s.seconds(item)?),
+            "timeout" => timeout = .Some(s.seconds(item)?),
+            other => fail s.mistake(item.key, "a source has no item \"$other\". $SOURCE_SHAPE"),
+        }
+    }
+    let .Some(kind) = kind else { fail s.mistake(pair.key, "${pair.name} has no kind. Write `kind: github` or `kind: notion` below it") }
+    if kind == .Notion && connection.is_none() {
+        fail s.mistake(pair.key, "${pair.name} has no connection. Write the name of the connection to Notion in Codex, as in `connection: \"Team Notion\"`")
+    }
+    let usual = kind.usual_pace()
+    Source {
+        name: pair.name.clone()
+        kind
+        connection
+        pace: Pace { every_seconds: every ?? usual.every_seconds, timeout_seconds: timeout ?? usual.timeout_seconds }
+    }
+}
+
+/// How to write the item `source` of a box.
+fn how_to_name(sources: Vec<Source>) -> str {
+    if sources.is_empty() { return "Write `source: github`, and register it in ~/.dark-factory/config.yaml: `sources: {github: {kind: github}}`" }
+    "Write one of: ${std.text.join([s.name.clone() for s in sources], ", ")}, or register another below `sources:` in ~/.dark-factory/config.yaml"
+}

@@ -1,0 +1,207 @@
+/// What a station that is called for each box is told, and what its answers do to the record of the box.
+namespace dark_factory
+
+const PER_BOX: [Traits; 2] = [
+    Traits { station: CRAZY_DIAMOND, timeout_minutes: 1, per_box: true }
+    Traits { station: HARVEST, timeout_minutes: 5 }
+]
+const ID_41: str = "crazy-diamond.fix/OWNER/my-app/pr-41"
+const ID_40: str = "crazy-diamond.fix/OWNER/my-app/pr-40"
+
+priv fn per_box_config(max_workers: str) -> Config fails { Mistake } {
+    Config.parse("repository: OWNER/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond: {$max_workers}\n  harvest:\n", PER_BOX, sources_of(SOURCES)?)?
+}
+
+/// The job of this PR as its station says it, with these inputs.
+priv fn offered(pr: i64, inputs: Vec<str>) -> Job {
+    let job = fix_of_pr(pr)
+    job.id = "crazy-diamond.fix/OWNER/my-app/pr-$pr"
+    job.inputs = [JobInput { id: i.clone(), kind: "k", data: "{}" } for i in inputs]
+    job
+}
+
+priv fn hand_out(mut w: Work, pr: i64, inputs: Vec<str>, run: str, at_seconds: i64) fails { BadValue } {
+    let p = Planned { box_name: "my-app", station: CRAZY_DIAMOND, bot: "bot:abc", job: offered(pr, inputs), verdict: .Start("") }
+    w.hand_out(p, inputs, run, at_seconds)?
+}
+
+priv fn reports(mut w: Work, id: str, run: str, said: Said, at_seconds: i64) fails { NotCurrent } {
+    let _ = w.report(Report { id: id.clone(), run: run.clone(), said: said.clone() }, .None, [], at_seconds)?
+}
+
+test "a scan is told the jobs at work, the results, and the questions of its own, and publish no results" {
+    let w = Work {}
+    hand_out(mut w, 39, ["ci"], "r1", AT_NOON)?
+    hand_out(mut w, 40, ["comment"], "r2", AT_NOON)?
+    hand_out(mut w, 41, ["ci"], "r3", AT_NOON)?
+    hand_out(mut w, 42, ["ci"], "r4", AT_NOON)?
+    hand_out(mut w, 43, ["ci"], "r5", AT_NOON)?
+    reports(mut w, "crazy-diamond.fix/OWNER/my-app/pr-39", "r1", .Done(["ci"]), AT_NOON)?
+    reports(mut w, ID_40, "r2", .Started(.None), AT_NOON)?
+    reports(mut w, "crazy-diamond.fix/OWNER/my-app/pr-42", "r4", .Asking { item: 88, inputs: ["ci"] }, AT_NOON)?
+    reports(mut w, "crazy-diamond.fix/OWNER/my-app/pr-43", "r5", .Failed("x"), AT_NOON)?
+    let other = w.questions[0].clone()
+    other.id = "harvest.ask/OWNER/my-app/pr-42"
+    w.questions.push(other)
+
+    let config = per_box_config("")?
+    let context = config.context("my-app", config.assignments[0], "/m")
+    let call = CRAZY_DIAMOND.call(context, "/f/outside/github.json", w, true, AT_NOON)
+    let shared = std.text.join([
+        "{\"box\":\"my-app\",\"repository\":\"OWNER/my-app\",\"bot\":\"bot:abc\",\"memory\":\"/m\",\"source\":{\"kind\":\"github\",\"connection\":\"my-login\"},"
+        "\"tickets\":null,\"reports\":null,\"settings\":{},\"outside\":{\"github\":{\"path\":\"/f/outside/github.json\"},\"tickets\":null},"
+        "\"work\":[{\"id\":\"$ID_40\",\"run\":\"r2\",\"state\":\"working\",\"inputs\":[\"comment\"]},{\"id\":\"$ID_41\",\"run\":\"r3\",\"state\":\"handed\",\"inputs\":[\"ci\"]}],"
+        "\"questions\":[{\"id\":\"crazy-diamond.fix/OWNER/my-app/pr-42\",\"run\":\"r4\",\"item\":88,\"inputs\":[\"ci\"],\"open\":true,\"events\":[]}],\"notes\":[]"
+    ], "")
+    assert std.json.encode(call.for_publish()) == "$shared}"
+    assert std.json.encode(call) == "$shared,\"look\":true,\"finished\":[{\"id\":\"crazy-diamond.fix/OWNER/my-app/pr-39\",\"run\":\"r1\",\"state\":\"done\",\"inputs\":[\"ci\"],\"result\":null}]}"
+}
+
+test "what the station prints" {
+    let text = std.text.join([
+        "{\"jobs\":[{\"id\":\"$ID_41\",\"action\":\"fix\",\"subject\":{\"repository\":\"OWNER/my-app\",\"pr\":41,\"sha\":\"1e85841\"},\"state\":\"ready\",\"reason\":null,"
+        "\"since_seconds\":1798787000,\"priority\":1,\"needs_worker\":true,\"pr_access\":\"changes\",\"below\":[40],"
+        "\"inputs\":[{\"id\":\"ci:1e85841:test\",\"kind\":\"ci_failed\",\"data\":{\"check\":\"test\"}}]}],\"stuck\":[]}"
+    ], "")
+    let scan = CRAZY_DIAMOND.parse_scan(text, 3)?
+    assert scan.max_workers == 3 && scan.jobs[0].below == [40]
+    assert scan.jobs[0].inputs == [JobInput { id: "ci:1e85841:test", kind: "ci_failed", data: "{\"check\":\"test\"}" }]
+    assert (try HARVEST.parse_scan(text, 3)) is .Err(bad) && bad.why.contains("does not begin with \"harvest.\"")
+    assert (try CRAZY_DIAMOND.parse_scan("{}", 3)).is_err()
+
+    assert parse_mistakes("{\"mistakes\":[{\"at\":[\"checks\",0],\"what\":\"must be x\"}]}")? == ["checks.0: must be x"]
+    assert parse_again("{\"again\":true}")? && !parse_again("{\"again\":false}")?
+    assert stop_in("{\"stop\":{\"why\":\"a\",\"fix\":\"b\"}}") == .Some(Failure { why: "a", fix: "b" })
+    assert stop_in("").is_none()
+}
+
+test "max_workers is the one of the settings, or the usual one" {
+    assert per_box_config("")?.max_workers_of(CRAZY_DIAMOND) == 4
+    assert per_box_config("max_workers: 7")?.max_workers_of(CRAZY_DIAMOND) == 7
+}
+
+test "only what the scan heard of goes, and what came while it ran stays" {
+    let w = Work {}
+    hand_out(mut w, 40, ["ci"], "r1", AT_NOON)?
+    hand_out(mut w, 41, ["ci"], "r2", AT_NOON)?
+    reports(mut w, ID_40, "r1", .Done(["ci"]), AT_NOON)?
+    let heard = w.heard_by(CRAZY_DIAMOND)
+    reports(mut w, ID_41, "r2", .Done(["ci"]), AT_NOON + 1)?
+    assert w.let_go(heard)
+    assert [r.run.clone() for r in w.runs] == ["r2"]
+    assert !w.let_go(heard)
+    assert w.let_go(w.heard_by(CRAZY_DIAMOND)) && w.is_empty()
+}
+
+/// The record after PR 41 asked about `ci` and `lint` on the item 88, and a later run ended with these inputs.
+priv fn asked_and_then_done(inputs: str) -> Work fails { BadValue, NotCurrent } {
+    let w = Work {}
+    hand_out(mut w, 41, ["ci", "lint"], "r1", AT_NOON)?
+    reports(mut w, ID_41, "r1", .Asking { item: 88, inputs: ["ci", "lint"] }, AT_NOON)?
+    hand_out(mut w, 41, ["ci", "lint", "new"], "r2", AT_NOON)?
+    reports(mut w, ID_41, "r2", .Done(inputs.split(" ")), AT_NOON)?
+    w
+}
+
+test "a question goes with its answer, or when nothing of it is left to do" {
+    for (inputs, left) in [("new", "ci lint"), ("ci new", "lint")] {
+        let w = asked_and_then_done(inputs)?
+        assert w.let_go(w.heard_by(CRAZY_DIAMOND))
+        assert w.questions.len() == 1 && std.text.join(w.questions[0].inputs, " ") == left
+        assert !w.let_go(w.heard_by(CRAZY_DIAMOND))
+    }
+    for inputs in ["ci lint", "new answer:88"] {
+        let w = asked_and_then_done(inputs)?
+        assert w.let_go(w.heard_by(CRAZY_DIAMOND)) && w.is_empty()
+    }
+}
+
+test "a question that came or changed while the scan ran stays" {
+    let w = asked_and_then_done("ci lint")?
+    hand_out(mut w, 40, ["ci"], "r3", AT_NOON)?
+    let heard = w.heard_by(CRAZY_DIAMOND)
+    reports(mut w, ID_40, "r3", .Asking { item: 89, inputs: ["ci"] }, AT_NOON + 1)?
+    // Whatever writes the answer of the owner into the record changes the question.
+    w.questions[0].subject.sha = .Some("changed")
+    assert w.let_go(heard)
+    assert [q.item for q in w.questions] == [88, 89] && w.runs.is_empty()
+}
+
+/// The box `name` whose crazy-diamond offers these jobs and whose record is this.
+priv fn seen_with(jobs: Vec<Job>, records: Vec<BoxRecord>, now_seconds: i64) -> StationJobs {
+    let box = box_of("my-app", [read_of(CRAZY_DIAMOND, jobs)])
+    box.assignments[0].per_box = true
+    with_records([box], records, now_seconds)[0].stations[0].clone()
+}
+
+priv fn record_of(name: str, work: Work) -> BoxRecord { BoxRecord { box_name: name.clone(), work: .Ok(work.clone()) } }
+
+/// The state of each job and why, as the record says it at this time.
+priv fn states(jobs: Vec<Job>, w: Work, now_seconds: i64) -> Vec<str> {
+    ["${j.subject.text()} ${std.json.encode(j.state)} ${j.reason ?? "-"}" for j in seen_with(jobs, [record_of("my-app", w)], now_seconds).jobs]
+}
+
+test "the record says which of the jobs are taken, and keeps those that the station does not name any more" {
+    let w = Work {}
+    hand_out(mut w, 41, ["ci"], "r1", AT_NOON)?
+    let jobs: Vec<Job> = [offered(41, ["ci"]), offered(42, ["ci"])]
+    assert states(jobs, w, AT_NOON) == ["PR #41 \"running\" handed to bot:abc, not started yet", "PR #42 \"ready\" -"]
+    assert states([], w, AT_NOON) == ["PR #41 \"running\" handed to bot:abc, not started yet"]
+    assert states(jobs, w, AT_NOON + 15 * 60)[0] == "PR #41 \"ready\" -" && states([], w, AT_NOON + 15 * 60).is_empty()
+    reports(mut w, ID_41, "r1", .Started(.None), AT_NOON)?
+    assert states(jobs, w, AT_NOON + 3600)[0] == "PR #41 \"running\" -"
+
+    let (asked, failed, done) = (w.clone(), w.clone(), w.clone())
+    reports(mut asked, ID_41, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON)?
+    assert states(jobs, asked, AT_NOON)[0] == "PR #41 \"asking\" -"
+    assert states([offered(41, ["ci", "new"])], asked, AT_NOON) == ["PR #41 \"ready\" -"]
+    reports(mut failed, ID_41, "r1", .Failed("x"), AT_NOON)?
+    assert states(jobs, failed, AT_NOON + 240)[0] == "PR #41 \"blocked\" its last run failed, and it may start again in 6 min"
+    assert states(jobs, failed, AT_NOON + 600)[0] == "PR #41 \"ready\" -"
+    reports(mut done, ID_41, "r1", .Done(["ci"]), AT_NOON)?
+    assert states(jobs, done, AT_NOON)[0] == "PR #41 \"blocked\" it is done, and its station has not heard of that yet"
+    assert states([], done, AT_NOON).is_empty()
+}
+
+test "a job at work keeps others off its pull request, also while its station cannot be read" {
+    let w = Work {}
+    hand_out(mut w, 41, ["ci"], "r1", AT_NOON - 7 * 3600)?
+    reports(mut w, ID_41, "r1", .Started(.None), AT_NOON - 7 * 3600)?
+    let broken = read_of(CRAZY_DIAMOND, [])
+    broken.failure = .Some(a_failure(.None))
+    broken.read_at_seconds = AT_NOON - 7 * 3600
+    let box = box_of("my-app", [broken, read_of(HARVEST, [fix_of_pr(41), fix_of_pr(42)])])
+    box.assignments[0].per_box = true
+    let boxes = with_records([box], [record_of("my-app", w)], AT_NOON)
+    let line = Line.of(Turn.empty(), roomy(64.0), boxes, [], AT_NOON.to_f64())
+    assert [p.job.id.clone() for p in starting(plan(boxes, [], .None, AT_NOON, mut line))] == ["fix-42"]
+}
+
+test "the workers of every box count, and a record that cannot be read starts nothing" {
+    let w = Work {}
+    hand_out(mut w, 41, ["ci"], "r1", AT_NOON)?
+    assert seen_with([], [record_of("my-app", w), record_of("other", w)], AT_NOON).running == 2
+    let failure = a_failure(.None)
+    let seen = seen_with([offered(41, ["ci"])], [BoxRecord { box_name: "my-app", work: .Err(failure.clone()) }], AT_NOON)
+    assert seen.failure == .Some(failure)
+}
+
+test "a station that is called for each box is asked when there is something new for it" {
+    let (first, second) = (BoxView.of("a", false, .Some(per_box_config("")?), .None), BoxView.of("b", true, .Some(per_box_config("")?), .None))
+    let boxes: Vec<BoxView> = [first, second]
+    let news: Map<str, str> = Map.new()
+    assert due_in_boxes(boxes, news, []).is_empty()
+    news.insert("a", "1")
+    news.insert("b", "1")
+    let asks = due_in_boxes(boxes, news, [])
+    assert ["${a.assignment.station.name} ${a.box_names[0]} ${a.look}" for a in asks] == ["crazy-diamond a false", "crazy-diamond b true"]
+    assert [a.assignment.station.name.clone() for a in due(boxes, [], 0)] == ["harvest"]
+
+    let asked = [Asked { ask: a.clone(), at_seconds: 0, answered: true } for a in asks]
+    assert due_in_boxes(boxes, news, asked).is_empty()
+    news.insert("a", "2")
+    boxes[1].paused = false
+    assert [a.box_names[0].clone() for a in due_in_boxes(boxes, news, asked)] == ["a", "b"]
+    asked[0].answered = false
+    assert [a.box_names[0].clone() for a in due_in_boxes(boxes, news, asked)] == ["b"]
+}

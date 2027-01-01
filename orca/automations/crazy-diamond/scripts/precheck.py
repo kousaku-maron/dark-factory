@@ -32,7 +32,8 @@ was merged or closed (reply_leftovers.py). It is looked up in the call that asks
 returns; only when there is no such PR does the lookup cost a call, one for all replies that turned up in that run.
 
 With `ci_reruns`, a run of GitHub Actions in which only the setup failed is started again once, and its failures wait for
-the result (ci_reruns.py). That takes a call for each run with a new failure.
+the result (ci_reruns.py). That takes a call for each run with a new failure, and for each that failed only because jobs
+were cancelled, until it is decided.
 
 It asks Orca about the workers that workers.json says run (worker_runs.py). The PR of a worker that ended without its
 report handled is queued again, and after too many of them it goes to the owner as a worker_lost event. The PR of a

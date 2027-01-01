@@ -23,6 +23,11 @@ test "job next takes a bot, and shows only when asked to" {
     assert refused(["job", "next", "--bot", "bot:abc", "--look"])
 }
 
+test "context takes a box and a station" {
+    assert Order.parse(["context", "my-app", "harvest"])? is .Context { box_name, station } && box_name == "my-app" && station == "harvest"
+    assert refused(["context", "my-app"])
+}
+
 test "pause and resume take one name" {
     assert Order.parse(["pause", "my-app"])? is .Pause(name) && name == "my-app"
     assert Order.parse(["resume", "my-app"])? is .Resume(name) && name == "my-app"
@@ -43,6 +48,12 @@ test "update takes one version or none" {
     assert Order.parse(["update", "0.1.0"])? is .Update(version) && version == .Some("0.1.0")
     for wrong in ["v0.1.0", "0.1", "0.1.", "0.1.0-dev", "--help"] { assert refused(["update", wrong.clone()]) }
     assert refused(["update", "0.1.0", "0.2.0"])
+}
+
+test "doctor takes --json or nothing" {
+    assert Order.parse(["doctor"])? is .Doctor(json) && !json
+    assert Order.parse(["doctor", "--json"])? is .Doctor(json) && json
+    assert refused(["doctor", "my-app"])
 }
 
 test "anything else is refused" {

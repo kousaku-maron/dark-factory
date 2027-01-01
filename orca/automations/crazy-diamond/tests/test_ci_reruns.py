@@ -23,8 +23,8 @@ def job(name, *failed, conclusion="failure", attempt=1, **more):
             "steps": steps, **more}
 
 
-def no_machine(name, conclusion="cancelled"):
-    return job(name, conclusion=conclusion, runner_id=0, steps=[])
+def no_machine(name, conclusion="cancelled", attempt=1):
+    return job(name, conclusion=conclusion, attempt=attempt, runner_id=0, steps=[])
 
 
 PASSED = job("Workflow audit", conclusion="success")
@@ -43,13 +43,22 @@ class RerunHome(BotHome):
             f"{REPO}/{run}": jobs for run, jobs in runs.items()}, **more)
 
     @staticmethod
-    def failed(run, name=None):
+    def failed(run, name=None, conclusion="FAILURE", suite="FAILURE"):
         url = f"https://github.com/{REPO}/actions/runs/{run}/job/1"
-        return in_run({**check(name or f"job-{run}"), "detailsUrl": url}, "FAILURE", f"workflow-{run}")
+        return in_run({**check(name or f"job-{run}", conclusion), "detailsUrl": url}, suite, f"workflow-{run}")
+
+    def cancel_in(self, run, *jobs, suite="FAILURE", beside=(), other_runs=None, **more):
+        """PR 1 with this run, in which a job ended as cancelled and none as failed, and with the checks in beside."""
+        self.set_prs(pr_node(1, checks=[self.failed(run, conclusion="CANCELLED", suite=suite), *beside]), pr_node(2),
+                     runs={f"{REPO}/{n}": list(found) for n, found in {run: jobs, **(other_runs or {})}.items()}, **more)
 
     def started_again(self):
         """The ids of the runs in the order they were started again."""
         return [c["full_argv"][-1].split("/")[-2] for c in self.calls() if c["full_argv"][-1].endswith("/rerun-failed-jobs")]
+
+    def reads(self):
+        """How often the jobs of a run were read."""
+        return len([c for c in self.calls() if "/jobs?" in c["full_argv"][-1]])
 
     def backdate(self, minutes):
         self.edit_state("reruns.json", lambda saved: [e.update(at=minutes_ago(minutes)) for e in saved.values()])
@@ -186,6 +195,81 @@ class Precheck(RerunHome):
         self.run_script("state.py", "release", REPO, "1")
         self.assert_quiet()
         self.assertEqual(self.started_again(), ["7"])
+
+
+class OnlyCancelled(RerunHome):
+    """GitHub ends a job that got no machine as cancelled, and its run as failed. No check of such a run failed."""
+
+    def test_it_is_started_again_once(self):
+        self.cancel_in(7, PASSED, no_machine("test"))
+        self.assertIn(f"rerun: {REPO}#1: run 7: no machine for a job", self.assert_quiet().stdout)
+        self.assert_quiet()  # GitHub still shows the old attempt
+        self.cancel_in(7, PASSED, no_machine("test", attempt=2))
+        for minutes in (0, 11, 7 * DAY + 1):
+            self.backdate(minutes)
+            self.assert_quiet()
+        self.assertEqual(self.started_again(), ["7"])
+
+    def test_which_runs_are_not_started_again(self):
+        for name, jobs, suite in (
+                ("somebody or a new push cancelled the whole run", [no_machine("test")], "CANCELLED"),
+                ("a job was cancelled in a test", [job("test", TESTS, conclusion="cancelled")], "FAILURE"),
+                ("one job got no machine, and another was cancelled in a test",
+                 [no_machine("test"), job("test 2", TESTS, conclusion="cancelled")], "FAILURE"),
+                ("somebody else started it again", [no_machine("test", attempt=2)], "FAILURE"),
+                ("the run has not ended", [no_machine("test")], None)):
+            with self.subTest(name):
+                self.cancel_in(7, *jobs, suite=suite)
+                self.assert_quiet()
+                self.assertEqual(self.started_again(), [])
+                self.forget()
+
+    def test_a_check_that_a_later_run_replaced_does_not_count(self):
+        later = {**self.failed(8, "job-7", "SUCCESS", "SUCCESS"), "startedAt": "2027-01-01T02:00:00Z"}
+        later["checkSuite"]["workflowRun"]["workflow"]["name"] = "workflow-7"
+        self.cancel_in(7, no_machine("test"), beside=[later])
+        self.assert_quiet()
+        self.assertEqual(self.reads(), 0)
+
+    def test_a_run_that_is_decided_is_not_read_again(self):
+        for name, jobs, more in (
+                ("left alone", [job("test", TESTS, conclusion="cancelled")], {}),
+                ("started again by somebody else", [no_machine("test", attempt=2)], {}),
+                ("GitHub refused", [no_machine("test")], {"refuse_reruns": "gh: Forbidden (HTTP 403)"})):
+            with self.subTest(name):
+                self.cancel_in(7, *jobs, **more)
+                self.assert_quiet()
+                self.backdate(11)
+                before = self.reads()
+                for _ in range(3):
+                    self.assert_quiet()
+                self.assertEqual((before > 0, self.reads()), (True, before))
+                self.forget()
+
+    def test_a_run_that_could_not_be_read_is_read_again(self):
+        self.cancel_in(7, no_machine("test"))
+        self.set_prs(*self.fx["prs"], runs={})
+        self.assertIn("the jobs of run 7 cannot be read", self.assert_quiet().stderr)
+        self.cancel_in(7, no_machine("test"))
+        self.assert_quiet()
+        self.assertEqual(self.started_again(), ["7"])
+
+    def test_a_failure_in_another_run_waits_for_it(self):
+        self.cancel_in(7, no_machine("test"), beside=[self.failed(8)], other_runs={8: [TEST]})
+        self.assert_quiet()
+        self.assertEqual(self.started_again(), ["7"])
+        self.set_prs(pr_node(1, checks=[check("job-7", "SUCCESS"), self.failed(8)]), pr_node(2))
+        self.assertEqual([e["detail"]["new"] for e in self.events()], [["job-8"]])
+
+    def test_a_run_whose_failure_a_worker_got_is_not_started_again_later(self):
+        """Its failed check decides, and the cancelled one beside it does not open the question again."""
+        self.cancel_in(7, no_machine("test"), TEST, beside=[self.failed(7, "gate")])
+        self.assertEqual(len(self.events()), 1)
+        os.remove(os.path.join(self.state, "reruns.json"))  # as after 7 days
+        reads = self.reads()
+        self.cancel_in(7, no_machine("test"), SUM, beside=[self.failed(7, "gate")])
+        self.assert_quiet()
+        self.assertEqual((self.reads(), self.started_again()), (reads, []))
 
 
 class Config(RerunHome):

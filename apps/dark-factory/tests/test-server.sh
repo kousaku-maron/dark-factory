@@ -165,7 +165,7 @@ release 0.4.0
 sed 's/^  harvest:/  harvst:/' "$SANDBOX/right" >"$CONFIG"
 exits 1 dark-factory update
 says "version 0.4.0 cannot be used here: dark-factory: wrong settings:"
-says "$CONFIG:7:3: there is no station \"harvst\""
+says "$CONFIG:8:3: there is no station \"harvst\""
 says "The installed version 0.3.0 stays."
 cp "$SANDBOX/right" "$CONFIG"
 rm "$NEWEST/$ARCHIVE"

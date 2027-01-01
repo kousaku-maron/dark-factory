@@ -97,9 +97,14 @@ priv struct IsOk {
 priv struct OrcaError { message: str }
 
 priv fn run_orca(args: Vec<str>) -> str needs { std.sys.Process } fails { NoOrca } {
-    let what = "orca bot item ${args[0]}"
+    let all: Vec<str> = ["bot", "item"]
+    for a in args { all.push(a.clone()) }
+    orca_says("orca bot item ${args[0]}", all)?
+}
+
+/// What Orca prints with --json. `what` names the call when it fails.
+pub fn orca_says(what: str, args: Vec<str>) -> str needs { std.sys.Process } fails { NoOrca } {
     let command = std.sys.command("orca")
-    for a in ["bot", "item"] { std.sys.arg(mut command, a) }
     for a in args { std.sys.arg(mut command, a) }
     std.sys.arg(mut command, "--json")
     std.sys.timeout(mut command, ORCA_TIMEOUT_NS)

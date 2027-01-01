@@ -57,7 +57,7 @@ my-app
   jobs, read 3 s ago: none
 
 Problems:
-- ~/.dark-factory/factories/my-app/config.yaml:7:3: there is no station "harvset". Write below `stations:`, indented, one or more of aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers, each with a colon.
+- ~/.dark-factory/factories/my-app/config.yaml:8:3: there is no station "harvset". Write below `stations:`, indented, one or more of aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers, each with a colon.
   Fix: write it right and save the file. Until then the server goes on with the last right config.
 ```
 
@@ -168,7 +168,7 @@ This changes to the newest version on [GitHub Releases](https://github.com/kousa
 
 | Command | What it does |
 |---|---|
-| `factory add <OWNER/REPO> --bot <ID>` | Creates the box, named after the repository, with all five stations. It never overwrites a box |
+| `factory add <OWNER/REPO> --bot <ID>` | Creates the box, named after the repository, with all five stations, and the [settings of the sources](#the-sources) when there are none. It never overwrites a box |
 | `factory remove <name>` | Deletes the folder of the box, with its settings |
 | `status [name]` | Shows the version of the server and when it last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
 | `resume <name>` | Lets the box hand out jobs |
@@ -178,9 +178,29 @@ This changes to the newest version on [GitHub Releases](https://github.com/kousa
 | `serve --supervise` | The same for systemd, launchd, and the like: starts the server again when it dies, and changes to the new version after an update |
 | `update [version]` | Changes to the newest version, or to the one you name |
 | `version` | Shows the installed version |
-| `check` | Says which settings of a box cannot be read. `update` asks the new version this before it replaces the old one |
+| `context <name> <station>` | For the stations, not for you: prints as JSON what the settings of the box say to this station, and in which folder of its bot its own files are |
+| `doctor [--json]` | Checks that [all is connected right](#check-that-all-is-connected), and shows each problem with its fix. It changes nothing and asks nothing. With `--json` it prints the same for a program |
+| `check` | Says which settings of a box or of the sources cannot be read. `update` asks the new version this before it replaces the old one |
 
-The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `serve` exits with 3 when another server runs already.
+The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `doctor` exits with 1 when it found a problem. `serve` exits with 3 when another server runs already.
+
+### Check that all is connected
+
+`status` shows how things go, and `doctor` whether they are connected right. Run it after you set up a box or moved something. It also looks at a paused box.
+
+| It looks at | Names of the problems |
+|---|---|
+| The commands, and the login of `gh` | `gh_missing`, `git_missing`, `python_missing`, `orca_missing`, `gh_not_logged_in`, `github_timed_out`, `github_failed` |
+| The server | `server_never_ran`, `server_gave_up`, `server_not_running`, `server_old_version` |
+| The settings of the [sources](#the-sources) and of each box, and whether `gh` can read its repository | `config_wrong`, `repository_not_found` |
+| The bots of each box, and the script and the skill of each station in their homes | `bot_missing`, `script_missing`, `script_link_broken`, `skill_missing`, `skill_link_broken` |
+| The Automation of each bot that [asks for work](#switch-a-box-over), and in a box that is not paused the old ones of its stations | `automation_missing`, `automation_off`, `old_automation_on`, `orca_failed` |
+
+`--json` prints one object. `boxes` lists the boxes that it looked at, and `problems` is empty when all is well. The names stay the same. `boxes`, `stations`, and `bot` of a problem say whom it is about, and are empty or `null` when it is about the whole PC:
+
+```json
+{"boxes":["my-app"],"problems":[{"name":"automation_off","boxes":["my-app"],"stations":["aerosmith","harvest"],"bot":"bot:abc","what":"The Automation \"Get jobs\", which gets the jobs of bot:abc, is turned off.","fix":"orca automations edit 1a2b --enabled"}]}
+```
 
 ## The settings of a box
 
@@ -188,6 +208,7 @@ The exit code is 0 when the command did it, 1 when it could not, and 2 when you 
 
 ```yaml
 repository: OWNER/my-app
+source: github
 bot: "bot:abc"
 stations:
   aerosmith:
@@ -199,15 +220,57 @@ stations:
 | Item | What it is |
 |---|---|
 | `repository` | The repository on GitHub |
+| `source` | The [source](#the-sources) of the kind `github` that the repository is read through |
 | `bot` | The bot in charge of every station that names no other |
 | `stations` | The stations of the box: `aerosmith`, `moody-blues`, `crazy-diamond`, `harvest`, `sticky-fingers`. A station you leave out does not run |
 | `bot` under a station | Another bot that is in charge of it |
 | `every` under a station | How often the server asks it for its jobs. `1m` when you write none |
 | `timeout` under a station | How long the server waits for its answer. When you write none, `5m` for harvest, `2m` for aerosmith, and `1m` for the others |
 
-`every` and `timeout` take a whole number and `s`, `m`, or `h`, from `1s` to `24h`. There are no other items yet, and one that the server does not know counts as a mistake.
+`every` and `timeout` take a whole number and `s`, `m`, or `h`, from `1s` to `24h`. The items `authors`, `max_workers`, `tickets`, and `reports`, and any other item under a station, [change nothing yet](#the-sources). Any other item at the top counts as a mistake.
 
 The server reads the file again every minute. **When the file has a mistake, the server goes on with the last right settings**, also after a restart, and `status` shows the file, the line, and what to write. A box that never had right settings does not run.
+
+### The sources
+
+`~/.dark-factory/config.yaml` gives each connection to the outside a name, for all boxes on this PC. `factory add` writes one with `github` when there is none. Write no key and no token in it:
+
+```yaml
+sources:
+  github:
+    kind: github
+    connection: my-login
+  team-notion:
+    kind: notion
+    connection: "Team Notion"
+    every: 30m
+    timeout: 5m
+```
+
+| Item | What it is |
+|---|---|
+| `kind` | `github` or `notion` |
+| `connection` | The account that `gh` is logged in with, or the name of the connection to Notion in Codex. It may be left out for `github` |
+| `every`, `timeout` | How often it is read, and how long that may take. When you write none, `1m` and `1m` for `github`, and `30m` and `5m` for `notion` |
+
+A mistake in this file stops no box either: each goes on with the last right sources.
+
+**Only the names and the kinds count so far.** The server still reads GitHub with the account that `gh` uses now, and the stations still read the settings in the home of their bot. You can already write the items for later. The server checks `authors`, `max_workers`, `tickets`, and `reports`, and passes all other items below a station on without a check. `dark-factory context my-app harvest` shows what it makes of them:
+
+```yaml
+authors: ["@me", "dependabot[bot]"]     # for each station that has none of its own
+max_workers: 4                          # the same
+tickets:                                # {source: github} for the issues of the repository
+  source: team-notion
+  database: "00000000-0000-0000-0000-000000000000"
+  mapping: {title: Name, status: Status, assignee: Assignee, urls: [PR URL]}
+reports:                                # {source: github} for the pull request itself
+  source: team-notion
+  database: "11111111-1111-1111-1111-111111111111"
+stations:
+  aerosmith: {max_workers: 1, authors: ["@me", "github-actions[bot]"]}
+  sticky-fingers: {wait_minutes: 10}
+```
 
 ## The jobs of a box
 
@@ -308,7 +371,7 @@ CI on the default branch can fail without an open issue that says so, as when th
 | Open an issue | The repository has issues | Opens one as the user of `gh`, assigned to them, with the failed jobs and a link to the run. An aerosmith that [takes the issues](../../orca/automations/aerosmith/README.md#take-issues-from-github) of `@me` starts to fix it |
 | Leave it | Always | Nothing |
 
-**A workflow is red when a job failed on the default branch and has passed in no later run.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run that passed ends every failure before it. A job that never got a runner did not fail, and it does not show that an earlier failure is fixed either, so `dark-factory` then looks at the run before. It looks at the newest 30 runs that failed, and a failure behind 30 runs that only lacked runners is not asked about. While a run after the failure is not over, you are not asked and your answer waits, but the hour goes on.
+**A workflow is red when a job failed on the default branch and has passed in no later run.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run that passed ends every failure before it. A job that never got a runner did not fail, and it does not show that an earlier failure is fixed either, so `dark-factory` then looks at the run before. A job that was cancelled did not fail either when another job of the same run failed, because fail-fast cancels the others then. `dark-factory` looks at the newest 30 runs that failed, and a failure behind 30 runs that only lacked runners is not asked about. While a run after the failure is not over, you are not asked and your answer waits, but the hour goes on.
 
 You are not asked when an open issue already tells of it. It has to have changed since CI began to fail, and to be one of these:
 
@@ -326,6 +389,7 @@ Everything until the next run that passes is the same failure, also when more co
 2. Turn off the Automations of the stations, so that no job starts twice.
 3. Give each bot of the box one Automation that asks for work: its precheck is `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek`, and its agent runs the same command without `--peek` and does what it prints.
 4. Run `dark-factory resume <name>`.
+5. Run `dark-factory doctor`. It finds an Automation that is missing or still on.
 
 To go back, run `pause <name>`, wait as long as the longest `timeout` of its stations, which is 5 minutes when you set none, and then turn the Automations of the stations on again. A look at the stations that began before the pause can still write their records until it ends.
 
@@ -337,8 +401,8 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/current` | `install.sh` and `update`: a link to the folder of the installed version |
 | `~/.dark-factory/bin/dark-factory` | `install.sh` and `update`: a link to the command in that version |
 | `~/.local/bin/dark-factory` | `install.sh` and `update`: a link to the one above |
-| `~/.dark-factory/factories/<name>/config.yaml` | You |
-| `~/.dark-factory/state.json` | The server, after each answer: its version, when it last ran, the last right settings of each box, and whether it could read the repository |
+| `~/.dark-factory/config.yaml`, `~/.dark-factory/factories/<name>/config.yaml` | You. `factory add` writes the first version |
+| `~/.dark-factory/state.json` | The server, after each answer: its version, when it last ran, the last right settings of each box with their sources, and whether it could read the repository |
 | `~/.dark-factory/factories/<name>/jobs.json` | The server, each time a station answers or fails to: what it said. `job next`: that the bot was told of a late station |
 | `~/.dark-factory/factories/<name>/stuck.json` | The server: what [no station goes on with](#what-no-station-goes-on-with), for how long, and which items you answered |
 | `~/.dark-factory/factories/<name>/main_ci.json` | The server: the same for [CI that stays red](#ci-that-stays-red-on-the-default-branch) |
@@ -370,6 +434,8 @@ The code is in [Blood](https://github.com/anomalyco/blood), in one package for e
 
 `blood check` fails when a package uses one that its `package.blood` does not list. `src/commands/tests/packages_tests.blood` fails when a `package.blood` lists more than this table allows, when `core` or a station gets a file, a command, or a clock from its caller, and when `core` or `outside` names a station.
 
+Put a test in the `tests/` folder of its package, such as `src/core/tests/`. Blood does not read a `.blood` file outside these packages, and says nothing of it, so `test-dark-factory.sh` fails when there is one. It needs no Blood for that.
+
 You need the version of Blood that [`workspace.blood`](./workspace.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer. On macOS, the Command Line Tools of Xcode 16.3 or newer have it. The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
 
 ```bash
@@ -378,6 +444,7 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-server.sh         # serve, serve --supervise, and update
 ./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
+./apps/dark-factory/tests/test-doctor.sh         # doctor, with one thing after the other wrong
 ./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes two minutes
 ```
 

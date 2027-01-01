@@ -104,8 +104,12 @@ pub struct RunJob {
 
 priv fn RunJob.is_bad(j: RunJob) -> bool { j.conclusion != .Some("success") && j.conclusion != .Some("skipped") && j.conclusion != .Some("neutral") }
 
-/// Without those that passed in a newer run.
-pub fn failed_jobs(jobs: Vec<RunJob>, passed_since: Vec<str>) -> Vec<RunJob> { [j.clone() for j in jobs if j.is_bad() && !passed_since.contains(j.name)] }
+/// Without those that passed in a newer run. When a job failed on a runner, fail-fast may have cancelled the others, so those
+/// did not fail. When none did, a cancelled job counts, because it may have run out of time.
+pub fn failed_jobs(jobs: Vec<RunJob>, passed_since: Vec<str>) -> Vec<RunJob> {
+    let one_failed = jobs.any { j => j.runner != 0 && is_failure(j.conclusion) }
+    [j.clone() for j in jobs if j.is_bad() && !(one_failed && j.conclusion == .Some("cancelled")) && !passed_since.contains(j.name)]
+}
 
 /// Several jobs of a run can have one name, and then all of them have to pass.
 pub fn passed_jobs(jobs: Vec<RunJob>) -> Vec<str> {

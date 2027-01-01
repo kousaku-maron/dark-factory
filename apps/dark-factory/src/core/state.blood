@@ -10,10 +10,17 @@ pub enum Access {
     Other { why: str }
 }
 
+/// The texts of the two files that the settings of a box come from: the one with the sources, and its own.
+@derive(Eq, std.Json)
+pub struct SettingsTexts {
+    pub sources: str
+    pub config: str
+}
+
 @derive(std.Json)
 pub struct Factory {
     pub name: str
-    pub last_right_config: Option<str>
+    pub last_right: Option<SettingsTexts>
     pub access: Option<Access>
 }
 
@@ -29,17 +36,38 @@ pub fn State.parse(text: str) -> Option<State> {
     .Some(state)
 }
 
+/// The file with the sources, which all boxes share.
+pub struct SourcesFile {
+    pub path: str
+    /// Empty when there is no such file.
+    pub text: Result<str, Mistake>
+}
+
+pub fn SourcesFile.parse(file: SourcesFile) -> Vec<Source> fails { Mistake } {
+    match file.text {
+        .Ok(text) => sources_of(text)?,
+        .Err(mistake) => fail mistake.clone(),
+    }
+}
+
+pub fn SourcesFile.mistake(file: SourcesFile) -> Option<Mistake> {
+    let _ = file.parse() catch { mistake => return .Some(mistake) }
+    .None
+}
+
 pub struct ConfigFile {
     pub name: str
     pub path: str
     pub text: Result<str, Mistake>
+    pub sources: SourcesFile
 }
 
 pub struct InForce {
-    pub text: str
+    pub texts: SettingsTexts
     pub config: Config
 }
 
+/// `mistake` is one in the file of the box. SourcesFile.mistake() has the one in the other file.
 pub struct Reading {
     pub in_force: Option<InForce>
     pub access: Option<Access>
@@ -51,14 +79,22 @@ pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Rea
     let access: Option<Access> = .None
     if last is .Some(state) {
         for factory in state.factories {
-            if factory.name == file.name && factory.last_right_config is .Some(text) {
-                before = (try in_force(text, known)).ok()
+            if factory.name == file.name && factory.last_right is .Some(texts) {
+                before = (try in_force(texts, known)).ok()
                 access = factory.access.clone()
             }
         }
     }
+    // While the sources are wrong, the box goes on with the last right ones, and its own file can still change.
+    let sources = if file.sources.mistake().is_none() && file.sources.text is .Ok(text) {
+        text.clone()
+    } else if before is .Some(b) {
+        b.texts.sources.clone()
+    } else {
+        return Reading { in_force: .None, access, mistake: .None }
+    }
     let now: Result<InForce, Mistake> = match file.text {
-        .Ok(text) => try in_force(text, known),
+        .Ok(config) => try in_force(SettingsTexts { sources, config: config.clone() }, known),
         .Err(mistake) => .Err(mistake.clone()),
     }
     match now {
@@ -70,4 +106,6 @@ pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Rea
     }
 }
 
-priv fn in_force(text: str, known: [Traits]) -> InForce fails { Mistake } { InForce { config: Config.parse(text, known)?, text: text.clone() } }
+priv fn in_force(texts: SettingsTexts, known: [Traits]) -> InForce fails { Mistake } {
+    InForce { config: Config.parse(texts.config, known, sources_of(texts.sources)?)?, texts: texts.clone() }
+}
