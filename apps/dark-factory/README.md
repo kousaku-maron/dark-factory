@@ -79,7 +79,7 @@ With systemd:
 
 1. On WSL2, write `systemd=true` under `[boot]` in `/etc/wsl.conf`, and run `wsl --shutdown` in Windows.
 
-2. Write the service. Run this in a terminal where `gh`, `git`, `python3`, and `orca` work, because the server finds them on the `PATH` of that terminal:
+2. Write the service. Run this in a terminal where `gh`, `git`, `python3`, and `orca` work, and `codex` when a source is of the kind `notion`, because the server finds them on the `PATH` of that terminal:
 
    ```bash
    mkdir -p ~/.config/systemd/user
@@ -177,7 +177,7 @@ stations:
 | `every` under a station | How often the server asks it for its jobs. `1m` when you write none |
 | `timeout` under a station | How long the server waits for its answer. When you write none, `5m` for harvest, `2m` for aerosmith, and `1m` for the others |
 
-`every` and `timeout` take a whole number and `s`, `m`, or `h`, from `1s` to `24h`. The items `authors`, `max_workers`, `tickets`, and `reports`, and any other item under a station, [change nothing yet](#the-sources). Any other item at the top counts as a mistake.
+`every` and `timeout` take a whole number and `s`, `m`, or `h`, from `1s` to `24h`. The server reads the tickets in Notion that [`tickets`](#tickets-in-notion) names. The items `authors`, `max_workers`, and `reports`, and any other item under a station, [change nothing yet](#the-sources). Any other item at the top counts as a mistake.
 
 The server reads the file again every minute. **When the file has a mistake, the server goes on with the last right settings**, also after a restart, and `status` shows the file, the line, and what to write. A box that never had right settings does not run.
 
@@ -201,7 +201,7 @@ sources:
 |---|---|
 | `kind` | `github` or `notion` |
 | `connection` | One of the accounts that `gh` is logged in with (`gh auth status` lists them), or the name of the connection to Notion in Codex. When you leave it out for `github`, it is the account that `gh` uses now |
-| `every`, `timeout` | How often each repository is read through it, and how long one such read may take. When you write none, `1m` and `3m` for `github`, and `30m` and `5m` for `notion` |
+| `every`, `timeout` | How often each repository or database is read through it, and how long one such read may take. When you write none, `1m` and `3m` for `github`, and `30m` and `5m` for `notion` |
 
 A mistake in this file stops no box either: each goes on with the last right sources.
 
@@ -212,7 +212,7 @@ The server reads GitHub through the sources of the kind `github`, to see whether
 - When a read takes longer than `timeout`, what was read before stays, and `status` tells you to write a longer one. A large repository can need more than `3m`.
 - The server asks `gh` for the token of the account at each read, and writes it nowhere.
 
-**Nothing reads through a source of the kind `notion` yet.** To find [what is stuck](#what-no-station-goes-on-with), and to do what you choose then, `dark-factory` still asks GitHub with the account that `gh` uses now. The stations still read the settings in the home of their bot. You can already write the items for later. The server checks `authors`, `max_workers`, `tickets`, and `reports`, and passes all other items below a station on without a check. `dark-factory context my-app harvest` shows what it makes of them:
+To find [what is stuck](#what-no-station-goes-on-with), and to do what you choose then, `dark-factory` still asks GitHub with the account that `gh` uses now. The stations still read the settings in the home of their bot. You can already write the items below for later. The server checks `authors`, `max_workers`, `tickets`, and `reports`, and passes all other items below a station on without a check. `dark-factory context my-app harvest` shows what it makes of them:
 
 ```yaml
 authors: ["@me", "dependabot[bot]"]     # for each station that has none of its own
@@ -228,6 +228,21 @@ stations:
   aerosmith: {max_workers: 1, authors: ["@me", "github-actions[bot]"]}
   sticky-fingers: {wait_minutes: 10}
 ```
+
+### Tickets in Notion
+
+When `tickets` of a box names a source of the kind `notion`, the server reads that database and writes it to [`outside/tickets.json`](#what-is-on-the-pc) of the box. It needs Codex, logged in and with a connection to Notion. No AI runs for it, and the server never writes to Notion. No station uses the file yet.
+
+| Item under `tickets` | What it is |
+|---|---|
+| `database` | The ID of the data source, which Notion gives in the settings of the database, under its data sources. It is not the ID in the address of the page |
+| `view` | The address of a saved view of it. Then only the rows of this view are read. When you leave it out, all rows are |
+| `mapping` | Which column has the `title`, the `status` (of the type Status), the `assignee` (of the type Person), and the `urls`. You may leave out `assignee` and `urls` |
+
+- The database needs a property of the type "Last edited time", which may stay hidden. The server reads the text of a ticket again only when that time changed.
+- Boxes with the same source, database, and view share one read, also when their `mapping` differs.
+- Notion is read apart from GitHub, so a slow Notion does not hold up GitHub. Several databases are read one after the other.
+- **The file always has all rows.** When a read does not get them all, the file from before stays, and `status` shows the connection and what to do. The first read of a large database can take longer than `timeout`. The next one then goes on from there, or write a longer `timeout`.
 
 ## The jobs of a box
 
@@ -364,6 +379,8 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/factories/<name>/main_ci.json` | The server: the same for [CI that stays red](#ci-that-stays-red-on-the-default-branch) |
 | `~/.dark-factory/factories/<name>/outside/github.json` | The server, as often as the [source](#the-sources) says: every open pull request and issue of the repository, and those that closed within 14 days. No station uses it yet |
 | `~/.dark-factory/factories/<name>/outside/github_failed.json` | The server, when it could not read those: why. `github.json` then stays as it was, and `status` shows the reason. It is gone after the next read that works |
+| `~/.dark-factory/factories/<name>/outside/tickets.json` | The server, for a box with [tickets in Notion](#tickets-in-notion): every row of the database or view, with the text of its page. Delete `tickets` from the settings, and the server deletes the file |
+| `~/.dark-factory/factories/<name>/outside/tickets_failed.json` | The server, when it could not read those: why, as with `github_failed.json` |
 | `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about these two, and on which item |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
@@ -373,7 +390,7 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.config/systemd/user/dark-factory.service` | You, when you want it |
 
 - The server keeps in memory only when it asked which station, and asks them all after a start, so you can stop it at any time.
-- It opens no port. The server only reads from GitHub, through `gh`, and from Orca. `job next` closes a pull request or an issue, opens an issue, or runs CI again, only when you [chose](#what-no-station-goes-on-with) [that](#ci-that-stays-red-on-the-default-branch). In the homes of the bots, only the `jobs.py` of the stations writes.
+- It opens no port. The server only reads: from GitHub through `gh`, from Notion through `codex`, and from Orca. `job next` closes a pull request or an issue, opens an issue, or runs CI again, only when you [chose](#what-no-station-goes-on-with) [that](#ci-that-stays-red-on-the-default-branch). In the homes of the bots, only the `jobs.py` of the stations writes.
 
 To remove it all, stop the server. If you registered it, run `systemctl --user disable --now dark-factory` and delete `~/.config/systemd/user/dark-factory.service`. Then delete `~/.local/bin/dark-factory` and `~/.dark-factory`. That deletes the settings of every box.
 
@@ -384,7 +401,7 @@ The code is in [Blood](https://github.com/anomalyco/blood), in one package for e
 | Package | What it does | What it may use |
 |---|---|---|
 | `src/core/` | Decides. It touches no file, command, or clock, and names no station | Nothing but Blood's `yaml` |
-| `src/outside/` | Talks to files, the homes of the bots, `gh`, and `orca`. It names no station | `core` |
+| `src/outside/` | Talks to files, the homes of the bots, `gh`, `orca`, and the Python part that reads Notion. It names no station | `core` |
 | `src/stations/<name>/` | Says how one station differs from the others, such as how long it may take to answer | `core` |
 | `src/commands/` | Has the commands, and the only list of all stations, `stations.blood` | All of them |
 
@@ -402,11 +419,12 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
 ./apps/dark-factory/tests/test-doctor.sh         # doctor, with one thing after the other wrong
 ./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes two minutes
+./apps/dark-factory/tests/test-notion-read.sh    # what the server reads of Notion for the stations. Takes five minutes
 ```
 
 `setup.sh` is only for this. It puts the command in the same place as `install.sh` does, with a version such as `0.0.1-dev+1a2b3c4` that names the commit. `dark-factory update` changes back to the newest release.
 
-The tests use a temporary home and stand-ins for `gh`, `orca`, and the stations. `test-stuck.sh` and `test-github-read.sh` also need `jq`. Without Blood, as in the tests of every pull request, they check what they can, say `SKIPPED`, and pass. [`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) runs them with Blood when a pull request changes this folder.
+The tests use a temporary home and stand-ins for `gh`, `orca`, `codex`, and the stations. `test-stuck.sh`, `test-github-read.sh`, and `test-notion-read.sh` also need `jq`. Without Blood, as in the tests of every pull request, they check what they can, say `SKIPPED`, and pass. [`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) runs them with Blood when a pull request changes this folder.
 
 `DARK_FACTORY_HOME` names another folder than `~/.dark-factory`. Set it to try a change on a PC where the real server runs. `install.sh` then makes no link in `~/.local/bin`. `DARK_FACTORY_RELEASES` names another place than GitHub Releases for `install.sh` and `update`, such as `file:///tmp/releases`. It needs the same folders, `latest/download/` and `download/v<version>/`.
 

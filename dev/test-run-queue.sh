@@ -379,7 +379,7 @@ check "--shard, --parallel, and a costly part take one turn each" "1 1 1" \
   "$(turns "$REPO/dev/run-all.sh" --shard 1/1) $(turns "$REPO/dev/run-all.sh" --parallel) $(TEST_PART=1/4 turns "$REPO/$HEAVY")"
 # The tests of dark-factory do most of their work only where Blood is installed.
 mkdir -p "$REPO/apps/dark-factory/tests" "$SANDBOX/with-blood/.blood/toolchains"
-for t in test-stuck test-dark-factory test-github-read test-visit test-server; do
+for t in test-stuck test-dark-factory test-github-read test-notion-read test-visit test-server; do
   sed 's|/lib/system-bash|/../../../dev&|' "$REPO/$LIGHT_TEST" > "$REPO/apps/dark-factory/tests/$t.sh"
   chmod +x "$REPO/apps/dark-factory/tests/$t.sh"
   check "$t.sh takes a turn with Blood, and none without it" "1 1 " \
