@@ -46,7 +46,7 @@ test "a scan is told the jobs at work, the results, and the questions of its own
 
     let config = per_box_config("")?
     let context = config.context("my-app", config.assignments[0], "/m")
-    let call = CRAZY_DIAMOND.call(context, "/f/outside/github.json", w, true, AT_NOON)
+    let call = CRAZY_DIAMOND.call(context, "/f/outside/github.json", w, Notes { kept: [] }, true, AT_NOON)
     let shared = std.text.join([
         "{\"box\":\"my-app\",\"repository\":\"OWNER/my-app\",\"bot\":\"bot:abc\",\"memory\":\"/m\",\"source\":{\"kind\":\"github\",\"connection\":\"my-login\"},"
         "\"tickets\":null,\"reports\":null,\"settings\":{},\"outside\":{\"github\":{\"path\":\"/f/outside/github.json\"},\"tickets\":null},"

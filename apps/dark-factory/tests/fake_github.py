@@ -135,6 +135,15 @@ def give_token(world, argv):
     print(world["tokens"][login])
 
 
+def one_pull(asked):
+    pull = f"{asked['owner']}/{asked['name']}#{asked['number']}"
+    state = fake_world.answered(os.environ["WORLD"], f"state of {pull}", lambda world: world.get("state_of", {}).get(pull))
+    if state is None:
+        sys.exit("gh: Could not resolve to a PullRequest")
+    print(json.dumps({"number": int(asked["number"]), "title": "", "state": state, "is_draft": False, "is_fork": False, "sha": "x",
+                      "mergeable": "UNKNOWN", "review": None, "auto_merge": None, "reopened": {"nodes": []}}))
+
+
 def main(argv):
     line = " ".join(argv)
     world = json.loads(fake_world.answered(os.environ["WORLD"], line, json.dumps))
@@ -148,7 +157,9 @@ def main(argv):
     if login in world["hidden_from"]:
         sys.exit("gh: Not Found (HTTP 404)")
     if "rateLimit" not in line:  # what else the server asks finds nothing
-        if "graphql" in argv:
+        if "pullRequest(number:" in line:
+            one_pull(dict(a.split("=", 1) for a in argv if a.startswith(("owner=", "name=", "number="))))
+        elif "graphql" in argv:
             print('{"page": {"more": false, "cursor": null}, "nodes": []}')
         elif "/issues/" in line:
             print("open")
