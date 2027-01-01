@@ -4,7 +4,7 @@ import { AI, CARD_H, COLUMNS, FRAMES, FRAME_W, HEAD, MARGIN, PAD, PROGRAM, QUIET
 export const file = "orca/automations/harvest/assets/flow.svg";
 export const height = 736;
 export const title = "The flow of harvest";
-export const description = "The precheck, a program, reads the issues and pull requests on GitHub and the tickets on Notion every 15 minutes, links them, and compares them. When there is no difference, or you already know it, there is nothing to do. With fix_status set to auto for the cause, it writes the ticket's status without asking. A new difference goes to the agent, an AI, which looks for a ticket for issues and pull requests that have none. It asks you in Orca about the rest: fix it, link it, or leave it. ledger.py, a program, records your answer, and the next precheck writes the status you chose if the ticket is still as it was when harvest asked. With append_links set, it adds your links to the ticket's body. With hooks set, a hook skill, an AI, does other work, such as creating a ticket, when you choose it or on its own.";
+export const description = "The precheck, a program, reads the issues and pull requests on GitHub and the tickets, either on Notion or as GitHub issues, every 15 minutes, links them, and compares them. When there is no difference, or you already know it, there is nothing to do. With fix_status set to auto for the cause, it writes the ticket's status without asking. A new difference goes to the agent, an AI, which looks for a ticket for issues and pull requests that have none. It asks you in Orca about the rest: fix it, link it, or leave it. ledger.py, a program, records your answer, and the next precheck writes the status you chose if the ticket is still as it was when harvest asked. With append_links set, it adds your links to the ticket's body. With hooks set, a hook skill, an AI, does other work, such as creating a ticket, when you choose it or on its own.";
 
 export function draw(p) {
   const [left, main, side] = COLUMNS;
@@ -16,7 +16,7 @@ export function draw(p) {
   const personTop = bottom + 60;
 
   p.frame(FRAMES[0], top, FRAME_W, HEAD + CARD_H + PAD, "GitHub", "github");
-  p.frame(FRAMES[1], top, p.width - MARGIN - FRAMES[1], HEAD + CARD_H + PAD, "Notion", "notion");
+  p.frame(FRAMES[1], top, p.width - MARGIN - FRAMES[1], HEAD + CARD_H + PAD, "Notion or GitHub issues", "list-todo");
   p.frame(MARGIN, inside, wide, bottom - inside, "harvest", "bee");
   p.frame(MARGIN, personTop, wide, HEAD + heightOf(2) + PAD, "You", "user");
 
