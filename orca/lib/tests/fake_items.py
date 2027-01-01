@@ -10,18 +10,24 @@ file through Items.
 """
 import datetime
 import fcntl
+import itertools
 import json
 import os
 import signal
 import sys
 
 
-def _a_day_earlier(iso):
-    return (datetime.datetime.fromisoformat(iso) - datetime.timedelta(hours=24)).isoformat()
+_days = itertools.count(1)
 
 
 def a_day_passes(folder):
-    """Since the owner was told of what the *.json of this state folder have, and since an agent took it."""
+    """Since the owner was told of what the *.json of this state folder have, and since an agent took it. The clock
+    does not move, so each day is an hour longer than the one before: two reminders never name the same time."""
+    day = datetime.timedelta(hours=24 + next(_days))
+
+    def earlier(iso):
+        return (datetime.datetime.fromisoformat(iso) - day).isoformat()
+
     for name in os.listdir(folder):
         path = os.path.join(folder, name)
         if not name.endswith(".json"):
@@ -33,9 +39,9 @@ def a_day_passes(folder):
         told = [record for record in (content, *(content.get("questions") or {}).values())
                 if isinstance(record, dict) and isinstance(record.get("told"), dict)]
         for record in told:
-            record["told"]["at"] = _a_day_earlier(record["told"]["at"])
+            record["told"]["at"] = earlier(record["told"]["at"])
         if told and content.get("taken_at"):
-            content["taken_at"] = _a_day_earlier(content["taken_at"])
+            content["taken_at"] = earlier(content["taken_at"])
         if told:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(content, f)
