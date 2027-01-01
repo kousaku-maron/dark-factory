@@ -132,7 +132,7 @@ Problems:
 
 The time is since when the job is in this state. Jobs that ended are not in the list.
 
-The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan` in the home of the bot in charge, `~/.orca/bots/<name>/`, which it finds by the `id` in `bot.json`. When several boxes have the same station of the same bot, it asks once, and the answer goes to all of them. While all these boxes are paused, it adds `--look`, and then the station writes nothing.
+The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan` in the home of the bot in charge, `~/.orca/bots/<name>/`, which it finds by the `id` in `bot.json`. When several boxes have the same station of the same bot, it asks once, and the answer goes to all of them. Each box lists the jobs of its own repository. A job to tell you something about no pull request and no issue, as when the station stopped, is in all of them, whichever repository it names, and goes out once, through a box that is not paused. While all these boxes are paused, it adds `--look`, and then the station writes nothing.
 
 **When a station fails, `status` shows its reason, and none of its jobs start until it answers again.** The other stations go on.
 
@@ -180,7 +180,7 @@ You are not asked about a pull request that waits for its turn, is at work, or w
 
 It does not ask twice about the same state, also after you chose to leave it or closed the item. It asks again after a new commit, a new CI run that fails or is cancelled, a reopening, or when the station gives the issue up again. When it closed the item without doing anything and the same state is back, it asks after another hour.
 
-The server looks every 5 minutes. The hour counts only while every station of the box has answered in time and none has to tell its bot about a stop, because nobody can say otherwise what has no station. A paused box asks nothing and does nothing.
+The server looks every 5 minutes. The hour counts only while every station of the box has answered in time and none has to tell its bot about a stop, also one that names another repository, because nobody can say otherwise what has no station. A paused box asks nothing and does nothing.
 
 A station names what it gave up in `stuck` of its `scan`, with a `version` that changes when it gives the same thing up again, and takes it up again with `jobs.py retry <id>`. One without these two gives nothing up.
 

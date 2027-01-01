@@ -43,6 +43,10 @@ pub struct Job {
 /// A bot has the job, and its worker still has to ask machine_gate.py for room.
 pub fn Job.lacks_its_worker(j: Job) -> bool { j.state == .Running && j.needs_worker && j.reason.is_some() }
 
+/// Something to tell about no pull request and no issue. The station may have stopped for it, and then it leaves out its
+/// other jobs. A stop holds for all repositories of the station, whichever one the job names.
+pub fn Job.may_be_a_stop(j: Job) -> bool { j.action == "tell" && j.subject.pr.is_none() && j.subject.issue.is_none() }
+
 /// An issue that the station would work on by itself and gave up, while it is still open.
 @derive(Eq, std.Json)
 pub struct StuckIssue {
@@ -121,7 +125,7 @@ pub fn StationJobs.after(before: StationJobs, answer: Answer, repository: Reposi
             now.read_at_seconds = answer.read_at_seconds
             now.max_workers = scan.max_workers
             now.running = [j.id.clone() for j in scan.jobs if j.state == .Running && j.needs_worker].len().to_i64()
-            now.jobs = [j.clone() for j in scan.jobs if belongs_to(j.subject, repository)]
+            now.jobs = [j.clone() for j in scan.jobs if j.may_be_a_stop() || belongs_to(j.subject, repository)]
             now.stuck = [s.clone() for s in scan.stuck if belongs_to(s.subject, repository)]
             now.failure = .None
             now.timed_out = TimedOut.after(before.timed_out, .None, answer.read_at_seconds)
