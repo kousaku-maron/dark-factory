@@ -1,5 +1,5 @@
-"""What test-visit.sh checks with the built command about a station that the server calls for each box: the sample of
-dev/station-template/, which stands in for crazy-diamond, beside moody-blues, which is asked as all stations of today."""
+"""What test-visit.sh checks with the built command about a station that the server calls for each box: the sample station,
+which stands in for crazy-diamond, beside moody-blues, which is asked as all stations of today."""
 import json
 import os
 import pathlib
