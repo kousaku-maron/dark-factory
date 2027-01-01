@@ -176,8 +176,8 @@ def closed_by_worker(questions, repo, number):
 def _found_again(artifacts_dir, repo, number, sha, fixed, closed):
     """{fingerprint: fixed_before or asked_before} of the findings that the verification of that commit raises although it
     saw the fix, or is from after a worker closed the question. fixed is {fingerprint: the record that says it is fixed},
-    and closed is that of closed_by_worker."""
-    artifacts = list_pr_artifacts(artifacts_dir, repo, number) if fixed or closed else []
+    and closed is that of closed_by_worker. Without an artifacts_dir there is no verification, and so nothing."""
+    artifacts = list_pr_artifacts(artifacts_dir, repo, number) if artifacts_dir and (fixed or closed) else []
     artifact = next((a for a in artifacts if a["target_sha"] == sha), None)
     again = {}
     for fp in map(finding_fingerprint, artifact_findings(artifact)) if artifact else ():
