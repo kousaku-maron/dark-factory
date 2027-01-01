@@ -320,7 +320,7 @@ python3 scripts/harvest/precheck.py --home . --dry-run   # ずれを全部表示
 python3 scripts/harvest/precheck.py --home .             # baseline
 ```
 
-`--dry-run --config <file>` は、`config/automations/harvest.yaml` の代わりにその config を読む。試し運転の config と並べて、本番の config を試すときに使う。その中のパス（フックのスキルと `state_dir`）は、変わらず home の中を指す。`ledger.py` とエージェントは `config/automations/harvest.yaml` を読むので、`--config` を取るのはドライランだけ。
+`--dry-run --config <file>` は、`config/automations/harvest.yaml` の代わりにその config を読む。試し運転の config と並べて、本番の config を試すときに使う。その中のパス（フックのスキルと `state_dir`）は、変わらず home の中を指す。同梱の adapter は、チケットもその config で読む。自作の adapter に渡るのは `--home DIR <op>` だけなので、自分で home の config を読む adapter は、変わらず `config/automations/harvest.yaml` を読む。`ledger.py` とエージェントは `config/automations/harvest.yaml` を読むので、`--config` を取るのはドライランだけ。
 
 最初の本番の実行は、その時点のずれを全部「知らせ済み」として記録し、種類ごとの件数を表示し、誰も起こさない。それより後のずれだけがエージェントを起こす。
 

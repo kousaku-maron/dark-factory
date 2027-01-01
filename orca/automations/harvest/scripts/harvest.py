@@ -164,6 +164,7 @@ class Config:
     state_dir: str
     hooks: dict               # name -> Hook
     ignored_setters: tuple    # IgnoredSetter
+    path: str = ""            # the file load_config read it from
 
     @property
     def issue_tickets(self):
@@ -478,7 +479,7 @@ def load_config(home, path=None):
     except YamlError as e:
         raise ConfigError(f"{path}: {e}") from None
     try:
-        return parse_config(data, home)
+        return dataclasses.replace(parse_config(data, home), path=path)
     except ConfigError as e:
         raise ConfigError(f"{path}: {e}") from None
 
@@ -646,8 +647,10 @@ def adapter_command(home, cfg):
 
 
 def run_adapter(home, cfg, op, payload=None):
-    """Runs `<adapter> --home DIR <op>` with JSON on stdin; returns its JSON or raises AdapterError."""
-    cmd = adapter_command(home, cfg) + ["--home", home, op]
+    """Runs `<adapter> --home DIR <op>` with JSON on stdin; returns its JSON or raises AdapterError. A bundled adapter also
+    gets --config with the file cfg is from, which a dry run may have in place of the home's."""
+    config = ["--config", cfg.path] if cfg.adapter in BUNDLED_ADAPTERS else []
+    cmd = adapter_command(home, cfg) + ["--home", home, *config, op]
     try:
         p = subprocess.run(cmd, input=json.dumps(payload or {}), capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -678,6 +681,11 @@ def home_arg(argv):
         else:
             rest.append(a)
     return os.path.abspath(home), rest
+
+
+def config_arg(rest):
+    """Splits a leading --config FILE out of what home_arg left; returns (path or None, rest)."""
+    return (rest[1], rest[2:]) if rest[:1] == ["--config"] and len(rest) > 1 else (None, rest)
 
 
 def usage_exit(message):
