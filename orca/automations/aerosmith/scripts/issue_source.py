@@ -96,7 +96,7 @@ def _record(cfg, ledger, tid, issue, verdict, now):
         url = f"https://github.com/{cfg.repository}/issues/{issue['number']}"
         work_ledger.add_issue(ledger, tid, url, issue["title"], by_bot, now)
     ledger["tickets"][tid].update(active=take, title=issue["title"])
-    ledger["tasks"][tid]["title"] = issue["title"]
+    ledger["tasks"][tid].update(title=issue["title"], reopened_at=issues.reopened_at(issue))
 
 
 def _changed(cfg, ledger, was_active, verdicts):

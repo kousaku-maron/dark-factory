@@ -37,6 +37,8 @@ _REASONS = {
     issue_trust.UNASSIGNED: "設定した担当者にアサインされていない",
     issue_trust.PULL_OPEN: "開いた PR がある",
 }
+_REOPENED = "... on ReopenedEvent { createdAt }"
+_LAST_REOPENED = f"lastReopened: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) {{ nodes {{ {_REOPENED} }} }}"
 
 
 # ---------------------------------------------------------------- reads
@@ -75,8 +77,7 @@ class Repository:
 
     def reopened(self, number):
         return [e["createdAt"] for e in self._issue_list(
-            number, "timelineItems(first: 100, after: $after, itemTypes: [REOPENED_EVENT])",
-            "... on ReopenedEvent { createdAt }")]
+            number, "timelineItems(first: 100, after: $after, itemTypes: [REOPENED_EVENT])", _REOPENED)]
 
     def comment_heads(self, number):
         """Who wrote each comment, and when."""
@@ -107,13 +108,17 @@ class Repository:
         return repository
 
 
+def _nodes(page):
+    if page is None or page["nodes"] is None or None in page["nodes"]:
+        raise github.GhError("a list has parts that GitHub did not give")
+    return page["nodes"]
+
+
 def _all_pages(read_page):
     nodes, after = [], None
     while True:
         page = read_page(after)
-        if page is None or page["nodes"] is None or None in page["nodes"]:
-            raise github.GhError("a list has parts that GitHub did not give")
-        nodes += page["nodes"]
+        nodes += _nodes(page)
         if page["pageInfo"]["hasNextPage"] is False:
             return nodes
         if page["pageInfo"]["endCursor"] in (None, after):
@@ -129,9 +134,14 @@ def judged(repository, number, names, assignee, own=frozenset()):
         return [p for p in pulls if github.pr_number(p["url"]) not in own
                 or p["repository"]["nameWithOwner"].lower() != repository.full_name.lower()]
 
-    issue = repository.issue(number, issue_trust.ISSUE_FIELDS)
+    issue = repository.issue(number, f"{issue_trust.ISSUE_FIELDS} {_LAST_REOPENED}")
     return issue, issue_trust.judge(issue, of_others(repository.closers(number)), of_others(repository.mentions(number)),
                                     names, assignee)
+
+
+def reopened_at(issue):
+    """When the issue that `judged` gave was last opened again, or None."""
+    return next((event["createdAt"] for event in _nodes(issue["lastReopened"])), None)
 
 
 def own_pulls(repository, ledger, tid, viewer):
