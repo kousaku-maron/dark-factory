@@ -34,7 +34,7 @@ orca/automations/sticky-fingers/scripts/merge_question.py | The question about a
 orca/automations/sticky-fingers/README.md | Names the two answers as the owner sees them on the item. | マージする
 orca/automations/sticky-fingers/README.md | Names the two answers as the owner sees them on the item. | まだマージしない
 orca/automations/sticky-fingers/skills/sticky-fingers/SKILL.md | Names the answer that allows a merge, as the owner sees it on the item. | マージする
-apps/dark-factory/src/core/stuck_text.blood | The questions about what no station goes on with that the owner answers on an Orca item are Japanese, all kept in this one file.
+apps/dark-factory/src/core/stuck_text.blood | What the owner reads on an Orca item, about what no station goes on with and which station cannot work, is Japanese, all kept in this one file.
 orca/automations/*/settings.py | The labels Bot Config shows for the automation's settings are Japanese.
 orca/automations/moody-blues/prompts/*/review.json | The hint Bot Config shows for the review is Japanese.
 dev/automation-template/settings.py | The template of those labels is Japanese too.
