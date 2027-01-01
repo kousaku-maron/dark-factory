@@ -245,7 +245,8 @@ class Reading(unittest.TestCase):
         with self.serving():
             self.wait_for(self.file.exists)
             first = self.file.stat().st_mtime_ns
-            self.assertEqual(len([c for c in self.calls() if "pullRequests(states: [CLOSED, MERGED]" in c]), 3)
+            # All of them in 3 pages, and then what changed in the meantime.
+            self.assertEqual(len([c for c in self.calls() if "pullRequests(states: [CLOSED, MERGED]" in c]), 4)
             self.write_world([pull(1, "MERGED", updatedAt=ago(seconds=1)), *(pull(n, "MERGED", updatedAt=ago(days=1, minutes=n)) for n in range(2, 70))],
                              [issue(100, "CLOSED", updatedAt=ago(seconds=1))])
             self.wait_for(lambda: self.file.stat().st_mtime_ns > first, 120)
