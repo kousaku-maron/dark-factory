@@ -9,6 +9,8 @@ Usage: dark-factory COMMAND
   pause NAME                        hand out no job of a box, and only show the order it would choose
   resume NAME                       hand out the jobs of a box to its bots
   job next --bot ID [--peek]        give a bot the jobs that it may start now, or only show them (the bots run this)
+  job report JOB STATE --run N ...  say how a job goes: started, working, asking, done, or failed (the bots run this)
+  job show JOB                      show what is recorded about a job
   check                             read the config.yaml of each box and show what is wrong
   update [VERSION]                  change to the newest version, or to the one you name, such as 0.0.1
   version                           show the installed version
@@ -24,6 +26,8 @@ pub enum Order {
     Pause { name: str }
     Resume { name: str }
     JobNext { bot: Bot, peek: bool }
+    JobReport { report: ReportOrder }
+    JobShow { id: str }
     Check
     Update { version: Option<str> }
     Version
@@ -45,6 +49,8 @@ pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
     if first == "job" && (count == 4 || (count == 5 && args[4] == "--peek")) && args[1] == "next" && args[2] == "--bot" {
         return .JobNext { bot: Bot.parse(args[3])?, peek: count == 5 }
     }
+    if first == "job" && count >= 2 && args[1] == "report" { return .JobReport(ReportOrder.parse(args.slice(2, count))?) }
+    if first == "job" && count >= 2 && args[1] == "show" { return .JobShow(shown_job(args.slice(2, count))?) }
     if first == "status" && count <= 2 { return .Status(args.get_cloned(1)) }
     if first == "serve" && count == 2 && args[1] == "--supervise" { return .Supervise }
     if first == "serve" && count == 3 && args[1] == "--supervised" {

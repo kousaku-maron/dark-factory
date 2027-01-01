@@ -1,0 +1,115 @@
+/// The arguments of `job report` and `job show`.
+namespace dark_factory
+
+const OPTIONS: [str; 7] = ["--run", "--dispatch", "--inputs", "--item", "--why", "--result", "--note"]
+
+pub struct NoteFile {
+    pub kind: str
+    pub path: str
+}
+
+pub struct ReportOrder {
+    pub id: str
+    pub run: str
+    pub said: Said
+    pub result_path: Option<str>
+    pub notes: Vec<NoteFile>
+}
+
+/// `args` is what follows `job report`.
+pub fn ReportOrder.parse(args: Vec<str>) -> ReportOrder fails { BadValue } {
+    let id = job_id_of(args, "job report")?
+    let state = args.get_cloned(1) ?? ""
+    let allowed: Vec<str> = match state {
+        "started" => ["--run", "--dispatch"],
+        "working" => ["--run", "--inputs"],
+        "asking" => ["--run", "--item", "--inputs"],
+        "done" => ["--run", "--inputs", "--result", "--note"],
+        "failed" => ["--run", "--why", "--result"],
+        _ => fail BadValue { why: "job report takes started, working, asking, done, or failed after the job, and not \"$state\"" },
+    }
+    let given = given_in(args, state, allowed)?
+    let said = match state {
+        "started" => Said.Started(value_of(given, "--dispatch")),
+        "working" => Said.Working(if value_of(given, "--inputs").is_some() { inputs_of(given)? } else { [] }),
+        "asking" => Said.Asking { item: item_of(given)?, inputs: inputs_of(given)? },
+        "done" => Said.Done(inputs_of(given)?),
+        _ => Said.Failed(required(given, "--why")?),
+    }
+    ReportOrder { id, run: required(given, "--run")?, said, result_path: value_of(given, "--result"), notes: notes_of(given)? }
+}
+
+/// `args` is what follows `job show`.
+pub fn shown_job(args: Vec<str>) -> str fails { BadValue } {
+    let id = job_id_of(args, "job show")?
+    if args.len() > 1 { fail BadValue { why: "job show takes one job, and not also \"${args[1]}\"" } }
+    id
+}
+
+priv fn job_id_of(args: Vec<str>, command: str) -> str fails { BadValue } {
+    let id = args.get_cloned(0) ?? ""
+    if id.trim().is_empty() || id.starts_with("--") { fail BadValue { why: "$command takes the id of a job first" } }
+    id
+}
+
+priv struct Given {
+    name: str
+    value: str
+}
+
+priv fn given_in(args: Vec<str>, state: str, allowed: Vec<str>) -> Vec<Given> fails { BadValue } {
+    let given: Vec<Given> = []
+    let i = 2
+    while i < args.len() {
+        let name = args[i].clone()
+        if !is_option(name) { fail BadValue { why: "job report has no option \"$name\"" } }
+        if !allowed.contains(name) { fail BadValue { why: "\"$state\" takes no $name" } }
+        let value = args.get_cloned(i + 1) ?? ""
+        if value.trim().is_empty() || is_option(value) { fail BadValue { why: "$name has no value" } }
+        if name != "--note" && value_of(given, name).is_some() { fail BadValue { why: "$name is there twice" } }
+        given.push(Given { name, value })
+        i += 2
+    }
+    given
+}
+
+priv fn is_option(text: str) -> bool {
+    for o in OPTIONS { if o == text { return true } }
+    false
+}
+
+priv fn value_of(given: Vec<Given>, name: str) -> Option<str> {
+    for g in given { if g.name == name { return .Some(g.value.clone()) } }
+    .None
+}
+
+priv fn required(given: Vec<Given>, name: str) -> str fails { BadValue } {
+    let .Some(value) = value_of(given, name) else { fail BadValue { why: "$name is missing" } }
+    value
+}
+
+priv fn inputs_of(given: Vec<Given>) -> Vec<str> fails { BadValue } {
+    let inputs = [part.trim() for part in required(given, "--inputs")?.split(",")]
+    if inputs.contains("") { fail BadValue { why: "--inputs has an empty one: ids with a comma between them" } }
+    inputs
+}
+
+priv fn item_of(given: Vec<Given>) -> i64 fails { BadValue } {
+    let text = required(given, "--item")?
+    let item = std.num.parse_i64(text) ?? 0
+    if item <= 0 { fail BadValue { why: "--item takes the number of an item, and not \"$text\"" } }
+    item
+}
+
+priv fn notes_of(given: Vec<Given>) -> Vec<NoteFile> fails { BadValue } {
+    let notes: Vec<NoteFile> = []
+    for g in given {
+        if g.name != "--note" { continue }
+        let parts = std.text.splitn(g.value, "=", 2)
+        if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { fail BadValue { why: "--note takes KIND=FILE, and not \"${g.value}\"" } }
+        let kind = parts[0].clone()
+        if (notes.any { n => n.kind == kind }) { fail BadValue { why: "--note is there twice for $kind" } }
+        notes.push(NoteFile { kind, path: parts[1].clone() })
+    }
+    notes
+}
