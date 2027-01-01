@@ -12,9 +12,12 @@ pub struct Mistake {
     pub what: str
 }
 
-pub fn Mistake.text(m: Mistake, path: str) -> str {
+pub fn Mistake.text(m: Mistake, path: str) -> str { "${m.why(path)}." }
+
+/// The same without the full stop, for a longer sentence.
+pub fn Mistake.why(m: Mistake, path: str) -> str {
     let place = if m.at is .Some(at) { ":${at.line}:${at.column}" } else { "" }
-    "$path$place: ${m.what}."
+    "$path$place: ${m.what}"
 }
 
 struct SettingsText {
