@@ -176,6 +176,12 @@ def jobs_of(work, state):
             count, since = len(questions[key]), min(questions[key])
             jobs.append(worker_job(key, FIX, pr.head_sha, ASKING, f"{count} question{'s' * (count > 1)} to the owner",
                                    since))
+    listed = {j.id for j in jobs}
+    for pr in read.searched.prs:  # whoever holds a PR works on it, also when crazy-diamond has nothing to do there
+        hold = pr_holds.hold_on(pr.key, pr.head_ref, read.holds, now)
+        if hold and station_jobs.pr_job_id(STATION, FIX, pr.key) not in listed:
+            jobs.append(worker_job(pr.key, FIX, pr.head_sha, BLOCKED, owner_decides(pr.key, pr.head_ref),
+                                   hold["held_at"], head_ref=pr.head_ref))
     return [j for j in jobs if j.subject["repository"] in cfg.repositories]
 
 

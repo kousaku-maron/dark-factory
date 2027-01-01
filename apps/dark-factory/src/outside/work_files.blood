@@ -3,7 +3,7 @@ namespace dark_factory
 /// Of an attached file. The reader of std.json stops at about twice that, and work.json holds the file some levels deeper.
 const DEEPEST: u64 = 64
 
-priv fn Home.work_path(h: Home, name: str) -> str { "${h.box_folder(name)}/work.json" }
+fn Home.work_path(h: Home, name: str) -> str { "${h.box_folder(name)}/work.json" }
 
 pub fn Home.read_work(h: Home, name: str) -> Work needs { std.sys.Fs } fails { std.sys.IoError, CouldNot } {
     let path = h.work_path(name)
@@ -13,6 +13,26 @@ pub fn Home.read_work(h: Home, name: str) -> Work needs { std.sys.Fs } fails { s
         e => fail e,
     }
     Work.parse(text) catch { BadValue { why } => fail broken_work(path, why) }
+}
+
+/// Of the boxes with a station that is called for each box. The other stations keep their own record.
+fn Home.records_of(h: Home, boxes: Vec<BoxView>) -> Vec<BoxRecord> needs { std.sys.Fs } {
+    let records: Vec<BoxRecord> = []
+    for box in boxes {
+        if !(box.assignments.any { a => a.per_box }) { continue }
+        let work: Result<Work, Failure> = try { .Ok(h.read_work(box.name)?) } catch {
+            CouldNot { why } => .Err(failure_of(why)),
+            std.sys.IoError { kind, path } => .Err(Failure { why: "$path: ${kind.message()}", fix: "see why dark-factory cannot read it" }),
+        }
+        records.push(BoxRecord { box_name: box.name.clone(), work })
+    }
+    records
+}
+
+/// Of the text of a CouldNot, which may end with how to fix it.
+fn failure_of(why: str) -> Failure {
+    let parts = std.text.splitn(why, ".\nFix: ", 2)
+    Failure { why: parts[0].clone(), fix: parts.get_cloned(1) ?? "run `dark-factory check`" }
 }
 
 priv fn broken_work(path: str, why: str) -> CouldNot {

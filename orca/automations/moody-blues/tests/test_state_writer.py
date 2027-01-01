@@ -124,14 +124,15 @@ class Races(RaceCase):
     def test_ack_outlook_unreadable_does_not_overwrite_the_list_of_a_precheck(self):
         self.save("outlook_unreadable.json", {"since": LONG_AGO, "why": "w", "path": "p", "reported": False})
         self.pending(outlook_unreadable={"since": LONG_AGO})
-        self.race(("state.py", "ack-outlook-unreadable"), "pending.json", ("precheck.py", "--agent", "claude"))
+        self.race(("state.py", "ack-outlook-unreadable", "7"), "pending.json", ("precheck.py", "--agent", "claude"))
         self.assertEqual(self.saved("pending.json")["missing_skills"]["skills"], ["interrogate"])
 
     def test_a_precheck_does_not_undo_ack_outlook_unreadable(self):
         self.write_config(CONFIG + "crazy_diamond_outlook: state/outlook.json\n")
         self.save("outlook_unreadable.json", {"since": LONG_AGO, "why": "w", "path": "p", "reported": False})
-        self.race(("precheck.py",), "pending.json", ("state.py", "ack-outlook-unreadable"))
-        self.assertIs(self.saved("outlook_unreadable.json")["reported"], True)
+        self.race(("precheck.py",), "pending.json", ("state.py", "ack-outlook-unreadable", "7"))
+        found = self.saved("outlook_unreadable.json")
+        self.assertEqual((found["reported"], found["told"]["item"]), (True, 7))
         self.assertNotIn("outlook_unreadable", self.saved("pending.json"))
 
     def test_a_precheck_keeps_what_a_worker_and_the_agent_record(self):
@@ -183,7 +184,7 @@ class Waiting(RaceCase):
             for run, args in (
                     (state_command, ("next",)), (state_command, ("ack-stop", LONG_AGO, "7")),
                     (state_command, ("ack-columns", LONG_AGO, "7")), (state_command, ("recheck-columns",)),
-                    (state_command, ("ack-missing-skills", "7",)), (state_command, ("ack-outlook-unreadable",)),
+                    (state_command, ("ack-missing-skills", "7",)), (state_command, ("ack-outlook-unreadable", "7")),
                     (state_command, ("started", KEY, "--run", "r", "--dispatch", "d")),
                     (state_command, ("done", KEY, "--run", "r")),
                     (state_command, ("write-artifact", "--input-file", saved)),

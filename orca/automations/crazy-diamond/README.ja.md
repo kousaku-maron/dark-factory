@@ -612,6 +612,7 @@ python3 scripts/crazy-diamond/jobs.py --home . take <id>...  # この仕事の p
 - precheck の停止と、Notion の列の間違いも仕事になる。それだけを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` と `columns.json` を見る。質問を1日に1回もう一度知らせるのも仕事になる。ほかの仕事と一緒に渡したときは、後の実行まで残る。
 - 停止か列の間違いだけの `take` は GitHub を読まないので、precheck が GitHub のせいで止まっている間も使える。前の実行が残したイベントは、次の `take` まで `processing.json` で待つ。
 - オーナーの返事を待っていて、ほかに仕事のない PR は、`asking` の `fix` の仕事になる。そのため、基盤が同じ PR について重ねて聞くことはない。スクリプトが書く質問（verifier の指摘と返信について）も、エージェントが自分で書く質問（失敗した CI を再実行するかなど）も同じ。自分で書いた質問は、エージェントが `state.py asked` で記録する。この仕事は、オーナーが答えるか PR が閉じると終わる。エージェントが自分で書いた質問は、PR に新しいコミットが来たときも終わる。
+- hold 中で、ほかに `fix` の仕事がない PR は、`blocked` の `fix` の仕事になる。crazy-diamond に渡す変化がない PR と、`exclude` に当たる PR も同じ。これで基盤は、誰かがその PR で作業していると分かる。この仕事は hold と一緒に終わり、ほかの仕事を待たせない。
 - `automation-precheck.sh` が残すクラッシュの記録は、仕事にならない。`jobs.py` 自体がクラッシュすると、終了コード 1 で終わり、stderr に traceback が出る。
 
 ## pending.json

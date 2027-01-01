@@ -112,11 +112,11 @@ def is_wanted(pull, authors, viewer):
 def inputs_of(pull, snapshot):
     sha = pull["head"]["sha"]
     failed = dict.fromkeys(c["name"] for c in pull["checks"] if c["conclusion"] == "FAILURE")  # two workflows may have a check of the same name
-    inputs = [Input(f"ci:{sha[:7]}:{name}", "ci_failed", {"check": name}) for name in failed]
+    inputs = [Input(station.input_id("ci", sha[:7], name), "ci_failed", {"check": name}) for name in failed]
     findings = [f for n in snapshot.notes if (n.kind, n.pr, n.sha) == ("verification", pull["number"], sha)
                 for f in n.data.get("findings", [])]
     if any(f["severity"] == "blocking" for f in findings) or (findings and snapshot.settings.fix_suggestions):
-        inputs.append(Input(f"verification:{sha[:7]}", "verification", {"findings": findings}))
+        inputs.append(Input(station.input_id("verification", sha[:7]), "verification", {"findings": findings}))
     return inputs
 
 

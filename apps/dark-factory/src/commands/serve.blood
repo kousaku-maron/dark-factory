@@ -124,7 +124,9 @@ priv fn ask_when_due(home: Home, asks: std.sync.Channel<Ask>, answered: std.sync
         let now = (std.sys.Clock.now() / 1_000_000_000).to_i64()
         // The turn reads the same files and says what is wrong with them.
         let boxes: Vec<BoxView> = try { home.boxes_without_jobs(home.config_files()?, home.read_state()?) } catch { std.sys.IoError { .. } => [] }
-        for ask in due(boxes, asked, now) {
+        let asks_now = due(boxes, asked, now)
+        for ask in due_in_boxes(boxes, home.news(boxes), asked) { asks_now.push(ask.clone()) }
+        for ask in asks_now {
             asked.retain { a => !a.ask.is_same(ask) }
             asked.push(Asked { ask: ask.clone(), at_seconds: now, answered: false })
             let _ = asks.send(ask.clone())
@@ -139,9 +141,13 @@ priv fn ask_when_due(home: Home, asks: std.sync.Channel<Ask>, answered: std.sync
 priv fn answer_asks(home: Home, bots: str, asks: std.sync.Channel<Ask>, answered: std.sync.Channel<Ask>, saves: std.sync.Channel<bool>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     while true {
         let ask = asks.recv() catch { std.sync.ChannelClosed { .. } => return }
-        let answer = scan(bots, ask)
-        try { save_answer(home, answer)? } catch {
-            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the answer of ${ask.assignment.station.name}: $path: ${kind.message()}"),
+        if ask.assignment.per_box {
+            visit(home, bots, ask)
+        } else {
+            let answer = scan(bots, ask)
+            try { save_answer(home, answer)? } catch {
+                std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the answer of ${ask.assignment.station.name}: $path: ${kind.message()}"),
+            }
         }
         let _ = answered.send(move ask)
         let _ = saves.send(true)
