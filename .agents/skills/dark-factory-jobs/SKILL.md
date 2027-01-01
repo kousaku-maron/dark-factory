@@ -137,6 +137,7 @@ When a verdict changes, replay the path with the real commands before you trust 
 - **The seconds between the last `working` and the push.** `Write` takes both as one step. In the code, the server can take the run for lost and hand out the next one in between, and then two workers push. What is left is the push itself: it must be refused when the head of the pull request has moved. A reply has no such check, so it can come twice.
 - The item of a question. The worker makes the item first and reports `asking` with its number after that. When it dies in between, or gets a 3, the item is open and no record knows it, so an answer there reaches nobody. The job itself comes back. `OpenHasRecord` does not see this, because the model makes the item and the record in one step.
 - Whether an item that the owner answered is closed after a run handled the answer. In the model it waits for nobody from the answer on.
+- A `work.json` that cannot be read. In the model a command always knows who is at work. In the code, `Pass.pr_obstacle` then starts no job that changes a pull request of the repository of that box, from any station or box, until the file can be read.
 - An item that the owner closes without an answer. By the rule of `ReadItem`, its inputs go out again.
 - Time: 15 minutes to start, 10 minutes of grace, 10 minutes after `failed`, and the age at which an answer is too old. In the model each may pass at any moment.
 - What the owner chooses after 3 lost or failed runs.

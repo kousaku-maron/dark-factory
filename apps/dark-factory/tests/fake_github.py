@@ -105,6 +105,10 @@ def answer(world, thing, fields):
             value = world["by_id"].get(arguments["oid"])
         elif name == "isRequired":
             value = arguments["pullRequestNumber"] in thing["requiredBy"]
+        elif name in ("pullRequest", "issue"):
+            value = next((t for t in thing[f"{name}s"] if t["number"] == arguments["number"]), None)
+            if value is None:
+                sys.exit(f"gh: Could not resolve to {name} with the number of {arguments['number']}.")
         else:
             value = thing[name]
         if inner is not None and isinstance(value, list):
@@ -150,6 +154,8 @@ def main(argv):
     if "rateLimit" not in line:  # what else the server asks finds nothing
         if "graphql" in argv:
             print('{"page": {"more": false, "cursor": null}, "nodes": []}')
+        elif "/issues/" in line:
+            print("open")
         elif "actions/workflows" not in line:
             print('{"name": "main", "has_issues": true}' if "default_branch" in line else "OWNER/my-app")
         return

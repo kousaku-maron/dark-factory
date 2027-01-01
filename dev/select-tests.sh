@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Decides which entry points a change needs, for the test jobs in
-# .github/workflows/check.yml and for run-all.sh --changed. It prints GitHub
-# step outputs: the entry points each kind of job runs, and the shards its jobs
-# split them into, as run-all.sh --shard takes them:
+# .github/workflows/check.yml and main-macos.yml, and for run-all.sh --changed. It
+# prints GitHub step outputs: the entry points each kind of job runs, and the
+# shards its jobs split them into, as run-all.sh --shard takes them:
 #
 #   ubuntu_tests=<entry points>
 #   ubuntu_shards=["1/<n>",...]
@@ -38,9 +38,9 @@ set -euo pipefail
 #
 # A pull_request run checks out the merge commit, so HEAD^1..HEAD is what the
 # pull request changes, and --changed reads a pull request's paths too. Any
-# other event runs every entry point on ubuntu and on macOS, and a pull request
-# whose diff cannot be read runs every entry point on ubuntu and in the Bash 3.2
-# jobs.
+# other event selects every entry point for ubuntu, which check.yml runs, and for
+# macOS, which main-macos.yml runs. A pull request whose diff cannot be read runs
+# every entry point on ubuntu and in the Bash 3.2 jobs.
 #
 # A pull request runs dev/check-repo.sh and the tests of the components its
 # files belong to or that use its files (scope_of, and dev/lib/test-users.awk),
@@ -123,8 +123,9 @@ bot_tests_of_skill() {
 #                          what the entry point downloads itself when it is not
 #                          there, as on a developer's machine
 #
-# check.yml has a "Fetch" step for each. A new component gets Node, and a new test
-# that needs something else gets a line here.
+# check.yml has a "Fetch" step for each, and main-macos.yml for each that macOS
+# needs. A new component gets Node, and a new test that needs something else gets
+# a line here.
 needs_of() {
   case "$1" in
     dev/check-repo.sh | dev/test-check-repo.sh | orca/automations/tests/test-new-automation.sh) echo shellcheck ;;

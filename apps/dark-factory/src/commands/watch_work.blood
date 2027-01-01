@@ -1,0 +1,112 @@
+/// The part of the server that looks after the jobs that the bots have: it finds those that nobody will report any more, and
+/// writes down what the owner said to the questions.
+namespace dark_factory
+
+const LIVES_EVERY_TURNS: i64 = 5
+/// A pause that took this much longer than it should: the PC slept, and Orca has to find its workers again.
+const SLEPT: i64 = 5 * 60
+
+pub fn watch_work(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let signs: Vec<Sign> = []
+    let turn = 0
+    while true {
+        let now = seconds_of(std.sys.Clock.wall())
+        let boxes = boxes_with_work(home)
+        let has_asked = turn % LIVES_EVERY_TURNS == 0
+        if has_asked { signs = signs_after(signs, lives_in(boxes, now), now) }
+        for box in boxes {
+            // Only a new answer of Orca may say that a run is lost, because by now it can have found the worker again.
+            let news = News { signs: if has_asked { signs.clone() } else { [] }, items: items_of(box.work) }
+            let seen = box.work.clone()
+            if !seen.learn(news, now) { continue }
+            try { record_news(home, box.name, news, now)? } catch {
+                CouldNot { why } => say_of_work(box.name, why),
+                std.sys.IoError { kind, path } => say_of_work(box.name, "$path: ${kind.message()}"),
+            }
+        }
+        turn = turn + 1
+        let before = std.sys.Clock.wall().ns
+        std.sys.Clock.sleep(WATCH_PAUSE)
+        if std.sys.Clock.wall().ns - before - WATCH_PAUSE.ns >= SLEPT * 1_000_000_000 { signs = [] }
+    }
+}
+
+/// Reads the record again under the lock, because a bot may have reported while Orca was asked.
+pub fn record_news(home: Home, box_name: str, news: News, now_seconds: i64) needs { std.sys.Fs } fails { std.sys.IoError, CouldNot } {
+    let lock = home.lock()?
+    defer lock.release()
+    let work = home.read_work(box_name)?
+    if work.learn(news, now_seconds) { home.write_work(box_name, work)? }
+}
+
+priv fn say_of_work(box_name: str, why: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("dark-factory: the work of $box_name: $why") }
+
+priv fn boxes_with_work(home: Home) -> Vec<BoxWork> needs { std.sys.Stdio, std.sys.Fs } {
+    let boxes: Vec<BoxWork> = []
+    let files: Vec<ConfigFile> = try { home.config_files()? } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("dark-factory: the work of the boxes: $path: ${kind.message()}")
+            return []
+        }
+    }
+    for file in files {
+        try { boxes.push(BoxWork { name: file.name.clone(), work: home.read_work(file.name)? }) } catch {
+            CouldNot { why } => say_of_work(file.name, why),
+            std.sys.IoError { kind, path } => say_of_work(file.name, "$path: ${kind.message()}"),
+        }
+    }
+    boxes
+}
+
+/// Asks Orca once about each worker, and once about the chats of each bot.
+priv fn lives_in(boxes: Vec<BoxWork>, now_seconds: i64) -> Vec<(str, Life)> needs { std.sys.Stdio, std.sys.Process } {
+    let lives: Vec<(str, Life)> = []
+    let workers: Map<str, Life> = Map.new()
+    let chats: Map<str, Option<Vec<Chat>>> = Map.new()
+    for box in boxes {
+        for r in box.work.runs {
+            if !(r.state is .Working(_)) { continue }
+            let life = Life.Unknown
+            if r.dispatch is .Some(dispatch) {
+                if !workers.contains(dispatch) { workers.insert(dispatch.clone(), worker_or_unknown(dispatch)) }
+                life = workers.lookup(dispatch) ?? .Unknown
+            } else if r.chat.is_some() {
+                if !chats.contains(r.bot) { chats.insert(r.bot.clone(), chats_if_known(r.bot)) }
+                if chats.lookup(r.bot) is .Some(.Some(known)) { life = r.life_in(known, now_seconds) }
+            }
+            lives.push((r.run.clone(), life))
+        }
+    }
+    lives
+}
+
+priv fn worker_or_unknown(dispatch: str) -> Life needs { std.sys.Stdio, std.sys.Process } {
+    life_of_worker(dispatch) catch {
+        NoOrca { why, .. } => {
+            std.sys.Stdio.eprintln("dark-factory: the worker $dispatch: $why")
+            .Unknown
+        }
+    }
+}
+
+/// .None when Orca gave no answer.
+priv fn chats_if_known(bot: str) -> Option<Vec<Chat>> needs { std.sys.Stdio, std.sys.Process } {
+    let chats = chats_of(bot) catch {
+        NoOrca { why, .. } => {
+            std.sys.Stdio.eprintln("dark-factory: the chats of $bot: $why")
+            return .None
+        }
+    }
+    .Some(chats)
+}
+
+priv fn items_of(work: Work) -> Vec<ItemNews> needs { std.sys.Stdio, std.sys.Process } {
+    let items: Vec<ItemNews> = []
+    for q in work.questions {
+        try {
+            let item = show_item(q.item)?
+            items.push(ItemNews { item: q.item, is_open: item.is_open, said: said_below_question(item.events) })
+        } catch { NoOrca { why, .. } => std.sys.Stdio.eprintln("dark-factory: the item ${q.item}: $why") }
+    }
+    items
+}

@@ -1,0 +1,40 @@
+name: main-hourly
+
+# Starts check.yml, which runs every test on Ubuntu, once an hour when main's head
+# has no run of it yet, so the merges of an hour share one run.
+#
+# It is a workflow of its own that starts check.yml, and not a schedule in
+# check.yml, because an hour with nothing to test must leave no run of check.yml.
+# Such a run would be successful, and dark-factory
+# (apps/dark-factory/src/core/main_ci.blood) and main-alert.sh take a successful
+# run to mean that main passed.
+on:
+  # GitHub delays and drops scheduled runs most at minute 0. The next hour makes up
+  # for a run that it dropped.
+  schedule:
+    - cron: "17 * * * *"
+
+permissions: {}
+
+# Two at once could both start the tests on the same commit.
+concurrency:
+  group: main-hourly
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: Start the tests on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to list check.yml's runs and start one
+      contents: read # to check out the script and read main's head
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: .github/scripts/main-hourly.sh

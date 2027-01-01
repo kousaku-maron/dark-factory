@@ -1,0 +1,121 @@
+name: main-macos
+
+# Runs every test on macOS, on main, once a day. macOS has a workflow of its own,
+# apart from check.yml, because main-alert.sh takes a run that passes as the end
+# of the failures before it: with both in one, a run that passes on Ubuntu alone
+# would end a failure of macOS, and the range of commits in the issue would start
+# after the change that broke it.
+on:
+  # Every day at 03:30 JST. GitHub may drop a run, and then the next day's has
+  # the same commits and more.
+  schedule:
+    - cron: "30 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time per branch, because GitHub has few macOS runners free.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# A step named "Fetch ..." downloads what the job needs, as in check.yml.
+jobs:
+  select:
+    name: Select tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos_tests: ${{ steps.select.outputs.macos_tests }}
+      macos_shards: ${{ steps.select.outputs.macos_shards }}
+    steps:
+      - name: Fetch the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Choose the tests
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          ./dev/select-tests.sh --event "$EVENT" | tee -a "$GITHUB_OUTPUT"
+
+  test-macos:
+    name: test (macos-latest, ${{ matrix.shard }})
+    needs: select
+    if: needs.select.outputs.macos_shards != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.select.outputs.macos_shards) }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Choose what to fetch
+        id: plan
+        env:
+          SHARD: ${{ matrix.shard }}
+          TESTS: ${{ needs.select.outputs.macos_tests }}
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086 # entry points hold no spaces
+          ./dev/select-tests.sh --needs "$SHARD" $TESTS | tee -a "$GITHUB_OUTPUT"
+      - name: Fetch ShellCheck
+        if: contains(steps.plan.outputs.needs, 'shellcheck')
+        run: .github/scripts/install-shellcheck.sh
+      - name: Fetch Node.js
+        if: contains(steps.plan.outputs.needs, 'node')
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Fetch the bot-network packages
+        if: contains(steps.plan.outputs.needs, 'bot-network')
+        run: node apps/bot-network/tests/install-packages.ts
+      - name: Fetch gitleaks
+        if: contains(steps.plan.outputs.needs, 'gitleaks')
+        run: .github/scripts/install-gitleaks.sh .cache/gitleaks
+      - name: Run the tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          TESTS: ${{ needs.select.outputs.macos_tests }}
+        run: |
+          # shellcheck disable=SC2086 # entry points hold no spaces
+          ./dev/run-all.sh --shard "$SHARD" $TESTS
+
+  main-alert:
+    name: main alert
+    needs: [select, test-macos]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # to open and comment on the alert issues
+      actions: read # to read the runs that passed, and which shards got a runner
+    # The group of main-alert in check.yml, which says why there is one.
+    concurrency:
+      group: main-alert
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Fetch the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RESULTS: select=${{ needs.select.result }} test-macos=${{ needs.test-macos.result }}
+          TESTS_WORKFLOW: main-macos.yml
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          ISSUES_PER_HOUR: ${{ vars.CI_ISSUES_PER_HOUR }}
+          ISSUES_PER_DAY: ${{ vars.CI_ISSUES_PER_DAY }}
+        run: .github/scripts/main-alert.sh
