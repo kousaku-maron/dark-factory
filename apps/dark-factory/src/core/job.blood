@@ -244,6 +244,8 @@ pub struct BoxView {
     pub repository: Option<Repository> = .None
     pub assignments: Vec<Assignment>
     pub stations: Vec<StationJobs>
+    /// Those of its repository whose time is not over.
+    pub holds: Vec<Hold> = []
 }
 
 pub fn BoxView.of(name: str, paused: bool, config: Option<Config>, saved: Option<BoxJobs>) -> BoxView {

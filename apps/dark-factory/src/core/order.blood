@@ -8,6 +8,8 @@ Usage: dark-factory COMMAND
   status [NAME]                     show how the server and the boxes go, and how to fix what is wrong
   pause NAME                        hand out no job of a box, and only show the order it would choose
   resume NAME                       hand out the jobs of a box to its bots
+  hold OWNER/REPO PR --for TIME     hand out no new job that changes a pull request, for a time such as 90m, up to 24h
+  release OWNER/REPO PR             end a hold before its time is over
   context NAME STATION              show as JSON what the settings of a box say to a station (the stations read this)
   job next --bot ID [--peek]        give a bot the jobs that it may start now, or only show them (the bots run this)
   job report JOB STATE --run N ...  say how a job goes: started, working, asking, done, or failed (the bots run this)
@@ -27,6 +29,8 @@ pub enum Order {
     Status { name: Option<str> }
     Pause { name: str }
     Resume { name: str }
+    Hold { repository: Repository, pr: i64, for_seconds: i64 }
+    Release { repository: Repository, pr: i64 }
     JobNext { bot: Bot, peek: bool }
     Context { box_name: str, station: str }
     JobReport { report: ReportOrder }
@@ -50,6 +54,10 @@ pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
     if first == "factory" && count == 3 && args[1] == "remove" { return .FactoryRemove(args[2].clone()) }
     if first == "pause" && count == 2 { return .Pause(args[1].clone()) }
     if first == "resume" && count == 2 { return .Resume(args[1].clone()) }
+    if first == "hold" && count == 5 && args[3] == "--for" {
+        return .Hold { repository: Repository.parse(args[1])?, pr: pull_number(args[2])?, for_seconds: seconds_of_text(args[4])? }
+    }
+    if first == "release" && count == 3 { return .Release { repository: Repository.parse(args[1])?, pr: pull_number(args[2])? } }
     if first == "job" && (count == 4 || (count == 5 && args[4] == "--peek")) && args[1] == "next" && args[2] == "--bot" {
         return .JobNext { bot: Bot.parse(args[3])?, peek: count == 5 }
     }
@@ -74,6 +82,12 @@ pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
         }
     }
     fail BadValue { why: if count == 0 { "a command is missing" } else { "there is no command \"${std.text.join(args, " ")}\"" } }
+}
+
+priv fn pull_number(text: str) -> i64 fails { BadValue } {
+    let number = std.num.parse_i64(if text.starts_with("#") { text[1..text.len()].clone() } else { text.clone() }) ?? 0
+    if number <= 0 { fail BadValue { why: "\"$text\" is not the number of a pull request. Write it as 41 or #41" } }
+    number
 }
 
 /// As the releases are numbered: three numbers with dots between them.

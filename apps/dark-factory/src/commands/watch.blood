@@ -8,7 +8,7 @@ pub fn watch_boxes(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Proces
     while true {
         try {
             for file in home.config_files()? {
-                let boxes = home.boxes(home.config_files()?, home.read_state()?)
+                let boxes = home.boxes(home.config_files()?, home.read_state()?)?
                 for box in boxes {
                     if box.name != file.name || box.paused { continue }
                     if box.repository is .Some(repository) {
@@ -16,7 +16,10 @@ pub fn watch_boxes(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Proces
                     }
                 }
             }
-        } catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is stuck: $path: ${kind.message()}") }
+        } catch {
+            CouldNot { why } => std.sys.Stdio.eprintln("dark-factory: $why"),
+            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is stuck: $path: ${kind.message()}"),
+        }
         std.sys.Clock.sleep(WATCH_PAUSE)
     }
 }
