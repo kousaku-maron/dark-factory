@@ -6,7 +6,8 @@ set -euo pipefail
 # --shard together run each part once, with TEST_PART set for an entry point
 # that splits, and a failure fails the run or the shard and names it. --changed
 # runs what dev/select-tests.sh --branch picks. --changed and --parallel run at
-# most one entry point per two CPUs at once.
+# most one entry point per two CPUs at once. Every test that needs Blood has the
+# line by which run-all.sh knows it.
 #
 #   ./dev/test-run-all.sh
 
@@ -17,7 +18,7 @@ SANDBOX="$(mktemp -d)"
 trap 'rm -rf "$SANDBOX"' EXIT
 export HOME="$SANDBOX/home"
 mkdir -p "$HOME"
-# dev/test-run-queue.sh tests the wait for a turn.
+# dev/test-run-queue.sh tests when run-all.sh starts on a busy machine.
 export DARK_FACTORY_GATE=off
 export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com \
   GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
@@ -45,6 +46,13 @@ for n in 1 3 8; do
   check "$n shards hold every part once" "$parts $parts" \
     "$(printf '%s' "$planned" | grep -c . | tr -d ' ') $(printf '%s' "$planned" | LC_ALL=C sort -u | grep -c . | tr -d ' ')"
 done
+
+# run-all.sh finds the tests that need Blood by the line that says where it is.
+# The brackets keep this file from being one of them.
+check "every test that skips work without Blood has a line BLOOD=" "" \
+  "$(cd "$ROOT" && for t in $(./dev/run-all.sh --list); do
+    if grep -q 'there is no[ ]Blood' "$t" && ! grep -q '^BLOOD=' "$t"; then echo "$t"; fi
+  done)"
 
 # A sandbox repository whose entry points stand in for the real ones: each
 # reads all of its stdin, which must not be run-all.sh's list, appends its own
