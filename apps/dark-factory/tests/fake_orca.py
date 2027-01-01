@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stand-in for `orca bot item`: the items of one bot, in the shape Orca prints them."""
+"""A stand-in for `orca bot item`, `orca bot chats`, and `orca orchestration worker-show`, in the shape Orca prints them."""
 import json
 import os
 import sys
@@ -48,13 +48,32 @@ def act(world, command, args):
     return {}
 
 
+def act_on_lives(world, command, args):
+    given = flags(args)
+    if command == "chats":
+        assert "--all" in given, args
+        return {"bot": given["--bot"][0], "chats": world["chats"].get(given["--bot"][0], [])}
+    assert command == "worker-show", command
+    return world["dispatches"].get(given["--dispatch"][0])
+
+
+def refuse(code, message):
+    print(json.dumps({"ok": False, "error": {"code": code, "message": message}}))
+    sys.exit(1)
+
+
 def main(argv):
-    assert argv[:2] == ["bot", "item"] and argv[-1] == "--json", argv
+    assert argv[-1] == "--json", argv
+    is_item = argv[:2] == ["bot", "item"]
+    assert is_item or argv[:2] in (["bot", "chats"], ["orchestration", "worker-show"]), argv
+    command, *args = argv[2 if is_item else 1:-1]
     with open(os.environ["WORLD"]) as file:
         if json.load(file)["orca_is_down"]:
-            print(json.dumps({"ok": False, "error": {"code": "runtime_unavailable", "message": "Orca does not run"}}))
-            sys.exit(1)
-    result = fake_world.answered(os.environ["WORLD"], f"orca {' '.join(argv[2:-1])}", lambda world: act(world, argv[2], argv[3:-1]))
+            refuse("runtime_unavailable", "Orca does not run")
+    result = fake_world.answered(os.environ["WORLD"], f"orca {' '.join([command, *args])}",
+                                 lambda world: (act if is_item else act_on_lives)(world, command, args))
+    if result is None:
+        refuse("dispatch_not_found", "There is no such dispatch")
     print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
 
 

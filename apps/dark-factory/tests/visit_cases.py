@@ -32,11 +32,11 @@ sys.exit(code)
 """
 
 
-def run_of(pr, run, *inputs, state="working", **changes):
+def run_of(pr, run, *inputs, state=None, **changes):
     now = int(time.time())
     return {"id": f"{JOB}{pr}", "run": run, "station": "crazy-diamond", "bot": "bot:abc", "subject": {"repository": "OWNER/my-app", "pr": pr},
             "needs_worker": True, "pr_access": "changes", "handed_at_seconds": now, "started_at_seconds": now, "chat": None, "dispatch": None,
-            "inputs": list(inputs), "tried": list(inputs), "failures": 0, "before": [], "state": state, **changes}
+            "inputs": list(inputs), "tried": list(inputs), "failures": 0, "before": [], "state": state or {"working": {"heard_at_seconds": now}}, **changes}
 
 
 def done(*inputs):
@@ -134,9 +134,13 @@ class Visits(StationBox):
         self.assertFalse(self.work.exists())
 
     def test_a_result_is_given_to_one_scan_and_goes(self):
-        question = {"id": f"{JOB}41", "run": "r0", "item": 88, "subject": {"pr": 41}, "inputs": ["ci:sha41:test"]}
+        question = {"id": f"{JOB}41", "run": "r0", "item": 88, "subject": {"pr": 41}, "inputs": ["ci:sha41:test"],
+                    "is_open": True, "said": []}
         self.record(run_of(41, "r1", "ci:sha41:test", state=done("ci:sha41:test")), run_of(42, "r2", "ci:sha42:test"),
                     questions=[question, dict(question, id=f"{JOB}42", item=89)])
+        with fake_world.changing(self.world_path) as world:
+            world["items"] = {str(n): {"item": {"number": n, "title": "?", "closedAt": None}, "events": [
+                {"id": "e1", "kind": "made", "actor": {"kind": "bot"}, "data": None}]} for n in (88, 89)}
         self.serve_until(lambda: self.recorded() == (["r2"], [89]) and self.visits("publish"))
         first = self.visits("scan")[0]
         self.assertEqual(first["finished"], [{"id": f"{JOB}41", "run": "r1", "state": "done", "inputs": ["ci:sha41:test"], "result": {"n": 1}}])

@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import signal
+import subprocess
 import sys
 
 
@@ -37,6 +38,8 @@ def answered(path, call, act):
             if "changes" in hook:
                 kind, number, fields = hook["changes"]
                 next(x for x in world["github"]["repository"][kind] if x["number"] == number).update(fields)
+    if hook and "runs" in hook:
+        subprocess.run(hook["runs"], check=True)
     if hook and hook.get("kill"):
         os.kill(os.getppid(), signal.SIGKILL)
         sys.exit(1)

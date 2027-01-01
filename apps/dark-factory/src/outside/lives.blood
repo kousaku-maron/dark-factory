@@ -1,0 +1,31 @@
+/// What Orca knows of the workers and the chats of the bots.
+namespace dark_factory
+
+@derive(std.Json)
+priv struct WorkerShown { result: WorkerState }
+
+@derive(std.Json)
+priv struct Chats { chats: Vec<Chat> }
+
+@derive(std.Json)
+priv struct ChatsShown { result: Chats }
+
+pub fn life_of_worker(dispatch: str) -> Life needs { std.sys.Process } fails { NoOrca } {
+    let what = "orca orchestration worker-show"
+    let text = orca_says(what, ["orchestration", "worker-show", "--dispatch", dispatch.clone()]) catch {
+        NoOrca { code, .. } if code == .Some("dispatch_not_found") => return .Ended,
+        e => fail e,
+    }
+    let shown = std.json.decode<WorkerShown>(text) catch { bad => fail NoOrca { why: "$what: ${bad.format()}" } }
+    shown.result.life()
+}
+
+/// Also the closed ones.
+pub fn chats_of(bot: str) -> Vec<Chat> needs { std.sys.Process } fails { NoOrca } {
+    // Orca knows the ID without the "bot:".
+    let id = if bot.starts_with("bot:") { bot[4..bot.len()].clone() } else { bot.clone() }
+    let what = "orca bot chats"
+    let text = orca_says(what, ["bot", "chats", "--bot", id, "--all"])?
+    let shown = std.json.decode<ChatsShown>(text) catch { bad => fail NoOrca { why: "$what: ${bad.format()}" } }
+    shown.result.chats
+}
