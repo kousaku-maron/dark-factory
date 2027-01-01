@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import time
 import unittest
 
 BUILT = os.environ["DARK_FACTORY_BUILT"]
+ROOT = os.path.abspath(f"{os.path.dirname(__file__)}/../../..")
 STATIONS = ("aerosmith", "harvest")
 GH = """
 import os, sys
@@ -28,6 +30,9 @@ print('{"cost": 1, "page": {"more": false, "cursor": null}, "nodes": [%s]}' % ab
 """
 ORCA = """
 import json, os, sys
+if sys.argv[1:] == ["bot", "list", "--json"]:
+    print(json.dumps({"ok": True, "result": {"bots": [{"id": "abc", "name": "A bot"}]}}))
+    sys.exit()
 assert sys.argv[1:] == ["automations", "list", "--json"], sys.argv
 with open(os.environ["FAKES"] + "/automations.json") as file:
     automations = json.load(file)
@@ -36,6 +41,11 @@ if automations is None:
     sys.exit(1)
 print(json.dumps({"id": "1", "ok": True, "result": {"automations": automations, "items": []}}))
 """
+# As the install.sh of each Automation calls the installer.
+INSTALL = """#!/bin/sh
+here="$(cd "$(dirname "$0")" && pwd)"
+exec python3 "$here/../../lib/install.py" automation "$here" "$@"
+"""
 
 
 def write(path, text, mode=0o644):
@@ -43,6 +53,10 @@ def write(path, text, mode=0o644):
     with open(path, "w") as file:
         file.write(text)
     os.chmod(path, mode)
+
+
+def delete(path):
+    os.unlink(path) if os.path.islink(path) else shutil.rmtree(path)
 
 
 def automation(number, precheck, prompt="", enabled=True, bot="abc"):
@@ -63,11 +77,12 @@ class Doctor(unittest.TestCase):
         self.install("1")
         write(f"{self.bot}/bot.json", '{"id": "abc", "name": "A bot"}')
         for station in STATIONS:
-            write(f"{self.checkout}/{station}/scripts/jobs.py", "")
-            write(f"{self.checkout}/{station}/SKILL.md", "")
+            source = f"{self.checkout}/orca/automations/{station}"
+            write(f"{source}/scripts/jobs.py", "")
+            write(f"{source}/skills/{station}/SKILL.md", f"---\nname: {station}\n---\n")
             os.makedirs(f"{self.bot}/scripts", exist_ok=True)
-            os.symlink(f"{self.checkout}/{station}/scripts", f"{self.bot}/scripts/{station}")
-            write(self.skill(station), f"---\nname: {station}\n---\n\nRead `{self.checkout}/{station}/SKILL.md` and follow it.\n")
+            os.symlink(f"{source}/scripts", f"{self.bot}/scripts/{station}")
+            write(self.skill(station), f"---\nname: {station}\n---\n\nRead `{source}/skills/{station}/SKILL.md` and follow it.\n")
         self.program = f"{self.home}/bin/dark-factory"
         self.getting = automation(1, f"/bin/sh -c 'exec \"{self.program}\" job next --bot bot:abc --peek'")
         self.old = automation(2, f"{self.bot}/scripts/harvest/automation-precheck.sh {self.bot}", "/harvest")
@@ -195,7 +210,8 @@ class Doctor(unittest.TestCase):
 
     def test_the_home_of_the_bot(self):
         self.serve()
-        os.rename(f"{self.checkout}/harvest/scripts", f"{self.checkout}/moved")
+        source = f"{self.checkout}/orca/automations/harvest"
+        os.rename(f"{source}/scripts", f"{source}/moved")
         script = self.finds("script_link_broken")[0]
         self.about(script, ["harvest"])
         self.assertIn(f"delete '{self.bot}/scripts/harvest'. Then ", script["fix"])
@@ -203,8 +219,8 @@ class Doctor(unittest.TestCase):
         script = self.finds("script_missing")[0]
         self.about(script, ["harvest"])
         self.assertIn(f"orca/automations/harvest/install.sh '{self.bot}' --bot 'A bot' ", script["fix"])
-        os.symlink(f"{self.checkout}/moved", f"{self.bot}/scripts/harvest")
-        os.unlink(f"{self.checkout}/harvest/SKILL.md")
+        os.symlink(f"{source}/moved", f"{self.bot}/scripts/harvest")
+        os.unlink(f"{source}/skills/harvest/SKILL.md")
         skill = self.finds("skill_link_broken")[0]
         self.about(skill, ["harvest"])
         self.assertIn(f"delete '{self.bot}/skills/harvest'. Then ", skill["fix"])
@@ -213,6 +229,51 @@ class Doctor(unittest.TestCase):
         self.config("OWNER/my-app", bot="bot:nobody")
         problem = self.finds("bot_missing")[0]
         self.about(problem, list(STATIONS), "bot:nobody")
+
+    def move_the_checkout(self, name):
+        os.rename(self.checkout, f"{self.folder}/{name}")
+        self.checkout = f"{self.folder}/{name}"
+
+    def do_what_it_says(self, problem):
+        """Deletes what the fix names, and runs its command once in the checkout."""
+        to_delete, _, install = problem["fix"].rpartition(". Then ")
+        for path in [word for word in shlex.split(to_delete) if word not in ("delete", "and")]:
+            delete(path)
+        ran = subprocess.run(shlex.split(install.partition("may add: ")[2]), cwd=self.checkout, capture_output=True, text=True, timeout=60,
+                             env=dict(self.env, PATH=f"{self.folder}/bin-to-install:{os.environ['PATH']}"))
+        self.assertEqual(ran.returncode, 0, (problem, ran.stderr))
+
+    def test_one_fix_puts_a_station_right_after_the_checkout_moved(self):
+        self.serve()
+        write(f"{self.folder}/bin-to-install/orca", f"#!{sys.executable}\n{ORCA}", 0o755)
+        os.makedirs(f"{self.checkout}/orca/lib")
+        # test-reads: orca/lib/install.py
+        shutil.copy(f"{ROOT}/orca/lib/install.py", f"{self.checkout}/orca/lib")
+        for station in STATIONS:
+            source = f"{self.checkout}/orca/automations/{station}"
+            write(f"{source}/install.sh", INSTALL, 0o755)
+            write(f"{source}/prompt.md", "x")
+            write(f"{source}/automation.json", json.dumps({"name": station, "displayName": station, "trigger": {"schedule": "* * * * *"},
+                                                           "timezone": "{timezone}", "inputs": {"timezone": {"description": "x"}}}))
+        self.automations(self.getting, *[dict(automation(station, None, enabled=False), name=station) for station in STATIONS])
+
+        self.move_the_checkout("moved")
+        aerosmith, harvest = self.finds("script_link_broken", "script_link_broken")
+        self.about(aerosmith, ["aerosmith"])
+        self.about(harvest, ["harvest"])
+        self.do_what_it_says(harvest)
+        self.about(self.finds("script_link_broken")[0], ["aerosmith"])
+        self.do_what_it_says(aerosmith)
+        self.finds()
+
+        for gone, name in {"scripts": "skill_link_broken", "skills": "script_link_broken"}.items():
+            with self.subTest(f"{gone}/harvest is not there, and the other one is broken"):
+                self.move_the_checkout(f"moved-without-{gone}")
+                delete(f"{self.bot}/{gone}/harvest")
+                aerosmith, harvest = self.finds("script_link_broken", name)
+                self.do_what_it_says(harvest)
+                self.do_what_it_says(aerosmith)
+                self.finds()
 
     def test_the_automations(self):
         self.serve()
