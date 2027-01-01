@@ -13,7 +13,7 @@ INPUTS = ["ci:1", "comment:2"]
 
 def run_of(**changes):
     return {"id": "fix-7", "run": "aaaaaaaaaaaa", "station": "moody-blues", "bot": "bot:abc",
-            "subject": {"repository": "OWNER/my-app", "pr": 7}, "needs_worker": True, "pr_access": "changes",
+            "subject": {"repository": "OWNER/my-app", "pr": 7, "sha": "1e85841"}, "needs_worker": True, "pr_access": "changes",
             "handed_at_seconds": int(time.time()), "started_at_seconds": None, "chat": None, "dispatch": None,
             "inputs": ["ci:1"], "tried": ["ci:1"], "failures": 0, "before": [], "state": "handed", **changes}
 
@@ -46,7 +46,7 @@ class Reports(unittest.TestCase):
         del f.env["ORCA_AGENT_SESSION_ID"]
         self.report(f, 0, "working", "--inputs", "comment:2")
         run = f.file("work")["runs"][0]
-        self.assertEqual((run["state"], run["chat"], run["dispatch"], run["inputs"]), ("working", "chat-1", "ctx_1", INPUTS))
+        self.assertEqual((list(run["state"]), run["chat"], run["dispatch"], run["inputs"]), (["working"], "chat-1", "ctx_1", INPUTS))
         for name, value in {"result": {"verdict": "ok", "n": 1.50}, "note": [None, "é"]}.items():
             write(f"{f.folder}/{name}.json", json.dumps(value))
         self.report(f, 0, "done", "--inputs", ",".join(INPUTS), "--result", f"{f.folder}/result.json",
@@ -66,6 +66,15 @@ class Reports(unittest.TestCase):
         f = self.factory()
         self.report(f, 0, "asking", "--item", "88", "--inputs", "ci:1")
         self.assertEqual((f.file("work")["runs"], f.file("work")["questions"][0]["item"]), ([], 88))
+
+    def test_a_note_about_no_commit_is_refused(self):
+        for subject in ({"repository": "OWNER/my-app", "pr": 7}, {"repository": "OWNER/my-app", "issue": 7}):
+            f = self.factory(run_of(subject=subject))
+            write(f"{f.folder}/note.json", "{}")
+            note = ["--note", f"verification={f.folder}/note.json"]
+            self.assertIn("nothing was recorded, because a note is about a commit", self.assert_unchanged(f, 1, "done", "--inputs", "ci:1", *note))
+            self.assert_unchanged(f, 3, "done", "--inputs", "ci:1", *note, run="cccccccccccc")
+            self.report(f, 0, "done", "--inputs", "ci:1")
 
     def test_an_old_run_is_told_to_stop(self):
         f = self.factory(run_of(run="bbbbbbbbbbbb", before=[{"run": "aaaaaaaaaaaa", "ended": "lost", "why": "x"}]))

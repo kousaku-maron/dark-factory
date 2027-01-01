@@ -1,0 +1,104 @@
+/// When the server reads which repository through which source. Boxes that have both in common share one read and what it found.
+namespace dark_factory
+
+const NS_PER_SECOND: i64 = 1_000_000_000
+/// GitHub gives a login 5,000 points an hour. The other half is for the stations and for what the bots do.
+const MOST_POINTS_PER_HOUR: f64 = 2500.0
+/// The longest wait after a read that failed, when the points allow it.
+const RETRY_SECONDS: i64 = 60
+
+pub struct SourceRead {
+    pub source: Source
+    pub repository: Repository
+    /// The names of the boxes that get what it finds.
+    pub boxes: Vec<str>
+}
+
+/// Another connection or pace makes it another read, which starts at once and knows nothing of what the old one found.
+pub fn SourceRead.is_same(x: SourceRead, y: SourceRead) -> bool { x.source == y.source && x.repository.is_named(y.repository.full_name()) }
+
+/// The reads for these boxes, each with its name and its config in force.
+pub fn reads_of(boxes: Vec<(str, Config)>) -> Vec<SourceRead> {
+    let reads: Vec<SourceRead> = []
+    for (name, config) in boxes {
+        let read = SourceRead { source: config.source.clone(), repository: config.repository.clone(), boxes: [name.clone()] }
+        let shared = false
+        for other in mut reads {
+            if !other.is_same(read) { continue }
+            other.boxes.push(name.clone())
+            shared = true
+        }
+        if !shared { reads.push(read) }
+    }
+    reads
+}
+
+/// The last time that a read was done.
+pub struct DoneRead {
+    pub read: SourceRead
+    /// On a clock that nobody sets.
+    pub started_ns: i64
+    pub points: i64
+    /// Then the next one does not wait for a long interval.
+    pub failed: bool
+    /// What the next one starts from.
+    pub closed: Option<Closed>
+}
+
+/// From its start to that of the next one. `pause` is the fewest that the points allow.
+priv fn DoneRead.seconds_to_next(last: DoneRead, pause: i64) -> i64 {
+    let every = last.read.source.pace.every_seconds
+    std.num.max(if last.failed { std.num.min(every, RETRY_SECONDS) } else { every }, pause)
+}
+
+/// Forgets the reads and the boxes that are gone. A box that comes back counts as new.
+pub fn forget_gone(mut done: Vec<DoneRead>, reads: Vec<SourceRead>) {
+    for last in mut done {
+        let boxes: Vec<str> = []
+        for read in reads { if read.is_same(last.read) { boxes = read.boxes.clone() } }
+        last.read.boxes.retain { name => boxes.contains(name) }
+    }
+    done.retain { last => !last.read.boxes.is_empty() }
+}
+
+pub struct NextRead {
+    pub read: SourceRead
+    /// Until it is due. Zero or less: it is due now.
+    pub wait_ns: i64
+}
+
+/// The read that is due first.
+pub fn next_read(reads: Vec<SourceRead>, done: Vec<DoneRead>, now_ns: i64) -> Option<NextRead> {
+    let pause = shortest_pause(done)
+    let next: Option<NextRead> = .None
+    for read in reads {
+        let wait_ns = read.due_at_ns(done, pause) - now_ns
+        if next is .Some(first) && first.wait_ns <= wait_ns { continue }
+        next = .Some(NextRead { read: read.clone(), wait_ns })
+    }
+    next
+}
+
+priv fn SourceRead.due_at_ns(read: SourceRead, done: Vec<DoneRead>, pause: i64) -> i64 {
+    for last in done {
+        if !last.read.is_same(read) { continue }
+        let has_new_box = ![name.clone() for name in read.boxes if !last.read.boxes.contains(name)].is_empty()
+        let seconds = if has_new_box { pause } else { last.seconds_to_next(pause) }
+        return last.started_ns + seconds * NS_PER_SECOND
+    }
+    // The start of the clock, so that one that was never done goes before all others.
+    0
+}
+
+/// The fewest seconds between two starts of a read with which all of them together stay within the points of an hour.
+priv fn shortest_pause(done: Vec<DoneRead>) -> i64 {
+    let pause = 1i64
+    while points_per_hour(done, pause) > MOST_POINTS_PER_HOUR { pause += 1 }
+    pause
+}
+
+priv fn points_per_hour(done: Vec<DoneRead>, pause: i64) -> f64 {
+    let sum = 0.0f64
+    for last in done { sum += last.points.to_f64() * 3600.0 / last.seconds_to_next(pause).to_f64() }
+    sum
+}

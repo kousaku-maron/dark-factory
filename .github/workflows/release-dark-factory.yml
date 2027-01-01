@@ -53,6 +53,8 @@ jobs:
           persist-credentials: false
       - run: .github/scripts/release-dark-factory.sh check
       - run: .github/scripts/install-blood.sh
+      # Fails when this version has no official skill where our agents look for it.
+      - run: ./dev/blood-toolchain.sh
       - run: blood check
         working-directory: apps/dark-factory
       - run: ./apps/dark-factory/tests/test-install.sh

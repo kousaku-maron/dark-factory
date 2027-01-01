@@ -71,6 +71,7 @@ precheck の Python が落ちたときも、どの Automation も item で1回�
 | 設定や接続の誤りで precheck が止まった | 5つすべて | 直るまで |
 | Notion の列の間違い | moody-blues、crazy-diamond | 直るまで |
 | 足りないスキル | moody-blues | 入れるまで |
+| crazy-diamond の状態が読めない | moody-blues | 読めるようになるか、`crazy_diamond_outlook` の設定を消すまで |
 | 回数の上限に達した PR と、worker が続けて失われた PR の質問 | crazy-diamond | 答えるか、回数を戻すか別の worker が始めるか、PR が閉じるまで |
 | 上限で止まったタスクと、worker が失われたタスクの質問 | aerosmith | 答えるか、タスクを開き直すまで |
 
@@ -132,26 +133,38 @@ moody-blues と crazy-diamond は、扱った PR ごとにレポートを書く�
 `notion` を使う準備:
 
 1. Codex に Notion をつなぐ。ボットはそのコネクタで書き、モデルは動かさない。
-2. 次の列を持つ Notion のデータベースを作る。列の名前と、2つのセレクトの選択肢は、[`report_page_text.py`](./lib/report_page_text.py) のとおりにする。2つの Automation で同じデータベースを使える。レポートを読んでよい人にだけ共有する。
+2. レポートを読んでよい人だけが見られるページを、Notion で決める。そのページを見られる人は、全員レポートを読める。
+3. そのページにデータベースを作り、設定ファイルに書くところまで、プログラムに任せる。[`/dark-factory:setup`](../plugins/README.ja.md#dark-factory-を使い始める) は、ページを聞いてから、このプログラムを動かす。自分で動かすときは、レポートを書くボットの設定ファイルをすべて並べ、Codex の Notion コネクタの名前を渡す。
 
-   | 列 | 種類 | 入るもの |
-   |---|---|---|
-   | `タイトル` | タイトル | PR の番号とタイトル |
-   | `リポジトリ` | テキスト | `OWNER/REPO` |
-   | `PR の URL` | URL | PR の URL |
-   | `コミット` | テキスト | レポートの対象のコミット |
-   | `種類` | セレクト | `検証`（moody-blues）か `判断`（crazy-diamond） |
-   | `結果` | セレクト | `合格`、`不合格`（moody-blues）、`判断待ち`、`未対応あり`、`対応ずみ`（crazy-diamond） |
-   | `マージを止める指摘` | 数値 | マージを止める指摘の件数 |
-
-3. 設定ファイルに次を書く。`data_source` は、そのデータベースの data source の URL（Notion が示すもの）か、その UUID。
-
-   ```yaml
-   report_to: notion
-   notion:
-     link_name: "Example"   # Codex の Notion コネクタの名前
-     data_source: "collection://00000000-0000-0000-0000-000000000000"
+   ```bash
+   python3 orca/lib/setup_report_database.py make --home ~/.orca/bots/<bot> --link "Example" --page <ページの URL> \
+     ~/.orca/bots/<bot>/config/automations/moody-blues.yaml ~/.orca/bots/<bot>/config/automations/crazy-diamond.yaml
    ```
+
+   並べた設定ファイルすべてに、データベースを1つだけ作る。どれかにデータベースがもう書いてあれば、作らずにそれを使う。Notion が作ったかどうか分からないときは、2つ目を作らず、Notion で何を確かめるかを知らせる。設定を書く前に止まったときは、`--not-in-notion` を付けずにもう一度動かすと、作った物を使って続ける。作った物を Notion で消したときは、`--not-in-notion` を付けて動かすと、作り直す。
+
+今あるデータベースを使うときは、先に Notion の共有の画面で、見られる人を確かめる。そのデータベースを見られる人は、全員レポートを読める。そのうえで、`make` と `--page` の代わりに、`use` と `--database <データベースの URL>` を渡す。データベースは何も変えない。列が合っていれば設定を書き、違っていれば違いを並べる。
+
+データベースの列は次のとおり。名前と、2つのセレクトの選択肢は、[`report_page_text.py`](./lib/report_page_text.py) で決めている。
+
+| 列 | 種類 | 入るもの |
+|---|---|---|
+| `タイトル` | タイトル | PR の番号とタイトル |
+| `リポジトリ` | テキスト | `OWNER/REPO` |
+| `PR の URL` | URL | PR の URL |
+| `コミット` | テキスト | レポートの対象のコミット |
+| `種類` | セレクト | `検証`（moody-blues）か `判断`（crazy-diamond） |
+| `結果` | セレクト | `合格`、`不合格`（moody-blues）、`判断待ち`、`未対応あり`、`対応ずみ`（crazy-diamond） |
+| `マージを止める指摘` | 数値 | マージを止める指摘の件数 |
+
+設定ファイルには次が入る。`data_source` は、そのデータベースの data source の URL（Notion が示すもの）か、その UUID。
+
+```yaml
+report_to: notion
+notion:
+  link_name: "Example"   # Codex の Notion コネクタの名前
+  data_source: "collection://00000000-0000-0000-0000-000000000000"
+```
 
 - **レポートが変わると、ページは上書きされる。** ページには書き込まない。レポートは、ボットのホームにある JSON からプログラムが作る。元になるのはその JSON である。
 - **ページを書くあいだ、何も待たない。** precheck は、書くためのプロセスを別に起動して、先に進む。そのプロセスは 120 秒で終わり、残りは次の実行で書く。ページができるまで、コミットステータスのリンクは PR を開く。

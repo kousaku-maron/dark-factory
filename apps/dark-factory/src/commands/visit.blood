@@ -24,8 +24,8 @@ priv fn scan_once(home: Home, bots: str, ask: Ask) -> bool needs { std.sys.Fs, s
         save_scan(home, ask, Answer { assignment: ask.assignment.clone(), read_at_seconds: told.read_at_seconds, scan: .Ok(scan) }, .Some(told.heard))?
         true
     } catch {
-        Failure { why, fix, waited_seconds } => {
-            let failure = Failure { why, fix, waited_seconds }
+        Failure { why, fix, waited_seconds, no_python } => {
+            let failure = Failure { why, fix, waited_seconds, no_python }
             save_scan(home, ask, Answer { assignment: ask.assignment.clone(), read_at_seconds: now, scan: .Err(failure) }, .None)?
             false
         }
@@ -45,7 +45,13 @@ priv fn save_scan(home: Home, ask: Ask, answer: Answer, heard: Option<Heard>) ne
     if ask.look { return }
     if heard is .Some(h) {
         let work = home.read_work(name)?
-        if work.let_go(h) { home.write_work(name, work)? }
+        let notes = home.read_notes(name)?
+        let has_new = notes.take_in(work)
+        if work.let_go(h) {
+            // First, so that each note is in one of the two files when this dies in between.
+            if has_new { home.write_notes(name, notes)? }
+            home.write_work(name, work)?
+        }
     }
 }
 
@@ -63,7 +69,7 @@ priv fn publish_once(home: Home, bots: str, ask: Ask) -> bool needs { std.sys.Fs
     let lock = home.lock()?
     defer lock.release()
     if home.read_jobs(name) is .Some(jobs) {
-        let changed = jobs.with_publish_failure(ask.assignment, failed)
+        let changed = jobs.after_publish(ask.assignment, failed, seconds_of(std.sys.Clock.wall()))
         if changed != jobs { home.write_jobs(name, changed)? }
     }
     again

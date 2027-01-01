@@ -17,7 +17,7 @@ pub fn job_next(bot: Bot, peek: bool) -> str needs { std.sys.Stdio, std.sys.Env,
     "${text}Run these skills one at a time, in this order: ${std.text.join(["/${s.name}" for s in todo.stations], ", ")}"
 }
 
-const STUCK: str = "dark-factory itself has something to ask the owner about what is stuck, or does what they answered."
+const STUCK: str = "dark-factory itself has something to ask the owner about what is stuck, to tell them about a station, or to do what they answered."
 
 priv fn stuck_text(said: Vec<str>) -> str {
     if said.is_empty() { "" } else { "dark-factory itself did this. Do nothing about it:\n${std.text.join(said, "\n")}\n" }
@@ -25,7 +25,7 @@ priv fn stuck_text(said: Vec<str>) -> str {
 
 priv fn peek_at(home: Home, bot: Bot) -> Todo needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let now = seconds_of(std.sys.Clock.wall())
-    let boxes = home.boxes(home.config_files()?, home.read_state()?)
+    let boxes = home.boxes(home.config_files()?, home.read_state()?)?
     let stations = stations_of(takable(home, plan_in_line(.Look, boxes, home.read_handed()?, .Some(bot.id.clone()), now)))
     Todo { late: late_of(boxes, bot.id), stations }
 }
@@ -43,7 +43,7 @@ priv fn hand_out(home: Home, bot: Bot) -> Todo
     let lock = home.lock()?
     defer lock.release()
     let now = seconds_of(std.sys.Clock.wall())
-    let boxes = home.boxes(home.config_files()?, home.read_state()?)
+    let boxes = home.boxes(home.config_files()?, home.read_state()?)?
     let settled = settle(home.read_handed()?, boxes, now)
     let chosen = takable(home, plan_in_line(.Bot, boxes, settled.stays, .Some(bot.id.clone()), now))
 

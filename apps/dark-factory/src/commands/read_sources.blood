@@ -1,34 +1,67 @@
-/// The part of the server that reads GitHub once for all stations of a box.
+/// The part of the server that reads GitHub for all stations of the boxes, through the source that each box names.
 namespace dark_factory
 
-/// Reads every box, also a paused one, and then waits as long as the points of the read ask for.
-pub fn read_sources(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let kept: Map<str, Closed> = Map.new()
+/// How long it takes at most until a change of the settings is seen.
+const LOOK_AGAIN_NS: i64 = 60_000_000_000
+
+/// Reads for every box, also a paused one, one read after the other. Starts with all of them, because it keeps only in
+/// memory what it did. `environment` is that of this process, which only the main thread can read.
+pub fn read_sources(home: Home, environment: Vec<str>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let done: Vec<DoneRead> = []
     while true {
-        let timer = std.time.Timer.start()
-        let points = 0i64
-        try {
-            for box in home.boxes_without_jobs(home.config_files()?, home.read_state()?) {
-                if box.repository is .Some(repository) { read_box(home, box.name, repository, mut kept, mut points) }
+        let reads = reads_in_force(home) catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("dark-factory: what is on GitHub: $path: ${kind.message()}")
+                std.sys.Clock.sleep(std.time.Duration { ns: LOOK_AGAIN_NS })
+                continue
             }
-        } catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is on GitHub: $path: ${kind.message()}") }
-        let left = read_again_after(points) * 1_000_000_000 - timer.elapsed_ns().to_i64()
-        std.sys.Clock.sleep(std.time.Duration { ns: std.num.max(left, 1_000_000_000) })
+        }
+        forget_gone(mut done, reads)
+        let next = next_read(reads, done, std.sys.Clock.now().to_i64())
+        if next is .Some(first) && first.wait_ns <= 0 {
+            read_one(home, first.read, environment, mut done)
+        } else {
+            let left = if next is .Some(first) { first.wait_ns } else { LOOK_AGAIN_NS }
+            std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(left, LOOK_AGAIN_NS) })
+        }
     }
 }
 
-priv fn read_box(home: Home, name: str, repository: Repository, mut kept: Map<str, Closed>, mut points: i64) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn reads_in_force(home: Home) -> Vec<SourceRead> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let last = home.read_state()?
+    let boxes: Vec<(str, Config)> = []
+    for file in home.config_files()? {
+        if Reading.of(file, last, home.known).in_force is .Some(right) { boxes.push((file.name.clone(), right.config.clone())) }
+    }
+    reads_of(boxes)
+}
+
+priv fn read_one(home: Home, read: SourceRead, environment: Vec<str>, mut done: Vec<DoneRead>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let started_ns = std.sys.Clock.now().to_i64()
+    let closed: Option<Closed> = .None
+    for last in done { if last.read.is_same(read) { closed = last.closed.clone() } }
+    let failed = false
+    let reader = Reader.start(read.source, read.repository, environment)
     try {
-        let (file, closed) = read_github(repository, kept.lookup(name), mut points)?
-        home.write_github(name, file)?
-        kept.insert(name.clone(), closed)
+        let (file, found) = reader.read(closed)?
+        closed = .Some(found)
+        for name in read.boxes { home.write_github(name, file) catch { std.sys.IoError { kind, path } => not_written(name, path, kind) } }
     } catch {
-        NoAnswer { why } => {
-            std.sys.Stdio.eprintln("dark-factory: what is on GitHub for $name: $why")
-            home.write_github_failed(name, repository, why, seconds_of(std.sys.Clock.wall())) catch {
-                std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: $path: ${kind.message()}")
+        NotRead { why, fix } => {
+            failed = true
+            std.sys.Stdio.eprintln("dark-factory: what is on GitHub for ${std.text.join(read.boxes, ", ")}: $why")
+            let now = seconds_of(std.sys.Clock.wall())
+            for name in read.boxes {
+                home.write_github_failed(name, read.repository, NotRead { why: why.clone(), fix: fix.clone() }, now) catch {
+                    std.sys.IoError { kind, path } => not_written(name, path, kind)
+                }
             }
         }
-        std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is on GitHub for $name: $path: ${kind.message()}"),
     }
+    done.retain { last => !last.read.is_same(read) }
+    done.push(DoneRead { read: read.clone(), started_ns, points: reader.points, failed, closed })
+}
+
+priv fn not_written(name: str, path: str, kind: std.sys.IoKind) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("dark-factory: what is on GitHub for $name: $path: ${kind.message()}")
 }

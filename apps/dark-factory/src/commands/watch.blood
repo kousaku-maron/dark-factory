@@ -5,18 +5,28 @@ namespace dark_factory
 const WATCH_PAUSE: std.time.Duration = std.time.Duration { ns: 60_000_000_000 }
 
 pub fn watch_boxes(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    // Of each box, on a clock that nobody sets.
+    let forgot_at: Map<str, i64> = Map.new()
     while true {
         try {
             for file in home.config_files()? {
-                let boxes = home.boxes(home.config_files()?, home.read_state()?)
+                let boxes = home.boxes(home.config_files()?, home.read_state()?)?
                 for box in boxes {
                     if box.name != file.name || box.paused { continue }
                     if box.repository is .Some(repository) {
                         for topic in [Topic.Stations, .Main] { watch_topic(home, box, boxes, repository, topic) }
                     }
+                    let now = (std.sys.Clock.now() / 1_000_000_000).to_i64()
+                    if now - (forgot_at.lookup(box.name) ?? -LOOK_EVERY) >= LOOK_EVERY {
+                        forgot_at.insert(box.name.clone(), now)
+                        forget_notes(home, box.name)
+                    }
                 }
             }
-        } catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is stuck: $path: ${kind.message()}") }
+        } catch {
+            CouldNot { why } => std.sys.Stdio.eprintln("dark-factory: $why"),
+            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is stuck: $path: ${kind.message()}"),
+        }
         std.sys.Clock.sleep(WATCH_PAUSE)
     }
 }

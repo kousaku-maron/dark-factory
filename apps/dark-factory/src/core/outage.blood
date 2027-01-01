@@ -1,0 +1,94 @@
+/// A station that is called for each box and cannot work. The server saves how long that goes on, and `job next` tells the
+/// owner once for each reason, on an item that it closes when the station works again.
+namespace dark_factory
+
+/// What began with a call that failed, and goes on until one gets through to the end of `publish`.
+@derive(Eq, std.Json)
+pub struct Outage {
+    pub began_at_seconds: i64
+    /// Of the newest call that failed, as is the failure.
+    pub at_seconds: i64
+    pub failure: Failure
+    /// From the first failure to the newest one, without the times when the server was off.
+    pub lasted_seconds: i64
+    /// The same for this reason alone.
+    pub same_seconds: i64
+}
+
+fn Outage.after(before: Option<Outage>, failure: Failure, at_seconds: i64, pace: Pace) -> Outage {
+    let .Some(b) = before else { return Outage { began_at_seconds: at_seconds, at_seconds, failure: failure.clone(), lasted_seconds: 0, same_seconds: 0 } }
+    let passed = std.num.clamp(at_seconds - b.at_seconds, 0, pace.good_for() / 2)
+    let same_seconds = if b.failure.why == failure.why { b.same_seconds + passed } else { 0 }
+    Outage { began_at_seconds: b.began_at_seconds, at_seconds, failure: failure.clone(), lasted_seconds: b.lasted_seconds + passed, same_seconds }
+}
+
+/// What the owner heard of one outage of a station. The item on Orca is found by its link and title.
+@derive(Eq, std.Json)
+pub struct OutageTold {
+    pub station: Station
+    /// Of the outage.
+    pub began_at_seconds: i64
+    pub whys: Vec<str>
+    /// 0 once the last try got through.
+    pub tried_at_seconds: i64
+}
+
+/// .None: it is broken.
+pub fn told_of(text: str) -> Option<Vec<OutageTold>> {
+    let told = std.json.decode<Vec<OutageTold>>(text) catch { std.json.Bad { .. } => return .None }
+    .Some(told)
+}
+
+/// What was told of this outage, which is nothing when the last one was another.
+pub fn told_about(told: Vec<OutageTold>, station: Station, outage: Outage) -> OutageTold {
+    for t in told { if t.station == station && t.began_at_seconds == outage.began_at_seconds { return t.clone() } }
+    OutageTold { station: station.clone(), began_at_seconds: outage.began_at_seconds, whys: [], tried_at_seconds: 0 }
+}
+
+pub fn without_told(told: Vec<OutageTold>, station: Station) -> Vec<OutageTold> { [t.clone() for t in told if t.station != station] }
+
+pub enum Notice {
+    Tell {
+        station: Station
+        outage: Outage
+        /// False when only `publish` fails, because the jobs go out all the same.
+        stops_jobs: bool
+    }
+    /// The outage that the owner was told of is over.
+    Over { told: OutageTold }
+}
+
+/// What the bot of the box has to tell the owner now about its stations. Before it tells of a new outage, the last one ends.
+pub fn notices_of(box: BoxView, told: Vec<OutageTold>, now_seconds: i64) -> Vec<Notice> {
+    if box.paused { return [] }
+    let notices: Vec<Notice> = []
+    for t in told { if !t.waits(now_seconds) && t.is_over(box) { notices.push(.Over(t.clone())) } }
+    for i in 0..box.stations.len() {
+        let read = box.stations[i]
+        let .Some(outage) = read.outage else { continue }
+        // The failure may have gone since, and the rest of that call is not over yet.
+        let failure: Option<Failure> = .Some(outage.failure.clone())
+        if read.failure != failure && read.publish_failure != failure { continue }
+        if (told.any { t => t.station == read.station && t.waits(now_seconds) }) { continue }
+        if outage.is_due(told_about(told, read.station, outage).whys, box.assignments[i].pace) {
+            notices.push(.Tell { station: read.station.clone(), outage: outage.clone(), stops_jobs: read.failure.is_some() })
+        }
+    }
+    notices
+}
+
+/// As long as an answer counts, so that what the next calls put right is not told. A reason that replaces one that the owner
+/// knows has to last as long itself, because it may be gone again with the next call.
+priv fn Outage.is_due(t: Outage, whys: Vec<str>, pace: Pace) -> bool {
+    !whys.contains(t.failure.why) && (if whys.is_empty() { t.lasted_seconds } else { t.same_seconds }) >= pace.good_for()
+}
+
+priv fn OutageTold.waits(t: OutageTold, now_seconds: i64) -> bool { now_seconds - t.tried_at_seconds < TRY_AGAIN_AFTER }
+
+/// Also when the box has no such station any more. One that has not answered since its bot or its repository changed may
+/// still have the same outage.
+priv fn OutageTold.is_over(t: OutageTold, box: BoxView) -> bool {
+    let .Some(read) = box.stations.find { s => s.station == t.station } else { return true }
+    if read.outage is .Some(outage) { return outage.began_at_seconds != t.began_at_seconds }
+    read.read_at_seconds > 0 && read.failure.is_none() && read.publish_failure.is_none()
+}

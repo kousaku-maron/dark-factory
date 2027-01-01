@@ -61,15 +61,28 @@ test "a change that came during the read does not hide one from before it" {
     assert closed.changes_from() == github_time(READ_AT - 120)
 }
 
-test "the reads take at most half of the points of an hour" {
-    assert read_again_after(0) == 60
-    assert read_again_after(41) == 60
-    for points in [42i64, 100, 1000, 2500] { assert points * 3600 <= 2500 * read_again_after(points) }
+test "what could not be read to its end is read again, but not when it was just read or has more files than GitHub lists" {
+    let kept = [pull_in(n, "MERGED", -600) for n in 1i64..5]
+    for n in [0u64, 2, 3] { kept[n].complete = false }
+    kept[2].files_total = 3000
+    kept[3].files_total = 3001
+    let nothing: Vec<GithubPull> = []
+    let found: Vec<GithubPull> = [kept[0].clone()]
+    assert to_read_again(kept, nothing) == [1, 3]
+    assert to_read_again(kept, found) == [3]
 }
 
-test "a read that failed is a problem that says since when nothing is new" {
-    let failed = FailedRead { at_seconds: READ_AT - 10, why: "gh: no network", last_read_at: .Some(github_time(READ_AT - 600)) }
+test "a read that failed is a problem that says since when nothing is new, and what to do" {
+    let network = NotRead.because("gh: no network")
+    let failed = FailedRead { at_seconds: READ_AT - 10, why: network.why, fix: network.fix, last_read_at: .Some(github_time(READ_AT - 600)) }
     let now = Now { seconds: READ_AT, zone_seconds: 0 }
     assert failed.problem("my-app", now).what == "my-app: the pull requests and issues on GitHub could not be read 10 s ago, and what was read 10 min ago stays: gh: no network."
+    assert failed.problem("my-app", now).fix.contains("gh auth status")
     assert FailedRead { last_read_at: .None, ..failed }.problem("my-app", now).what.contains("nothing was read before: gh: no network.")
+}
+
+test "a read that took too long names the source and a longer timeout for it" {
+    let slow = NotRead.too_slow(sources_of(SOURCES)?[0])
+    assert slow.why == "it took longer than the `timeout` of github, which is 1m"
+    assert slow.fix == "write a longer timeout below github in ~/.dark-factory/config.yaml, as in `timeout: 2m`"
 }

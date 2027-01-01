@@ -18,7 +18,8 @@ pub fn SourceKind.text(k: SourceKind) -> str { match k { .Github => "github", .N
 
 priv fn SourceKind.usual_pace(k: SourceKind) -> Pace {
     match k {
-        .Github => Pace { every_seconds: USUAL_EVERY_SECONDS, timeout_seconds: 60 },
+        // The first read of a repository with 440 pull requests and issues took 43 seconds.
+        .Github => Pace { every_seconds: USUAL_EVERY_SECONDS, timeout_seconds: 3 * 60 },
         .Notion => Pace { every_seconds: 30 * 60, timeout_seconds: 5 * 60 },
     }
 }
@@ -30,6 +31,13 @@ pub struct Source {
     /// The account of `gh`, where none stands for the one it uses now, or the name of the connection to Notion in Codex.
     pub connection: Option<str>
     pub pace: Pace
+}
+
+/// The sources that a box may name.
+pub struct Sources {
+    /// The file they are registered in, for a mistake that sends the owner there.
+    pub path: str
+    pub registered: Vec<Source>
 }
 
 const SOURCES_SHAPE: str = "Write one item, sources, and indented below it a name for each connection"
@@ -86,7 +94,7 @@ priv fn SettingsText.source(s: SettingsText, pair: Pair) -> Source fails { Mista
 }
 
 /// How to write the item `source` of a box.
-fn how_to_name(sources: Vec<Source>) -> str {
-    if sources.is_empty() { return "Write `source: github`, and register it in ~/.dark-factory/config.yaml: `sources: {github: {kind: github}}`" }
-    "Write one of: ${std.text.join([s.name.clone() for s in sources], ", ")}, or register another below `sources:` in ~/.dark-factory/config.yaml"
+fn how_to_name(sources: Sources) -> str {
+    if sources.registered.is_empty() { return "Write `source: github`, and register it in ${sources.path}: `sources: {github: {kind: github}}`" }
+    "Write one of: ${std.text.join([s.name.clone() for s in sources.registered], ", ")}, or register another below `sources:` in ${sources.path}"
 }

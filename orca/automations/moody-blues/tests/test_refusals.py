@@ -201,7 +201,7 @@ class Arguments(ScriptCase):
         for args, code, stdout, stderr in (
                 (["next"], 1, "", "nothing pending\n"), (["ack-stop", "x", "7"], 0, "no stop to acknowledge\n", ""),
                 (["ack-missing-skills", "7"], 0, "no missing skills to acknowledge\n", ""),
-                (["ack-outlook-unreadable"], 0, "crazy-diamond's outlook.json can be read again\n", ""),
+                (["ack-outlook-unreadable", "7"], 0, "crazy-diamond's outlook.json can be read again\n", ""),
                 (["unreported-stop"], 1, "", ""), (["list-artifacts"], 0, "[]\n", "")):
             with self.subTest(args=args):
                 self.assert_run(self.run_script("state.py", *args), code, stdout, stderr)

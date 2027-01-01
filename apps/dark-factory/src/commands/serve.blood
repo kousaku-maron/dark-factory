@@ -1,5 +1,6 @@
-/// The server does four things side by side: once a minute it looks at the boxes, it asks each station when it is due, it
-/// looks for what is stuck (watch.blood), and it reads GitHub for the stations (read_sources.blood).
+/// The server does five things side by side: once a minute it looks at the boxes, it asks each station when it is due, it
+/// looks for what is stuck (watch.blood), it reads GitHub for the stations (read_sources.blood), and it looks after the jobs
+/// that the bots have (watch_work.blood).
 namespace dark_factory
 
 const TURN_NS: i64 = 60_000_000_000
@@ -24,6 +25,7 @@ pub fn serve(supervisor: Option<u64>) -> u8 needs { std.sys.Stdio, std.sys.Env, 
     home.write_server(supervisor.is_some())?
     home.remove_gave_up()?
     let version = own_version()
+    let environment = environment_for_gh()
     std.sys.Stdio.write_out("dark-factory $version looks at each box once a minute. Ctrl+C stops it.\nSee how it goes: ${home.program()} status\n")?
 
     let asks: std.sync.Channel<Ask> = std.sync.Channel.new(0)
@@ -34,13 +36,15 @@ pub fn serve(supervisor: Option<u64>) -> u8 needs { std.sys.Stdio, std.sys.Env, 
     defer std.sync.Channel.release(move saves)
     scope {
         let asking = fork {
-            std.tasks.parallel_for(ASKERS + 3) { i =>
+            std.tasks.parallel_for(ASKERS + 4) { i =>
                 if i == 0 {
                     ask_when_due(home, asks, answered)
                 } else if i == 1 {
                     watch_boxes(home)
                 } else if i == 2 {
-                    read_sources(home)
+                    read_sources(home, environment)
+                } else if i == 3 {
+                    watch_work(home)
                 } else {
                     answer_asks(home, bots, asks, answered, saves)
                 }
@@ -50,7 +54,7 @@ pub fn serve(supervisor: Option<u64>) -> u8 needs { std.sys.Stdio, std.sys.Env, 
         while true {
             let timer = std.time.Timer.start()
             try {
-                let factories = turn(home, version)?
+                let factories = turn(home, version, environment)?
                 if !looked { std.sys.Stdio.write_out("Looked at ${boxes(factories.len())}. From now on only errors are shown here.\n")? }
                 looked = true
                 while left_of_turn(timer) > 0 {
@@ -79,25 +83,25 @@ priv fn end_without(supervisor: Option<u64>) needs { std.sys.Process, Parent } {
 }
 
 /// Asks GitHub about the boxes one after the other. Each may take a while, so each answer is saved before the next question.
-priv fn turn(home: Home, version: str) -> Vec<Factory> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+priv fn turn(home: Home, version: str, environment: Vec<str>) -> Vec<Factory> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let last = home.read_state()?
     let factories: Vec<Factory> = []
-    let repositories: Vec<Option<Repository>> = []
+    let configs: Vec<Option<Config>> = []
     for file in home.config_files()? {
         let reading = Reading.of(file, last, home.known)
         let texts: Option<SettingsTexts> = .None
-        let repository: Option<Repository> = .None
+        let config: Option<Config> = .None
         if reading.in_force is .Some(right) {
             texts = .Some(right.texts.clone())
-            repository = .Some(right.config.repository.clone())
+            config = .Some(right.config.clone())
         }
         factories.push(Factory { name: file.name.clone(), last_right: texts, access: reading.access.clone() })
-        repositories.push(repository)
+        configs.push(config)
     }
     save(home, version, factories)?
-    for i in 0..repositories.len() {
-        let .Some(repository) = repositories[i].clone() else { continue }
-        factories[i].access = .Some(ask_gh(repository))
+    for i in 0..configs.len() {
+        let .Some(config) = configs[i].clone() else { continue }
+        factories[i].access = .Some(ask_gh(config.repository, config.source.connection, environment))
         save(home, version, factories)?
     }
     factories
@@ -109,7 +113,7 @@ priv fn save(home: Home, version: str, factories: Vec<Factory>) needs { std.sys.
     defer lock.release()
     let now = seconds_of(std.sys.Clock.wall())
     let state = State { version: version.clone(), ran_at_seconds: now, factories: factories.clone() }
-    let boxes = home.boxes(home.config_files()?, .Some(state.clone()))
+    let boxes = home.boxes(home.config_files()?, .Some(state.clone()))?
     let settled = settle(home.read_handed()?, boxes, now)
     home.write_handed(settled.stays)?
     for back in settled.given_back { home.log(.GivenBack, back.handed, back.why, now) }

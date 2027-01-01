@@ -16,6 +16,19 @@
         "products": ["CODEX"]
       },
       "category": "Developer Tools"
+    },
+    {
+      "name": "dark-factory",
+      "source": {
+        "source": "local",
+        "path": "./plugins/dark-factory"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL",
+        "products": ["CODEX"]
+      },
+      "category": "Developer Tools"
     }
   ]
 }

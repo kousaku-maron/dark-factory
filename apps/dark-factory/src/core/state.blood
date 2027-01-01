@@ -74,17 +74,17 @@ pub struct Reading {
     pub mistake: Option<Mistake>
 }
 
-pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Reading {
-    let before: Option<InForce> = .None
-    let access: Option<Access> = .None
-    if last is .Some(state) {
-        for factory in state.factories {
-            if factory.name == file.name && factory.last_right is .Some(texts) {
-                before = (try in_force(texts, known)).ok()
-                access = factory.access.clone()
-            }
-        }
+/// What the server had in force for the box when it last saved, and what GitHub said.
+priv fn before_of(file: ConfigFile, last: Option<State>, known: [Traits]) -> (Option<InForce>, Option<Access>) {
+    let .Some(state) = last else { return (.None, .None) }
+    for factory in state.factories {
+        if factory.name == file.name && factory.last_right is .Some(texts) { return ((try in_force(texts, file.sources.path, known)).ok(), factory.access.clone()) }
     }
+    (.None, .None)
+}
+
+pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Reading {
+    let (before, access) = before_of(file, last, known)
     // While the sources are wrong, the box goes on with the last right ones, and its own file can still change.
     let sources = if file.sources.mistake().is_none() && file.sources.text is .Ok(text) {
         text.clone()
@@ -94,18 +94,20 @@ pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Rea
         return Reading { in_force: .None, access, mistake: .None }
     }
     let now: Result<InForce, Mistake> = match file.text {
-        .Ok(config) => try in_force(SettingsTexts { sources, config: config.clone() }, known),
+        .Ok(config) => try in_force(SettingsTexts { sources, config: config.clone() }, file.sources.path, known),
         .Err(mistake) => .Err(mistake.clone()),
     }
     match now {
         .Ok(right) => {
-            let asked = before is .Some(b) && b.config.repository == right.config.repository
+            // What GitHub said holds for one repository, as one account sees it.
+            let asked = before is .Some(b) && b.config.repository == right.config.repository && b.config.source.connection == right.config.source.connection
             Reading { in_force: .Some(right), access: if asked { access } else { .None }, mistake: .None }
         }
         .Err(mistake) => Reading { in_force: before, access, mistake: .Some(mistake) },
     }
 }
 
-priv fn in_force(texts: SettingsTexts, known: [Traits]) -> InForce fails { Mistake } {
-    InForce { config: Config.parse(texts.config, known, sources_of(texts.sources)?)?, texts: texts.clone() }
+priv fn in_force(texts: SettingsTexts, sources_path: str, known: [Traits]) -> InForce fails { Mistake } {
+    let sources = Sources { path: sources_path.clone(), registered: sources_of(texts.sources)? }
+    InForce { config: Config.parse(texts.config, known, sources)?, texts: texts.clone() }
 }

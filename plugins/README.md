@@ -2,10 +2,13 @@
 
 > **English (`README.md`)** | [日本語 (`README.ja.md`)](./README.ja.md)
 
-Skills for coding agents. The `mstack` plugin holds them all, and this repository's marketplace, `dark-factory`, lists it. They work from any repository.
+Skills for coding agents, in two plugins. This repository's marketplace, `dark-factory`, lists both.
 
-| Skill | What it does |
-|-------|--------------|
+- **`mstack`** holds skills for development, which work from any repository.
+- **`dark-factory`** holds `setup`, which [sets up dark-factory](#set-up-dark-factory) in the chat of a bot.
+
+| Skill of `mstack` | What it does |
+|-------------------|--------------|
 | [`capture`](./mstack/skills/capture/) | Turns a running app into a screen recording, a screenshot, or a before/after comparison. When you are working on a pull request, it attaches the result to the description without asking first. Say "do not attach" to keep the file on your machine. Its instructions and captions are in Japanese |
 | [`pr-summary`](./mstack/skills/pr-summary/) | Lists the open pull requests you authored, grouped by what each one waits on, with a one-line status under each. It never writes to GitHub. Its output is in Japanese |
 | [`add-pr-supplements`](./mstack/skills/add-pr-supplements/) | Writes, for reviewers, why each change was made and what was done, one comment per topic in the pull request's conversation. By default it only shows drafts, and it posts only when you set it to |
@@ -14,13 +17,13 @@ Skills for coding agents. The `mstack` plugin holds them all, and this repositor
 | [`nano-banana`](./mstack/skills/nano-banana/) | Makes or edits images through the Nano Banana models in the Gemini API and saves them as PNG files. It never overwrites a file |
 | [`x-read`](./mstack/skills/x-read/) | Reads an X (formerly Twitter) post, the thread after it, and an X Article without a login, and returns Markdown. It reads through public mirror APIs and never writes to X |
 
-Every skill but `x-read` runs only when you call it by name. The agent starts `x-read` by itself when you paste the URL of a post and it needs the post's content.
+Every skill of both plugins but `x-read` runs only when you call it by name. The agent starts `x-read` by itself when you paste the URL of a post and it needs the post's content.
 
 Each folder in this one is one plugin. Skills for development go in `mstack`, and skills for another purpose go in a new folder beside it. [`orca/plugins/`](../orca/plugins/) is something else: it holds plugins that add a panel to Orca.
 
 ## Install
 
-Each agent installs `mstack` with its own plugin command. Open the section for your agent.
+Each agent installs a plugin with its own command. The commands here are for `mstack`. To install `dark-factory`, write that name in place of the plugin name `mstack`. Open the section for your agent.
 
 <details>
 <summary><strong>Claude Code</strong></summary>
@@ -137,6 +140,25 @@ To uninstall, run `opencode plugin remove 'github:kousaku-maron/dark-factory#mai
 </details>
 
 Outside Claude Code, write what you want in the same message as the skill name, such as `$mstack:pr-summary --repo OWNER/NAME`.
+
+## Set up dark-factory
+
+[`/dark-factory:setup`](./dark-factory/skills/setup/SKILL.md) starts [dark-factory](../apps/dark-factory/README.md) for a repository. Install the plugin for the agent of your bot, such as with these commands for Claude Code:
+
+```bash
+claude plugin marketplace add kousaku-maron/dark-factory --scope user
+claude plugin install dark-factory@dark-factory --scope user
+```
+
+Open a new chat of the bot that will be in charge, and type this, with your repository or without one:
+
+```text
+/dark-factory:setup OWNER/my-app
+```
+
+It looks at what is there, asks which stations to use, and puts in only what is missing. Then it shows you the jobs while the box is still paused. It starts work, turns an old Automation off, and registers a service only after you say yes. On a no, the box stays paused. You can type it again at any time: it goes on where it stopped, makes nothing twice, and keeps the settings that are there.
+
+It needs what [`dark-factory` needs](../apps/dark-factory/README.md#install-it), a bot you made in Orca, and a version of `dark-factory` that has the command `doctor`. Version 0.0.1 has none.
 
 ## Requirements
 

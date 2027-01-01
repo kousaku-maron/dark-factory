@@ -6,7 +6,14 @@ Read this to find out which tests CI runs, which pull requests merge on their ow
 
 ## Tests on main
 
-`.github/workflows/check.yml` splits the entry points into shards. One job per shard runs `./dev/run-all.sh --shard <k>/<n>`. Each merge to `main` and the daily run at 03:00 JST run every entry point on Ubuntu and macOS. The tests under `orca/` run only on Ubuntu, because the bots run only on Linux.
+`.github/workflows/check.yml` splits the entry points into shards. One job per shard runs `./dev/run-all.sh --shard <k>/<n>`. On `main` it runs every entry point on Ubuntu. `.github/workflows/main-hourly.yml` starts it once an hour when the head of `main` has no run yet, so the merges of an hour share one run. A canceled run does not count. `.github/workflows/main-macos.yml` runs the entry points on macOS once a day, at 03:30 JST. The tests under `orca/` run only on Ubuntu, because the bots run only on Linux.
+
+GitHub sometimes delays or drops a scheduled run. The next one makes up for it. To start one by hand:
+
+```bash
+gh workflow run check.yml --ref main   # Ubuntu
+gh workflow run main-macos.yml         # macOS
+```
 
 ## Tests in a pull request
 
@@ -67,13 +74,13 @@ The search does not see:
 - a comment `test-reads:` that names too little
 - a use through a symlink, or in a file whose name has a tab, a quote, or a backslash
 
-A test missed that way runs on `main` after the merge, and in the daily run. To see the reason for each picked test, run `./dev/select-tests.sh --branch --why`.
+A test missed that way runs on `main`, on Ubuntu with the next hourly run and on macOS with the next daily run. To see the reason for each picked test, run `./dev/select-tests.sh --branch --why`.
 
 The Bash 3.2 jobs also run when the pull request changes a shell script outside `orca/`, a `.sh` file or one with a bash or sh shebang, wherever it is. They check Bash 3.2, not the BSD tools of macOS: a difference only those tools show fails on `main`.
 
 ## When a test fails on main
 
-When a test job on `main` fails or does not finish, on Ubuntu or macOS, the `main-alert` job opens the issue "Tests fail on main" (`.github/scripts/main-alert.sh`), which names the jobs and links the run. While that issue is open, it comments on it at each further failure. A run of a commit that is no longer the head of `main` reports nothing.
+When a test job on `main` fails or does not finish, on Ubuntu or macOS, the `main-alert` job of its workflow opens the issue "Tests fail on main" (`.github/scripts/main-alert.sh`). The issue names the jobs and links the run and the commits since the last run of that workflow that passed. While that issue is open, it comments on it at each further failure. `check.yml` and `main-macos.yml` share the one issue: when the second of them fails too, the text of the issue gets a link to that run. A failure counts also when `main` has moved on, but not when a newer run of the same workflow passed.
 
 CI never closes an issue. The pull request that fixes the failure closes it, with `Closes #N` in its description. When the work on "Tests fail on main" ends with no such pull request, close the issue by hand, such as when the worker found nothing to fix and you leave it at that. While it stays open, the next failure only adds a comment to it, and aerosmith starts no fix for a comment. Once it is closed, the next failure opens a new issue, within the limits below.
 
@@ -83,7 +90,7 @@ A macOS shard that never got a runner did not fail: GitHub often has no macOS ru
 
 When `security.yml`, `deploy-bot-network.yml`, or `review-desk.yml` does not pass on `main`, `.github/workflows/main-alert.yml` opens an issue whose title names the workflow, such as "The security workflow fails on main". The issue has only the names of the jobs that did not pass and a link to the run. While it is open, each further failure is a comment on it. Close it with `Closes #N` in the pull request that fixes the failure, or by hand when the fix needs none, such as a new deploy token.
 
-Unlike for the tests, a run of an older commit counts too. These workflows do not run after an Auto-merge, so no run may follow for the head of `main`. And the secret scan reads only the commits of its own push, so a later pass does not mean that the secret is gone.
+Unlike for the tests, a failed run counts also when a newer one passed. The secret scan reads only the commits of its own push, so a later pass does not mean that the secret is gone.
 
 The alerts of all workflows, the tests included, run one at a time. Up to 100 wait their turn, and GitHub cancels those beyond that.
 
@@ -96,7 +103,7 @@ An alert, of the tests or of another workflow, opens an issue only while CI has 
 | `CI_ISSUES_PER_HOUR` | hour | 1 |
 | `CI_ISSUES_PER_DAY` | 24 hours | 3 |
 
-When one of the limits is reached, the alert comments on the newest of those issues instead, open or closed. The comment says which limit it is, which issue was held back, and what failed. For the tests, it is written once for each limit and title, and later runs say it only in their log. For another workflow, each failed run gets a comment of its own, with its commit and a link to it, because a later run does not always report that commit. The next run on `main` that fails after the count is below the limit opens the issue. Comments on an issue that is already open have no limit.
+When one of the limits is reached, the alert comments on the newest of those issues instead, open or closed. The comment says which limit it is, which issue was held back, and what failed. For the tests, it is written once for each limit, title, and workflow, and later runs say it only in their log. For another workflow, each failed run gets a comment of its own, with its commit and a link to it, because a later run does not always report that commit. The next run on `main` that fails after the count is below the limit opens the issue. Comments on an issue that is already open have no limit.
 
 To change a limit, set its variable. To return to the default, delete it.
 
@@ -126,7 +133,7 @@ Each skill with a `.tla` file has a `sync.txt` beside it. The first line is the 
 
 `dev/select-tests.sh` gives each kind of job one shard per budget of cost, up to 10 shards on Ubuntu, 2 on macOS, and 3 for Bash 3.2. All 10 Ubuntu jobs start at once, each asks `dev/select-tests.sh --ubuntu-shard <k>` for its own shard, and a job past the shards the pull request needs runs nothing; only the macOS and Bash 3.2 jobs wait for the Select tests job.
 
-What a job downloads, it downloads before the tests, in steps named `Fetch ...`, and only what its shard needs. So the name of the failed step tells a failed download from a failed test. `needs_of` in `dev/select-tests.sh` says what each entry point needs. When a new test needs something else from outside, add it there and give it a step in `check.yml`. On your machine the tests still download what is missing themselves.
+What a job downloads, it downloads before the tests, in steps named `Fetch ...`, and only what its shard needs. So the name of the failed step tells a failed download from a failed test. `needs_of` in `dev/select-tests.sh` says what each entry point needs. When a new test needs something else from outside, add it there and give it a step in `check.yml`, and in `main-macos.yml` when macOS runs the test. On your machine the tests still download what is missing themselves.
 
 `cost_of` in `dev/lib/take-turn.sh` holds what each entry point costs and how many parts it splits into: `dev/test-check-repo.sh`, `apps/pstack-out-of-tree/tests/test-pre-tool-use.sh`, `apps/pstack-out-of-tree/tests/test-guardrail-runner.sh`, and the tests under `orca/` read `TEST_PART=<k>/<n>` and run only that part of their cases. `--shard` gives each part, costliest first, to the shard with the least cost so far.
 
@@ -134,7 +141,7 @@ What a job downloads, it downloads before the tests, in steps named `Fetch ...`,
 
 ## Run heavy tests and TLA+ on GitHub
 
-When your computer is busy, or a TLA+ config takes long, let GitHub's machines run it. The command waits for the run and gives you the result as its exit code, with the log of what failed. Every log is saved in `.cache/remote-run/<run id>/`.
+Before you open a pull request, let GitHub's machines run the tests your branch needs, and do the same with a TLA+ config that takes long. When a test you run uses the compiler Blood, the run installs it, so that test runs in full. The command waits for the run and gives you the result as its exit code, with the log of what failed. Every log is saved in `.cache/remote-run/<run id>/`.
 
 ```bash
 ./dev/remote-run.sh tests --changed                      # what your branch needs
@@ -179,4 +186,6 @@ A pull request with the `no-auto-merge` label is never auto-merged. Adding the l
 
 When the base of a pull request changes, as for a stacked one whose lower pull request has merged, `.github/workflows/auto-merge-base-change.yml` runs the gate again. A new title or description decides nothing. Its check, `Decide again for the new base / Auto-merge gate`, is not a required one. The required `Auto-merge gate` keeps the result of the last run of `auto-merge.yml`, so when the run for the new base fails, Auto-merge stays as it was: start that run again. The decisions of one pull request take turns, so the last one to run reads the base and the labels as they are then. A newer run of `auto-merge.yml` cancels an older one of its own, but nothing cancels a decision for a new base: its cancelled check would stay on the head, and crazy-diamond and moody-blues count that as a check that did not succeed.
 
-Auto-merge merges with `GITHUB_TOKEN`, and GitHub starts no push workflow for that. So `.github/workflows/main-tests.yml` runs each time a workflow with a required check, or `auto-merge-base-change.yml`, completes on a pull request, and each time a commit status turns to `success`, whatever its name. It waits up to 3 minutes for the merge (`.github/scripts/wait-for-auto-merge.sh`) and starts `check.yml` on `main` (`.github/scripts/start-main-tests.sh`), one start at a time. A status written with `GITHUB_TOKEN` starts no workflow, so do not require one. A change of the ruleset merges nothing by itself: a pull request that meets the new rules merges with its next check or status. It starts nothing when Auto-merge did not merge the pull request or when the head of `main` has a run already, and it fails when it cannot start the run. The other workflows that run on a push to `main`, `security.yml`, `review-desk.yml`, `deploy-bot-network.yml`, and `release-dark-factory.yml`, do not run after such a merge. That seldom delays a deploy of the relay, because Auto-merge never merges a change to what `deploy-bot-network.yml` deploys. `scripts/deploy.ts` skips a commit when `main` has a newer version of the relay, and it does not count the files that Auto-merge may merge. In one case you start it by hand: a run failed before it deployed, and Auto-merge merged the fix, such as a change to only the relay's tests. [Change the relay later](../apps/bot-network/README.md#change-the-relay-later) says how.
+Auto-merge merges with `GITHUB_TOKEN`, and GitHub starts no push workflow for that. The tests need none, because `main-hourly.yml` looks at the head of `main`. The workflows that run on a push to `main`, `security.yml`, `review-desk.yml`, `deploy-bot-network.yml`, and `release-dark-factory.yml`, do not run after such a merge. That seldom delays a deploy of the relay, because Auto-merge never merges a change to what `deploy-bot-network.yml` deploys. `scripts/deploy.ts` skips a commit when `main` has a newer version of the relay, and it does not count the files that Auto-merge may merge. In one case you start it by hand: a run failed before it deployed, and Auto-merge merged the fix, such as a change to only the relay's tests. [Change the relay later](../apps/bot-network/README.md#change-the-relay-later) says how.
+
+A change of the ruleset merges nothing by itself: a pull request that meets the new rules merges with its next check or status.
