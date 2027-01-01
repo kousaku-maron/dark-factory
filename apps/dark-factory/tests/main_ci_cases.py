@@ -56,9 +56,6 @@ class Case(stuck_cases.Case):
         with f.change() as world:
             world["workflows"][0]["runs"].extend(runs)
 
-    def hour_since_the_answer(self, f):
-        f.rewrite("questions", lambda questions: [q["state"]["over"].update(at_seconds=int(time.time()) - 3600) for q in questions])
-
 
 class Asking(Case):
     def assert_not_asked(self, f):
@@ -200,12 +197,34 @@ class Answers(Case):
         self.assertEqual(f.world["writes"], [RERAN.format(2)])
         self.assertEqual(f.item()["reason"], "CI をもう一度流した")
         f.after_an_hour()
-        self.hour_since_the_answer(f)
+        f.an_hour_after_the_question()
         self.assertEqual(f.next(), "")
         with f.change() as world:
             world["workflows"][0]["runs"][1].update(status="completed", conclusion="failure")
         f.look()
         self.assertIn("Asked on item 2", f.next())
+
+    def test_it_is_asked_again_when_it_dies_while_it_ends_the_question(self):
+        for at in ("orca done", "orca comment"):
+            with self.subTest(at):
+                f = self.asked_about_ci()
+                f.say(RERUN)
+                f.look()
+                with f.change() as world:
+                    world["hooks"] = [{"at": [at], "kill": True}]
+                self.assertEqual(f.next(), "")
+                self.assertEqual(f.world["hooks"], [])
+                f.ten_minutes_later()
+                f.look()
+                self.assertIn("Closed item 1", f.next())
+                self.assertIsNotNone(f.item()["item"]["closedAt"])
+                with f.change() as world:
+                    world["workflows"][0]["runs"][1].update(status="completed", conclusion="failure")
+                f.after_an_hour()
+                self.assertEqual(f.next(), "")
+                f.an_hour_after_the_question()
+                self.assertIn("Asked on item 2", f.next())
+                self.assertEqual(f.world["writes"], [RERAN.format(2)])
 
     def test_the_newest_failed_run_is_started_again(self):
         f = self.asked_about_ci()
@@ -222,21 +241,29 @@ class Answers(Case):
         self.assertIn(LINK + "2", opened)
         self.assertIn("test (ubuntu)", opened)
         f.after_an_hour()
-        self.hour_since_the_answer(f)
+        f.an_hour_after_the_question()
         self.assertEqual(f.next(), "")
         self.assertEqual(f.file("main_ci")["watched"], [])
 
     def test_leave_until_it_was_green_once(self):
-        f = self.asked_about_ci()
-        self.answer(f, LEAVE)
-        self.assertIsNotNone(f.item()["item"]["closedAt"])
-        self.add(f, run(3))
-        f.after_an_hour()
-        self.assertEqual(f.next(), "")
-        self.add(f, run(4, "success"), run(5))
-        f.after_an_hour()
-        self.assertIn("Asked on item 2", f.next())
-        self.assertEqual(f.world["writes"], [])
+        for by_closing in (False, True):
+            with self.subTest(by_closing=by_closing):
+                f = self.asked_about_ci()
+                if by_closing:
+                    with f.change() as world:
+                        world["items"]["1"]["item"]["closedAt"] = 1
+                    f.look()
+                    f.next()
+                else:
+                    self.answer(f, LEAVE)
+                self.assertIsNotNone(f.item()["item"]["closedAt"])
+                self.add(f, run(3))
+                f.after_an_hour()
+                self.assertEqual(f.next(), "")
+                self.add(f, run(4, "success"), run(5))
+                f.after_an_hour()
+                self.assertIn("Asked on item 2", f.next())
+                self.assertEqual(f.world["writes"], [])
 
 
 class NothingIsDone(Case):
