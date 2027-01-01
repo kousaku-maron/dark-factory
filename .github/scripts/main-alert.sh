@@ -27,11 +27,11 @@ set -euo pipefail
 # passes says nothing about the commits of an earlier push.
 #
 # github-actions[bot] opens at most ISSUES_PER_HOUR issues in an hour and
-# ISSUES_PER_DAY in 24 hours. Every issue it opened counts, whatever its title,
-# closed ones included. At a limit, the script comments on the newest of them
-# instead of opening one, once for each limit and title. The workflows fill both
-# from the repository variables CI_ISSUES_PER_HOUR and CI_ISSUES_PER_DAY, empty
-# when not set.
+# ISSUES_PER_DAY in 24 hours through this script. Every one counts, whatever its
+# title, closed ones included, and no issue that another script opened. At a
+# limit, the script comments on the newest of them instead of opening one, once
+# for each limit and title. The workflows fill both from the repository variables
+# CI_ISSUES_PER_HOUR and CI_ISSUES_PER_DAY, empty when not set.
 #
 # The shards come from the jobs of RUN_URL's run and of main's earlier runs. A
 # read that fails fails the script.
@@ -44,6 +44,7 @@ WORKFLOW="${WORKFLOW:-}"
 [[ -n "$WORKFLOW" ]] || : "${RESULTS:?}"
 FAILED_TITLE="Tests fail on main"
 NO_RUNNER_TITLE="No macOS runner for the tests on main"
+ALERT_MARKER="<!-- main-alert -->" # in the text of every issue it opens
 MACOS_DAYS=3
 HISTORY=100
 ISSUES_PER_HOUR="${ISSUES_PER_HOUR:-1}"
@@ -68,9 +69,9 @@ open_issue() {
   echo "${found%%$'\n'*}"
 }
 
-# count_recent: counts the issues the bot opened in the last hour and in the last
-# 24 hours, and sets newest to the number of the newest, or 0. GitHub's since
-# compares the last update, so it also lists older issues.
+# count_recent: counts the issues with ALERT_MARKER that the bot opened in the
+# last hour and in the last 24 hours, and sets newest to the number of the newest,
+# or 0. GitHub's since compares the last update, so it also lists older issues.
 count_recent() {
   local now since issues number created
   in_hour=0 in_day=0 newest=0
@@ -78,7 +79,7 @@ count_recent() {
   # perl, because no flag of date prints a past time on both Linux and macOS.
   since="$(perl -MPOSIX=strftime -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(shift))' "$((now - 86400))")"
   issues="$(gh api --paginate "repos/$REPO/issues?state=all&creator=github-actions%5Bbot%5D&since=$since&per_page=100" \
-    --jq '.[] | select(.pull_request == null) | [.number, (.created_at | fromdate)] | @tsv')"
+    --jq ".[] | select(.pull_request == null and (.body // \"\" | contains(\"$ALERT_MARKER\"))) | [.number, (.created_at | fromdate)] | @tsv")"
   while IFS=$'\t' read -r number created; do
     [[ -n "$number" && $((now - created)) -lt 86400 ]] || continue
     in_day=$((in_day + 1))
@@ -200,7 +201,9 @@ if [[ "$in_day" -ge "$ISSUES_PER_DAY" ]]; then
   reached="$in_day issue(s) in the last 24 hours, and the limit is $ISSUES_PER_DAY"
 fi
 if [[ -z "$limit" ]]; then
-  gh issue create --repo "$REPO" --title "$title" --body "$what $hint"
+  gh issue create --repo "$REPO" --title "$title" --body "$what $hint
+
+$ALERT_MARKER"
   exit 0
 fi
 

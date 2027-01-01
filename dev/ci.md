@@ -88,7 +88,7 @@ The alerts of all workflows, the tests included, run one at a time. Up to 100 wa
 
 ## Limits on new issues
 
-An alert, of the tests or of another workflow, opens an issue only while `github-actions[bot]` has opened fewer than these numbers of issues in this repository. Every issue it opened counts, whatever its title, closed ones included.
+An alert, of the tests or of another workflow, opens an issue only while CI has opened fewer than these numbers of issues about failures on `main`. Each one counts, whatever its title, closed ones included. `main-alert.sh` knows them by the mark `<!-- main-alert -->` in their text, so an issue that other CI opens does not count.
 
 | Repository variable | Counts the issues of the last | Default |
 |------|------|------|

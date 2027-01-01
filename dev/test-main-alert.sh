@@ -28,8 +28,9 @@ unset ISSUES_PER_HOUR ISSUES_PER_DAY
 FAILURES=0
 
 # The fake gh keeps the bot's issues in FAKE/issues, one
-# "<number> <open|closed> <created> <updated> <issue|pull> <title>" line each,
-# with tabs between and the times in epoch seconds, and each comment in
+# "<number> <open|closed> <created> <updated> <issue|other|pull> <title>" line
+# each, with tabs between and the times in epoch seconds, where "other" is an issue
+# without the alert's mark in its text, and each comment in
 # FAKE/comments/<number>-<count>-<bot|person>. FAKE/next is the next issue number
 # and FAKE/head is main's head. It answers as gh does after --jq, and leaves out
 # only what the request or its filter leaves out. It appends every call to
@@ -68,7 +69,8 @@ case "$1 $2 $3" in
     since="${3#*&since=}"
     since="${since%%&*}"
     while IFS=$'\t' read -r number _ created updated kind _; do
-      [[ "$kind" == issue || "$5" != *"select(.pull_request == null)"* ]] || continue
+      [[ "$kind" != pull || "$5" != *".pull_request == null"* ]] || continue
+      [[ "$kind" != other || "$5" != *'(.body // "" | contains("<!-- main-alert -->"))'* ]] || continue
       updated="$(perl -MPOSIX=strftime -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(shift))' "$updated")"
       [[ "$updated" < "$since" ]] || printf '%s\t%s\n' "$number" "$created"
     done < "$FAKE/issues" ;;
@@ -84,7 +86,9 @@ case "$1 $2 $3" in
     [[ $# -eq 8 && "$4 $5 $7" == "o/r --title --body" ]] || fail "unexpected $*"
     number="$(cat "$FAKE/next")"
     echo "$((number + 1))" > "$FAKE/next"
-    printf '%s\topen\t%s\t%s\tissue\t%s\n' "$number" "$(date +%s)" "$(date +%s)" "$6" >> "$FAKE/issues"
+    kind=other
+    if [[ "$8" == *"<!-- main-alert -->"* ]]; then kind=issue; fi
+    printf '%s\topen\t%s\t%s\t%s\t%s\n' "$number" "$(date +%s)" "$(date +%s)" "$kind" "$6" >> "$FAKE/issues"
     echo "create $number" >> "$FAKE/calls"
     echo "$8" > "$FAKE/text" ;;
   "issue comment "*)
@@ -154,7 +158,7 @@ fresh() {
 }
 
 # What happens on GitHub between two runs.
-# add <number> <open|closed> <seconds ago> <issue|pull> <title>: the bot opened it.
+# add <number> <open|closed> <seconds ago> <issue|other|pull> <title>: the bot opened it.
 add() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$((NOW - $3))" "$((NOW - $3))" "$4" "${*:5}" >> "$FAKE/issues"; }
 # set_field <number> <field> <value>
 set_field() {
@@ -286,6 +290,9 @@ check "each title held back gets a comment of its own" "comment 4;comment 4;| op
 check "a pull request of the bot does not count" "create 7;| open: 7 " \
   "$(run "add 4 closed 3000 pull Another title" "$LINUX")"
 
+check "an open issue that other CI opened does not count, and gets no comment" "create 7;comment 7;| open: 4 7 " \
+  "$(ISSUES_PER_DAY=1 run "add 4 open 60 other A model is behind its code" "$LINUX" "$LINUX")"
+
 TWO="add 4 closed 80000 issue A;add 5 closed $HOUR_AGO issue B"
 DAY_TEXT="It has opened 3 issue(s) in the last 24 hours, and the limit is 3 (the repository variable \`CI_ISSUES_PER_DAY\`)."
 check "a third issue in 24 hours opens" "create 7;| open: 7 " "$(run "${TWO%;*}" "${TWO#*;}" "$LINUX")"
@@ -366,7 +373,9 @@ desk() { workflow review-desk "Extension (review-desk)=cancelled"; }
 check "a failed secret scan on main opens an issue" "create 7;| open: 7 " "$(run secrets)"
 check "its title names the workflow" "The security workflow fails on main;" "$(titles)"
 check "its text is the job, the run, and how to close it, and nothing else" \
-  "These jobs did not pass on main at abc123: Secret scan (gitleaks) (failure). Run: https://example.invalid/o/r/actions/runs/9/attempts/2. CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\` in its description, where N is the number of this issue. Close it by hand when the fix needs no pull request." \
+  "These jobs did not pass on main at abc123: Secret scan (gitleaks) (failure). Run: https://example.invalid/o/r/actions/runs/9/attempts/2. CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\` in its description, where N is the number of this issue. Close it by hand when the fix needs no pull request.
+
+<!-- main-alert -->" \
   "$(cat "$FAKE/text")"
 check "a failed deploy opens an issue" "create 7;| open: 7 " "$(run deploy)"
 check "its title names the workflow" "The Deploy bot-network workflow fails on main;" "$(titles)"
