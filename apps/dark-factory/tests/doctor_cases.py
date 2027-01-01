@@ -205,7 +205,11 @@ class Doctor(unittest.TestCase):
         self.sources("sources:\n  github:\n    kind: github\n    connection: my-login\n")
         self.finds()
         self.sources("sources:\n  github:\n    kind: github\n    connection: no-login\n")
-        self.assertEqual(self.finds("gh_not_logged_in")[0]["boxes"], ["my-app"])
+        problem = self.finds("gh_not_logged_in")[0]
+        self.assertEqual(problem["boxes"], ["my-app"])
+        self.assertEqual(problem["what"], "my-app: OWNER/private: gh is not logged in as no-login.")
+        self.assertIn(f"compare `connection` in {self.home}/config.yaml with the accounts that `gh auth status` lists", problem["fix"])
+        self.assertIn("log in as no-login: gh auth login", problem["fix"])
 
     def test_the_server_does_not_find_gh(self):
         server = self.serve(without="gh")
