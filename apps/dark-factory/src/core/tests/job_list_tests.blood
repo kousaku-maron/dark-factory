@@ -6,7 +6,7 @@ priv fn list_text(box: BoxView, handed: Vec<Handed>) -> str {
     let file = ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(EACH) }
     let state = State { version: "12", ran_at_seconds: AT_NOON, factories: [] }
     let seen = Seen { boxes: [box.clone()], handed: handed.clone(), turn: Turn.empty(), machine: roomy(7.0) }
-    let text = status_text([file], Server { runs: true, last: .Some(state), gave_up: .None, installed: .None }, seen, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory")
+    let text = status_text([file], Server { runs: true, last: .Some(state), gave_up: .None, installed: .None }, seen, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory", SAMPLES)
     let blocks = text.split("  moody-blues    bot:abc\n")
     blocks[1].clone()
 }
@@ -19,14 +19,14 @@ test "the order, what waits and why, and what could not be read" {
     blocked.since_seconds = .None
     let above = fix_of_pr(141)
     above.below = [41]
-    let failed = StationJobs.unread(assigned(.Harvest, "bot:other"))
+    let failed = StationJobs.unread(assigned(HARVEST, "bot:other"))
     failed.asked_at_seconds = AT_NOON - 3
     failed.failure = .Some(Failure { why: "no bot has the ID bot:other", fix: "check the bot ID" })
     let box = box_of("my-app", [
         failed,
-        read_of(.CrazyDiamond, [blocked, asking, above, fix_of_pr(41), as_state(fix_of_pr(40), .Running)]),
-        read_of(.MoodyBlues, [verify_of_pr(7), verify_of_pr(8)]),
-        read_of(.Aerosmith, [tell()]),
+        read_of(CRAZY_DIAMOND, [blocked, asking, above, fix_of_pr(41), as_state(fix_of_pr(40), .Running)]),
+        read_of(MOODY_BLUES, [verify_of_pr(7), verify_of_pr(8)]),
+        read_of(AEROSMITH, [tell()]),
     ])
     assert list_text(box, []) == """
   jobs, read 12 s ago:
@@ -48,7 +48,7 @@ Problems:
 }
 
 test "a paused box shows what it would choose" {
-    let box = box_of("my-app", [read_of(.Harvest, [tell()])])
+    let box = box_of("my-app", [read_of(HARVEST, [tell()])])
     box.paused = true
     assert list_text(box, []) == """
   paused: no job is handed out. This is the order it would choose. Start it with: /f/bin/dark-factory resume my-app
@@ -59,7 +59,7 @@ test "a paused box shows what it would choose" {
 }
 
 test "a box without jobs, and one that was not read yet" {
-    assert list_text(box_of("my-app", [read_of(.Harvest, [])]), []) == "  jobs, read 12 s ago: none\n"
-    let unread = StationJobs.unread(assigned(.Harvest, "bot:abc"))
+    assert list_text(box_of("my-app", [read_of(HARVEST, [])]), []) == "  jobs, read 12 s ago: none\n"
+    let unread = StationJobs.unread(assigned(HARVEST, "bot:abc"))
     assert list_text(box_of("my-app", [unread]), []) == "  jobs: not read yet\n"
 }

@@ -1,0 +1,10 @@
+namespace dark_factory
+
+/// Every station, in the order in which `factory add` writes them. Nothing else lists them.
+pub const STATIONS: [Traits; 5] = [
+    stations.aerosmith.TRAITS
+    stations.moody_blues.TRAITS
+    stations.crazy_diamond.TRAITS
+    stations.harvest.TRAITS
+    stations.sticky_fingers.TRAITS
+]

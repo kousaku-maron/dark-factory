@@ -1,0 +1,5 @@
+Package {
+    name: "dark_factory.core"
+    caps: []
+    deps: [Dep { name: "yaml", source: .Blood, caps: [] }]
+}

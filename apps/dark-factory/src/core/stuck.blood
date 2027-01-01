@@ -106,8 +106,11 @@ pub fn Watch.new(repository: Repository) -> Watch {
     Watch { repository: repository.full_name(), looked_at_seconds: 0, watched: [], decided: [], over: [], answered: [] }
 }
 
-pub fn Watch.parse(text: str) -> Option<Watch> {
+pub fn Watch.parse(text: str, known: [Traits]) -> Option<Watch> {
     let watch = std.json.decode<Watch>(text) catch { std.json.Bad { .. } => return .None }
+    for w in watch.watched {
+        if w.stuck.given_up is .Some(g) && traits_of(known, g.station.name).is_none() { return .None }
+    }
     .Some(watch)
 }
 
@@ -134,7 +137,7 @@ pub enum NoWord {
     TellsFirst
 }
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct Silent {
     pub station: Station
     pub why: NoWord
@@ -145,11 +148,11 @@ pub fn BoxView.silent(box: BoxView, boxes: Vec<BoxView>, now_seconds: i64) -> Ve
     let silent: Vec<Silent> = []
     for read in box.stations {
         if read.failure.is_some() || read.read_at_seconds == 0 {
-            silent.push(Silent { station: read.station, why: .CannotBeRead })
+            silent.push(Silent { station: read.station.clone(), why: .CannotBeRead })
         } else if now_seconds - read.read_at_seconds >= pace_of(boxes, read.station, read.bot).good_for() {
-            silent.push(Silent { station: read.station, why: .Old })
+            silent.push(Silent { station: read.station.clone(), why: .Old })
         } else if (read.jobs.any { job => job.may_be_a_stop() }) {
-            silent.push(Silent { station: read.station, why: .TellsFirst })
+            silent.push(Silent { station: read.station.clone(), why: .TellsFirst })
         }
     }
     silent
@@ -212,7 +215,7 @@ pub fn stuck_issues(box: BoxView) -> Vec<Stuck> {
                 repository: if box.repository is .Some(r) { r.full_name() } else { "" }
                 number
                 kind: .Issue
-                given_up: .Some(GivenUp { station: read.station, bot: read.bot.clone(), id: s.id.clone() })
+                given_up: .Some(GivenUp { station: read.station.clone(), bot: read.bot.clone(), id: s.id.clone() })
                 version: one_line(s.version)
                 title: ""
                 why: [one_line(s.reason)]

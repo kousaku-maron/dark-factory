@@ -62,7 +62,7 @@ priv fn owner_says(text: str) -> ItemEvent {
 
 priv fn bot_asks(stuck: Stuck) -> ItemEvent {
     let options = [Offered { label: c.label(stuck.kind) } for c in stuck.choices]
-    ItemEvent { id: "q", kind: "commented", actor: Actor { kind: "bot" }, data: .Some(Written { text: .None, answers: .None, ask: .Some(AskedWith { context: .Some(stuck.context("")), questions: [Prompted { options: .Some(options) }] }) }) }
+    ItemEvent { id: "q", kind: "commented", actor: Actor { kind: "bot" }, data: .Some(Written { text: .None, answers: .None, ask: .Some(AskedWith { context: .Some(stuck.context("", SAMPLES)), questions: [Prompted { options: .Some(options) }] }) }) }
 }
 
 priv fn reply_to(events: Vec<ItemEvent>) -> Option<Reply> { reply_in(events, 7, "v1", .Pull) }

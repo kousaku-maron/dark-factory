@@ -11,7 +11,7 @@ priv fn planned(boxes: Vec<BoxView>, handed: Vec<Handed>, gigabytes: f64) -> Vec
 }
 
 priv fn planned_for(jobs: Vec<Job>, reviews: Vec<Job>) -> Vec<str> {
-    planned([box_of("my-app", [read_of(.CrazyDiamond, jobs), read_of(.MoodyBlues, reviews)])], [], 64.0)
+    planned([box_of("my-app", [read_of(CRAZY_DIAMOND, jobs), read_of(MOODY_BLUES, reviews)])], [], 64.0)
 }
 
 priv fn on_top_of(job: Job, below: Vec<i64>) -> Job {
@@ -66,9 +66,9 @@ test "a job holds the ones on top of it for 6 hours at most" {
 }
 
 test "a station whose scan failed or is old starts nothing, and only its running jobs hold others up" {
-    let failed = read_of(.CrazyDiamond, [as_state(fix_of_pr(40), .Running), fix_of_pr(41)])
+    let failed = read_of(CRAZY_DIAMOND, [as_state(fix_of_pr(40), .Running), fix_of_pr(41)])
     failed.failure = .Some(a_failure(.None))
-    let reviews = read_of(.MoodyBlues, [verify_of_pr(40), verify_of_pr(41)])
+    let reviews = read_of(MOODY_BLUES, [verify_of_pr(40), verify_of_pr(41)])
     let running = "crazy-diamond fix of PR #40 goes first"
     assert planned([box_of("my-app", [failed.clone(), reviews.clone()])], [], 64.0) ==
         ["fix-41: the jobs of crazy-diamond cannot be read now", "verify-40: $running", "verify-41"]
@@ -79,7 +79,7 @@ test "a station whose scan failed or is old starts nothing, and only its running
 }
 
 test "a station that is slow or asked seldom may have older answers" {
-    let read = read_of(.Harvest, [tell()])
+    let read = read_of(HARVEST, [tell()])
     read.read_at_seconds = AT_NOON - 13 * 60 + 1
     assert planned([box_of("my-app", [read.clone()])], [], 64.0) == ["tell"]
     read.read_at_seconds = AT_NOON - 13 * 60
@@ -90,40 +90,40 @@ test "a station that is slow or asked seldom may have older answers" {
 }
 
 test "what a bot has not started yet is not handed out again, and holds up its station" {
-    let boxes: Vec<BoxView> = [box_of("my-app", [read_of(.CrazyDiamond, [fix_of_pr(41), fix_of_pr(42)]), read_of(.MoodyBlues, [verify_of_pr(41), verify_of_pr(43)])])]
-    assert planned(boxes, [handed_job(fix_of_pr(41), .CrazyDiamond, 130, .Taken)], 64.0) == [
+    let boxes: Vec<BoxView> = [box_of("my-app", [read_of(CRAZY_DIAMOND, [fix_of_pr(41), fix_of_pr(42)]), read_of(MOODY_BLUES, [verify_of_pr(41), verify_of_pr(43)])])]
+    assert planned(boxes, [handed_job(fix_of_pr(41), CRAZY_DIAMOND, 130, .Taken)], 64.0) == [
         "fix-41: handed to bot:abc 2 min ago, not started yet",
         "fix-42: bot:abc has not started the last jobs of crazy-diamond yet",
         "verify-41: crazy-diamond fix of PR #41 goes first",
         "verify-43",
     ]
-    assert planned(boxes, [handed_job(fix_of_pr(9), .CrazyDiamond, 130, .Started { at_seconds: AT_NOON - 60 })], 64.0)[0] == "fix-41"
+    assert planned(boxes, [handed_job(fix_of_pr(9), CRAZY_DIAMOND, 130, .Started { at_seconds: AT_NOON - 60 })], 64.0)[0] == "fix-41"
 }
 
 test "no station gets more workers than it may have" {
-    let read = read_of(.CrazyDiamond, [as_state(fix_of_pr(1), .Running), fix_of_pr(2), fix_of_pr(3)])
+    let read = read_of(CRAZY_DIAMOND, [as_state(fix_of_pr(1), .Running), fix_of_pr(2), fix_of_pr(3)])
     read.max_workers = 2
     assert planned([box_of("my-app", [read])], [], 64.0) == ["fix-2", "fix-3: crazy-diamond has 2 of 2 workers"]
 }
 
 test "memory is for as many workers as fit, and a job without a worker needs none" {
-    let boxes: Vec<BoxView> = [box_of("my-app", [read_of(.CrazyDiamond, [fix_of_pr(1), fix_of_pr(2), fix_of_pr(3), tell()])])]
+    let boxes: Vec<BoxView> = [box_of("my-app", [read_of(CRAZY_DIAMOND, [fix_of_pr(1), fix_of_pr(2), fix_of_pr(3), tell()])])]
     let short = "less than 3 GB of memory is free for one more worker"
     assert planned(boxes, [], 6.0) == ["tell", "fix-1", "fix-2", "fix-3: $short (6.0 GB of memory free, 2 workers expected)"]
 }
 
 test "a job without a repository is in each box of its bot, and starts once" {
-    let boxes: Vec<BoxView> = [box_of("one", [read_of(.Harvest, [tell()])]), box_of("two", [read_of(.Harvest, [tell()])])]
+    let boxes: Vec<BoxView> = [box_of("one", [read_of(HARVEST, [tell()])]), box_of("two", [read_of(HARVEST, [tell()])])]
     assert planned(boxes, [], 16.0) == ["tell", "tell: it starts for the box one"]
-    assert planned(boxes, [handed_job(tell(), .Harvest, 5, .Taken)], 16.0) ==
+    assert planned(boxes, [handed_job(tell(), HARVEST, 5, .Taken)], 16.0) ==
         ["tell: handed to bot:abc 5 s ago, not started yet", "tell: handed to bot:abc 5 s ago, not started yet"]
     boxes[0].paused = true
     assert planned(boxes, [], 16.0) == ["tell"]
 }
 
 test "only the jobs of the bot that asks, and why they start" {
-    let boxes: Vec<BoxView> = [box_of("my-app", [read_of(.CrazyDiamond, [fix_of_pr(41)])])]
-    let line = Line.of(Turn.empty(), roomy(14.2), boxes, [handed_job(fix_of_pr(9), .Aerosmith, 5, .Taken)], AT_NOON.to_f64())
+    let boxes: Vec<BoxView> = [box_of("my-app", [read_of(CRAZY_DIAMOND, [fix_of_pr(41)])])]
+    let line = Line.of(Turn.empty(), roomy(14.2), boxes, [handed_job(fix_of_pr(9), AEROSMITH, 5, .Taken)], AT_NOON.to_f64())
     assert plan(boxes, [], .Some("bot:other"), AT_NOON, mut line).is_empty()
     let found = plan(boxes, [], .Some("bot:abc"), AT_NOON, mut line)
     assert found[0].verdict is .Start(why) && why == "priority 1, ready for 10 min, 14.2 GB of memory free, 1 worker expected"
@@ -140,14 +140,14 @@ priv fn keeps_place(read: StationJobs, handed: Vec<Handed>) -> bool {
 }
 
 test "an old answer keeps the place in the line for room only when nothing else stops the job" {
-    let old = read_of(.CrazyDiamond, [fix_of_pr(41)])
+    let old = read_of(CRAZY_DIAMOND, [fix_of_pr(41)])
     old.read_at_seconds = AT_NOON - 400
     assert keeps_place(old, [])
-    assert !keeps_place(old, [handed_job(fix_of_pr(41), .CrazyDiamond, 130, .Taken)])
-    assert !keeps_place(old, [handed_job(fix_of_pr(9), .CrazyDiamond, 130, .Taken)])
+    assert !keeps_place(old, [handed_job(fix_of_pr(41), CRAZY_DIAMOND, 130, .Taken)])
+    assert !keeps_place(old, [handed_job(fix_of_pr(9), CRAZY_DIAMOND, 130, .Taken)])
     // The worker that a bot has yet to start would wait behind our place.
-    assert !keeps_place(old, [handed_job(verify_of_pr(9), .MoodyBlues, 130, .Taken)])
-    assert keeps_place(old, [handed_job(verify_of_pr(9), .MoodyBlues, 130, .Started { at_seconds: AT_NOON - 60 })])
+    assert !keeps_place(old, [handed_job(verify_of_pr(9), MOODY_BLUES, 130, .Taken)])
+    assert keeps_place(old, [handed_job(verify_of_pr(9), MOODY_BLUES, 130, .Started { at_seconds: AT_NOON - 60 })])
     let full = old.clone()
     full.max_workers = 0
     assert !keeps_place(full, [])
@@ -156,7 +156,7 @@ test "an old answer keeps the place in the line for room only when nothing else 
     assert !keeps_place(failed, [])
     let without: Vec<Vec<Job>> = [[], [tell()], [as_state(fix_of_pr(41), .Blocked)], [on_top_of(fix_of_pr(41), [40]), as_state(fix_of_pr(40), .Running)]]
     for jobs in without {
-        let other = read_of(.CrazyDiamond, jobs)
+        let other = read_of(CRAZY_DIAMOND, jobs)
         other.read_at_seconds = AT_NOON - 400
         assert !keeps_place(other, [])
     }

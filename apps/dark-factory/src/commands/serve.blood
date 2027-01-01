@@ -11,7 +11,7 @@ const ASKERS: u64 = 32
 pub const OTHER_SERVER: u8 = 3
 
 pub fn serve(supervisor: Option<u64>) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { std.sys.IoError, CouldNot } {
-    let home = Home.find()?
+    let home = Home.find(STATIONS)?
     let bots = bots_folder()?
     let lock = home.lock_server() catch {
         std.sys.IoError { kind, .. } if kind is .TimedOut => {
@@ -82,7 +82,7 @@ priv fn turn(home: Home, version: str) -> Vec<Factory> needs { std.sys.Stdio, st
     let factories: Vec<Factory> = []
     let repositories: Vec<Option<Repository>> = []
     for file in home.config_files()? {
-        let reading = Reading.of(file, last)
+        let reading = Reading.of(file, last, home.known)
         let text: Option<str> = .None
         let repository: Option<Repository> = .None
         if reading.in_force is .Some(right) {
@@ -139,7 +139,7 @@ priv fn answer_asks(home: Home, bots: str, asks: std.sync.Channel<Ask>, answered
         let ask = asks.recv() catch { std.sync.ChannelClosed { .. } => return }
         let answer = scan(bots, ask)
         try { save_answer(home, answer)? } catch {
-            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the answer of ${ask.assignment.station.name()}: $path: ${kind.message()}"),
+            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the answer of ${ask.assignment.station.name}: $path: ${kind.message()}"),
         }
         let _ = answered.send(move ask)
         let _ = saves.send(true)
@@ -152,7 +152,7 @@ priv fn save_answer(home: Home, answer: Answer) needs { std.sys.Stdio, std.sys.F
     defer lock.release()
     let last = home.read_state()?
     for file in home.config_files()? {
-        let .Some(right) = Reading.of(file, last).in_force else { continue }
+        let .Some(right) = Reading.of(file, last, home.known).in_force else { continue }
         if !right.config.has(answer.assignment) { continue }
         home.write_jobs(file.name, BoxJobs.with(home.read_jobs(file.name), right.config, answer)) catch {
             std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the jobs of ${file.name}: $path: ${kind.message()}")

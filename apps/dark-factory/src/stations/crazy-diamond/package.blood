@@ -1,0 +1,5 @@
+Package {
+    name: "dark_factory.stations.crazy_diamond"
+    caps: []
+    deps: [Dep { name: "dark_factory.core" }]
+}

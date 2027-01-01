@@ -8,13 +8,13 @@ priv struct Todo {
 
 /// The text that a bot reads, or "" when it has nothing to do.
 pub fn job_next(bot: Bot, peek: bool) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
-    let home = Home.find()?
+    let home = Home.find(STATIONS)?
     // Before any job goes out: if this dies while it waits for Orca, the bot has none that it did not hear of.
     let text = if peek { if has_steps(home, bot)? { "$STUCK\n" } else { "" } } else { stuck_text(tend(home, bot)?) }
     let todo = if peek { peek_at(home, bot)? } else { hand_out(home, bot)? }
     for name in box_names_of(todo.late) { text.push(late_text([l.clone() for l in todo.late if l.box_name == name], home.config_path(name))) }
     if todo.stations.is_empty() { return text }
-    "${text}Run these skills one at a time, in this order: ${std.text.join(["/${s.name()}" for s in todo.stations], ", ")}"
+    "${text}Run these skills one at a time, in this order: ${std.text.join(["/${s.name}" for s in todo.stations], ", ")}"
 }
 
 const STUCK: str = "dark-factory itself has something to ask the owner about what is stuck, or does what they answered."
@@ -68,7 +68,7 @@ priv fn hand_out(home: Home, bot: Bot) -> Todo
             let entry = Handed.taking(p, after)
             if refused is .Some(why) { home.log(.Refused, entry, why, after) } else if p.verdict is .Start(why) { home.log(.Handed, entry, why, after) }
         }
-        if refused.is_none() { started.push(station) }
+        if refused.is_none() { started.push(station.clone()) }
     }
     Todo { late: tell_once(home, boxes, bot), stations: started }
 }
@@ -98,6 +98,6 @@ priv fn box_names_of(late: Vec<Late>) -> Vec<str> {
 /// Each station once, in the order of its first job.
 priv fn stations_of(chosen: Vec<Planned>) -> Vec<Station> {
     let stations: Vec<Station> = []
-    for p in chosen { if !stations.contains(p.station) { stations.push(p.station) } }
+    for p in chosen { if !stations.contains(p.station) { stations.push(p.station.clone()) } }
     stations
 }

@@ -4,7 +4,7 @@ const INSTALL: str = "curl -fsSL https://github.com/kousaku-maron/dark-factory/r
 
 /// Changes to the newest version, or to `version`. The install.sh of the installed version does the work and says how it went.
 pub fn update(version: Option<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, CouldNot } {
-    let home = Home.find()?
+    let home = Home.find(STATIONS)?
     let before = home.installed_program()
     let installer = beside(before, "install.sh")
     if !home.is_installed(before) || !std.sys.Fs.exists(installer)? {

@@ -83,7 +83,7 @@ priv fn Desk.ask(d: Desk, stuck: Stuck) -> str needs { std.sys.Fs, std.sys.Proce
     let question = Question { number: stuck.number, kind: stuck.kind, version: stuck.version.clone(), state: .Wanted, tried_at_seconds: seconds_of(std.sys.Clock.wall()), told_at_seconds: .None }
     d.save(question)?
     let item = item_for(d.home.questions_path(d.box.name), stuck.item_title())?
-    if reply_in(show_item(item)?.events, stuck.number, stuck.version, stuck.kind).is_none() { ask_on(item, stuck, "")? }
+    if reply_in(show_item(item)?.events, stuck.number, stuck.version, stuck.kind).is_none() { ask_on(item, stuck, "", d.home.known)? }
     question.state = .Open(item)
     question.tried_at_seconds = 0
     d.save(question)?
@@ -139,7 +139,7 @@ priv fn Desk.answer(d: Desk, question: Question, item: i64) -> str needs { std.s
     if refused is .Some(why) {
         tried.told_at_seconds = .None
         d.save(tried)?
-        ask_on(item, stuck, refused_text(choice, question.kind, why))?
+        ask_on(item, stuck, refused_text(choice, question.kind, why), d.home.known)?
         return "- GitHub refused it, and item $item says why."
     }
     // CI on the default branch may fail again, or the issue may close without a fix, and then nobody would know.
@@ -152,7 +152,7 @@ priv fn Desk.answer(d: Desk, question: Question, item: i64) -> str needs { std.s
 priv fn Desk.tell_it_waits(d: Desk, question: Question, item: i64, choice: Choice, silent: Vec<Silent>) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, CouldNot, NoOrca } {
     if !says_below_question(show_item(item)?.events, WAITS) { comment_on(item, waits_text(choice, question.kind, silent))? }
     d.save(Question { told_at_seconds: .Some(question.tried_at_seconds), tried_at_seconds: 0, ..question.clone() })?
-    "- Item $item waits for ${std.text.join([s.station.name() for s in silent], ", ")}."
+    "- Item $item waits for ${std.text.join([s.station.name.clone() for s in silent], ", ")}."
 }
 
 priv fn Desk.act(d: Desk, stuck: Stuck, choice: Choice) needs { std.sys.Fs, std.sys.Process } fails { NoAnswer, Refused, Failure } {

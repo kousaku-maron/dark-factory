@@ -46,19 +46,19 @@ pub struct Reading {
     pub mistake: Option<Mistake>
 }
 
-pub fn Reading.of(file: ConfigFile, last: Option<State>) -> Reading {
+pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Reading {
     let before: Option<InForce> = .None
     let access: Option<Access> = .None
     if last is .Some(state) {
         for factory in state.factories {
             if factory.name == file.name && factory.last_right_config is .Some(text) {
-                before = (try in_force(text)).ok()
+                before = (try in_force(text, known)).ok()
                 access = factory.access.clone()
             }
         }
     }
     let now: Result<InForce, Mistake> = match file.text {
-        .Ok(text) => try in_force(text),
+        .Ok(text) => try in_force(text, known),
         .Err(mistake) => .Err(mistake.clone()),
     }
     match now {
@@ -70,4 +70,4 @@ pub fn Reading.of(file: ConfigFile, last: Option<State>) -> Reading {
     }
 }
 
-priv fn in_force(text: str) -> InForce fails { Mistake } { InForce { config: Config.parse(text)?, text: text.clone() } }
+priv fn in_force(text: str, known: [Traits]) -> InForce fails { Mistake } { InForce { config: Config.parse(text, known)?, text: text.clone() } }

@@ -9,7 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/../../../dev/lib/system-bash.sh"
 PACKAGE="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
-version="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$PACKAGE/package.blood")"
+version="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$PACKAGE/workspace.blood")"
 BLOOD="${DARK_FACTORY_BLOOD:-$HOME/.blood/toolchains/v$version/blood}"
 if [[ ! -x "$BLOOD" ]]; then
   echo "test-stuck: SKIPPED, because there is no Blood at $BLOOD."

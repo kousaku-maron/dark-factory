@@ -1,0 +1,15 @@
+Package {
+    name: "dark_factory"
+    entry: "dark_factory.main"
+    caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "dark_factory.core" }
+        Dep { name: "dark_factory.outside" }
+        Dep { name: "dark_factory.stations.aerosmith" }
+        Dep { name: "dark_factory.stations.moody_blues" }
+        Dep { name: "dark_factory.stations.crazy_diamond" }
+        Dep { name: "dark_factory.stations.harvest" }
+        Dep { name: "dark_factory.stations.sticky_fingers" }
+    ]
+}
