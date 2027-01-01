@@ -141,7 +141,7 @@ To set up `notion`:
      ~/.orca/bots/<bot>/config/automations/moody-blues.yaml ~/.orca/bots/<bot>/config/automations/crazy-diamond.yaml
    ```
 
-   It makes one database for all of them, and none when a config names one already. When it cannot tell whether Notion made the database, it makes no second one, and says what to look for in Notion. When it stops before the config is written, run it again: it goes on with the database it made.
+   It makes one database for all of them, and none when a config names one already. When it cannot tell whether Notion made the database, it makes no second one, and says what to look for in Notion. When it stops before the config is written, run it again without `--not-in-notion`: it goes on with the database it made. When you deleted that database in Notion, run it with `--not-in-notion`: it makes another one.
 
 To use a database that you have, run `use` with `--database <URL of the database>` in place of `make` and `--page`. It changes nothing in the database. It writes the config when the columns are right, and lists the differences when they are not.
 
