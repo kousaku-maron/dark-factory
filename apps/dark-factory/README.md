@@ -211,7 +211,8 @@ A mistake in this file stops no box either: each goes on with the last right sou
 The server reads GitHub through the sources of the kind `github`, to see whether it can read the repository and for [`outside/github.json`](#what-is-on-the-pc) of each box:
 
 - Boxes with the same source and the same repository share one read.
-- All reads together take at most 2,500 points an hour, half of what GitHub gives a login. When your `every` would take more, the server waits longer.
+- After a read that failed, the server reads again after about a minute, or after `every` when that is shorter, until one works.
+- All reads together take at most 2,500 points an hour, half of what GitHub gives a login. When your `every` or the reads after a failure would take more, the server waits longer.
 - When a read takes longer than `timeout`, what was read before stays, and `status` tells you to write a longer one. A large repository can need more than `3m`.
 - The server asks `gh` for the token of the account at each read, and writes it nowhere.
 
@@ -409,7 +410,7 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
 ./apps/dark-factory/tests/test-doctor.sh         # doctor, with one thing after the other wrong
-./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes two minutes
+./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes three minutes
 ```
 
 `setup.sh` is only for this. It puts the command in the same place as `install.sh` does, with a version such as `0.0.1-dev+1a2b3c4` that names the commit. `dark-factory update` changes back to the newest release.

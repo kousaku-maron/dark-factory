@@ -213,7 +213,8 @@ sources:
 サーバーは、`kind` が `github` の接続で、リポジトリを読めるか確かめ、読んだ内容を各箱の [`outside/github.json`](#pc-に置く物) に書きます。
 
 - 接続もリポジトリも同じ箱は、まとめて1回だけ読みます。
-- 読み取りは全部合わせて1時間に2,500点までです。GitHub がログインごとにくれる点数の半分です。`every` のとおりに読むと超えるときは、間隔を延ばします。
+- 読み取りに失敗したら、読めるまで約1分おきに読み直します。`every` が1分より短ければ、`every` おきです。
+- 読み取りは全部合わせて1時間に2,500点までです。GitHub がログインごとにくれる点数の半分です。`every` のとおりに読むか、失敗した後に読み直すと超えるときは、間隔を延ばします。
 - `timeout` までに読み終わらなければ、前に読んだ内容を残し、`status` に長くするよう出します。大きなリポジトリは `3m` で足りないことがあります。
 - アカウントのトークンは、読むたびに `gh` から受け取り、どこにも書きません。
 
@@ -411,7 +412,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 ./apps/dark-factory/tests/test-dark-factory.sh   # 箱、持ち場、仕事
 ./apps/dark-factory/tests/test-stuck.sh          # 止まった物と落ちたままの CI を見つけ、聞き、答えのとおりに動かす
 ./apps/dark-factory/tests/test-doctor.sh         # doctor。1つずつ悪くして確かめる
-./apps/dark-factory/tests/test-github-read.sh    # サーバーが持ち場のために GitHub から読む物。2分かかる
+./apps/dark-factory/tests/test-github-read.sh    # サーバーが持ち場のために GitHub から読む物。3分かかる
 ```
 
 `setup.sh` は、開発中に手元で試すためだけの物です。`install.sh` と同じ場所にコマンドを置き、版は `0.0.1-dev+1a2b3c4` のようにコミットを示します。`dark-factory update` で、公開されている最新版に戻ります。
