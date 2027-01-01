@@ -1,7 +1,6 @@
 """What test-stuck.sh checks with the built command about pull requests and issues, and the factory that it checks it in."""
 import json
 import os
-import select
 import shutil
 import signal
 import subprocess
@@ -10,6 +9,7 @@ import time
 import unittest
 
 import fake_world
+from running_server import Server
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILT = os.environ["DARK_FACTORY_BUILT"]
@@ -114,22 +114,17 @@ class Factory:
         write(f"{self.box}/{name}.json", json.dumps(value))
 
     def serve_until(self, is_done):
-        """Returns when the server and its calls have ended, because a call goes on, and writes, after its server is killed."""
+        """Returns when the server and its calls have ended."""
         log = f"{self.folder}/serve.log"
-        # The server and its calls inherit `held`. Once the last of them is gone, `ended` is at its end.
-        ended, held = os.pipe()
-        with open(ended, "rb") as ended, open(log, "w") as said:
-            server = subprocess.Popen([BUILT, "serve"], env=self.env, stdout=said, stderr=said, pass_fds=[held])
-            os.close(held)
+        with open(log, "w") as said:
+            server = Server(BUILT, self.env, said)
             try:
                 until = time.monotonic() + 20
                 while not is_done():
-                    assert time.monotonic() < until and server.poll() is None, open(log).read()
+                    assert time.monotonic() < until and server.runs(), open(log).read()
                     time.sleep(0.02)
             finally:
-                server.kill()
-                server.wait()
-                assert select.select([ended], [], [], 60)[0], "a call of the killed server still runs"
+                server.end()
 
     def ask_stations(self):
         if os.path.exists(f"{self.box}/jobs.json"):

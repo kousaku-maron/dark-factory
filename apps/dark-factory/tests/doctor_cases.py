@@ -9,6 +9,8 @@ import tempfile
 import time
 import unittest
 
+from running_server import Server
+
 BUILT = os.environ["DARK_FACTORY_BUILT"]
 STATIONS = ("aerosmith", "harvest")
 GH = """
@@ -121,9 +123,8 @@ class Doctor(unittest.TestCase):
             for name in os.listdir(f"{self.folder}/bin"):
                 if name != without:
                     os.symlink(f"{self.folder}/bin/{name}", f"{env['PATH']}/{name}")
-        server = subprocess.Popen([self.program, "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(server.wait)
-        self.addCleanup(server.kill)
+        server = Server(self.program, env)
+        self.addCleanup(server.end)
         until = time.monotonic() + 20
         while not self.has_read_all():
             self.assertLess(time.monotonic(), until, "the server did not read everything")
@@ -161,14 +162,12 @@ class Doctor(unittest.TestCase):
         self.finds()
         self.install("2")
         self.assertIn("still runs version 1, and 2 is installed", self.finds("server_old_version")[0]["what"])
-        server.kill()
-        server.wait()
+        server.end()
         self.finds("server_not_running")
 
     def test_it_changes_no_file_and_makes_none(self):
         server = self.serve()
-        server.kill()
-        server.wait()
+        server.end()
         before = self.files()
         self.finds("server_not_running")
         self.assertEqual(self.files(), before)
@@ -220,8 +219,7 @@ class Doctor(unittest.TestCase):
         os.rename(f"{self.folder}/bin/gh", f"{self.folder}/gh")
         self.assertEqual(self.finds("gh_missing")[0]["boxes"], [])
         os.rename(f"{self.folder}/gh", f"{self.folder}/bin/gh")
-        server.kill()
-        server.wait()
+        server.end()
         self.finds("server_not_running")
 
     def test_the_login_is_only_in_the_token_of_the_terminal(self):
@@ -249,8 +247,7 @@ class Doctor(unittest.TestCase):
         os.rename(f"{self.folder}/bin/python3", f"{self.folder}/python3")
         self.assertEqual(self.finds("python_missing")[0]["boxes"], [])
         os.rename(f"{self.folder}/python3", f"{self.folder}/bin/python3")
-        server.kill()
-        server.wait()
+        server.end()
         self.finds("server_not_running")
 
     def test_a_station_fails_for_the_server(self):

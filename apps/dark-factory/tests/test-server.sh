@@ -16,14 +16,19 @@ if [[ ! -x "$BLOOD" ]]; then
   exit 0
 fi
 SANDBOX="$(mktemp -d)"
-pids=""
-stop_all() {
-  local pid
-  for pid in $pids $(server_pid); do kill -9 "$pid" 2>/dev/null || true; done
-  if [[ -s "$SANDBOX/scans" ]]; then while read -r pid; do kill -9 "$pid" 2>/dev/null || true; done <"$SANDBOX/scans"; fi
-  rm -rf "${SANDBOX:?}"
+sessions=""
+# A call goes on without its server, in a process group of its own but in the session that `start` made, and could write into
+# the sandbox while it is deleted. pkill ends with 1 when it finds no process.
+nothing_runs() {
+  local session got left=0
+  for session in $sessions; do
+    got=0
+    pkill -9 -s "$session" || got=$?
+    [[ "$got" -eq 1 ]] || left=1
+  done
+  [[ "$left" -eq 0 ]]
 }
-trap stop_all EXIT
+trap 'wait_for 20 "the end of every server and of its calls" nothing_runs; rm -rf "${SANDBOX:?}"' EXIT
 export HOME="$SANDBOX/home" SANDBOX XDG_CACHE_HOME="$SANDBOX/cache" TMPDIR="$SANDBOX/tmp" DARK_FACTORY_BLOOD="$BLOOD"
 export DARK_FACTORY_GATE_DIR="$SANDBOX/gate" DARK_FACTORY_RELEASES="file://$SANDBOX/releases"
 unset DARK_FACTORY_HOME
@@ -57,10 +62,10 @@ ended() { ! runs "$1"; }
 another_server_than() { local now; now="$(server_pid)"; [[ "$now" != "$1" ]] && runs "$now"; }
 shows() { dark-factory status >"$SANDBOX/said" 2>&1 && grep -qF -- "$1" "$SANDBOX/said"; }
 logged() { grep -qF -- "$1" "$SANDBOX/serve.log"; }
-start() { # start ARGUMENT...: as a terminal does, where Ctrl+C reaches the command. Sets $started.
-  python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("dark-factory", ["dark-factory", *sys.argv[1:]])' "$@" >"$SANDBOX/serve.log" 2>&1 &
+start() { # start ARGUMENT...: as a terminal does, where Ctrl+C reaches the command, and in a session of its own. Sets $started.
+  python3 -c 'import os, signal, sys; os.setsid(); signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("dark-factory", ["dark-factory", *sys.argv[1:]])' "$@" >"$SANDBOX/serve.log" 2>&1 &
   started=$!
-  pids="$pids $started"
+  sessions="$sessions $started"
 }
 NEWEST="$SANDBOX/releases/latest/download"
 release() { # release VERSION: the same program as another version, and the newest
