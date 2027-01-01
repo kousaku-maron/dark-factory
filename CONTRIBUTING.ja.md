@@ -4,13 +4,13 @@
 
 ## 検査を実行する
 
-ルールは [`AGENTS.md`](./AGENTS.md) にあります。PR を出す前に、ブランチの変更に必要な検査とテストを実行してください。
+ルールは [`AGENTS.md`](./AGENTS.md) にあります。直している間は、関係するテストだけを手元で流します。PR を出す前に commit して push し、ブランチに要る検査とテストの全部を、Blood のものも含めて GitHub で流してください（[流し方](./dev/ci.ja.md#重いテストと-tla-を-github-で流す)）。
 
 ```bash
-./dev/run-all.sh --changed
+./dev/remote-run.sh tests --changed
 ```
 
-`origin/main` から分かれたあとの変更を、コミットしていないファイルと未追跡のファイルも含めて読み、選んだテストとその理由を表示してから実行します。選び方は、CI が PR で使うものと同じです（[CI](./dev/ci.ja.md#pr-で動くテスト)）。fetch はしません。手元の `origin/main` が古いときは、先に `git fetch origin main` を実行してください。`origin/main` と共通のコミットが見つからないときは、すべてを実行します。
+同じものを手元で流すには `./dev/run-all.sh --changed` を使います。`origin/main` から分かれたあとの変更を、コミットしていないファイルと未追跡のファイルも含めて読み、選んだテストとその理由を表示してから実行します。選び方は、CI が PR で使うものと同じです（[CI](./dev/ci.ja.md#pr-で動くテスト)）。fetch はしません。手元の `origin/main` が古いときは、先に `git fetch origin main` を実行してください。`origin/main` と共通のコミットが見つからないときは、すべてを実行します。
 
 すべての検査とテストを実行するには、次のコマンドを使います。
 

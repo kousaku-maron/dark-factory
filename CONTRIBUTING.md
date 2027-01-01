@@ -4,13 +4,13 @@
 
 ## Run the checks
 
-[`AGENTS.md`](./AGENTS.md) holds the rules. Before you open a pull request, run the checks and tests your branch needs:
+[`AGENTS.md`](./AGENTS.md) holds the rules. While you work on a change, run only the tests that concern it on your machine. Before you open a pull request, commit, push, and let GitHub run all the checks and tests your branch needs, those in Blood too ([how](./dev/ci.md#run-heavy-tests-and-tla-on-github)):
 
 ```bash
-./dev/run-all.sh --changed
+./dev/remote-run.sh tests --changed
 ```
 
-It reads what your branch changes since it left `origin/main`, with uncommitted and untracked files, prints the tests it picks and why, and runs them. The choice is the one CI makes for a pull request ([CI](./dev/ci.md#tests-in-a-pull-request)). It does not fetch, so run `git fetch origin main` first when your `origin/main` is old. When it finds no commit shared with `origin/main`, it runs everything.
+`./dev/run-all.sh --changed` runs the same ones on your machine. It reads what your branch changes since it left `origin/main`, with uncommitted and untracked files, prints the tests it picks and why, and runs them. The choice is the one CI makes for a pull request ([CI](./dev/ci.md#tests-in-a-pull-request)). It does not fetch, so run `git fetch origin main` first when your `origin/main` is old. When it finds no commit shared with `origin/main`, it runs everything.
 
 To run every check and test:
 
