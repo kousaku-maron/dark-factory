@@ -45,9 +45,10 @@ def read_settings(settings, mistakes):
 
 # ---------------------------------------------------------------- the memory
 
-def read_memory(folder):
+def read_memory(call):
+    """What is saved for the repository of the call."""
     try:
-        with open(state_writer.memory_path(folder), encoding="utf-8") as f:
+        with open(state_writer.memory_path(call), encoding="utf-8") as f:
             return json.load(f)
     except FileNotFoundError:
         return {"counted": {}, "pulls": {}}
@@ -129,10 +130,10 @@ def since(pull, github):
 def scan(given):
     github = given.github()
     if given.look:
-        memory = take_in(read_memory(given.memory), given, open_pulls(github))
+        memory = take_in(read_memory(given), given, open_pulls(github))
     else:
-        with state_writer.locked(given.memory) as writer:
-            memory = take_in(read_memory(given.memory), given, open_pulls(github))
+        with state_writer.locked(given) as writer:
+            memory = take_in(read_memory(given), given, open_pulls(github))
             writer.write_memory(memory)
     return find(given, github, memory)
 
@@ -141,7 +142,7 @@ def scan(given):
 
 def publish(snapshot):
     """Puts an error on the commit of each PR that is stuck, once."""
-    memory, changed = read_memory(snapshot.memory), False
+    memory, changed = read_memory(snapshot), False
     for stuck in find(snapshot, snapshot.github(), memory).stuck:
         number, sha = str(stuck.subject["pr"]), stuck.subject["sha"]
         if memory["pulls"][number]["told"] == sha:
@@ -150,8 +151,8 @@ def publish(snapshot):
             continue
         gh(f"repos/{snapshot.repository}/statuses/{sha}", "-f", "state=error", "-f", f"context={STATION}",
            "-f", f"description={stuck.reason}")
-        with state_writer.locked(snapshot.memory) as writer:
-            now = read_memory(snapshot.memory)
+        with state_writer.locked(snapshot) as writer:
+            now = read_memory(snapshot)
             if number in now["pulls"]:
                 now["pulls"][number]["told"] = sha
                 writer.write_memory(now)
@@ -169,8 +170,8 @@ def gh(*args):
 
 
 def retry(call, job_id):
-    with state_writer.locked(call.memory) as writer:
-        memory = read_memory(call.memory)
+    with state_writer.locked(call) as writer:
+        memory = read_memory(call)
         for number, entry in memory["pulls"].items():
             if entry["gave_up"] is not None and station.pr_job_id(STATION, FIX, call.repository, number) == job_id:
                 entry.update(rounds=0, gave_up=None)

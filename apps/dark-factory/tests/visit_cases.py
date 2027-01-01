@@ -54,7 +54,8 @@ class Visits(Box):
         (proc / "loadavg").write_text("0.10 0.10 0.10 1/100 100\n")
         self.env.update(VISITS=str(self.folder), PYTHONPATH=str(HERE), PYTHONDONTWRITEBYTECODE="1",
                         DARK_FACTORY_GATE_PROC=str(proc))
-        self.memory = bot / "state/crazy-diamond/memory.json"
+        self.memory = bot / "state/crazy-diamond"
+        self.saved = self.memory / "owner/my-app/memory.json"
         self.work = self.box / "work.json"
         self.settings("")
         self.run_it("resume", "my-app")
@@ -104,7 +105,7 @@ class Visits(Box):
         self.assertEqual(self.visits()[:3], ["settings", "scan", "publish"])
         scan, publish = self.visits("scan")[0], self.visits("publish")[0]
         self.assertEqual({k: scan[k] for k in ("box", "repository", "look", "settings", "memory", "outside", "work", "finished", "questions", "notes")}, {
-            "box": "my-app", "repository": "OWNER/my-app", "look": False, "settings": {}, "memory": str(self.memory.parent),
+            "box": "my-app", "repository": "OWNER/my-app", "look": False, "settings": {}, "memory": str(self.memory),
             "outside": {"github": {"path": str(self.file)}, "tickets": None}, "work": [], "finished": [], "questions": [], "notes": []})
         self.assertEqual(publish, {k: v for k, v in scan.items() if k not in ("look", "finished")})
         rows = self.rows()
@@ -150,7 +151,7 @@ class Visits(Box):
         self.assertRegex(self.run_it("status"), r"- my-app: the jobs of crazy-diamond cannot be read: \S*/jobs.py scan ended with exit code 1: it died\.\n  Fix: ")
         self.serve_until(lambda: self.recorded() == ([], []))
         self.assertEqual([[r["run"] for r in said["finished"]] for said in self.visits("scan")][:2], [["r1"], ["r1"]])
-        self.assertEqual(json.loads(self.memory.read_text())["pulls"]["41"]["rounds"], 1)
+        self.assertEqual(json.loads(self.saved.read_text())["pulls"]["41"]["rounds"], 1)
         self.assertEqual(list(self.rows()), [42, 43])
 
     def test_wrong_settings_stop_it_until_they_are_right(self):
