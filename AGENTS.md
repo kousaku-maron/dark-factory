@@ -26,6 +26,7 @@ Run a TLA+ config that takes longer than a few minutes on GitHub too, with `./de
 18. **A source file has at most 800 lines.** Put a new role in a file of its own instead of a file that is already long. `dev/file-size-exceptions.txt` names the files that are longer, with the lines each has now. A number there only goes down, in the change that makes the file shorter, and the list takes no new file. Tests, vendored code, and files that are not source are exempt.
 19. **One file writes what an Automation saves.** For aerosmith, crazy-diamond, harvest, hierophant-green, moody-blues, and sticky-fingers it is `scripts/state_writer.py`, with one method per saved file, and every other file calls it with the lock held. It is built on `orca/lib/locked_files.py`, which nothing else imports. The one exception is the folder `crashes/`, which `orca/lib/crash-notice.sh` writes and the agent marks, because it has to work when the Python does not. `WRITERS` in `dev/lib/check-state-writers.py` names the Automations this covers. Add a line there when another one has moved its writes into one file.
 20. **Commit no built program.** A component that needs one builds it on each machine, outside the repository, as `orca/automations/moody-blues/blood/build.sh` does.
+21. **Before you read or change a `.blood` file, read [`.agents/skills/blood/SKILL.md`](./.agents/skills/blood/SKILL.md).** It leads to the official skill and the `blood guide` of the version this repository uses. Every `toolchain:` here names that one version.
 
 ## Rule Enforcement
 
@@ -51,5 +52,6 @@ Run a TLA+ config that takes longer than a few minutes on GitHub too, with `./de
 | 18. At most 800 lines | `dev/check-repo.sh` (`dev/lib/check-file-size.pl`: a file over the limit, a listed file with more lines than its number, and a number the file no longer has); that no change adds an entry or raises a number: Text only |
 | 19. One file writes what an Automation saves | `dev/check-repo.sh` (`dev/lib/check-state-writers.py`: anything else in a listed Automation that can change a file; its top says what it misses); that the writer has one method per file: Text only |
 | 20. No built program | `dev/check-repo.sh` (the first bytes of an ELF or Mach-O file, or of an archive of object files) |
+| 21. The Blood skill first, and one version of Blood | `dev/check-repo.sh` (`dev/blood-toolchain.sh`: two versions, or an installed one without its official skill); that it is read first: Text only |
 
 `dev/test-check-repo.sh` proves each `dev/check-repo.sh` row fails on a real violation. When a correction repeats a Text only rule, add a check in the same change and update its row.
