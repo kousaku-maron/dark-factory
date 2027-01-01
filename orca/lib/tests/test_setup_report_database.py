@@ -362,6 +362,28 @@ class Unfinished(SetupCase):
         self.assertNotEqual(self.made(), deleted)
         self.assert_all_name(self.made())
 
+    def test_one_that_the_owner_refused_is_in_no_config(self):
+        """Another page was chosen and the refused one deleted. A run that fails before it makes one keeps the old attempt, so
+        the option stays for the next run."""
+        self.stop_right_after_it_was_made_again()
+        refused, asked_at = self.made(), json.loads(read(self.record))["asked_at"]
+        self.notion.change(databases=[])  # its data source can still be read, as in a trash
+        self.page = "https://app.notion.com/p/" + "0" * 32
+        self.make("--not-in-notion", kind="connector")
+        self.assertEqual(self.run_it(self.command("show"))["attempt"]["asked_at"], asked_at)
+        self.assert_nothing_written()
+        self.page = self.notion.add_page("Chosen")
+        self.assertTrue(self.make("--not-in-notion")["made"])
+        [database] = self.notion.databases
+        self.assertIn(database["page"].replace("-", ""), self.page)
+        self.assertNotEqual(self.made(), refused)
+        self.assert_all_name(self.made())
+
+    def test_use_takes_another_one_than_the_one_that_the_owner_refused(self):
+        self.stop_right_after_it_was_made_again()
+        self.use(self.notion.add_database("Mine", fake_codex.DATA_SOURCE_ID))
+        self.assert_all_name(fake_codex.DATA_SOURCE_ID)
+
     def test_the_next_run_uses_it_when_a_config_changed_meanwhile(self):
         ended = self.pause(self.command("make", "--page", self.page), self.verifier,
                            lambda: self.edit(self.fixer, ("max_parallel_workers: 4", "max_parallel_workers: 3")))
