@@ -15,11 +15,27 @@ GH = """
 import os, sys
 if os.path.exists(os.environ["FAKES"] + "/logged-out"):
     sys.exit(4)
+if os.path.exists(os.environ["FAKES"] + "/login-in-the-token") and "GH_TOKEN" not in os.environ:
+    sys.exit(4)
+if os.path.exists(os.environ["FAKES"] + "/no-graphql") and "graphql" in sys.argv:
+    sys.exit("gh: no GraphQL for this token")
+if sys.argv[1:3] == ["auth", "token"]:
+    sys.exit("no oauth token found") if "--user=no-login" in sys.argv else print("token-of-my-login")
+    sys.exit()
+if "repos/OWNER/private" in sys.argv and os.environ.get("GH_TOKEN") != "token-of-my-login":
+    sys.exit("gh: Not Found (HTTP 404)")
 if "repos/OWNER/gone" in sys.argv:
     sys.exit("gh: Not Found (HTTP 404)")
 # What reads GitHub for the stations asks at any time, and no test here is about it. test-github-read.sh tests it.
 about = '{"viewer": "owner", "default_branch": "main", "visibility": "PRIVATE"}' if "viewer {" in " ".join(sys.argv) else ""
 print('{"cost": 1, "page": {"more": false, "cursor": null}, "nodes": [%s]}' % about if "graphql" in sys.argv else "{}")
+"""
+# Runs the jobs.py of a station, which here has nothing to do.
+PYTHON = """
+import os, sys
+if os.path.exists(os.environ["FAKES"] + "/station-fails"):
+    sys.exit("the state is broken")
+print('{"max_workers": 1, "jobs": []}')
 """
 ORCA = """
 import json, os, sys
@@ -53,7 +69,7 @@ class Doctor(unittest.TestCase):
         self.home = f"{self.folder}/dark-factory"
         self.bot = f"{self.folder}/home/.orca/bots/a bot"
         self.checkout = f"{self.folder}/checkout"
-        for name, code in {"gh": GH, "orca": ORCA, "git": "", "python3": ""}.items():
+        for name, code in {"gh": GH, "orca": ORCA, "git": "", "python3": PYTHON}.items():
             write(f"{self.folder}/bin/{name}", f"#!{sys.executable}\n{code}", 0o755)
         self.install("1")
         write(f"{self.bot}/bot.json", '{"id": "abc", "name": "A bot"}')
@@ -96,15 +112,32 @@ class Doctor(unittest.TestCase):
     def run_command(self, *args):
         return subprocess.run([self.program, *args], env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
 
-    def serve(self):
-        server = subprocess.Popen([self.program, "serve"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def serve(self, without=None, **environment):
+        """A server that read GitHub and asked each station once. `without` names a command that it does not find."""
+        env = {**self.env, **environment}
+        if without:
+            env["PATH"] = f"{self.folder}/bin-without-{without}"
+            os.makedirs(env["PATH"])
+            for name in os.listdir(f"{self.folder}/bin"):
+                if name != without:
+                    os.symlink(f"{self.folder}/bin/{name}", f"{env['PATH']}/{name}")
+        server = subprocess.Popen([self.program, "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(server.wait)
         self.addCleanup(server.kill)
         until = time.monotonic() + 20
-        while not os.path.exists(f"{self.home}/state.json"):
-            self.assertLess(time.monotonic(), until, "the server did not start")
+        while not self.has_read_all():
+            self.assertLess(time.monotonic(), until, "the server did not read everything")
             time.sleep(0.05)
         return server
+
+    def has_read_all(self):
+        box = f"{self.home}/factories/my-app"
+        try:
+            with open(f"{self.home}/state.json") as state, open(f"{box}/jobs.json") as jobs:
+                asked = [f["access"] for f in json.load(state)["factories"]] + [s["asked_at_seconds"] for s in json.load(jobs)["stations"]]
+        except FileNotFoundError:
+            return False
+        return all(asked) and any(os.path.exists(f"{box}/outside/{name}.json") for name in ("github", "github_failed"))
 
     def finds(self, *names):
         """The problems, which the text and the JSON both have to name."""
@@ -164,6 +197,73 @@ class Doctor(unittest.TestCase):
         os.unlink(f"{self.folder}/logged-out")
         self.config("OWNER/gone")
         self.assertEqual(self.finds("repository_not_found")[0]["boxes"], ["my-app"])
+
+    def test_github_through_the_connection_of_the_box(self):
+        self.config("OWNER/private")
+        self.serve()
+        self.finds("repository_not_found")
+        self.sources("sources:\n  github:\n    kind: github\n    connection: my-login\n")
+        self.finds()
+        self.sources("sources:\n  github:\n    kind: github\n    connection: no-login\n")
+        self.assertEqual(self.finds("gh_not_logged_in")[0]["boxes"], ["my-app"])
+
+    def test_the_server_does_not_find_gh(self):
+        server = self.serve(without="gh")
+        problem = self.finds("gh_missing")[0]
+        self.assertEqual(problem["boxes"], ["my-app"])
+        self.assertIn("the server could not read GitHub", problem["what"])
+        self.assertIn("PATH of the server", problem["fix"])
+        os.rename(f"{self.folder}/bin/gh", f"{self.folder}/gh")
+        self.assertEqual(self.finds("gh_missing")[0]["boxes"], [])
+        os.rename(f"{self.folder}/gh", f"{self.folder}/bin/gh")
+        server.kill()
+        server.wait()
+        self.finds("server_not_running")
+
+    def test_the_login_is_only_in_the_token_of_the_terminal(self):
+        write(f"{self.folder}/login-in-the-token", "")
+        self.serve()
+        self.env["GH_TOKEN"] = "token-of-my-login"
+        problem = self.finds("gh_not_logged_in")[0]
+        self.assertEqual(problem["boxes"], ["my-app"])
+        self.assertIn("env -u GH_TOKEN -u GITHUB_TOKEN gh auth login", problem["fix"])
+        del self.env["GH_TOKEN"]
+        self.assertEqual(self.finds("gh_not_logged_in")[0]["fix"], "gh auth login")
+
+    def test_the_server_sees_the_repository_and_cannot_read_what_is_in_it(self):
+        write(f"{self.folder}/no-graphql", "")
+        self.serve()
+        problem = self.finds("github_failed")[0]
+        self.assertEqual(problem["boxes"], ["my-app"])
+        self.assertIn("no GraphQL for this token", problem["what"])
+
+    def test_the_server_does_not_find_python(self):
+        server = self.serve(without="python3")
+        problem = self.finds("python_missing")[0]
+        self.about(problem, list(STATIONS), None)
+        self.assertIn("PATH of the server", problem["fix"])
+        os.rename(f"{self.folder}/bin/python3", f"{self.folder}/python3")
+        self.assertEqual(self.finds("python_missing")[0]["boxes"], [])
+        os.rename(f"{self.folder}/python3", f"{self.folder}/bin/python3")
+        server.kill()
+        server.wait()
+        self.finds("server_not_running")
+
+    def test_a_station_fails_for_the_server(self):
+        write(f"{self.folder}/station-fails", "")
+        self.serve()
+        problems = self.finds("jobs_not_read", "jobs_not_read")
+        for problem, station in zip(problems, STATIONS):
+            self.about(problem, [station])
+            self.assertIn("the state is broken", problem["what"])
+
+    def test_a_station_without_its_script_is_one_problem(self):
+        os.unlink(f"{self.bot}/scripts/harvest")
+        write(f"{self.folder}/station-fails", "")
+        self.serve()
+        script, failed = self.finds("script_missing", "jobs_not_read")
+        self.about(script, ["harvest"])
+        self.about(failed, ["aerosmith"])
 
     def test_wrong_settings(self):
         self.serve()

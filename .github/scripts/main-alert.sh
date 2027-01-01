@@ -2,22 +2,25 @@
 set -euo pipefail
 
 # Opens an issue when the tests fail on main, and another when GitHub has had no
-# macOS runner for them, for the main-alert job in .github/workflows/check.yml.
+# macOS runner for them, for the main-alert jobs in .github/workflows/check.yml,
+# which tests on Ubuntu, and .github/workflows/main-macos.yml.
 # Their titles tell the two apart, because only the first asks for a fix. Opens
 # one for each other workflow that fails on main, for
 # .github/workflows/main-alert.yml. It never closes an issue.
 #
-# For the tests, RESULTS holds one "<job>=<result>" word per job main-alert needs.
+# For the tests, TESTS_WORKFLOW is the file name of the workflow that ran them,
+# and RESULTS holds one "<job>=<result>" word per job main-alert needs.
 # - Every result is success: does nothing.
 # - Any other result: opens the issue FAILED_TITLE, or comments on the one
-#   already open.
+#   already open. Both workflows share it. A failure counts also when main has
+#   moved on, and the text says which commits came since the last run of
+#   TESTS_WORKFLOW that passed. When a newer run passed: does nothing, because
+#   main has the fix by now.
 # - Only test-macos is not success, and each of its shards that did not pass
 #   never got a runner: does nothing, because GitHub often has no macOS runner
 #   free. Once every macOS shard last ran to its end more than MACOS_DAYS ago,
 #   passed or failed, it opens the issue NO_RUNNER_TITLE, or comments on the one
 #   already open.
-# Only a run of main's current head counts: pushes run side by side, and a
-# failure of an older run that finishes later may be fixed on main by now.
 #
 # For another workflow, WORKFLOW is its name, and the run at RUN_URL did not
 # pass. It opens the issue "The <WORKFLOW> workflow fails on main", or comments on
@@ -30,20 +33,20 @@ set -euo pipefail
 # ISSUES_PER_DAY in 24 hours through this script. Every one counts, whatever its
 # title, closed ones included, and no issue that another script opened. At a
 # limit, the script comments on the newest of them instead of opening one. For the
-# tests it does so once for each limit and title. For another workflow it does so
-# for each failed run, because a later run may say nothing about its commits. The
-# workflows fill both from the repository variables CI_ISSUES_PER_HOUR and
-# CI_ISSUES_PER_DAY, empty when not set.
+# tests it does so once for each limit, title, and TESTS_WORKFLOW. For another
+# workflow it does so for each failed run, because a later run may say nothing
+# about its commits. The workflows fill both from the repository variables
+# CI_ISSUES_PER_HOUR and CI_ISSUES_PER_DAY, empty when not set.
 #
 # The shards come from the jobs of RUN_URL's run and of main's earlier runs. A
 # read that fails fails the script.
 #
-#   REPO=o/r RESULTS="test-ubuntu=failure test-macos=success" RUN_URL=<url>/<run id> SHA=<sha> .github/scripts/main-alert.sh
+#   REPO=o/r TESTS_WORKFLOW=check.yml RESULTS="select=success test-ubuntu=failure" RUN_URL=<url>/<run id> SHA=<sha> .github/scripts/main-alert.sh
 #   REPO=o/r WORKFLOW=security RUN_URL=<url>/actions/runs/<run id>/attempts/<n> SHA=<sha> .github/scripts/main-alert.sh
 
 WORKFLOW="${WORKFLOW:-}"
 : "${REPO:?}" "${RUN_URL:?}" "${SHA:?}"
-[[ -n "$WORKFLOW" ]] || : "${RESULTS:?}"
+[[ -n "$WORKFLOW" ]] || : "${RESULTS:?}" "${TESTS_WORKFLOW:?}"
 FAILED_TITLE="Tests fail on main"
 NO_RUNNER_TITLE="No macOS runner for the tests on main"
 ALERT_MARKER="<!-- main-alert -->" # in the text of every issue it opens
@@ -118,7 +121,7 @@ read_macos() {
 last_macos_run() {
   local runs id url
   last_url=""
-  runs="$(gh api "repos/$REPO/actions/workflows/check.yml/runs?branch=main&per_page=$HISTORY" \
+  runs="$(gh api "repos/$REPO/actions/workflows/$TESTS_WORKFLOW/runs?branch=main&per_page=$HISTORY" \
     --jq '.workflow_runs[] | select(.event != "pull_request") | [.id, .html_url] | @tsv')" || return 1
   while IFS=$'\t' read -r id url; do
     [[ -n "$id" ]] || continue
@@ -149,6 +152,7 @@ if [[ -n "$WORKFLOW" ]]; then
   done <<<"$jobs"
   # A run canceled while it waited has no job.
   unpassed="${unpassed:-none started}"
+  what="These jobs did not pass on main at $SHA: $unpassed. Run: $RUN_URL."
 else
   macos_only=yes
   title="$FAILED_TITLE"
@@ -160,14 +164,24 @@ else
   done
   [[ -n "$unpassed" ]] || exit 0
 
-  head="$(gh api "repos/$REPO/commits/main" --jq .sha)"
-  if [[ "$head" != "$SHA" ]]; then
-    echo "main has moved on from $SHA to $head; its own run reports."
+  # A fork's branch may be called main too.
+  last_pass="$(gh api "repos/$REPO/actions/workflows/$TESTS_WORKFLOW/runs?branch=main&status=success&per_page=100" \
+    --jq '[.workflow_runs[] | select(.event != "pull_request")][0] // empty | [.id, .head_sha, .html_url] | @tsv')"
+  IFS=$'\t' read -r pass_id pass_sha pass_url <<<"$last_pass"
+  # GitHub counts the IDs of runs up.
+  if [[ -z "$pass_id" ]]; then
+    since="GitHub has no run of $TESTS_WORKFLOW on main that passed."
+  elif [[ "$pass_id" -gt "${RUN_URL##*/}" ]]; then
+    echo "A newer run of $TESTS_WORKFLOW passed on main: $pass_url"
     exit 0
+  elif [[ "$pass_sha" == "$SHA" ]]; then
+    since="The same commit passed before: $pass_url."
+  else
+    since="Changes since the last run that passed: https://github.com/$REPO/compare/$pass_sha...$SHA."
   fi
+  what="These jobs of $TESTS_WORKFLOW did not pass on main at $SHA: $unpassed. Run: $RUN_URL. $since"
 fi
 
-what="These jobs did not pass on main at $SHA: $unpassed. Run: $RUN_URL."
 if [[ "$macos_only" == yes ]]; then
   read_macos "${RUN_URL##*/}"
   if [[ "$no_runner" -gt 0 && $((failed + other)) -eq 0 ]]; then
@@ -188,6 +202,18 @@ fi
 
 issue="$(open_issue "$title")"
 if [[ -n "$issue" ]]; then
+  # dark-factory (tells_of in apps/dark-factory/src/commands/main_ci.blood) reads
+  # only the bodies of issues, not the comments, and asks the owner about a red
+  # workflow when no open issue links a failed run of it. So the body gets a link
+  # for each of the workflows that share the issue.
+  if [[ "$title" == "$FAILED_TITLE" ]]; then
+    body="$(gh api "repos/$REPO/issues/$issue" --jq '.body // ""')"
+    if [[ "$body" != *"$TESTS_WORKFLOW"* ]]; then
+      gh issue edit "$issue" --repo "$REPO" --body "$body
+
+$TESTS_WORKFLOW did not pass on main either, at $SHA. Run: $RUN_URL."
+    fi
+  fi
   gh issue comment "$issue" --repo "$REPO" --body "Still open. $what"
   exit 0
 fi
@@ -209,7 +235,7 @@ $ALERT_MARKER"
   exit 0
 fi
 
-marker="<!-- main-alert held back: $limit, $title${WORKFLOW:+, $RUN_URL} -->"
+marker="<!-- main-alert held back: $limit, $title, ${WORKFLOW:+$RUN_URL}${TESTS_WORKFLOW:-} -->"
 comments="$(gh api --paginate "repos/$REPO/issues/$newest/comments?per_page=100" \
   --jq '.[] | select(.user.login == "github-actions[bot]") | .body')"
 if [[ "$comments" == *"$marker"* ]]; then

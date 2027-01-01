@@ -151,8 +151,9 @@ fn ListQuery.inner_unread(q: ListQuery) -> str {
 
 /// An item with lists: a pull request or an issue.
 pub struct ItemQuery {
-    /// The field of the repository that lists them, and its type.
+    /// The field of the repository that lists them, the one that gives the one with a number, and the type.
     field: str
+    one: str
     on: str
     fields: str
     /// The jq of what is no list.
@@ -170,7 +171,7 @@ const PULL_SHAPE: str = """
 number, url, title, body, state, author, created_at, updated_at, closed_at, merged_at, draft, review,
 head: {ref: .headRefName, sha: .headRefOid}, base: {ref: .baseRefName, sha: .baseRef.target.oid},
 fork: (.isCrossRepository or .headRepository == null), merge_commit: .mergeCommit.oid, auto_merge: (.autoMergeRequest != null),
-mergeable: (.mergeable // "UNKNOWN"), merge_state: (.mergeStateStatus // "UNKNOWN"), reopened_at: .reopened.nodes[0].at, files_total: .files.total
+mergeable: (.mergeable // "UNKNOWN"), merge_state: (.mergeStateStatus // "UNKNOWN"), reopened_at: .reopened.nodes[0].at, files_total: (.files.total // 0)
 """
 const ISSUE_SHAPE: str = "id, number, url, title, body, state, state_reason, author, created_at, updated_at, closed_at, reopened_at: .reopened.nodes[0].at"
 
@@ -179,7 +180,7 @@ pub fn pull_query(open: bool) -> ItemQuery {
     let lists: Vec<ListName> = [.Assignees, .Labels, .Files, .Closes, .Drafts]
     if open { for l in [ListName.Comments, .Reviews, .Threads] { lists.push(l) } }
     let merge = if open { "mergeable mergeStateStatus" } else { "" }
-    ItemQuery { field: "pullRequests", on: "PullRequest", fields: "$PULL_FIELDS_ALL author $WHO $merge", shape: PULL_SHAPE, lists }
+    ItemQuery { field: "pullRequests", one: "pullRequest", on: "PullRequest", fields: "$PULL_FIELDS_ALL author $WHO $merge", shape: PULL_SHAPE, lists }
 }
 
 pub fn issue_query() -> ItemQuery {
@@ -187,13 +188,14 @@ pub fn issue_query() -> ItemQuery {
 id number url title body state state_reason: stateReason author $WHO created_at: createdAt updated_at: updatedAt closed_at: closedAt
 reopened: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { nodes { ... on ReopenedEvent { at: createdAt } } }
 """
-    ItemQuery { field: "issues", on: "Issue", fields, shape: ISSUE_SHAPE, lists: [.Assignees, .Labels, .ClosedBy, .MentionedBy, .Events, .Comments] }
+    ItemQuery { field: "issues", one: "issue", on: "Issue", fields, shape: ISSUE_SHAPE, lists: [.Assignees, .Labels, .ClosedBy, .MentionedBy, .Events, .Comments] }
 }
 
 /// Which of them. The closed ones come with the one first that changed last, so that a read can end at those from before `since`.
 pub enum Which {
     Open
     Closed { since: str }
+    One { number: i64 }
 }
 
 pub struct GithubQuestion {
@@ -208,12 +210,8 @@ fn on_repository(repository: Repository, found: str) -> str {
     "query { rate: rateLimit { cost } repository(owner: ${std.json.encode(repository.owner)}, name: ${std.json.encode(repository.name)}) { $found } }"
 }
 
-/// One page of the pull requests or issues, each with the first page of its lists.
+/// One page of the pull requests or issues, or the one with a number, each with the first page of its lists.
 fn items_question(repository: Repository, q: ItemQuery, which: Which, first: i64, after: Option<str>) -> GithubQuestion {
-    let (states, order) = match which {
-        .Open => ("OPEN", "{field: CREATED_AT, direction: ASC}"),
-        .Closed(_) => (if q.on == "Issue" { "CLOSED" } else { "[CLOSED, MERGED]" }, "{field: UPDATED_AT, direction: DESC}"),
-    }
     let from = if after is .Some(cursor) { ", after: ${std.json.encode(cursor)}" } else { "" }
     let asked: Vec<str> = []
     let shape: Vec<str> = [q.shape.clone()]
@@ -229,10 +227,17 @@ fn items_question(repository: Repository, q: ItemQuery, which: Which, first: i64
         unread.push("(.${l.name} | ${l.inner_unread()})")
     }
     let fields = "${q.fields} ${std.text.join(asked, " ")}"
-    let found = "found: ${q.field}(states: $states, orderBy: $order, first: $first$from) { $PAGE nodes { $fields } }"
+    let (found, page) = match which {
+        .Open => ("${q.field}(states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}, first: $first$from) { $PAGE nodes { $fields } }", "."),
+        .Closed(_) => {
+            let states = if q.on == "Issue" { "CLOSED" } else { "[CLOSED, MERGED]" }
+            ("${q.field}(states: $states, orderBy: {field: UPDATED_AT, direction: DESC}, first: $first$from) { $PAGE nodes { $fields } }", ".")
+        }
+        .One(number) => ("${q.one}(number: $number) { $fields }", "{page: {more: false}, nodes: [.]}"),
+    }
     let item = "{${std.text.join(shape, ", ")}, complete: (${std.text.join(whole, " and ")})}"
-    let jq = "$GIVEN .data.rate.cost as $$cost | .data.repository.found | (.nodes | given) as $$items | {cost: $$cost, page, nodes: [$$items[] | $item], unread: [$$items[] | .number as $$number | (${std.text.join(unread, ", ")}) | . + {number: $$number}]}"
-    GithubQuestion { query: on_repository(repository, found), jq }
+    let jq = "$GIVEN .data.rate.cost as $$cost | (.data.repository.found | $page) | (.nodes | given) as $$items | {cost: $$cost, page, nodes: [$$items[] | $item], unread: [$$items[] | .number as $$number | (${std.text.join(unread, ", ")}) | . + {number: $$number}]}"
+    GithubQuestion { query: on_repository(repository, "found: $found"), jq }
 }
 
 /// The next page of one list.

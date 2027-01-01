@@ -1,0 +1,5 @@
+{
+  "name": "dark-factory",
+  "description": "Sets up dark-factory in the chat of a bot: puts in only what is missing, shows the jobs while the box is paused, and starts it after your yes",
+  "skills": ["./skills"]
+}

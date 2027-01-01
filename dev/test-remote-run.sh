@@ -295,11 +295,13 @@ check "none of them called GitHub" 0 "$(count . "$FAKE/calls")"
 check "a refused name prints no plan" "" "$("$PLAN" tests dev/test-good.sh nope 2>/dev/null || true)"
 check "a plan names each test once and splits by cost" 'tests=dev/test-check-repo.sh dev/test-good.sh
 shards=["1/5","2/5","3/5","4/5","5/5"]
-configs=[]' "$("$PLAN" tests dev/test-check-repo.sh dev/test-good.sh dev/test-check-repo.sh)"
+configs=[]
+blood=no' "$("$PLAN" tests dev/test-check-repo.sh dev/test-good.sh dev/test-check-repo.sh)"
 check "a cheap test gets one shard" 'shards=["1/1"]' "$("$PLAN" tests dev/test-good.sh | grep shards)"
 check "a plan names each config once" 'tests=
 shards=[]
-configs=["model-two/Crash","model-two/Base"]' "$("$PLAN" tla model-two/Crash model-two)"
+configs=["model-two/Crash","model-two/Base"]
+blood=no' "$("$PLAN" tla model-two/Crash model-two)"
 check "--list prints every name" "tests dev/check-repo.sh
 tests dev/test-bad.sh
 tests dev/test-check-repo.sh
@@ -319,6 +321,13 @@ check "more configs than a matrix can have are refused" "exit 2" "$(remote tla m
 rm "$MANY/configs/C1.cfg"
 check "as many as it can have are not" 256 "$("$PLAN" tla many | grep -o 'many/' | grep -c .)"
 rm -r "$MANY"
+# run-all.sh knows tests of these names as costly ones where Blood is installed.
+for name in test-stuck test-server; do
+  script "apps/dark-factory/tests/$name.sh" <<<'BLOOD=/blood'
+done
+check "a plan with a test that uses Blood says so, and counts what it costs with Blood" 'shards=["1/3","2/3","3/3"]
+blood=yes' "$("$PLAN" tests dev/test-good.sh apps/dark-factory/tests/test-stuck.sh apps/dark-factory/tests/test-server.sh | grep -E '^(shards|blood)=')"
+rm -r "$SCRATCH/apps"
 fresh
 check "tests --changed" "exit 0" "$(remote tests --changed)"
 check "runs what run-all.sh --changed would" "start topic tests dev/check-repo.sh dev/test-good.sh" "$(starts)"
@@ -470,6 +479,8 @@ check "it may only read the contents" "permissions: contents: read" "$(grep -A 1
 check "it uses no secret and no token" 0 "$(grep -cE 'secrets|github\.token|GITHUB_TOKEN' "$WF" || true)"
 check "it runs on ubuntu-latest only" "runs-on: ubuntu-latest" "$(grep -o 'runs-on: .*' "$WF" | sort -u)"
 check "only a person or a program starts it" "workflow_dispatch:" "$(awk '/^on:/ { on = 1; next } /^[^ #]/ { on = 0 } on && /^  [^ ]/ { print $1 }' "$WF")"
+check "it installs Blood when the plan says so" "- if: needs.plan.outputs.blood == 'yes'" \
+  "$(grep -B 1 'run: .github/scripts/install-blood.sh$' "$WF" | sed -n '1s/^ *//p')"
 # expressions_in_run: prints the lines of a run: block that hold a ${{ }}.
 expressions_in_run() {
   awk '
@@ -489,7 +500,6 @@ while IFS= read -r name; do
   done <<<"$required"
 done < <(sed -n 's/^    name: //p' "$WF")
 check "no job has the name of a check that the main ruleset requires" "" "$taken"
-check "main-tests.yml does not follow it" 0 "$(sed -n '/^    workflows:/p' "$ROOT/.github/workflows/main-tests.yml" | grep -c remote-run || true)"
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "test-remote-run: $FAILURES failure(s)." >&2

@@ -1,0 +1,48 @@
+namespace dark_factory
+
+priv fn a_run(id: str, run: str) -> JobRun {
+    JobRun {
+        id: id.clone()
+        run: run.clone()
+        station: Station { name: "moody-blues" }
+        bot: "bot:abc"
+        subject: Subject { repository: .None, pr: .None, sha: .None, issue: .None, ticket: .None }
+        needs_worker: true
+        pr_access: .Reads
+        handed_at_seconds: 0
+        started_at_seconds: .Some(0)
+        chat: .None
+        dispatch: .Some("ctx_$run")
+        inputs: []
+        tried: []
+        failures: 0
+        before: []
+        state: .Working(0)
+    }
+}
+
+test "a report that comes while Orca is asked stays, and the other run is lost" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("watch-work")?
+        defer { let _ = try std.r#test.TempDir.close(move folder) }
+        let home = Home { path: folder.path(), known: [] }
+        std.sys.Fs.make_dir_all(home.box_folder("my-app"))?
+        home.write_work("my-app", Work { runs: [a_run("fix-1", "r1"), a_run("fix-2", "r2"), a_run("fix-3", "r3")] })?
+        let news = News { signs: [Sign { run: run.clone(), ended_since: .Some(0), silent_since: .None } for run in ["r1", "r2", "r3"]] }
+
+        let reported = home.read_work("my-app")?
+        assert reported.report(Report { id: "fix-1", run: "r1", said: .Done(["ci"]) }, .None, [], 3000)?
+        assert reported.report(Report { id: "fix-3", run: "r3", said: .Working(["ci"]) }, .None, [], 3000)?
+        home.write_work("my-app", reported)?
+
+        record_news(home, "my-app", news, 3001)?
+        let work = home.read_work("my-app")?
+        assert work.runs[0].state is .Done { inputs, .. } && inputs == ["ci"]
+        assert work.runs[1].state is .Lost { at_seconds, .. } && at_seconds == 3001
+        assert work.runs[2].state is .Working(heard) && heard == 3000
+
+        // A box that was removed in between does not come back.
+        record_news(home, "gone", news, 3001)?
+        assert !std.sys.Fs.exists(home.box_folder("gone"))?
+    }
+}

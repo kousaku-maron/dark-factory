@@ -7,6 +7,11 @@
       "name": "mstack",
       "source": "./plugins/mstack",
       "description": "Development skills, such as capture, which turns a running app into a screen recording, a screenshot, or a before/after comparison, pr-summary, which lists your open pull requests, and add-formal-verification-oracle, which tests code against its TLA+ model"
+    },
+    {
+      "name": "dark-factory",
+      "source": "./plugins/dark-factory",
+      "description": "Sets up dark-factory in the chat of a bot: puts in only what is missing, shows the jobs while the box is paused, and starts it after your yes"
     }
   ]
 }

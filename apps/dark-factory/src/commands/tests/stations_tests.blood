@@ -14,7 +14,8 @@ stations: # Delete the ones that shall not run.
   sticky-fingers:
 
 """
-    assert ["${a.station.name} ${a.pace.every_seconds} ${a.pace.timeout_seconds}" for a in Config.parse(text, STATIONS, sources_of(FIRST_SOURCES)?)?.assignments] ==
+    let sources = Sources { path: "/f/config.yaml", registered: sources_of(FIRST_SOURCES)? }
+    assert ["${a.station.name} ${a.pace.every_seconds} ${a.pace.timeout_seconds}" for a in Config.parse(text, STATIONS, sources)?.assignments] ==
         ["aerosmith 60 120", "moody-blues 60 60", "crazy-diamond 60 60", "harvest 60 300", "sticky-fingers 60 60"]
 }
 

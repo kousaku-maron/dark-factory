@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { after, test } from "node:test";
-import { Bot, FakeMuse, FakeOrca, randomToken, startRelay, until } from "./harness.ts";
+import { Bot, FakeMuse, FakeOrca, Owner, randomToken, startRelay, until } from "./harness.ts";
 
 const relay = await startRelay({ after }, { persist: true });
 const { owner } = relay;
@@ -217,4 +217,10 @@ test("--help documents every command", async () => {
   for (const command of ["init", "add", "set-about", "rotate-key", "set-wake", "set-service", "disable", "enable", "list", "ping", "log"]) {
     assert.match(help, new RegExp(`\\b${command}\\b`));
   }
+});
+
+test("a command that ends before it gets its input still gives its result", async () => {
+  const ended = new Owner(owner.home, ["true"]);
+  // Whether the command has ended by then is a race, so one run proves little.
+  for (let run = 0; run < 50; run += 1) assert.deepEqual(await ended.run([]), { code: 0, stdout: "", stderr: "" });
 });

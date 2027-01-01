@@ -77,7 +77,7 @@ test "each value of YAML is the same in JSON" {
 test "a mistake in the box is shown where it is, with how to write it right" {
     let notion = "source: github\ntickets:\n  source: team-notion\n"
     for (text, place, says) in [
-        ("", "- ", "one of: github, team-notion"),
+        ("", "- ", "one of: github, team-notion, or register another below `sources:` in /f/config.yaml"),
         ("source: githb\n", "4:9 ", "there is no source \"githb\". Write one of: github, team-notion"),
         ("source: team-notion\n", "4:9 ", "Write a source of the kind github"),
         ("source: github\nauthor: [\"@me\"]\n", "5:1 ", "there is no item \"author\""),
@@ -103,8 +103,8 @@ test "a mistake in the box is shown where it is, with how to write it right" {
 }
 
 test "a box without any registered source says how to register one" {
-    let found = try { Config.parse("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: }\n", SAMPLES, [])?; "right" } catch { Mistake { what, .. } => what }
-    assert found.contains("Write `source: github`, and register it in ~/.dark-factory/config.yaml: `sources: {github: {kind: github}}`")
+    let found = try { Config.parse("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: }\n", SAMPLES, Sources { path: "/f/config.yaml", registered: [] })?; "right" } catch { Mistake { what, .. } => what }
+    assert found.contains("Write `source: github`, and register it in /f/config.yaml: `sources: {github: {kind: github}}`")
     assert sources_of("sources: {github: {kind: github}}\n")?.len() == 1
 }
 

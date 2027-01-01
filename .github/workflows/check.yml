@@ -1,22 +1,17 @@
 name: check
 
 on:
-  push:
-    branches: [main]
   pull_request:
-  # Every day at 03:00 JST, so a change that a pull request's selection missed
-  # fails within a day.
-  schedule:
-    - cron: "0 18 * * *"
-  # For .github/workflows/main-tests.yml, after an Auto-merge.
+  # On main, .github/workflows/main-hourly.yml starts it. macOS runs in
+  # .github/workflows/main-macos.yml.
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Each push to main gets a group of its own, because GitHub keeps only one
-# pending run per group and would drop a waiting one even with
-# cancel-in-progress: false.
+# Each commit that a run is started on by hand or by main-hourly.yml gets a group
+# of its own, because GitHub keeps only one pending run per group and would drop
+# a waiting one even with cancel-in-progress: false.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -26,16 +21,14 @@ concurrency:
 # a failed test. What reruns failed jobs goes by these names, so keep them.
 jobs:
   # dev/select-tests.sh decides the entry points and the shards of each kind of
-  # test job; its header says what each event runs. The macOS and Bash 3.2 jobs
-  # wait for this job; the ubuntu jobs each ask dev/select-tests.sh for their
-  # own shard instead.
+  # test job; its header says what each event runs. The Bash 3.2 jobs wait for
+  # this job; the ubuntu jobs each ask dev/select-tests.sh for their own shard
+  # instead.
   select:
     name: Select tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      macos_tests: ${{ steps.select.outputs.macos_tests }}
-      macos_shards: ${{ steps.select.outputs.macos_shards }}
       bash32_tests: ${{ steps.select.outputs.bash32_tests }}
       bash32_shards: ${{ steps.select.outputs.bash32_shards }}
     steps:
@@ -108,52 +101,6 @@ jobs:
           # shellcheck disable=SC2086 # entry points hold no spaces
           ./dev/run-all.sh --shard "$SHARD" $TESTS
 
-  test-macos:
-    name: test (macos-latest, ${{ matrix.shard }})
-    needs: select
-    if: needs.select.outputs.macos_shards != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.select.outputs.macos_shards) }}
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - name: Fetch the code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Choose what to fetch
-        id: plan
-        env:
-          SHARD: ${{ matrix.shard }}
-          TESTS: ${{ needs.select.outputs.macos_tests }}
-        run: |
-          set -o pipefail
-          # shellcheck disable=SC2086 # entry points hold no spaces
-          ./dev/select-tests.sh --needs "$SHARD" $TESTS | tee -a "$GITHUB_OUTPUT"
-      - name: Fetch ShellCheck
-        if: contains(steps.plan.outputs.needs, 'shellcheck')
-        run: .github/scripts/install-shellcheck.sh
-      - name: Fetch Node.js
-        if: contains(steps.plan.outputs.needs, 'node')
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-      - name: Fetch the bot-network packages
-        if: contains(steps.plan.outputs.needs, 'bot-network')
-        run: node apps/bot-network/tests/install-packages.ts
-      - name: Fetch gitleaks
-        if: contains(steps.plan.outputs.needs, 'gitleaks')
-        run: .github/scripts/install-gitleaks.sh .cache/gitleaks
-      - name: Run the tests
-        env:
-          SHARD: ${{ matrix.shard }}
-          TESTS: ${{ needs.select.outputs.macos_tests }}
-        run: |
-          # shellcheck disable=SC2086 # entry points hold no spaces
-          ./dev/run-all.sh --shard "$SHARD" $TESTS
-
   # A pull request's check of the Bash 3.2 that macOS ships: the same tests
   # macOS would run, in a bash:3.2 container on ubuntu, so `bash` and every
   # script's #!/usr/bin/env bash is Bash 3.2. The tools around it are Linux's,
@@ -220,20 +167,21 @@ jobs:
 
   main-alert:
     name: main alert
-    needs: [select, test-ubuntu, test-macos]
+    needs: [select, test-ubuntu]
     if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       issues: write # to open and comment on the alert issues
-      actions: read # to read which macOS shards got a runner, in this run and earlier ones
+      actions: read # to read the runs that passed
     # Runs one at a time, because the script counts the issues CI opened before it
     # opens another: two runs at once could open the same issue twice, or more
     # issues than the limits allow. So the group is the same for every run, also
-    # in main-alert.yml, and none is canceled between its count and its issue.
-    # By default GitHub keeps one waiting job, and a newer one, which may be of a
-    # run that passed, would cancel a failure's. With "queue: max" up to 100 wait.
+    # in main-macos.yml and main-alert.yml, and none is canceled between its count
+    # and its issue. By default GitHub keeps one waiting job, and a newer one,
+    # which may be of a run that passed, would cancel a failure's. With
+    # "queue: max" up to 100 wait.
     concurrency:
       group: main-alert
       cancel-in-progress: false
@@ -247,7 +195,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          RESULTS: select=${{ needs.select.result }} test-ubuntu=${{ needs.test-ubuntu.result }} test-macos=${{ needs.test-macos.result }}
+          RESULTS: select=${{ needs.select.result }} test-ubuntu=${{ needs.test-ubuntu.result }}
+          TESTS_WORKFLOW: check.yml
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SHA: ${{ github.sha }}
           ISSUES_PER_HOUR: ${{ vars.CI_ISSUES_PER_HOUR }}

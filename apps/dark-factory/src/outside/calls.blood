@@ -45,7 +45,7 @@ pub fn Home.tell(h: Home, bots: str, ask: Ask) -> Told needs { std.sys.Fs, std.s
     } catch {
         CouldNot { why } => fail failure_of(why),
         std.sys.IoError { kind, path } => fail Failure { why: "$path: ${kind.message()}", fix: "see why dark-factory cannot read it" },
-        Failure { why, fix, waited_seconds } => fail Failure { why, fix, waited_seconds },
+        Failure { why, fix, waited_seconds, no_python } => fail Failure { why, fix, waited_seconds, no_python },
         NothingToTell {} => fail NothingToTell {},
     }
 }
@@ -54,17 +54,27 @@ pub fn Home.tell(h: Home, bots: str, ask: Ask) -> Told needs { std.sys.Fs, std.s
 pub fn Home.scan_box(h: Home, ask: Ask, told: Told) -> Scan needs { std.sys.Process } fails { Failure } {
     let station = ask.assignment.station.clone()
     let input = std.json.encode(told.call)
-    let said = h.call_station(ask.assignment, "settings", input)?
+    let said = h.call_station(ask.assignment, ["settings"], input)?
     let mistakes = parse_mistakes(said) catch { BadValue { why } => fail h.no_sense(station, "settings", why) }
     if !mistakes.is_empty() { fail Failure { why: "its settings are wrong: ${std.text.join(mistakes, "; ")}", fix: "correct them in ${h.config_path(ask.box_names[0])}" } }
-    let jobs = h.call_station(ask.assignment, "scan", input)?
+    let jobs = h.call_station(ask.assignment, ["scan"], input)?
     station.parse_scan(jobs, told.config.max_workers_of(station)) catch { BadValue { why } => fail h.no_sense(station, "scan", why) }
 }
 
 /// Whether the next scan will say something else now.
 pub fn Home.publish_box(h: Home, ask: Ask, told: Told) -> bool needs { std.sys.Process } fails { Failure } {
-    let said = h.call_station(ask.assignment, "publish", std.json.encode(told.call.for_publish()))?
+    let said = h.call_station(ask.assignment, ["publish"], std.json.encode(told.call.for_publish()))?
     parse_again(said) catch { BadValue { why } => fail h.no_sense(ask.assignment.station, "publish", why) }
+}
+
+/// Has the station take up again what it gave up. `job next` waits for it, so it gets no longer than a `take`.
+pub fn Home.retry_in_box(h: Home, bots: str, ask: Ask, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Failure } {
+    let told = h.tell(bots, ask) catch {
+        NothingToTell {} => fail Failure { why: "the box ${ask.box_names[0]} has nothing to tell ${ask.assignment.station.name} yet", fix: "see what `dark-factory status` says" }
+        Failure { why, fix, waited_seconds } => fail Failure { why, fix, waited_seconds }
+    }
+    let quick = Assignment { pace: Pace { timeout_seconds: TAKE_TIMEOUT_SECONDS, ..ask.assignment.pace }, ..ask.assignment.clone() }
+    let _ = h.call_station(quick, ["retry", id.clone()], std.json.encode(told.call))?
 }
 
 priv fn Home.script_of(h: Home, station: Station) -> str { "${h.path}/current/stations/${station.name}/scripts/jobs.py" }
@@ -73,18 +83,18 @@ const MAKERS: str = "run `dark-factory update`. If that does not help, tell thos
 
 priv fn Home.no_sense(h: Home, station: Station, command: str, why: str) -> Failure { Failure { why: "${h.script_of(station)} $command: $why", fix: MAKERS } }
 
-priv fn Home.call_station(h: Home, assignment: Assignment, command: str, input: str) -> str needs { std.sys.Process } fails { Failure } {
+priv fn Home.call_station(h: Home, assignment: Assignment, args: Vec<str>, input: str) -> str needs { std.sys.Process } fails { Failure } {
     let script = h.script_of(assignment.station)
-    let what = "$script $command"
+    let what = "$script ${std.text.join(args, " ")}"
     let waited = assignment.pace.timeout_seconds
     let python = std.sys.command("python3")
     std.sys.arg(mut python, script)
-    std.sys.arg(mut python, command)
+    for a in args { std.sys.arg(mut python, a) }
     std.sys.timeout(mut python, waited.to_u64() * 1_000_000_000)
     let output = run_with_input(python, input) catch {
         std.sys.IoError { kind, .. } if kind is .TimedOut => fail with_longer_timeout(
             Failure { why: "$what did not end within ${duration(waited)}", fix: MAKERS, waited_seconds: .Some(waited) }, assignment.station),
-        std.sys.IoError { kind, .. } => fail Failure { why: "python3 $what could not be run (${kind.message()})", fix: "install Python 3.9 or newer" },
+        std.sys.IoError { kind, .. } => fail Failure { why: "python3 $what could not be run (${kind.message()})", fix: "install Python 3.9 or newer", no_python: kind is .NotFound },
     }
     match output.status {
         .Code(0) => output.stdout.clone(),

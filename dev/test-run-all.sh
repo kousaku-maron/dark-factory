@@ -7,7 +7,7 @@ set -euo pipefail
 # that splits, and a failure fails the run or the shard and names it. --changed
 # runs what dev/select-tests.sh --branch picks. --changed and --parallel run at
 # most one entry point per two CPUs at once. Every test that needs Blood has the
-# line by which run-all.sh knows it.
+# line by which plan-remote-run.sh knows it.
 #
 #   ./dev/test-run-all.sh
 
@@ -47,7 +47,8 @@ for n in 1 3 8; do
     "$(printf '%s' "$planned" | grep -c . | tr -d ' ') $(printf '%s' "$planned" | LC_ALL=C sort -u | grep -c . | tr -d ' ')"
 done
 
-# run-all.sh finds the tests that need Blood by the line that says where it is.
+# plan-remote-run.sh finds the tests that need Blood by the line that says where
+# it is, and a remote run without Blood would skip them and pass.
 # The brackets keep this file from being one of them.
 check "every test that skips work without Blood has a line BLOOD=" "" \
   "$(cd "$ROOT" && for t in $(./dev/run-all.sh --list); do
