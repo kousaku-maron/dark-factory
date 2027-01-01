@@ -14,6 +14,8 @@ You need:
 - [`gh`](https://cli.github.com/), logged in with `gh auth login`.
 - `python3`, `git`, and `orca`, which the [Automations](../../orca/README.md) need too.
 
+To be led through these steps and [the switch](#switch-a-box-over) in the chat of a bot, type [`/dark-factory:setup`](../../plugins/README.md#set-up-dark-factory) there. To do them by hand:
+
 1. Install the command:
 
    ```bash
@@ -378,6 +380,8 @@ The code is in [Blood](https://github.com/anomalyco/blood), in one package for e
 | `src/commands/` | Has the commands, and the only list of all stations, `stations.blood` | All of them |
 
 `blood check` fails when a package uses one that its `package.blood` does not list. `src/commands/tests/packages_tests.blood` fails when a `package.blood` lists more than this table allows, when `core` or a station gets a file, a command, or a clock from its caller, and when `core` or `outside` names a station.
+
+Put a test in the `tests/` folder of its package, such as `src/core/tests/`. Blood does not read a `.blood` file outside these packages, and says nothing of it, so `test-dark-factory.sh` fails when there is one. It needs no Blood for that.
 
 You need the version of Blood that [`workspace.blood`](./workspace.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer. The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
 

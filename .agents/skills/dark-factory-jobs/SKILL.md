@@ -7,7 +7,7 @@ description: dark-factory が仕事を渡して報告を受け取る決まりで
 
 `DarkFactoryJobs.tla` models how dark-factory hands out jobs (`job next`), takes reports about them (`job report`), and gives the results to the `scan` of a station. Workers die, reports come twice or late, live workers are taken for dead, questions wait for the owner, and inputs arrive at any time. TLC checks every order of these steps within the bounds of each config in `configs/`.
 
-The model came before the code. Until `job report` is in `apps/dark-factory/`, the table "What the code has to do" is the specification.
+The model came before the code. `job report` and the rules for `work.json` are in `apps/dark-factory/` now. For the rest, the table "What the code has to do" is the specification. "Code map and coverage" says which part has code.
 
 ## Run
 
@@ -101,12 +101,26 @@ A worker that gets a 3 stops and writes nothing.
 
 ## Code map and coverage
 
-`job report` has no code yet. The first line of `sync.txt` is the commit on `main` at which the model was written, and the other lines are the folders that the code goes into. The pull request that adds `work.json` and `job report` changes them, so the weekly check ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)) then opens an issue. In the pull request for that issue:
+The table shows which functions in `apps/dark-factory/src/` stand for which actions, as of the commit on the first line of `sync.txt`.
+
+| Action | Code |
+|---|---|
+| `Start`, `Write`, `Ack`, `Done`, `Ask`, `Fail`, `Again` | `Work.report` in `core/work.blood`. `ReportOrder.parse` in `core/report.blood` reads the arguments. `job_report` in `commands/report.blood` holds the lock and returns the exit code |
+| `HandOut` | `Work.standing` and `Work.hand_out` in `core/work.blood`, and `new_run` in `outside/work_files.blood`. Only tests call them. `job_next` in `commands/job.blood` still works with `handed.json` (`settle` in `core/handed.blood`) and not with `work.json`. `Work.hand_out` does not look for another job on the pull request. For the jobs of today, `Pass.pr_obstacle` in `core/plan.blood` does |
+| `LostDead`, `LostAlive` | `JobRun.state_at` in `core/work.blood`, and only for a run that did not start in 15 minutes |
+| `Close` | None. A question in `work.json` cannot say that its item is closed, so `Work.standing` keeps the inputs of a closed question back, as the config `ClosedStaysAsked` does. This has to change before `job next` uses `Work.hand_out` |
+| `ScanWrites`, `ScanSaved`, `ScanDies`, `CloseItem`, `DropRecord`, `More`, `TellOwner`, and the answer of the owner | None |
+
+The other lines of `sync.txt` are the files that hold this code. When one of them changes, the weekly check ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)) opens an issue. A change to any other file opens none, so `sync.txt` names no folder: most files in those folders have nothing to do with the jobs, such as the watch over CI.
+
+A pull request that puts code for an action into a file that is not in `sync.txt` adds the file there, and leaves the first line as it is. A path that is not on `main` makes the check fail, so add none before its file exists.
+
+In the pull request for an issue of the check:
 
 1. Compare each row of "What the code has to do" with the code.
-2. Name the functions in that table.
-3. Replace the folders in `sync.txt` with the files that the model covers.
-4. Move the sync commit forward.
+2. Correct the table above.
+3. Correct the files in `sync.txt`.
+4. Move the sync commit forward. When the change was only to something in "Left out", such as the order of jobs, this is all there is to do.
 
 ```bash
 sync=.agents/skills/dark-factory-jobs/sync.txt

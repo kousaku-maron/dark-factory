@@ -266,23 +266,23 @@ else
   done < <(perl "$SCRIPT_DIR/lib/check-language.pl" dev/japanese-allowlist.txt "${FILES[@]}" || echo "dev/lib/check-language.pl failed. Fix the error above (AGENTS.md rule 9).")
 fi
 
-# Rule 12: every plugins/mstack skill runs only when a person calls it, so its
+# Rule 12: every skill under plugins/ runs only when a person calls it, so its
 # SKILL.md frontmatter sets disable-model-invocation: true. Skills under
 # orca/automations/, .agents/skills/, and .claude/skills/ stay out of scope:
 # agents must load those on their own.
 #
-# The mstack skills an agent may start on its own, one name per case pattern:
-# - x-read: the user pastes an X post URL and expects the agent to read it,
+# The skills an agent may start on its own, one <plugin>/<name> per case pattern:
+# - mstack/x-read: the user pastes an X post URL and expects the agent to read it,
 #   without typing /x-read first. Its SKILL.md names when to use it.
-model_invoked_mstack_skill() {
+model_invoked_skill() {
   case "$1" in
-    x-read) return 0 ;;
+    mstack/x-read) return 0 ;;
     *) return 1 ;;
   esac
 }
 for f in "${FILES[@]}"; do
-  [[ "$f" =~ ^plugins/mstack/skills/([^/]+)/SKILL\.md$ ]] || continue
-  model_invoked_mstack_skill "${BASH_REMATCH[1]}" && continue
+  [[ "$f" =~ ^plugins/([^/]+)/skills/([^/]+)/SKILL\.md$ ]] || continue
+  model_invoked_skill "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" && continue
   value="$(awk '
     NR == 1 && $0 != "---" { exit }
     NR == 1 { open = 1; next }

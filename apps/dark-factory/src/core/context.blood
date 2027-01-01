@@ -2,7 +2,7 @@
 namespace dark_factory
 
 @derive(std.Json)
-priv struct Context {
+pub struct Context {
     box: str
     repository: str
     bot: str
@@ -40,14 +40,14 @@ pub fn Config.assignment_of(config: Config, box_name: str, station: str) -> Assi
 }
 
 /// `assignment` is one of this config, and `memory` the folder with the station's own files.
-pub fn Config.context(config: Config, box_name: str, assignment: Assignment, memory: str) -> str {
+pub fn Config.context(config: Config, box_name: str, assignment: Assignment, memory: str) -> Context {
     let tickets: Option<TicketsContext> = .None
     if config.tickets is .Some(t) { tickets = .Some(TicketsContext { kind: t.source.kind, connection: t.source.connection.clone(), table: t.table.clone() }) }
     let reports: Option<ReportsContext> = .None
     if config.reports is .Some(r) { reports = .Some(ReportsContext { kind: r.source.kind, connection: r.source.connection.clone(), database: r.database.clone() }) }
     let settings: std.json.Value = .Null
     for s in config.settings { if s.station == assignment.station { settings = s.json() } }
-    std.json.encode(Context {
+    Context {
         box: box_name.clone()
         repository: config.repository.full_name()
         bot: assignment.bot.id.clone()
@@ -56,7 +56,7 @@ pub fn Config.context(config: Config, box_name: str, assignment: Assignment, mem
         tickets
         reports
         settings
-    })
+    }
 }
 
 /// An item that nobody wrote is left out, and then the station takes what is usual for it.
