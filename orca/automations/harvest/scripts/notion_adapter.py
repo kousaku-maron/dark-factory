@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The harvest tracker adapter for Notion, through Codex's Notion connector, as the owner's Notion account.
 
-    notion_adapter.py --home DIR accounts|schema|list|get|body|find_by_url|search|self|history|set_status|append
-                                                                                            (JSON in, JSON out)
+    notion_adapter.py --home DIR [--config FILE] <op>   (JSON in, JSON out)
+    <op>: accounts|schema|list|get|body|find_by_url|search|self|history|set_status|append
+
+It reads the config at FILE, by default the home's config/automations/harvest.yaml.
 
 Exit 0 with the result; exit 1 with {"error": {"kind", "message"}}. Only the tools in ALLOWED_TOOLS are called.
 There are two writes, each to one row of the data source and nothing else, with no comment. set_status sets the
@@ -346,10 +348,11 @@ def dispatch(n, op, payload):
 
 def main(argv):
     home, rest = harvest.home_arg(argv)
+    config, rest = harvest.config_arg(rest)
     if len(rest) != 1 or rest[0] not in OPS:
-        return harvest.usage_exit(f"usage: notion_adapter.py --home DIR {'|'.join(OPS)}")
+        return harvest.usage_exit(f"usage: notion_adapter.py --home DIR [--config FILE] {'|'.join(OPS)}")
     try:
-        cfg = harvest.load_config(home)
+        cfg = harvest.load_config(home, config)
     except harvest.ConfigError as e:
         return emit_error("config", str(e), 1)
     if cfg.issue_tickets:
