@@ -44,6 +44,8 @@ def mark(automation, state="FAILURE"):
 
 
 PASSED = check("ci", "SUCCESS")
+IN_CANCELLED_RUN = action_run("gate", "FAILURE", "05")
+IN_CANCELLED_RUN["checkSuite"]["conclusion"] = "CANCELLED"
 MERGEABLE = {"MERGEABLE": {DONE}, "CONFLICTING": {NOBODY}, "UNKNOWN": {TIME}}
 CHECKS = {
     "none yet": ([], {TIME}),
@@ -53,6 +55,7 @@ CHECKS = {
     "failed": ([PASSED, check("lint")], {NOBODY}),
     "a failed status": ([PASSED, {"__typename": "StatusContext", "context": "ci/build", "state": "ERROR"}], {NOBODY}),
     "cancelled": ([check("ci", "CANCELLED")], {NOBODY}),
+    "failed in a cancelled run": ([IN_CANCELLED_RUN], {NOBODY}),
     "running": ([PASSED, running("lint")], {TIME}),
     "failed and running": ([check("ci"), running("lint")], {NOBODY, TIME}),
     "failed, then passed": ([action_run("ci", "SUCCESS", "05"), action_run("ci", "FAILURE", "04")], {DONE}),
