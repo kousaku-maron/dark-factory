@@ -159,6 +159,7 @@ class Scan(Case):
                 ("a fork of the owner", {"fork": True}, [red], [], {}, ci),
                 ("of a listed bot", {"author": {"login": "dependabot", "kind": "Bot"}}, [red], [], {"authors": ["dependabot[bot]"]}, ci),
                 ("two checks of one name", {}, [red, red], [], {}, ci),
+                ("a comma in the name of a check", {}, [check("test (a, 5%)", "FAILURE")], [], {}, {41: ["ci:1e85841:test (a%2C 5%25)"]}),
                 ("blocking", {}, [], note("blocking"), {}, verification),
                 ("blocking on an older commit", {}, [], note("blocking", "77aa..."), {}, {}),
                 ("a suggestion", {}, [], note("suggestion"), {}, {}),
@@ -315,5 +316,8 @@ class Library(unittest.TestCase):
         self.assertEqual(station.Answer((one,)).jobs, (one,))
         with self.assertRaises(ValueError):
             job()
+        for no_worker_could_report in ("", "ci:a,b", " ci"):
+            with self.assertRaises(ValueError):
+                station.Input(no_worker_could_report, "k", {})
         with self.assertRaises(ValueError):
             station.Answer((one, one))

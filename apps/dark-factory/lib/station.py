@@ -171,10 +171,20 @@ class Scan(Snapshot):
 
 @dataclasses.dataclass(frozen=True)
 class Input:
-    """One thing that a job has to deal with. The id stays the same for as long as it is the same thing."""
+    """One thing that a job has to deal with. The id stays the same for as long as it is the same thing. Make it with
+    input_id, because a worker reports the ids of several inputs with commas between them."""
     id: str
     kind: str
     data: dict
+
+    def __post_init__(self):
+        if not self.id or "," in self.id or self.id != self.id.strip():
+            raise ValueError(f"no worker could report the input {self.id!r}: make its id with input_id")
+
+
+def input_id(*parts):
+    """The parts with colons between them, and with a comma, as a check on GitHub may have in its name, as %2C."""
+    return ":".join(str(part).strip().replace("%", "%25").replace(",", "%2C") for part in parts)
 
 
 @dataclasses.dataclass(frozen=True)

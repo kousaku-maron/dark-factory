@@ -37,7 +37,22 @@ pub struct Job {
     pub needs_worker: bool
     pub pr_access: PrAccess
     pub below: Vec<i64> = []
-    pub waits_for_owner: bool
+    pub waits_for_owner: bool = false
+    /// What it has to deal with. Only of a station that is called for each box, as is `run`.
+    @std.Json(omit_empty)
+    pub inputs: Vec<JobInput> = []
+    /// The run that is at work on it, which the record of the box says and no station.
+    @std.Json(omit_empty)
+    pub run: Option<str> = .None
+}
+
+@derive(Eq, std.Json)
+pub struct JobInput {
+    pub id: str
+    pub kind: str
+    /// JSON that nothing here reads.
+    @std.Json(raw)
+    pub data: str
 }
 
 /// A bot has the job, and its worker still has to ask machine_gate.py for room.
@@ -99,6 +114,7 @@ priv fn TimedOut.after(before: Option<TimedOut>, waited_seconds: Option<i64>, at
 }
 
 /// When the last scan failed, everything but `asked_at_seconds`, `failure`, and `timed_out` is from the last one that did not.
+/// A station that is called for each box knows only what the server read, so its times are those of that read.
 @derive(Eq, std.Json)
 pub struct StationJobs {
     pub station: Station
@@ -114,6 +130,9 @@ pub struct StationJobs {
     pub stuck: Vec<StuckIssue> = []
     pub failure: Option<Failure>
     pub timed_out: Option<TimedOut>
+    /// Why the last `publish` failed. The jobs go out all the same.
+    @std.Json(omit_empty)
+    pub publish_failure: Option<Failure> = .None
 }
 
 /// What is known of the station after the answer, for the box with this repository.
@@ -194,6 +213,12 @@ pub fn BoxJobs.with(saved: Option<BoxJobs>, config: Config, answer: Answer) -> B
         stations.push(if a.is_same(answer.assignment) { before.after(answer, config.repository) } else { before })
     }
     BoxJobs { repository: config.repository.full_name(), stations }
+}
+
+pub fn BoxJobs.with_publish_failure(saved: BoxJobs, assignment: Assignment, failure: Option<Failure>) -> BoxJobs {
+    let now = saved.clone()
+    for read in mut now.stations { if read.station == assignment.station && read.bot == assignment.bot.id { read.publish_failure = failure.clone() } }
+    now
 }
 
 /// A box as the order sees it: one entry in `assignments` and in `stations` for each station of the config in force.

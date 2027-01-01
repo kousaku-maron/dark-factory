@@ -253,12 +253,12 @@ def _read_facts(cfg, state, found, known_heads, started):
 
 def publish_judged(cfg, state, judged, started):
     """publish at the end of a run that judged the PRs. It comes after everything the run saves, so that no change waits for
-    it, and adds the open comments to seen.json."""
+    it, and adds the open comments to seen.json. A PR that closed since the run saved may be gone from there, and stays gone."""
     facts = _read_facts(cfg, state, judged.found, judged.known_heads, started)
     with contextlib.suppress(state_writer.LockBusy), state_writer.locked(state) as writer:
         seen = state_files.read_json(state.seen)
-        for key, comments in facts.open_comments.items():
-            seen["prs"][key]["open_comments"] = comments
+        for key in facts.open_comments.keys() & seen["prs"].keys():
+            seen["prs"][key]["open_comments"] = facts.open_comments[key]
         writer.write_seen(seen)
     return publish(cfg, facts, judged.board, started)
 

@@ -1,0 +1,55 @@
+/// The Automations of Orca: which of them give a bot its jobs.
+namespace dark_factory
+
+/// As `orca automations list --json` shows it.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Automation {
+    pub id: str
+    pub name: str
+    pub enabled: bool
+    pub prompt: Option<str>
+    pub precheck: Option<Precheck>
+    pub bot: Option<AutomationBot>
+}
+
+@derive(std.Json)
+pub struct Precheck { pub command: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct AutomationBot { pub bot_id: str }
+
+/// Orca saves the ID without the "bot:".
+pub fn Automation.is_of(a: Automation, bot: str) -> bool { a.bot is .Some(owner) && "bot:${owner.bot_id}" == bot }
+
+/// The words of its precheck. The command can be one text for `sh -c`, so quotes only part the words.
+priv fn Automation.precheck_words(a: Automation) -> Vec<str> {
+    let .Some(precheck) = a.precheck else { return [] }
+    words_of(precheck.command.replace("\"", " ").replace("'", " "))
+}
+
+priv fn words_of(text: str) -> Vec<str> { [w.clone() for w in text.replace("\n", " ").replace("\t", " ").split(" ") if !w.is_empty()] }
+
+/// What the precheck of the one Automation has to run that gets the jobs for this bot.
+pub fn peek_command(program: str, bot: str) -> str { "$program job next --bot $bot --peek" }
+
+/// Whether it is the one that wakes this bot when `job next` has jobs for it.
+pub fn Automation.gets_jobs(a: Automation, bot: str) -> bool {
+    if !a.is_of(bot) { return false }
+    let words = a.precheck_words()
+    let wanted = words_of(peek_command("dark-factory", bot))
+    for start in 0..words.len() {
+        if start + wanted.len() > words.len() || !is_file(words[start], wanted[0]) { continue }
+        if words.slice(start + 1, start + wanted.len()) == wanted.slice(1, wanted.len()) { return true }
+    }
+    false
+}
+
+/// Whether it starts this station by itself, without `job next`.
+pub fn Automation.starts(a: Automation, station: Station) -> bool {
+    for word in a.precheck_words() { if is_file(word, station.precheck_script()) { return true } }
+    words_of(a.prompt ?? "").get_cloned(0) == .Some("/${station.name}")
+}
+
+priv fn is_file(word: str, file: str) -> bool { word == file || word.ends_with("/$file") }

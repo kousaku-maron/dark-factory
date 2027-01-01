@@ -120,6 +120,10 @@ export class Owner {
 
   async #run([command = "", ...args]: string[], input: string): Promise<Run> {
     const child = spawn(command, args, { cwd: this.home, env: { PATH: process.env.PATH, HOME: this.home } });
+    // Most commands never read stdin, and one that has already ended makes this write fail, also with no input.
+    child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") throw error;
+    });
     child.stdin.end(input);
     const [stdout, stderr, [code]] = await Promise.all([text(child.stdout), text(child.stderr), once(child, "close")]);
     this.output.push(stdout, stderr);

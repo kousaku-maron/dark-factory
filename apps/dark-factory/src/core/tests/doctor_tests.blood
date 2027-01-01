@@ -1,0 +1,58 @@
+namespace dark_factory
+
+const PROGRAM: str = "/f/bin/dark-factory"
+const AT: Now = Now { seconds: 1_767_225_600, zone_seconds: 0 }
+
+priv fn serving(name: str, paused: bool, stations: Vec<Station>) -> BoxView {
+    BoxView {
+        name: name.clone()
+        paused
+        assignments: [Assignment { station: s.clone(), bot: Bot { id: "bot:abc" }, pace: usual_pace_of(s) } for s in stations]
+        stations: []
+    }
+}
+
+priv fn ran(ago: i64, runs: bool) -> Server {
+    Server { runs, last: .Some(State { version: "1", ran_at_seconds: AT.seconds - ago, factories: [] }), gave_up: .None, installed: .Some("1") }
+}
+
+priv fn trouble_in(finding: Option<Finding>) -> Option<Trouble> { if finding is .Some(one) { .Some(one.name) } else { .None } }
+
+test "the server: each problem has its own name, and one that ended a moment ago counts too" {
+    assert trouble_in(server_finding(ran(5, true), AT, PROGRAM)).is_none()
+    assert trouble_in(server_finding(ran(5, false), AT, PROGRAM)) == .Some(.ServerNotRunning)
+    assert trouble_in(server_finding(ran(301, true), AT, PROGRAM)) == .Some(.ServerNotRunning)
+    assert trouble_in(server_finding(Server { installed: .Some("2"), ..ran(5, true) }, AT, PROGRAM)) == .Some(.ServerOldVersion)
+    assert trouble_in(server_finding(Server { last: .None, ..ran(5, false) }, AT, PROGRAM)) == .Some(.ServerNeverRan)
+    let end = GaveUp { at_seconds: AT.seconds, why: "it failed 6 times" }
+    assert trouble_in(server_finding(Server { gave_up: .Some(end), ..ran(5, false) }, AT, PROGRAM)) == .Some(.ServerGaveUp)
+}
+
+test "each failure of gh has a name and a fix, for the login and for a repository" {
+    for (access, name) in [
+        (Access.NoGh, Trouble.GhMissing), (.NotLoggedIn, .GhNotLoggedIn), (.TimedOut, .GithubTimedOut), (.Other("no space"), .GithubFailed),
+    ] {
+        for finding in [login_finding(access, PROGRAM), repository_finding("my-app", "OWNER/my-app", access, PROGRAM)] {
+            assert finding is .Some(one) && one.name == name && !one.fix.is_empty()
+        }
+    }
+    assert login_finding(.Readable, PROGRAM).is_none()
+    assert repository_finding("my-app", "OWNER/my-app", .Readable, PROGRAM).is_none()
+    assert trouble_in(repository_finding("my-app", "OWNER/my-app", .NotFound, PROGRAM)) == .Some(.RepositoryNotFound)
+}
+
+test "a station that two boxes share is looked at once" {
+    let duties = duties_of([serving("a", true, [HARVEST, AEROSMITH]), serving("b", false, [HARVEST])])
+    assert duties.len() == 1
+    assert duties[0].stations == [HARVEST, AEROSMITH]
+    let home = BotHome { path: "/b", name: "b" }
+    assert duties[0].script_finding(HARVEST, home, .Missing) is .Some(one) && one.boxes == ["a", "b"]
+    assert duties[0].skill_finding(AEROSMITH, home, .Missing) is .Some(one) && one.boxes == ["a"]
+    assert duties[0].script_finding(HARVEST, home, .There).is_none()
+}
+
+test "in JSON a program finds the name, whom it is about, what is wrong, and the fix" {
+    let problem = Finding { name: .GhNotLoggedIn, what: "a", fix: "b" }
+    assert std.json.encode(Diagnosis { boxes: ["my-app"], problems: [problem] }) ==
+        "{\"boxes\":[\"my-app\"],\"problems\":[{\"name\":\"gh_not_logged_in\",\"boxes\":[],\"stations\":[],\"bot\":null,\"what\":\"a\",\"fix\":\"b\"}]}"
+}

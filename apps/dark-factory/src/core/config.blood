@@ -71,6 +71,8 @@ pub struct Assignment {
     pub station: Station
     pub bot: Bot
     pub pace: Pace
+    /// As Traits has it.
+    pub per_box: bool = false
 }
 
 /// Whether both are the same station of the same bot, at whatever pace.
@@ -178,7 +180,7 @@ priv fn SettingsText.read_stations(s: SettingsText, stations: Pair, bot: Bot, of
     let how = "Write below `stations:`, indented, one or more of ${station_names(known)}, each with a colon"
     for pair in s.pairs(stations, how)? {
         let .Some(traits) = traits_of(known, pair.name) else { fail s.mistake(pair.key, "there is no station \"${pair.name}\". $how") }
-        let assignment = Assignment { station: traits.station.clone(), bot: bot.clone(), pace: traits.usual_pace() }
+        let assignment = Assignment { station: traits.station.clone(), bot: bot.clone(), pace: traits.usual_pace(), per_box: traits.per_box }
         let own = StationSettings { station: traits.station.clone(), authors: of_box.authors.clone(), max_workers: of_box.max_workers, own: [] }
         if !s.is_empty(pair) {
             let how = "Write `${pair.name}:` to change nothing, or its items indented below it, as in `${pair.name}: {max_workers: 2}`"

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tests dark-factory with stand-ins for gh and the stations. Without Blood it checks only the style of src/ and what
-# setup.sh says. test-install.sh tests install.sh, and test-server.sh what keeps the server running and up to date.
+# Tests dark-factory with stand-ins for gh and the stations. Without Blood it checks only the style of src/, that Blood
+# reads every .blood file, and what setup.sh says. test-install.sh tests install.sh, and test-server.sh what keeps the
+# server running and up to date.
 #
 #   ./apps/dark-factory/tests/test-dark-factory.sh
 
@@ -46,6 +47,46 @@ says() { grep -qF -- "$1" "$SANDBOX/said" || fail "expected '$1' in: $(cat "$SAN
 silent_on() { if grep -qF -- "$1" "$SANDBOX/said"; then fail "did not expect '$1' in: $(cat "$SANDBOX/said")"; fi; }
 
 find "$PACKAGE/src" -name '*.blood' -exec awk -f "$STYLE" {} + || fail "src/ has a shape that Blood compiles into something else"
+# unread FOLDER: prints the .blood files in it that Blood does not read. `blood check` and `blood test` read what is in the
+# folder of a member of workspace.blood that has a package.blood, and say nothing of any other file.
+unread() (
+  cd "$1"
+  members="$(sed -n 's/^ *members: \[\(.*\)\]$/\1/p' workspace.blood | tr -d '",')"
+  [[ -n "$members" ]] || fail "workspace.blood has no line 'members: [...]'"
+  find . -name '*.blood' ! -path ./workspace.blood | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r file; do
+    for member in $members; do # not quoted, so that src/stations/* becomes the folders there
+      if [[ "$file" == "$member"/* && -f "$member/package.blood" ]]; then continue 2; fi
+    done
+    echo "$file"
+  done
+)
+mkdir "$SANDBOX/workspace"
+cat >"$SANDBOX/workspace/workspace.blood" <<'BLOOD'
+Workspace {
+    members: ["src/core", "src/stations/*"]
+}
+BLOOD
+for file in src/core/package.blood src/core/plan.blood src/core/tests/plan_tests.blood \
+  src/stations/one/package.blood src/stations/one/tests/deep/one_tests.blood; do
+  mkdir -p "$SANDBOX/workspace/${file%/*}"
+  : >"$SANDBOX/workspace/$file"
+done
+equal "the files Blood does not read, when every file is in a package" "$(unread "$SANDBOX/workspace")" ""
+missed="src/core_tests.blood
+src/other/package.blood
+src/stations/two/tests/no_package_tests.blood
+tests/plan_tests.blood"
+while IFS= read -r file; do
+  mkdir -p "$SANDBOX/workspace/${file%/*}"
+  : >"$SANDBOX/workspace/$file"
+done <<<"$missed"
+equal "the files Blood does not read" "$(unread "$SANDBOX/workspace")" "$missed"
+unread_here="$(unread "$PACKAGE")"
+[[ -z "$unread_here" ]] || fail "Blood does not read these files of apps/dark-factory/, so their tests never run:
+$unread_here
+Put a test in src/<package>/tests/ and other code in src/<package>/, where <package> is a folder that has a package.blood and that the members of workspace.blood name."
+echo "test-dark-factory: every .blood file is in a package."
+
 exits 2 "$PACKAGE/setup.sh"
 says "needs Blood $version"
 says "https://github.com/anomalyco/blood"

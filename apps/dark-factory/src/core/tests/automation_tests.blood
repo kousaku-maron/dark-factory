@@ -1,0 +1,50 @@
+namespace dark_factory
+
+const BOT: str = "bot:abc"
+
+priv fn automation(precheck: str, prompt: str) -> Automation {
+    Automation {
+        id: "1"
+        name: "one"
+        enabled: true
+        prompt: .Some(prompt.clone())
+        precheck: .Some(Precheck { command: precheck.clone() })
+        bot: .Some(AutomationBot { bot_id: "abc" })
+    }
+}
+
+test "the one that gets the jobs is told by its precheck, however the shell is quoted" {
+    for command in [
+        "~/.dark-factory/bin/dark-factory job next --bot bot:abc --peek",
+        "/bin/sh -c 'exec \"$$HOME/.dark-factory/bin/dark-factory\" job next --bot bot:abc --peek'",
+        "cd /tmp && dark-factory  job next --bot \"bot:abc\" --peek",
+        peek_command("/home/me/.dark-factory/bin/dark-factory", BOT),
+    ] { assert automation(command, "").gets_jobs(BOT) }
+}
+
+test "one for another bot, one that would take the jobs in its precheck, and one that only names them do not get the jobs" {
+    for command in [
+        "dark-factory job next --bot bot:abcd --peek",
+        "dark-factory job next --bot bot:abc",
+        "dark-factory status",
+        "my-dark-factory job next --bot bot:abc --peek",
+        "",
+    ] { assert !automation(command, "dark-factory job next --bot bot:abc --peek").gets_jobs(BOT) }
+    let of_other = Automation { bot: .Some(AutomationBot { bot_id: "other" }), ..automation(peek_command("dark-factory", BOT), "") }
+    assert !of_other.gets_jobs(BOT)
+}
+
+test "the old one of a station is told by its precheck or by the skill that its prompt starts with" {
+    assert automation("/bots/a/scripts/harvest/automation-precheck.sh /bots/a", "").starts(HARVEST)
+    assert automation("/bin/sh -c 'exec \"$$HOME/a/scripts/harvest/automation-precheck.sh\" \"$$HOME/a\"'", "").starts(HARVEST)
+    assert automation("", "/harvest\n\nAlso: write less").starts(HARVEST)
+    assert !automation("/bots/a/scripts/harvest/automation-precheck.sh /bots/a", "/harvest").starts(AEROSMITH)
+    assert !automation("dark-factory job next --bot bot:abc --peek", "Run the skills, such as /harvest").starts(HARVEST)
+}
+
+test "the pointer of install.py to the text of a skill" {
+    assert skill_source("---\nname: harvest\n---\n\nRead `/c/skills/harvest/SKILL.md` and follow it. It is this skill's full text.\n") == .Some("/c/skills/harvest/SKILL.md")
+    assert skill_source("---\nname: harvest\n---\n\nRead `state.py` first.\n").is_none()
+}
+
+test "a name with a quote stays one word of a shell" { assert quoted("it's") == "'it'\\''s'" }

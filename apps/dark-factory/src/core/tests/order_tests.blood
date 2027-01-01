@@ -50,6 +50,12 @@ test "update takes one version or none" {
     assert refused(["update", "0.1.0", "0.2.0"])
 }
 
+test "doctor takes --json or nothing" {
+    assert Order.parse(["doctor"])? is .Doctor(json) && !json
+    assert Order.parse(["doctor", "--json"])? is .Doctor(json) && json
+    assert refused(["doctor", "my-app"])
+}
+
 test "anything else is refused" {
     assert refused(["setup"])
     assert refused(["update", "now"])
