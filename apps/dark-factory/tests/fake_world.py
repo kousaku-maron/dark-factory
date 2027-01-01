@@ -35,6 +35,9 @@ def answered(path, call, act):
             world["hooks"].remove(hook)
             if "owner_says" in hook:
                 add_event(world, 1, "owner", hook["owner_says"])
+            if "changes" in hook:
+                kind, number, fields = hook["changes"]
+                next(x for x in world["github"]["repository"][kind] if x["number"] == number).update(fields)
     if hook and "runs" in hook:
         subprocess.run(hook["runs"], check=True)
     if hook and hook.get("kill"):

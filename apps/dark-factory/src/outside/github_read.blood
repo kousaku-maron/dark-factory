@@ -82,15 +82,15 @@ priv fn read_all(mut r: Reader, kept: Option<Closed>) -> (GithubFile, Closed) ne
     r.environment = environment_as(r.source.connection, r.environment, std.num.min(GH_TIMEOUT_NS, r.left_ns()))?
     r.points -= FAILED_POINTS
     let now = seconds_of(std.sys.Clock.wall())
-    let usable = if kept is .Some(k) && k.is_usable(r.repository, now) { kept.clone() } else { Option<Closed>.None }
-    let (first, since) = if usable is .Some(k) { (CHANGED_PER_PAGE, k.changes_from()) } else { (CLOSED_PER_PAGE, closed_since_time(now)) }
     let about = ask<AboutRepository>(mut r, repository_question(r.repository))?.nodes.get_cloned(0)
     let .Some(about) = about else { fail NoAnswer { why: "GitHub's answer does not say whose login it is" } }
+    let before = if kept is .Some(k) && k.is_usable(r.repository, now) { k.clone() } else { read_all_closed(mut r, now)? }
+    let since = before.changes_from()
     let open_pulls = read_pulls(mut r, .Open, OPEN_PULLS_PER_PAGE)?
-    let closed_pulls = read_pulls(mut r, .Closed(since.clone()), first)?
+    let closed_pulls = read_pulls(mut r, .Closed(since.clone()), CHANGED_PER_PAGE)?
     let open_issues = read_issues(mut r, .Open, OPEN_ISSUES_PER_PAGE)?
-    let closed_issues = read_issues(mut r, .Closed(since), first)?
-    let (pulls, issues, closed) = FoundOnGithub { open_pulls, open_issues, closed_pulls, closed_issues }.with(usable, r.repository, now)
+    let closed_issues = read_issues(mut r, .Closed(since), CHANGED_PER_PAGE)?
+    let (pulls, issues, closed) = FoundOnGithub { open_pulls, open_issues, closed_pulls, closed_issues }.with(.Some(before), r.repository, now)
     let file = GithubFile {
         repository: r.repository.full_name()
         read_at: github_time(now)
@@ -101,6 +101,16 @@ priv fn read_all(mut r: Reader, kept: Option<Closed>) -> (GithubFile, Closed) ne
         issues
     }
     (file, closed)
+}
+
+/// Read before the open ones, so that one that is opened again in between is in both and not in neither. One that changes before
+/// its page is read moves to a page that was read already, so what changed since `now` has to be read again after this.
+priv fn read_all_closed(mut r: Reader, now: i64) -> Closed needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
+    let since = closed_since_time(now)
+    let closed_pulls = read_pulls(mut r, .Closed(since.clone()), CLOSED_PER_PAGE)?
+    let closed_issues = read_issues(mut r, .Closed(since), CLOSED_PER_PAGE)?
+    let (_, _, closed) = FoundOnGithub { open_pulls: [], open_issues: [], closed_pulls, closed_issues }.with(.None, r.repository, now)
+    closed
 }
 
 priv fn ask<T: std.Json>(mut r: Reader, q: GithubQuestion) -> GithubPage<T> needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {

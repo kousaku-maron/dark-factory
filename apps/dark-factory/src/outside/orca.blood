@@ -61,7 +61,8 @@ pub fn item_for(link: str, title: str) -> i64 needs { std.sys.Process } fails { 
     fail NoOrca { why: "the item \"$title\" was added, and Orca does not list it" }
 }
 
-priv fn items_with(link: str, title: str) -> Vec<i64> needs { std.sys.Process } fails { NoOrca } {
+/// The open ones.
+pub fn items_with(link: str, title: str) -> Vec<i64> needs { std.sys.Process } fails { NoOrca } {
     let args: Vec<str> = ["list", "--link", link.clone(), "--limit", "100"]
     let found = ask_orca(args)?
     [head.number for head in found.items ?? [] if head.title == title]
@@ -74,6 +75,11 @@ pub fn ask_on(item: i64, stuck: Stuck, note: str, known: [Traits]) needs { std.s
         args.push(choice.label(stuck.kind))
     }
     change_item(args)?
+}
+
+/// Brings the item to the owner without a question.
+pub fn tell_on(item: i64, text: str) needs { std.sys.Process } fails { NoOrca } {
+    change_item(["set", "$item", "--status", "needs-you", "--comment", text.clone()])?
 }
 
 pub fn comment_on(item: i64, text: str) needs { std.sys.Process } fails { NoOrca } { change_item(["comment", "$item", "--text", text.clone()])? }

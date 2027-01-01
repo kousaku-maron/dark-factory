@@ -4,20 +4,25 @@ import json
 import os
 import pathlib
 import shutil
+import subprocess
 import time
 
 import fake_world
 from github_read_cases import HERE, Box, ago, check_run, pull
 
 JOB = "crazy-diamond.fix/OWNER/my-app/pr-"
-# Writes down each call, and then does what the file <command>.hook says, once. That can change what the sample printed.
+# Writes down each call, and then does what the file <command>.always says, and <command>.hook, once. That can change what the
+# sample printed.
 WRAPPER = """
 import json, os, subprocess, sys
 folder, command, said = os.environ["VISITS"], sys.argv[1], sys.stdin.read()
 with open(f"{folder}/calls", "a") as calls:
-    print(json.dumps([command, json.loads(said)]), file=calls)
-sample = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample.py"), command], input=said, stdout=subprocess.PIPE, text=True)
+    print(json.dumps([" ".join(sys.argv[1:]), json.loads(said)]), file=calls)
+sample = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample.py"), *sys.argv[1:]], input=said, stdout=subprocess.PIPE, text=True)
 out, code, hook = sample.stdout, sample.returncode, f"{folder}/{command}.hook"
+if os.path.exists(f"{folder}/{command}.always"):
+    with open(f"{folder}/{command}.always") as f:
+        exec(f.read())
 if os.path.exists(hook):
     os.rename(hook, hook + ".done")
     with open(hook + ".done") as f:
@@ -38,20 +43,19 @@ def done(*inputs):
     return {"done": {"at_seconds": int(time.time()), "inputs": list(inputs), "result": {"n": 1}, "notes": []}}
 
 
-class Visits(Box):
+class StationBox(Box):
     def setUp(self):
         super().setUp()
         bot, scripts = self.folder / "home/.orca/bots/a", self.folder / "home/.dark-factory/current/stations/crazy-diamond/scripts"
         (bot / "scripts/moody-blues").mkdir(parents=True)
         (bot / "bot.json").write_text('{"id": "abc"}')
+        # A copy that can be run, because without one the command would find the real orca.
+        shutil.copy(HERE / "fake_orca.py", self.folder / "bin/orca")
+        (self.folder / "bin/orca").chmod(0o755)
         shutil.copy(HERE / "fake_station.py", bot / "scripts/moody-blues/jobs.py")
         shutil.copytree(os.environ["STATION_RELEASE"], self.folder / "home/.dark-factory/current")
         (scripts / "jobs.py").rename(scripts / "sample.py")
         (scripts / "jobs.py").write_text(WRAPPER)
-        # The server asks Orca about the items of the questions. Here it never gets an answer, so the record stays as it is.
-        orca = self.folder / "bin/orca"
-        orca.write_text("""#!/bin/sh\necho '{"ok": false, "error": {"code": "runtime_unavailable", "message": "Orca does not run"}}'\nexit 1\n""")
-        orca.chmod(0o755)
         proc = self.folder / "proc"
         proc.mkdir()
         (proc / "meminfo").write_text("MemAvailable: 67108864 kB\n")
@@ -74,7 +78,7 @@ class Visits(Box):
         job = {"id": "verify-43", "action": "verify", "subject": {"repository": "OWNER/my-app", "pr": 43}, "state": "ready", "priority": 2,
                "needs_worker": True, "pr_access": "reads", "waits_for_owner": False}
         with fake_world.changing(self.world_path) as world:
-            world["stations"] = {"moody-blues": {"max_workers": 4, "jobs": [job]}}
+            world.update(stations={"moody-blues": {"max_workers": 4, "jobs": [job]}}, items={}, orca_is_down=False)
 
     def record(self, *runs, questions=()):
         self.work.write_text(json.dumps({"runs": runs, "questions": list(questions)}))
@@ -100,9 +104,15 @@ class Visits(Box):
         lines = [line for line in self.run_it("status").splitlines() if " PR #" in line]
         return {int(line.split("PR #")[1].split()[0]): " ".join(line.split()) for line in lines}
 
+    def assert_nothing_goes_out(self):
+        p = subprocess.run([os.environ["DARK_FACTORY_BUILT"], "job", "next", "--bot", "bot:abc"], env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual((p.returncode, p.stdout), (1, "No job may start now.\n"), p.stderr)
+
     def station(self):
         return json.loads((self.box / "jobs.json").read_text())["stations"][0]
 
+
+class Visits(StationBox):
     def test_the_server_calls_it_and_its_jobs_are_in_the_order(self):
         self.serve_until(lambda: "publish" in self.visits() and json.loads((self.box / "jobs.json").read_text())["stations"][1]["read_at_seconds"])
         self.assertEqual(self.visits()[:3], ["settings", "scan", "publish"])
@@ -127,6 +137,9 @@ class Visits(Box):
                     "is_open": True, "said": []}
         self.record(run_of(41, "r1", "ci:sha41:test", state=done("ci:sha41:test")), run_of(42, "r2", "ci:sha42:test"),
                     questions=[question, dict(question, id=f"{JOB}42", item=89)])
+        with fake_world.changing(self.world_path) as world:
+            world["items"] = {str(n): {"item": {"number": n, "title": "?", "closedAt": None}, "events": [
+                {"id": "e1", "kind": "made", "actor": {"kind": "bot"}, "data": None}]} for n in (88, 89)}
         self.serve_until(lambda: self.recorded() == (["r2"], [89]) and self.visits("publish"))
         first = self.visits("scan")[0]
         self.assertEqual(first["finished"], [{"id": f"{JOB}41", "run": "r1", "state": "done", "inputs": ["ci:sha41:test"], "result": {"n": 1}}])
@@ -169,6 +182,22 @@ class Visits(Box):
             self.settings("only_suggestions: fix, max_workers: 2")
             self.wait_for(lambda: self.recorded() == ([], []))
         self.assertEqual((self.station()["failure"], self.station()["max_workers"]), (None, 2))
+
+    def test_a_broken_record_keeps_every_station_off_the_pull_requests_until_it_can_be_read(self):
+        with fake_world.changing(self.world_path) as world:
+            world["stations"]["moody-blues"]["jobs"][0].update(id="merge-41", action="merge", subject={"repository": "OWNER/my-app", "pr": 41}, pr_access="changes")
+        self.work.write_text("{")
+        self.serve_until(lambda: (self.box / "jobs.json").exists() and json.loads((self.box / "jobs.json").read_text())["stations"][1]["read_at_seconds"])
+        status = self.run_it("status")
+        self.assertRegex(status, r"moody-blues +merge +PR #41 +waiting .* work\.json of the box my-app cannot be read, so another job may be at work on PR #41\n")
+        self.assertRegex(status, r"- my-app: the jobs of crazy-diamond cannot be read: \S*/work\.json is broken")
+        self.assert_nothing_goes_out()
+
+        self.record(run_of(41, "r1", "ci:sha41:test"))
+        self.assertRegex(self.run_it("status"), r"moody-blues +merge +PR #41 +waiting .* is at work on PR #41\n")
+        self.assert_nothing_goes_out()
+        self.record()
+        self.assertIn("in this order: /moody-blues\n", self.run_it("job", "next", "--bot", "bot:abc"))
 
     def test_a_paused_box_only_looks(self):
         self.run_it("pause", "my-app")

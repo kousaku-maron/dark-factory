@@ -9,7 +9,7 @@ const ID_41: str = "crazy-diamond.fix/OWNER/my-app/pr-41"
 const ID_40: str = "crazy-diamond.fix/OWNER/my-app/pr-40"
 
 priv fn per_box_config(max_workers: str) -> Config fails { Mistake } {
-    Config.parse("repository: OWNER/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond: {$max_workers}\n  harvest:\n", PER_BOX, sources_of(SOURCES)?)?
+    Config.parse("repository: OWNER/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond: {$max_workers}\n  harvest:\n", PER_BOX, registered_sources()?)?
 }
 
 /// The job of this PR as its station says it, with these inputs.
@@ -186,6 +186,44 @@ test "a job at work keeps others off its pull request, also while its station ca
     let boxes = with_records([box], [record_of("my-app", w)], AT_NOON)
     let line = Line.of(Turn.empty(), roomy(64.0), boxes, [], AT_NOON.to_f64())
     assert [p.job.id.clone() for p in starting(plan(boxes, [], .None, AT_NOON, mut line))] == ["fix-42"]
+}
+
+/// The box `name` of OWNER/`repository`, with these stations after one that is called for each box and has no jobs.
+priv fn box_for(name: str, repository: str, others: Vec<StationJobs>) -> BoxView {
+    let stations: Vec<StationJobs> = [read_of(CRAZY_DIAMOND, [])]
+    for o in others { stations.push(o.clone()) }
+    let box = box_of(name, stations)
+    box.repository = .Some(Repository { owner: "OWNER", name: repository.clone() })
+    box.assignments[0].per_box = true
+    box
+}
+
+priv fn in_repository(job: Job, repository: str) -> Job {
+    let changed = job.clone()
+    changed.subject.repository = .Some("OWNER/$repository")
+    changed.id = "${job.id}-$repository"
+    changed
+}
+
+test "while the record of a box cannot be read, no job changes a pull request of its repository" {
+    let harvest = read_of(HARVEST, [fix_of_pr(41), verify_of_pr(42), tell()])
+    let same = read_of(AEROSMITH, [])
+    // GitHub does not tell names apart by their case.
+    same.jobs = [in_repository(fix_of_pr(43), "My-App")]
+    let another = read_of(MOODY_BLUES, [])
+    another.jobs = [in_repository(fix_of_pr(41), "other")]
+    let boxes: Vec<BoxView> = [box_for("my-app", "my-app", [harvest]), box_for("again", "My-App", [same]), box_for("other", "other", [another])]
+    let read: Vec<BoxRecord> = [record_of(b.name, Work {}) for b in boxes]
+    assert planned(with_records(boxes, read, AT_NOON), [], 64.0) == ["tell", "fix-41", "fix-41-other", "fix-43-My-App", "verify-42"]
+
+    let broken: Vec<BoxRecord> = [BoxRecord { box_name: "my-app", work: .Err(a_failure(.None)) }, read[1].clone(), read[2].clone()]
+    let why = "work.json of the box my-app cannot be read, so another job may be at work on PR"
+    for paused in [false, true] {
+        boxes[0].paused = paused
+        let lines = planned(with_records(boxes, broken, AT_NOON), [], 64.0)
+        assert lines.contains("fix-43-My-App: $why #43") && lines.contains("fix-41-other")
+        assert paused || lines == ["tell", "fix-41: $why #41", "fix-41-other", "fix-43-My-App: $why #43", "verify-42"]
+    }
 }
 
 test "the workers of every box count, and a record that cannot be read starts nothing" {
