@@ -113,11 +113,12 @@ class Box(unittest.TestCase):
     @contextlib.contextmanager
     def serving(self):
         with open(self.folder / "log", "w", encoding="utf-8") as log:
-            server = subprocess.Popen([os.environ["DARK_FACTORY_BUILT"], "serve"], env=self.env, stdout=log, stderr=log)
+            server = subprocess.Popen([os.environ["DARK_FACTORY_BUILT"], "serve"], env=self.env, stdout=log, stderr=log, start_new_session=True)
         try:
             yield
         finally:
-            server.send_signal(signal.SIGKILL)
+            # With the stations that it runs, which would write into the folder while the test deletes it.
+            os.killpg(server.pid, signal.SIGKILL)
             server.wait()
 
     def wait_for(self, done, seconds=60):
