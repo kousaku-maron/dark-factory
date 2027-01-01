@@ -99,11 +99,12 @@ def is_landed_issue(cfg, drift):
 
 
 def last_merges(cfg, found):
-    """{ticket: the last merge of a PR that says it closes this issue}."""
+    """{ticket: the last merge of a landed PR that says it closes this issue}. A PR merged into the branch of a PR that was
+    then closed never landed, so its merge closes nothing."""
     out = {}
     for key, item in found["items"].items():
         for ticket in model.tickets_of(cfg, item, found["links"].get(key)) & set(item.ticket_ids):
-            if item.merged_at:
+            if item.merged_at and found["pr_states"].get(key) == model.LANDED:
                 out[ticket] = max(item.merged_at, out.get(ticket, ""))
     return out
 
