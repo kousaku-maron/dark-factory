@@ -72,9 +72,32 @@ spec = importlib.util.spec_from_file_location("settings", path)
 
 ## main でテストが落ちたとき
 
-`main` のテストのジョブが、Ubuntu か macOS で落ちるか、終わらなかったときは、`main-alert` のジョブが issue「Tests fail on main」を開きます（`.github/scripts/main-alert.sh`）。issue には、そのジョブの名前と実行へのリンクを書きます。落ち続ける間はコメントし、すべてのジョブが通ったら閉じます。`main` の先頭でなくなったコミットの実行は、何も知らせません。
+`main` のテストのジョブが、Ubuntu か macOS で落ちるか、終わらなかったときは、`main-alert` のジョブが issue「Tests fail on main」を開きます（`.github/scripts/main-alert.sh`）。issue には、そのジョブの名前と実行へのリンクを書きます。その issue が開いている間にまた落ちると、コメントします。`main` の先頭でなくなったコミットの実行は、何も知らせません。
 
-runner に一度も割り当たらなかった macOS のシャードは、失敗とはみなしません。GitHub の macOS の runner が空いていないことがよくあるためです。実行の問題がそれだけなら、`main-alert` は issue「Tests fail on main」を開かず、閉じもしません。別の issue「No macOS runner for the tests on main」を開くのは、macOS の全シャードが最後まで流れた（成功か失敗かは問わない）最後の実行から 3 日を過ぎたときと、`main` の新しい 100 回の実行にそのような実行がないときだけです。その issue には、最後に流れた日時と実行へのリンクを書きます。直すものはありません。開いている間にテストが落ちると、「Tests fail on main」が別に開きます。すべてのジョブが通ると、どちらも閉じます。`main-alert` はこれを実行のジョブから読みます。割り当たらなかったシャードは `runner_id` が 0 です。読み取れなかったときは、`main-alert` のジョブが失敗します。
+CI は issue を閉じません。落ちた原因を直す PR が、説明に `Closes #N` と書いて閉じます。
+
+runner に一度も割り当たらなかった macOS のシャードは、失敗とはみなしません。GitHub の macOS の runner が空いていないことがよくあるためです。実行の問題がそれだけなら、`main-alert` は issue「Tests fail on main」を開きません。別の issue「No macOS runner for the tests on main」を開くのは、macOS の全シャードが最後まで流れた（成功か失敗かは問わない）最後の実行から 3 日を過ぎたときと、`main` の新しい 100 回の実行にそのような実行がないときだけです。その issue には、最後に流れた日時と実行へのリンクを書きます。直すものはありません。macOS のテストがまた流れたら、手で閉じます。開いている間にテストが落ちると、「Tests fail on main」が別に開きます。`main-alert` はこれを実行のジョブから読みます。割り当たらなかったシャードは `runner_id` が 0 です。読み取れなかったときは、`main-alert` のジョブが失敗します。
+
+### 新しい issue の上限
+
+`main-alert` が issue を開くのは、`github-actions[bot]` がこのリポジトリで開いた issue の数が、次の数より少ない間だけです。タイトルにかかわらず、閉じたものも含めて数えます。
+
+| リポジトリの変数 | 数える範囲 | 既定値 |
+|------|------|------|
+| `CI_ISSUES_PER_HOUR` | 直近 1 時間 | 1 |
+| `CI_ISSUES_PER_DAY` | 直近 24 時間 | 3 |
+
+どちらかの上限に達していると、`main-alert` は issue を開く代わりに、そのうちいちばん新しい issue に、開いていても閉じていてもコメントします。コメントには、どちらの上限か、どの issue を開かなかったか、何が落ちたかを書きます。コメントは上限とタイトルの組ごとに 1 回だけで、そのあとの実行はログにだけ書きます。数が上限より少なくなったあと、`main` で次に落ちた実行が issue を開きます。すでに開いている issue へのコメントに、上限はありません。
+
+上限を変えるには、変数を設定します。既定値に戻すには、変数を消します。
+
+```bash
+gh variable set CI_ISSUES_PER_HOUR --body 2
+gh variable set CI_ISSUES_PER_DAY --body 5
+gh variable delete CI_ISSUES_PER_DAY
+```
+
+値は 1 から 9999 までの整数です。0 を含むほかの値にすると、`main-alert` のジョブが `main` の実行のたびに失敗し、その変数の名前を出します。
 
 ## シャード
 
