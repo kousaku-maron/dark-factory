@@ -270,6 +270,8 @@ The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan
 
 **When a station fails, `status` shows its reason, and none of its jobs start until it answers again.** The other stations go on.
 
+`dark-factory` can also call a station separately for each box, with everything that it has to know. None of the five works like this yet. **When such a station cannot work, `job next` itself tells you the reason and the fix, on an Orca item that needs you.** That covers wrong settings, a stop, a crash, a timeout, and an answer that makes no sense. You hear of it once the failures go on for as long as [an answer counts](#how-often-and-how-long), which is 5 minutes when you set nothing. You hear of the same reason once, also after the server starts again. A new reason comes on the same item once it has lasted as long. When the station works again, the item closes by itself, and a later failure gets a new one. A paused box tells you nothing.
+
 ### How often and how long
 
 The server asks the stations side by side and saves each answer at once, so a slow one holds up no other. It never asks a station of a bot again before the last question has ended, unless the server itself was started again in between. Then the first answer can take as long as the old question still runs. For boxes that share a station of a bot, the shortest `every` and the longest `timeout` that they set count. After a start it asks every station at once. A station whose `timeout` you made longer does not wait for its `every` either: the server asks it within seconds, or once the last question has ended.
@@ -365,6 +367,7 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/factories/<name>/outside/github.json` | The server, as often as the [source](#the-sources) says: every open pull request and issue of the repository, and those that closed within 14 days. No station uses it yet |
 | `~/.dark-factory/factories/<name>/outside/github_failed.json` | The server, when it could not read those: why. `github.json` then stays as it was, and `status` shows the reason. It is gone after the next read that works |
 | `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about these two, and on which item |
+| `~/.dark-factory/factories/<name>/outages.json` | `job next`: which reasons it told you why [a station cannot work](#the-jobs-of-a-box) |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
 | `~/.dark-factory/handed.json` | `job next` and the server: the jobs that went out and do not show at their station yet |
