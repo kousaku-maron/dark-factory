@@ -150,7 +150,7 @@ if [[ -n "$WORKFLOW" ]]; then
 else
   macos_only=yes
   title="$FAILED_TITLE"
-  hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. $hint"
+  hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. $hint If the work ends with no pull request that fixes it, close this issue by hand. While it stays open, the next failure only adds a comment here, and nobody starts to fix it."
   for result in $RESULTS; do
     [[ "$result" != *=success ]] || continue
     add_unpassed "${result%%=*}" "${result#*=}"

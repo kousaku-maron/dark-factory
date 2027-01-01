@@ -356,6 +356,12 @@ class Manual(unittest.TestCase):
     def test_the_pr_of_a_repair_and_of_an_issue_from_github_is_ready(self):
         self.assertIn("Open it ready for review, not as a draft", self.read("SKILL.md"))
 
+    def test_the_owner_who_leaves_an_issue_of_a_bot_is_told_to_close_it(self):
+        report = self.read("SKILL.md").split("## 7. When a worker reports")[1].split("\n## ")[0]
+        without_pr, stopped = (next(line for line in report.splitlines() if line.startswith(n)) for n in ("2. ", "3. "))
+        self.assertIn("close the issue on GitHub, because while it stays open, the next failure is not fixed", without_pr)
+        self.assertIn("When a bot opened the issue, this question too says what step 2 says about closing it", stopped)
+
 
 if __name__ == "__main__":
     unittest.main()

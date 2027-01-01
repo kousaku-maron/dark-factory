@@ -209,6 +209,8 @@ check "the issue names the failed job, and only that one" yes "$(text_has "abc12
 check "the issue links the run" yes "$(text_has "$RUN_URL")"
 check "the issue says that CI does not close it, and how the fix does" yes \
   "$(text_has "CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\`")"
+check "and that a person closes it when no pull request fixes it, and why" yes \
+  "$(text_has "If the work ends with no pull request that fixes it, close this issue by hand. While it stays open, the next failure only adds a comment here, and nobody starts to fix it.")"
 check "a macOS failure opens an issue" "create 7;| open: 7 " "$(run "$MACOS")"
 check "a failure on both opens one issue" "create 7;| open: 7 " "$(run "$(results success failure failure)")"
 check "the issue names both" yes "$(text_has "abc123: test-ubuntu (failure), test-macos (failure). Run: ")"
