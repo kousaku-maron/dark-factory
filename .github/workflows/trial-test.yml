@@ -1,0 +1,15 @@
+name: trial-test
+
+# A throwaway trial of crazy-diamond's ci_reruns. Never merge this.
+on: pull_request
+
+permissions: {}
+
+jobs:
+  trial:
+    name: trial test
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Run a test that fails
+        run: exit 1
