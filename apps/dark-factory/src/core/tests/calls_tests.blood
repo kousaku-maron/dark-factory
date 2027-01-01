@@ -9,7 +9,7 @@ const ID_41: str = "crazy-diamond.fix/OWNER/my-app/pr-41"
 const ID_40: str = "crazy-diamond.fix/OWNER/my-app/pr-40"
 
 priv fn per_box_config(max_workers: str) -> Config fails { Mistake } {
-    Config.parse("repository: OWNER/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond: {$max_workers}\n  harvest:\n", PER_BOX, sources_of(SOURCES)?)?
+    Config.parse("repository: OWNER/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond: {$max_workers}\n  harvest:\n", PER_BOX, registered_sources()?)?
 }
 
 /// The job of this PR as its station says it, with these inputs.

@@ -112,8 +112,8 @@ pub fn Config.text(repository: Repository, source: str, bot: Bot, known: [Traits
 
 const SHAPE: str = "Write the items repository, source, bot, and stations, and when you need them authors, max_workers, tickets, and reports"
 
-/// `known` has every station that there is, and `sources` every connection that is registered.
-pub fn Config.parse(text: str, known: [Traits], sources: Vec<Source>) -> Config fails { Mistake } {
+/// `known` has every station that there is.
+pub fn Config.parse(text: str, known: [Traits], sources: Sources) -> Config fails { Mistake } {
     let settings = SettingsText.parse(text)?
     let items = settings.items(SHAPE)?
     if items.is_empty() { fail Mistake { at: .None, what: "the file is empty. $SHAPE" } }
