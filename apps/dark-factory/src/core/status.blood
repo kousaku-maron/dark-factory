@@ -99,7 +99,7 @@ priv fn box_text(file: ConfigFile, reading: Reading, program: str, mut problems:
     let .Some(in_force) = reading.in_force else { return "\n${file.name}: does not run\n" }
     let repository = in_force.config.repository.full_name()
     let access = if reading.access is .Some(access) {
-        let (words, fix) = explain(access, repository, program)
+        let (words, fix) = explain_for_box(access, file, in_force.config, program)
         if fix is .Some(fix) { problems.push(Problem { what: "${file.name}: $words.", fix }) }
         words
     } else {
@@ -114,6 +114,15 @@ pub fn pad(name: str, width: u64) -> str {
     let text = name.clone()
     while text.len() < width { text.push(" ") }
     text
+}
+
+/// As explain(), and names the account of gh when the box uses one of its own. Its login can also have ended, so the name may be right.
+pub fn explain_for_box(access: Access, file: ConfigFile, config: Config, program: str) -> (str, Option<str>) {
+    if access is .NotLoggedIn && config.source.connection is .Some(login) {
+        let fix = "compare `connection` in ${file.sources.path} with the accounts that `gh auth status` lists. If the name is right, log in as $login: gh auth login"
+        return ("gh is not logged in as $login", .Some(fix))
+    }
+    explain(access, config.repository.full_name(), program)
 }
 
 /// What it means, and the fix when it is a problem.

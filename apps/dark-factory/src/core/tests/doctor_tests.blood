@@ -29,16 +29,18 @@ test "the server: each problem has its own name, and one that ended a moment ago
 }
 
 test "each failure of gh has a name and a fix, for the login and for a repository" {
+    let file = ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(""), sources: sources_file(SOURCES) }
+    let config = config_of("repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations: {harvest: }\n")?
     for (access, name) in [
         (Access.NoGh, Trouble.GhMissing), (.NotLoggedIn, .GhNotLoggedIn), (.TimedOut, .GithubTimedOut), (.Other("no space"), .GithubFailed),
     ] {
-        for finding in [login_finding(access, PROGRAM), repository_finding("my-app", "OWNER/my-app", access, PROGRAM)] {
+        for finding in [login_finding(access, PROGRAM), repository_finding(file, config, access, PROGRAM)] {
             assert finding is .Some(one) && one.name == name && !one.fix.is_empty()
         }
     }
     assert login_finding(.Readable, PROGRAM).is_none()
-    assert repository_finding("my-app", "OWNER/my-app", .Readable, PROGRAM).is_none()
-    assert trouble_in(repository_finding("my-app", "OWNER/my-app", .NotFound, PROGRAM)) == .Some(.RepositoryNotFound)
+    assert repository_finding(file, config, .Readable, PROGRAM).is_none()
+    assert trouble_in(repository_finding(file, config, .NotFound, PROGRAM)) == .Some(.RepositoryNotFound)
 }
 
 test "a station that two boxes share is looked at once" {
