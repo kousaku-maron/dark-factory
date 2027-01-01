@@ -77,6 +77,14 @@ def parse_repo_flag(raw):
     return raw
 
 
+def parse_sha_flag(opts, flag):
+    sha = opts[flag].strip()
+    if re.fullmatch(r"[0-9a-fA-F]{0,39}", sha):
+        raise ValueError(f"{flag} needs all 40 digits of the commit; nothing was changed. "
+                         "`gh api repos/<OWNER/REPO>/commits/<short sha> --jq .sha` prints them")
+    return sha
+
+
 def parse_number_flag(opts, flag):
     if not re.fullmatch(r"[0-9]+", opts[flag]) or int(opts[flag]) < 1:
         raise ValueError(f"{flag} must be a positive integer, got {opts[flag]!r}")
