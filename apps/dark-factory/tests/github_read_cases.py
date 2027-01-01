@@ -227,6 +227,18 @@ class Reading(Box):
         self.assertEqual([p["complete"] for p in file["pulls"]], [False, True])
         self.assertFalse(file["issues"][0]["complete"])
 
+    def test_a_pull_request_whose_files_github_does_not_give_is_the_only_one_not_complete(self):
+        self.write_world([pull(1), pull(2), pull(3, "MERGED")], [])
+        self.read_once()
+        self.write_world([pull(1, files=None), pull(2, title="changed"), pull(3, "MERGED", files=None)], [issue(100)])
+        with self.serving():
+            self.wait_for(lambda: self.failed.exists() or len(json.loads(self.file.read_text())["issues"]) == 1)
+        self.assertFalse(self.failed.exists(), self.failed.exists() and self.failed.read_text())
+        file = json.loads(self.file.read_text())
+        self.assertEqual([(p["number"], p["title"], p["files"], p["complete"]) for p in file["pulls"]], [
+            (1, "PR 1", [], False), (2, "changed", ["src/a.py"], True), (3, "PR 3", [], False)])
+        self.assertEqual([(i["number"], i["complete"]) for i in file["issues"]], [(100, True)])
+
     def test_a_read_that_fails_keeps_the_file_and_shows_in_the_status(self):
         self.write_world([pull(1)], [])
         self.read_once()

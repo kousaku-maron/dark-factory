@@ -66,6 +66,7 @@ pub struct GithubPull {
     pub assignees: Vec<Account>
     pub labels: Vec<str>
     pub files: Vec<str>
+    /// How many GitHub says there are, and 0 when it does not give the list. The pull request is not complete then.
     pub files_total: i64
     pub closes: Vec<Reference>
     /// The texts of the comments that the viewer wrote and did not send yet.
