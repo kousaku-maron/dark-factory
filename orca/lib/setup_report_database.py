@@ -17,8 +17,9 @@ it could not do it.
     {"link_name", "page": page id, "page_url", "title", "asked_at": ISO time, "data_source": UUID or null}
 
 It is saved with null before Notion is asked, because an answer can get lost. While it says null, nobody knows whether the
-database is there, and make asks Notion for no other one without --not-in-notion. It is deleted when every CONFIG names the
-database. Python standard library only.
+database is there, and make asks Notion for no other one without --not-in-notion. With that, make forgets the attempt and
+makes another one, also when the record names a data source, as for a database that a person deleted. So leave it out to go
+on with the one it made. The record is deleted when every CONFIG names the database. Python standard library only.
 """
 from __future__ import annotations
 
@@ -44,6 +45,7 @@ from yaml_subset import YamlError, parse_yaml
 
 CLIENT = "setup-report-database"
 RECORD = os.path.join("state", "report-database.json")
+ERRORS = (Failure, ApiError, ConnectorError, OSError)
 EXAMPLE_ID = str(uuid.UUID(int=0))  # in the config.example.yaml of an automation
 _DATA_SOURCE_TAG = re.compile(r"<data-source\s[^>]*?collection://([0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12})", re.I)
 
@@ -61,16 +63,16 @@ class Config:
     path: pathlib.Path
     sha: str
     to: str
-    link_name: str
+    link_name: str  # "" when it names no connector
     data_source: str | None  # None when it names no database
 
     @property
     def done(self):
-        return self.to == NOTION and self.data_source is not None
+        return self.to == NOTION and self.data_source is not None and self.link_name != ""
 
     def edited(self, target):
         """The text of the file when it names the target. The automation's own parser has checked it."""
-        link_name = self.link_name if self.data_source else target.link_name
+        link_name = (self.data_source and self.link_name) or target.link_name
         return prepare_edit(str(self.path.parents[3]), {
             "target": {"kind": "automation_settings", "botDir": self.path.parents[2].name, "automation": self.path.stem},
             "expectedSha256": self.sha,
@@ -120,8 +122,8 @@ def _read_config(given, path):
     found = parse({**data, "report_to": NONE if to == NOTION else to}, problems)
     if problems:
         raise Failure("config", f"{given}: {'; '.join(problems)}")
-    named = found.link_name and found.data_source_id not in ("", EXAMPLE_ID)
-    return Config(given, path, sha256_bytes(raw), to, found.link_name, found.data_source_id if named else None)
+    data_source = None if found.data_source_id in ("", EXAMPLE_ID) else found.data_source_id
+    return Config(given, path, sha256_bytes(raw), to, found.link_name, data_source)
 
 
 def _read(path):
@@ -133,7 +135,8 @@ def _read(path):
 
 
 def check_configs(configs, link_name):
-    """Fails when one of them cannot be saved. Returns the database that they name, or None."""
+    """Fails when one of them cannot be saved. Returns the database that they name, or None. Its connector is link_name when
+    none of them names one for it."""
     for config in configs:
         if config.to == GITHUB:
             raise Failure("config", f"{config.given}: report_to is {GITHUB}, and a setting that is there stays. Change it "
@@ -145,7 +148,9 @@ def check_configs(configs, link_name):
     for config in configs:
         if not config.done:
             config.edited(Target(link_name, EXAMPLE_ID))
-    return Target(named[0].link_name, named[0].data_source) if named else None
+    if not named:
+        return None
+    return Target(next((config.link_name for config in named if config.link_name), link_name), named[0].data_source)
 
 
 def show(args):
@@ -176,12 +181,19 @@ def make(args):
         if record.data["data_source"] is None:
             raise Failure("unknown", _what_to_look_for(record.data))
         target = Target(record.data["link_name"], record.data["data_source"])
-    if not all(config.done for config in configs):
-        with AppServer(client_name=CLIENT) as server:
-            if target is None:
-                target, made = _create(server, args, record, configs), True
-            _check_columns(server, target)
-    return _save(target, record, configs, made)
+    try:
+        if not all(config.done for config in configs):
+            with AppServer(client_name=CLIENT) as server:
+                if target is None:
+                    target, made = _create(server, args, record, configs), True
+                _check_columns(server, target)
+        return _save(target, record, configs, made)
+    except ERRORS as e:
+        if not made:
+            raise
+        kind, message = _kind_and_message(e)
+        raise Failure(kind, f"{message}\nThe database collection://{target.data_source} was made before this went wrong. To "
+                            "go on with it, run make again without --not-in-notion, which would make another one.") from None
 
 
 def use(args):
@@ -220,7 +232,7 @@ def _create(server, args, record, configs):
         if len(found) != 1:
             raise Failure("unknown", f"the answer of {CREATE_DATABASE} names {len(found)} data sources, not one")
         record.save({**record.data, "data_source": found[0]})
-    except (ConnectorError, Failure, ApiError, OSError) as e:
+    except ERRORS as e:
         raise Failure("unknown", f"{_what_to_look_for(record.data)} What went wrong: {e}") from None
     return Target(args.link, found[0])
 
@@ -281,6 +293,15 @@ def _save(target, record, configs, made):
             "unchanged": [config.given for config in configs if config.done]}
 
 
+def _kind_and_message(error):
+    if isinstance(error, Failure):
+        return error.kind, str(error)
+    if isinstance(error, ApiError):
+        where = f"{error.extra['path']}: " if "path" in error.extra else ""
+        return "config" if error.code == "validation_error" else error.code, where + error.message
+    return "connector" if isinstance(error, ConnectorError) else "file", str(error)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="The Notion database for the reports of the bots.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -299,15 +320,8 @@ def main(argv=None):
     try:
         print(json.dumps(args.run(args), ensure_ascii=False, indent=2))
         return 0
-    except Failure as e:
-        return emit_error(e.kind, str(e), 1)
-    except ApiError as e:
-        where = f"{e.extra['path']}: " if "path" in e.extra else ""
-        return emit_error("config" if e.code == "validation_error" else e.code, where + e.message, 1)
-    except ConnectorError as e:
-        return emit_error("connector", str(e), 1)
-    except OSError as e:
-        return emit_error("file", str(e), 1)
+    except ERRORS as e:
+        return emit_error(*_kind_and_message(e), 1)
 
 
 if __name__ == "__main__":
