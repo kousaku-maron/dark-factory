@@ -31,7 +31,7 @@ The model came before the code. `job report` and the rules for `work.json` are i
 | `ResultOnce` | The station counts the result of a run once | One failure counts as two |
 | `AnswerKept` | The record of an answered question goes only after a `done` with the answer | The owner's answer is thrown away |
 | `OpenHasRecord` | An item that waits for the owner has a record in `work.json` | The owner answers, nobody reads it, and nobody can tell |
-| `OverEnds` | A question whose inputs are all settled ends, unless the owner answered it | The owner is asked about work that is over |
+| `OverEnds` | A question whose inputs are all settled ends, unless the owner answered it: its item closes, and its record goes | The owner is asked about work that is over |
 | `StopsAtLimit` | The same inputs go out at most 3 times before the owner is asked | A job that always fails runs for ever |
 | `RunsSuffice` | The config has enough run numbers | None: it shows that the bound on runs hides no path |
 
@@ -63,7 +63,7 @@ Each of the others takes one rule out of the design, to prove that the model not
 | `ClosedStaysAsked` | The inputs of a closed question go out again when the run that closed it does not settle them | `NoWorkLost` |
 | `WorkerCloses` | The server writes down that an item was closed. Without the rule, only a run of the job does, and it may die first | `NoWorkLost` |
 | `DropsAllResults` | A scan removes only the results and the questions that it was given | `ResultReaches`, `AnswerKept`, `StopsAtLimit` |
-| `LeavesItemOpen` | `job next` closes the item of a question that is over before it removes the record | `OpenHasRecord`, `AnswerKept`, `NoWorkLost` |
+| `LeavesItemOpen` | `job next` closes the item of a question that is over before it removes the record | `OpenHasRecord`, `AnswerKept`, `NoWorkLost`, `OverEnds` |
 | `ClosesBlind` | `job next` keeps the record when the owner answered before the item was closed | `AnswerKept`, `NoWorkLost` |
 | `CountsTwice` | The station remembers the runs whose result it has | `ResultOnce` |
 | `NoLimit` | `job next` stops after 3 lost or failed runs | `StopsAtLimit` |
