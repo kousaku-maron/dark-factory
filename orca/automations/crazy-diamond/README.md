@@ -612,6 +612,7 @@ python3 scripts/crazy-diamond/jobs.py --home . take <id>...  # writes pending.js
 - A precheck stop and wrong columns in Notion are jobs too. After `take` for them alone there is no `pending.json`, so the agent looks at `stop.json` and `columns.json`. So is the daily reminder of questions. Taken together with other jobs, they stay for a later run.
 - A `take` for them alone does not read GitHub, so it also works while GitHub is what stopped the precheck. Events that an earlier run left wait in `processing.json` for the next `take`.
 - A PR that waits for your answer and has no other work is a `fix` job in the state `asking`, so that the factory does not ask you about it too. This holds for the questions about verifier findings and replies, which the scripts write, and for those that the agent writes itself, such as whether to run a failed CI again. The agent notes its own with `state.py asked`. The job ends when you answer or the PR is closed, and for a question of the agent's own also when the PR gets a new commit.
+- A PR on hold that has no other `fix` job is one in the state `blocked`, also when crazy-diamond has no change for it or `exclude` matches it. So the factory knows that someone works on the PR. The job ends with the hold, and no other job waits for it.
 - What `automation-precheck.sh` notes of a crash is no job. When `jobs.py` itself crashes, it exits 1 with the traceback on stderr.
 
 ## pending.json

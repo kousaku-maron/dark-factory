@@ -1,0 +1,70 @@
+/// One call of a station for one box: what it says is saved, then what it was told of is taken out of the record, and then
+/// it writes outside. When this dies anywhere in between, the next call hears of the same results again.
+namespace dark_factory
+
+priv fn visit(home: Home, bots: str, ask: Ask) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let who = "${ask.assignment.station.name} of ${ask.box_names[0]}"
+    try {
+        if !scan_once(home, bots, ask)? || ask.look { return }
+        // Once more and no further, so that a station that always asks for it is not called without end.
+        if publish_once(home, bots, ask)? { let _ = scan_once(home, bots, ask)? }
+    } catch {
+        NothingToTell {} => {}
+        CouldNot { why } => std.sys.Stdio.eprintln("dark-factory: $who: $why"),
+        std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: $who: $path: ${kind.message()}"),
+    }
+}
+
+/// Whether the station answered.
+priv fn scan_once(home: Home, bots: str, ask: Ask) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot, NothingToTell } {
+    let now = seconds_of(std.sys.Clock.wall())
+    try {
+        let told = home.tell(bots, ask)?
+        let scan = home.scan_box(ask, told)?
+        save_scan(home, ask, Answer { assignment: ask.assignment.clone(), read_at_seconds: told.read_at_seconds, scan: .Ok(scan) }, .Some(told.heard))?
+        true
+    } catch {
+        Failure { why, fix, waited_seconds } => {
+            let failure = Failure { why, fix, waited_seconds }
+            save_scan(home, ask, Answer { assignment: ask.assignment.clone(), read_at_seconds: now, scan: .Err(failure) }, .None)?
+            false
+        }
+        e => fail e,
+    }
+}
+
+/// Reads the box again under the lock, because it can have changed since the question.
+priv fn save_scan(home: Home, ask: Ask, answer: Answer, heard: Option<Heard>) needs { std.sys.Fs } fails { std.sys.IoError, CouldNot, NothingToTell } {
+    let name = ask.box_names[0]
+    let lock = home.lock()?
+    defer lock.release()
+    let .Some(right) = Reading.of(home.config_file(name)?, home.read_state()?, home.known).in_force else { fail NothingToTell {} }
+    if !right.config.has(ask.assignment) { fail NothingToTell {} }
+    home.write_jobs(name, BoxJobs.with(home.read_jobs(name), right.config, answer))?
+    // In a look the station forgot what it heard.
+    if ask.look { return }
+    if heard is .Some(h) {
+        let work = home.read_work(name)?
+        if work.let_go(h) { home.write_work(name, work)? }
+    }
+}
+
+/// Whether to scan again. That it failed is shown in the status, and the jobs go out all the same.
+priv fn publish_once(home: Home, bots: str, ask: Ask) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, NothingToTell } {
+    let failed: Option<Failure> = .None
+    let again = try { home.publish_box(ask, home.tell(bots, ask)?)? } catch {
+        Failure { why, fix, .. } => {
+            failed = .Some(Failure { why, fix })
+            false
+        }
+        e => fail e,
+    }
+    let name = ask.box_names[0]
+    let lock = home.lock()?
+    defer lock.release()
+    if home.read_jobs(name) is .Some(jobs) {
+        let changed = jobs.with_publish_failure(ask.assignment, failed)
+        if changed != jobs { home.write_jobs(name, changed)? }
+    }
+    again
+}

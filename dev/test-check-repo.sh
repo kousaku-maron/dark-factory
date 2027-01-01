@@ -78,6 +78,19 @@ precheck_writes_for_bot_a() {
   mv writers.tmp "$WRITERS"
 }
 
+# blood_version <version> [<file>]: makes every package name the version, and
+# installs a stand-in for it that has the file.
+blood_version() {
+  local f folder="$HOME/.blood/toolchains/v$1"
+  for f in apps/dark-factory/workspace.blood orca/automations/moody-blues/blood/package.blood; do
+    sed "s/toolchain: \".*\"/toolchain: \"$1\"/" "$f" > pin.tmp
+    mv pin.tmp "$f"
+  done
+  script "$folder/blood" 'exit 0'
+  chmod +x "$folder/blood"
+  if [[ $# -gt 1 ]]; then put "$folder/$2" '# Blood'; fi
+}
+
 # run_case <dir>: runs the case <dir>/case describes in <dir>/tree, a fresh
 # copy of $BASE, then check-repo on it with the shellcheck of $SC_BIN, and
 # writes check-repo's output to <dir>/out.txt and the verdict to <dir>/result.
@@ -327,7 +340,7 @@ expect_output "allows probe.mjs, which holds no Japanese text"
 expect pass "rule 9: text the allowlist names" sh -c 'echo "const NO = \"の\"" > probe.mjs && echo "probe.mjs | test | の" >> '"$ALLOW"
 expect fail "rule 9: other Japanese beside text the allowlist names" sh -c 'echo "const NO = \"の\" // 助詞" > probe.mjs && echo "probe.mjs | test | の" >> '"$ALLOW"
 
-# Rule 12: every plugins/mstack skill sets disable-model-invocation: true.
+# Rule 12: every skill under plugins/ sets disable-model-invocation: true.
 SKILL=plugins/mstack/skills/probe/SKILL.md
 expect pass "rule 12: an mstack skill a person calls" put "$SKILL" '---' 'name: probe' 'disable-model-invocation: true' '---'
 expect fail "rule 12: an mstack skill without the key" put "$SKILL" '---' 'name: probe' '---' '' 'disable-model-invocation: true'
@@ -342,6 +355,8 @@ expect fail "rule 12: an existing mstack skill that drops the key" sh -c 'grep -
 expect pass "rule 12: x-read, which the allowlist names, without the key" put plugins/mstack/skills/x-read/SKILL.md '---' 'name: x-read' '---'
 expect fail "rule 12: a skill named like x-read that the allowlist does not name" put plugins/mstack/skills/x-read-all/SKILL.md '---' 'name: x-read-all' '---'
 expect_output "plugins/mstack/skills/x-read-all/SKILL.md does not set disable-model-invocation"
+expect fail "rule 12: the setup skill of the dark-factory plugin without the key" sh -c 'grep -v "^disable-model-invocation:" plugins/dark-factory/skills/setup/SKILL.md > s.tmp && mv s.tmp plugins/dark-factory/skills/setup/SKILL.md'
+expect_output "plugins/dark-factory/skills/setup/SKILL.md does not set disable-model-invocation"
 expect pass "rule 12: an automation skill an agent loads" put orca/automations/aerosmith/skills/probe/SKILL.md '---' 'name: probe' '---'
 expect pass "rule 12: a project skill an agent loads" sh -c 'mkdir -p .agents/skills/probe .claude/skills && printf "%s\n" "---" "name: probe" "---" > .agents/skills/probe/SKILL.md && ln -s ../../.agents/skills/probe .claude/skills/probe'
 
@@ -516,6 +531,15 @@ expect_output "apps/new-tool is a built program. Delete it"
 expect fail "rule 20: a built program for macOS with another name" sh -c 'printf "\317\372\355\376\014" > apps/pstack-out-of-tree/notes.txt'
 expect_output "apps/pstack-out-of-tree/notes.txt is a built program. Delete it"
 expect pass "rule 20: another binary file" sh -c 'printf "\211PNG\r\n\032\n\000" > apps/pstack-out-of-tree/probe.png'
+
+# Rule 21: one version of Blood, with its official skill. Each case has a
+# version of its own, because all cases share one HOME.
+expect fail "rule 21: two versions of Blood" put apps/dark-factory/workspace.blood 'Workspace {' '    toolchain: "9.0.1"' '}'
+expect_output "apps/dark-factory/workspace.blood: 9.0.1"
+expect_output "orca/automations/moody-blues/blood/package.blood: "
+expect pass "rule 21: an installed Blood with its official skill" blood_version 9.0.2 share/skill/SKILL.md
+expect fail "rule 21: an installed Blood whose official skill is elsewhere" blood_version 9.0.3 share/skills/blood.md
+expect_output "Blood 9.0.3 has no official skill at"
 
 # Run the cases, as many at once as there are CPUs, then report them in order.
 if [[ -d "$SANDBOX/cases" ]]; then

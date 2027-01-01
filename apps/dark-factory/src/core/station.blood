@@ -14,6 +14,9 @@ pub struct Traits {
     pub timeout_minutes: i64
     /// It fixes the issues that are assigned to the user of `gh`, unless it is told otherwise.
     pub takes_issues_of_me: bool = false
+    /// The server calls it as lib/station.py says: once for each box, with all that it has to know. Without this it is asked
+    /// once for all repositories of its bot, and reads the settings and GitHub by itself.
+    pub per_box: bool = false
 }
 
 pub fn Traits.usual_pace(t: Traits) -> Pace { Pace { every_seconds: USUAL_EVERY_SECONDS, timeout_seconds: t.timeout_minutes * 60 } }

@@ -45,12 +45,15 @@ jobs:
           persist-credentials: false
       - run: .github/scripts/release-dark-factory.sh check
       - run: .github/scripts/install-blood.sh
+      # Fails when this version has no official skill where our agents look for it.
+      - run: ./dev/blood-toolchain.sh
       - run: blood check
         working-directory: apps/dark-factory
       # Runs `blood test`, then builds the command and tests it.
       - run: ./apps/dark-factory/tests/test-dark-factory.sh
       - run: ./apps/dark-factory/tests/test-stuck.sh
       - run: ./apps/dark-factory/tests/test-github-read.sh
+      - run: ./apps/dark-factory/tests/test-visit.sh
       - run: ./apps/dark-factory/tests/test-server.sh
       - run: ./apps/dark-factory/tests/test-doctor.sh
       - name: Build what is released

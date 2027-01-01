@@ -23,10 +23,16 @@ def hold_matches(hold, repo, number, head_ref):
                                      else fnmatch.fnmatchcase(head_ref, target))
 
 
-def blocked(pr_key, head_ref, holds, now):
+def hold_on(pr_key, head_ref, holds, now):
     """The hold that keeps workers off this PR now, or None. holds is holds.json's {id: hold}."""
     repo, number = pr_key.rsplit("#", 1)
     for _, hold in sorted(holds.items()):
         if now < parse_iso(hold["until"]) and hold_matches(hold, repo, number, head_ref):
-            return f"held: {hold['repo']} {hold['target']} until {hold['until']}"
+            return hold
     return None
+
+
+def blocked(pr_key, head_ref, holds, now):
+    """Why no worker may start on this PR now because of a hold, or None."""
+    hold = hold_on(pr_key, head_ref, holds, now)
+    return f"held: {hold['repo']} {hold['target']} until {hold['until']}" if hold else None

@@ -110,7 +110,7 @@ priv fn claims_of(boxes: Vec<BoxView>, handed: Vec<Handed>, now: i64) -> Vec<Cla
                 if job.subject.repository is .Some(repository) && job.subject.pr is .Some(pr) {
                     let running = job.state == .Running
                     let handed_out = is_outstanding(handed, read.bot, read.station, job.id)
-                    if read.failure.is_some() && !handed_out && !(running && now - read.read_at_seconds < HOLDS_A_PR) { continue }
+                    if read.failure.is_some() && !handed_out && job.run.is_none() && !(running && now - read.read_at_seconds < HOLDS_A_PR) { continue }
                     claims.push(Claim {
                         bot: read.bot.clone()
                         station: read.station.clone()

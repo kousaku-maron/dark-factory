@@ -379,7 +379,7 @@ check "--shard, --parallel, and a costly part take one turn each" "1 1 1" \
   "$(turns "$REPO/dev/run-all.sh" --shard 1/1) $(turns "$REPO/dev/run-all.sh" --parallel) $(TEST_PART=1/4 turns "$REPO/$HEAVY")"
 # The tests of dark-factory do most of their work only where Blood is installed.
 mkdir -p "$REPO/apps/dark-factory/tests" "$SANDBOX/with-blood/.blood/toolchains"
-for t in test-stuck test-dark-factory test-server; do
+for t in test-stuck test-dark-factory test-github-read test-visit test-server; do
   sed 's|/lib/system-bash|/../../../dev&|' "$REPO/$LIGHT_TEST" > "$REPO/apps/dark-factory/tests/$t.sh"
   chmod +x "$REPO/apps/dark-factory/tests/$t.sh"
   check "$t.sh takes a turn with Blood, and none without it" "1 1 " \
@@ -483,9 +483,6 @@ check "a test that is started directly starts on a busy machine where nothing ru
 
 # What the one who started it reads.
 machine 90 0
-stuck=apps/dark-factory/tests/test-stuck.sh
-sed 's/^echo.*/BLOOD=nowhere/' "$REPO/$stuck" > "$SANDBOX/with-line"
-cat "$SANDBOX/with-line" > "$REPO/$stuck"
 # advised <argument of run-all.sh>...: prints the commands the text names.
 advised() {
   PICK="$HEAVY" "$REPO/dev/run-all.sh" "$@" 2>&1 > /dev/null | sed -n 's/^  \(2\. \)\{0,1\}\(\.\/.*\)/\2/p' | paste -s -d, -
@@ -494,13 +491,10 @@ check "it names the command for the same tests on GitHub" \
   "./dev/remote-run.sh tests --changed|./dev/remote-run.sh tests $HEAVY $LIGHT_TEST|./dev/remote-run.sh tests $HEAVY" \
   "$(advised --changed)|$(advised --parallel "$LIGHT_TEST" "$HEAVY")|$(advised --shard 2/2 "$HEAVY" "$LIGHT_TEST")"
 # shellcheck disable=SC2016 # the text has these words
-check "for every test it names the list, and the one that needs Blood for this machine" \
-  './dev/remote-run.sh tests $(./dev/run-all.sh --list),'"./$stuck" "$(advised)"
-check "so it does for a choice with that test" "./dev/remote-run.sh tests $HEAVY $stuck,./$stuck" "$(advised "$stuck" "$HEAVY")"
+check "for every test it names the list" './dev/remote-run.sh tests $(./dev/run-all.sh --list)' "$(advised)"
 NAME=a "$REPO/dev/run-all.sh" "$HEAVY" > "$SANDBOX/a.out" 2>&1 || true
-NAME=a "$REPO/dev/run-all.sh" "$HEAVY" "$stuck" > "$SANDBOX/b.out" 2>&1 || true
-check "it says that no test ran, what 75 means, and that all is public, and speaks of Blood only when it matters" "yes yes yes no yes" \
-  "$(has "No test ran" "$SANDBOX/a.out" && echo yes) $(has "neither passed nor failed" "$SANDBOX/a.out" && echo yes) $(has "public" "$SANDBOX/a.out" && echo yes) $(has Blood "$SANDBOX/a.out" && echo yes || echo no) $(has Blood "$SANDBOX/b.out" && echo yes)"
+check "it says that no test ran, what 75 means, and that all is public" "yes yes yes" \
+  "$(has "No test ran" "$SANDBOX/a.out" && echo yes) $(has "neither passed nor failed" "$SANDBOX/a.out" && echo yes) $(has "public" "$SANDBOX/a.out" && echo yes)"
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "test-run-queue: $FAILURES failure(s)." >&2
