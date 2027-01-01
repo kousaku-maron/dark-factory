@@ -164,9 +164,7 @@ def reopen_task(writer, ledger, args):
     tid, task = task_of(ledger, args[0])
     if task["state"] != work_ledger.STOPPED:
         return fail(f"{tid} is {task['state']}; only a stopped task opens again")
-    work_ledger.open_again(ledger, tid)
-    if work_ledger.is_from_github(tid, task):
-        task.update(returned=0, asked_until=state_files.now_iso())
+    work_ledger.retry(ledger, tid, state_files.now_iso("microseconds"))
     writer.write_ledger(ledger)
     return {"id": tid, "state": task["state"]}
 

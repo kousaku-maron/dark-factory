@@ -279,6 +279,15 @@ def open_again(ledger, tid):
         task.update(attempts=0, unstarted=0)
 
 
+def retry(ledger, tid, now):
+    """Opens a stopped or stuck task again because the owner asked. What came before no longer counts for an issue from
+    GitHub. now has microseconds there, because asked_until tells two stops for the same reason apart."""
+    open_again(ledger, tid)
+    task = ledger["tasks"][tid]
+    if is_from_github(tid, task):
+        task.update(returned=0, asked_until=now)
+
+
 def join_bundle(ledger, bid, task_ids):
     b = ledger["bundles"][bid]
     for tid in task_ids:
