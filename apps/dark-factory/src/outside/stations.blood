@@ -32,6 +32,11 @@ pub fn take(bots: str, station: Station, bot: str, ids: Vec<str>) needs { std.sy
     let _ = run_station(bots, station, bot, args, TAKE_TIMEOUT_SECONDS)?
 }
 
+/// Has the station take up again an issue that it gave up.
+pub fn retry(bots: str, given_up: GivenUp) needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+    let _ = run_station(bots, given_up.station, given_up.bot, ["retry", given_up.id.clone()], TAKE_TIMEOUT_SECONDS)?
+}
+
 priv fn run_station(bots: str, station: Station, bot: str, args: Vec<str>, timeout_seconds: i64) -> str needs { std.sys.Fs, std.sys.Process } fails { Failure } {
     let home = home_of(bots, bot)?
     let script = "scripts/${station.name()}/jobs.py"

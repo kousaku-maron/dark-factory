@@ -1,0 +1,158 @@
+/// The part of `job next` that asks the owner about what no station goes on with, and does what they answered. It runs in
+/// the chat of a bot, which Orca needs for that. No agent reads an answer or decides anything here.
+namespace dark_factory
+
+/// An agent's shell stops a command after 2 minutes, so no step begins later than this.
+const STEPS_WITHIN: i64 = 40
+
+/// Whether tend() has something to do.
+pub fn has_steps(home: Home, bot: Bot) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let now = seconds_of(std.sys.Clock.wall())
+    let boxes = home.boxes(home.config_files()?, home.read_state()?)
+    for box in boxes { if !home.steps_now(box, boxes, bot, now).is_empty() { return true } }
+    false
+}
+
+priv fn Home.steps_now(home: Home, box: BoxView, boxes: Vec<BoxView>, bot: Bot, now: i64) -> Vec<Step> needs { std.sys.Stdio, std.sys.Fs } {
+    let .Some(repository) = box.repository else { return [] }
+    if !box.asks_through(bot.id) { return [] }
+    let questions = home.read_questions(box.name) catch {
+        CouldNot { why } => {
+            std.sys.Stdio.eprintln("dark-factory: $why")
+            return []
+        }
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("dark-factory: $path: ${kind.message()}")
+            return []
+        }
+    }
+    steps_of(box, boxes, home.read_watch(box.name, repository), questions, now)
+}
+
+/// Does the steps, and returns a line for each. The first one that fails ends it, because the next one would fail too.
+pub fn tend(home: Home, bot: Bot) -> Vec<str> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    let bots = bots_folder()?
+    let lock = home.lock_questions()?
+    defer lock.release()
+    let said: Vec<str> = []
+    let timer = std.time.Timer.start()
+    let boxes = home.boxes(home.config_files()?, home.read_state()?)
+    for box in boxes {
+        let .Some(repository) = box.repository.clone() else { continue }
+        for step in home.steps_now(box, boxes, bot, seconds_of(std.sys.Clock.wall())) {
+            if timer.elapsed_ns() > STEPS_WITHIN.to_u64() * 1_000_000_000 { return said }
+            let at = Desk { home: home.clone(), bots: bots.clone(), box: box.clone(), repository: repository.clone() }
+            try { said.push(at.take_step(step)?) } catch {
+                NoOrca { why } | NoAnswer { why } | Failure { why, .. } => {
+                    std.sys.Stdio.eprintln("dark-factory: ${box.name}: $why. It is tried again in ${duration(TRY_AGAIN_AFTER)}")
+                    return said
+                }
+                _ => ?,
+            }
+        }
+    }
+    said
+}
+
+priv struct Desk {
+    home: Home
+    bots: str
+    box: BoxView
+    repository: Repository
+}
+
+priv fn Desk.take_step(d: Desk, step: Step) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot, NoOrca, NoAnswer, Failure } {
+    match step {
+        .Ask(stuck) => d.ask(stuck)?,
+        .Withdraw { question, item } => d.end(question, item, WITHDRAWN, .Over(seconds_of(std.sys.Clock.wall())))?,
+        .Read { question, item } => d.answer(question, item)?,
+    }
+}
+
+priv fn Desk.save(d: Desk, question: Question) needs { std.sys.Fs } fails { std.sys.IoError, CouldNot } {
+    d.home.write_questions(d.box.name, with_question(d.home.read_questions(d.box.name)?, question))?
+}
+
+/// Writes down before each call that it was tried. When this dies at any point, the next try finds the same item by its
+/// link and title, and does not ask again on one that has the question.
+priv fn Desk.ask(d: Desk, stuck: Stuck) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot, NoOrca } {
+    let is_issue = stuck.given_up.is_some()
+    let question = Question { number: stuck.number, is_issue, version: stuck.version.clone(), state: .Wanted, tried_at_seconds: seconds_of(std.sys.Clock.wall()) }
+    d.save(question)?
+    let item = item_for(d.home.questions_path(d.box.name), stuck.item_title())?
+    if reply_in(show_item(item)?.events, stuck.number, stuck.version, is_issue).is_none() { ask_on(item, stuck, "")? }
+    question.state = .Open(item)
+    question.tried_at_seconds = 0
+    d.save(question)?
+    "- Asked on item $item about ${d.repository.full_name()}#${stuck.number}."
+}
+
+priv fn Desk.end(d: Desk, question: Question, item: i64, reason: str, state: Asking) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot, NoOrca } {
+    let tried = question.clone()
+    tried.tried_at_seconds = seconds_of(std.sys.Clock.wall())
+    d.save(tried)?
+    if show_item(item)?.is_open { close_item(item, reason)? }
+    tried.state = state
+    d.save(tried)?
+    "- Closed item $item about ${d.repository.full_name()}#${question.number}."
+}
+
+/// What the owner says on the item now. Closing it leaves things as they are.
+priv fn said_on(item: i64, q: Question) -> Reply needs { std.sys.Process } fails { NoOrca } {
+    let shown = show_item(item)?
+    if !shown.is_open { return .Chosen(.Leave) }
+    reply_in(shown.events, q.number, q.version, q.is_issue) ?? .Nothing
+}
+
+/// Does what the owner chose, when it is still stuck in the way that they were asked about. Reads their answer again right
+/// before, because they may take it back while GitHub is asked.
+priv fn Desk.answer(d: Desk, question: Question, item: i64) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot, NoOrca, NoAnswer, Failure } {
+    let tried = question.clone()
+    tried.tried_at_seconds = seconds_of(std.sys.Clock.wall())
+    d.save(tried)?
+    let nothing = "- Nothing to do on item $item."
+    let .Chosen(choice) = said_on(item, question)? else { return nothing }
+    if choice == .Leave { return d.end(question, item, LEFT, .Ended)? }
+    let .Yes(stuck) = d.still(question)? else { return d.end(question, item, WITHDRAWN, .Over(seconds_of(std.sys.Clock.wall())))? }
+    if said_on(item, question)? != .Chosen(choice) || !stuck.choices.contains(choice) { return nothing }
+    let refused: Option<str> = try { d.act(stuck, choice)?; .None } catch {
+        Refused { why } => .Some(why),
+        e => fail e,
+    }
+    if refused is .Some(why) {
+        ask_on(item, stuck, refused_text(choice, question.is_issue, why))?
+        return "- GitHub refused it, and item $item says why."
+    }
+    d.end(question, item, done_text(choice, question.is_issue), .Ended)?
+}
+
+priv fn Desk.act(d: Desk, stuck: Stuck, choice: Choice) needs { std.sys.Fs, std.sys.Process } fails { NoAnswer, Refused, Failure } {
+    match choice {
+        .Rerun => for run in stuck.runs { rerun(d.repository, run)? },
+        .Retry => if stuck.given_up is .Some(given_up) { retry(d.bots, given_up)? },
+        .Close => if stuck.given_up.is_some() { close_issue(d.repository, stuck.number)? } else { close_pull(d.repository, stuck.number)? },
+        .Leave => {}
+    }
+}
+
+priv enum Still {
+    Yes { stuck: Stuck }
+    /// The question is about another state than the one now.
+    No
+}
+
+/// Asks GitHub and the newest answers of the stations. Fails when nobody can say.
+priv fn Desk.still(d: Desk, question: Question) -> Still needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, NoAnswer } {
+    let boxes = d.home.boxes(d.home.config_files()?, d.home.read_state()?)
+    let .Some(box) = boxes.find { b => b.name == d.box.name } else { return .No }
+    if box.unsure(boxes, seconds_of(std.sys.Clock.wall())) is .Some(why) { fail NoAnswer { why } }
+    let found = if question.is_issue {
+        if !issue_is_open(d.repository, question.number)? { return .No }
+        stuck_issues(box).find { s => s.number == question.number }
+    } else {
+        let pull = one_pull(d.repository, question.number)?
+        if !pull.may_be_stuck(box) { return .No }
+        pull.stuck(ci_of(d.repository, pull.sha)?, box, [])
+    }
+    if found is .Some(s) && s.version == question.version { .Yes(s.clone()) } else { .No }
+}

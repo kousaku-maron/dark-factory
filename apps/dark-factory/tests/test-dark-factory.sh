@@ -58,6 +58,8 @@ export SANDBOX PATH="$SANDBOX/bin:$PATH"
 CALLS="$SANDBOX/calls"
 cat >"$SANDBOX/bin/gh" <<'FAKE'
 #!/bin/sh
+# What looks for stuck pull requests asks at any time, and finds none here. test-stuck.sh tests it.
+case "$*" in "api graphql"*) echo '{"page": {"more": false, "cursor": null}, "nodes": []}'; exit ;; esac
 echo "gh $*" >>"$SANDBOX/calls"
 if [ -e "$SANDBOX/logged-out" ]; then echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4; fi
 if [ -e "$SANDBOX/remove-gone" ]; then mv "$HOME/.dark-factory/factories/gone" "$SANDBOX/removed"; rm "$SANDBOX/remove-gone"; fi
@@ -657,9 +659,8 @@ if [[ "$(id -u)" -ne 0 ]]; then
   before="$(cat "$HOME_FOLDER/state.json")"
   chmod 000 "$HOME_FOLDER/state.json"
   start_server
-  for _ in $(seq 100); do [[ ! -s "$SANDBOX/serve.log" ]] || break; sleep 0.1; done
+  wait_for "a word about a state that cannot be read" grep -q "this turn failed" "$SANDBOX/serve.log"
   stop_server
-  grep -q "this turn failed" "$SANDBOX/serve.log" || fail "a state that cannot be read is not said: $(cat "$SANDBOX/serve.log")"
   chmod 600 "$HOME_FOLDER/state.json"
   equal "the state after a turn that failed" "$(cat "$HOME_FOLDER/state.json")" "$before"
 fi
