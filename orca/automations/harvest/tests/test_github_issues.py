@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 
-from test_harvest import MERGED, REPO, BotHome, HookSteps, gh_url, issue, pr, stamp, to_yaml
+from test_harvest import MERGED, REPO, BotHome, HookSteps, base_config, gh_url, issue, pr, stamp, to_yaml
 from test_jobs import Factory, settle
 
 ME, SOMEONE = "alice", "mallory-b"  # the fake gh is logged in as ME
@@ -231,6 +231,37 @@ class JobsTest(Factory, IssuesHome):
         self.assertEqual(self.mutations(), [])
         self.assertEqual(self.states(), {})
         self.assert_closes(9)
+
+
+class OtherConfigTest(IssuesHome):
+    """A dry run of a config of GitHub issues, before config/automations/harvest.yaml is switched to it."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = os.path.join(self.home, "config", "automations", "issues.yaml")
+        with open(self.other, "w", encoding="utf-8") as f:
+            f.write(to_yaml(self.config) + "\n")
+        self.gh["items"] = [issue(9), landed(10, "Closes #9")]
+
+    def assert_finds_the_issue_left_open(self):
+        r = self.precheck("--dry-run", "--config", self.other)
+        self.assertEqual([line for line in r.stdout.splitlines() if not line.startswith("stats ")],
+                         [f"drift new  {LANDED_OPEN}"], r.stdout + r.stderr)
+
+    def test_it_reads_the_issues_while_the_bots_tickets_are_in_notion(self):
+        self.config = base_config("notion-codex")
+        self.write_config()
+        self.assert_finds_the_issue_left_open()
+
+    def test_it_reads_the_issues_while_the_bot_reads_those_of_another_repository(self):
+        self.config["repositories"] = {"example-org/other": {"issues": "is:issue", "prs": "is:pr"}}
+        self.gh["repos"].append("example-org/other")
+        self.write_config()
+        self.assert_finds_the_issue_left_open()
+
+    def test_it_reads_the_issues_while_the_bot_has_no_config(self):
+        os.remove(os.path.join(self.home, "config", "automations", "harvest.yaml"))
+        self.assert_finds_the_issue_left_open()
 
 
 class AdapterTest(IssuesHome):
