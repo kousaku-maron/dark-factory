@@ -551,7 +551,7 @@ python3 scripts/crazy-diamond/state.py --home . release example-org/example-app 
 | レビュー | 新しい 30 件 |
 | レビュースレッド | 新しい 30 件、それぞれ新しいコメント 10 件 |
 
-新しいコメントは必ず新しい側にあるので、取りこぼすのは2回の実行の間に上限より多く届いたときだけ。`publish_commit_status` を設定すると、毎回、古いコメントも追加の呼び出しで読む。キャンセルされたチェックは失敗に数えない。本文のあるレビューだけをコメントとして数える。行コメントがレビューの本文で `replies` の文字列に当たるのは、そのレビューが新しい 30 件に入っている間だけ。
+新しいコメントは必ず新しい側にあるので、取りこぼすのは2回の実行の間に上限より多く届いたときだけ。`publish_commit_status` を設定すると、毎回、古いコメントも追加の呼び出しで読む。キャンセルされたチェックは失敗に数えない。全体がキャンセルになった GitHub Actions の実行の中で失敗したジョブも数えない。本文のあるレビューだけをコメントとして数える。行コメントがレビューの本文で `replies` の文字列に当たるのは、そのレビューが新しい 30 件に入っている間だけ。
 
 ## Automation を有効にする
 
@@ -608,7 +608,7 @@ precheck は変化ごとに1つのイベントを書く。`workers` は、いま
 
 `<bot home>/bot.json` があるか `--agent` を渡したとき、worker を起こす各イベント（`pr` があり `action` が `notify` 以外のもの）には、`worker_model`（`{"agent", "model", "effort", "source"}`）と `worker_start_args`（`["--agent", "claude", "--model", "...", "--effort", "..."]` のようなリスト）も入る。`hold_expired` と `notify` のイベントには入らない。`state.py next` も同じ2つの項目を出力するが、`workers.json` には保存しない。
 
-`ci_failed` の `failed` は、その head で失敗した全部のチェック。`new` は、そのうちまだどのイベントにも入っていないものの名前。チェックが実行中の間、失敗はほかのチェックを待つので、1つのイベントに全部が入る。その head でチェックの実行を最初に見てから 6 時間たってもまだ実行中のチェックがあれば、それを待たずに失敗を伝え、そのあとの失敗はすぐに伝える。実行中の worker が始めたときとは違う head（worker 自身の push など）の失敗は、その worker が終わるまで待つ。worker が直すのは、自分が始めたときの head だけだから。`ci_failed: notify` のときは、worker を待たない。待ち行列にある失敗は、precheck が別の head を読み、そこで何も失敗していなければ、待ち行列から外す。除外中の PR では外さない。
+`ci_failed` の `failed` は、その head で失敗した全部のチェック。`new` は、そのうちまだどのイベントにも入っていないものの名前。チェックか、それが属する GitHub Actions の実行が終わっていない間、失敗はほかのチェックを待つので、1つのイベントに全部が入る。その head でチェックの実行を最初に見てから 6 時間たってもまだ実行中のチェックがあれば、それを待たずに失敗を伝え、そのあとの失敗はすぐに伝える。実行中の worker が始めたときとは違う head（worker 自身の push など）の失敗は、その worker が終わるまで待つ。worker が直すのは、自分が始めたときの head だけだから。`ci_failed: notify` のときは、worker を待たない。待ち行列にある失敗は、precheck が別の head を読み、そこで何も失敗していなければ、待ち行列から外す。除外中の PR では外さない。
 
 Automation が書いたコミットステータス（[moody-blues](../moody-blues/README.ja.md#pr-のコミットステータス) のものなど）は、チェックとして数えない。worker を動かさず、失敗を待たせず、イベントにも入らない。precheck は、リンクの `#automation-status=` で見分ける。worker が CI を待つときに使う `state.py wait-checks` も、同じステータスを除く。
 
