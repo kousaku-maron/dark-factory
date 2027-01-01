@@ -14,6 +14,8 @@ You need:
 - [`gh`](https://cli.github.com/), logged in with `gh auth login`.
 - `python3`, `git`, and `orca`, which the [Automations](../../orca/README.md) need too.
 
+To be led through these steps and [the switch](#switch-a-box-over) in the chat of a bot, type [`/dark-factory:setup`](../../plugins/README.md#set-up-dark-factory) there. To do them by hand:
+
 1. Install the command:
 
    ```bash

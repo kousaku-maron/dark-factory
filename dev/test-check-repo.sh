@@ -327,7 +327,7 @@ expect_output "allows probe.mjs, which holds no Japanese text"
 expect pass "rule 9: text the allowlist names" sh -c 'echo "const NO = \"の\"" > probe.mjs && echo "probe.mjs | test | の" >> '"$ALLOW"
 expect fail "rule 9: other Japanese beside text the allowlist names" sh -c 'echo "const NO = \"の\" // 助詞" > probe.mjs && echo "probe.mjs | test | の" >> '"$ALLOW"
 
-# Rule 12: every plugins/mstack skill sets disable-model-invocation: true.
+# Rule 12: every skill under plugins/ sets disable-model-invocation: true.
 SKILL=plugins/mstack/skills/probe/SKILL.md
 expect pass "rule 12: an mstack skill a person calls" put "$SKILL" '---' 'name: probe' 'disable-model-invocation: true' '---'
 expect fail "rule 12: an mstack skill without the key" put "$SKILL" '---' 'name: probe' '---' '' 'disable-model-invocation: true'
@@ -342,6 +342,8 @@ expect fail "rule 12: an existing mstack skill that drops the key" sh -c 'grep -
 expect pass "rule 12: x-read, which the allowlist names, without the key" put plugins/mstack/skills/x-read/SKILL.md '---' 'name: x-read' '---'
 expect fail "rule 12: a skill named like x-read that the allowlist does not name" put plugins/mstack/skills/x-read-all/SKILL.md '---' 'name: x-read-all' '---'
 expect_output "plugins/mstack/skills/x-read-all/SKILL.md does not set disable-model-invocation"
+expect fail "rule 12: the setup skill of the dark-factory plugin without the key" sh -c 'grep -v "^disable-model-invocation:" plugins/dark-factory/skills/setup/SKILL.md > s.tmp && mv s.tmp plugins/dark-factory/skills/setup/SKILL.md'
+expect_output "plugins/dark-factory/skills/setup/SKILL.md does not set disable-model-invocation"
 expect pass "rule 12: an automation skill an agent loads" put orca/automations/aerosmith/skills/probe/SKILL.md '---' 'name: probe' '---'
 expect pass "rule 12: a project skill an agent loads" sh -c 'mkdir -p .agents/skills/probe .claude/skills && printf "%s\n" "---" "name: probe" "---" > .agents/skills/probe/SKILL.md && ln -s ../../.agents/skills/probe .claude/skills/probe'
 
