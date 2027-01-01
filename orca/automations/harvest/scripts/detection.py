@@ -87,7 +87,7 @@ def items_of(events):
     out = {}
     for ev in events:
         for item in ev.get("items") or []:
-            out[item["key"]] = out.get(item["key"], False) or ev["kind"] in drift_events.AI_KINDS
+            out[item["key"]] = out.get(item["key"], False) or ev["kind"] in harvest.AI_KINDS
     return out
 
 
@@ -112,17 +112,15 @@ def detect(home, cfg, state, mode, seen, told, waiting=()):
     of tickets_of also when they are outside the view."""
     started = time.time()
     reader = reading.Reader(home, cfg)
-    if cfg.has_tracker:
-        tracker_reads.check_account(cfg, reader.adapter("accounts").get("accounts") or [])
-        reader.id_pattern = tracker_reads.check_schema(cfg, reader.adapter("schema"))
+    tracker_reads.check_account(cfg, reader.adapter("accounts").get("accounts") or [])
+    reader.id_pattern = tracker_reads.check_schema(cfg, reader.adapter("schema"))
     decisions = harvest.read_json(state.decisions) or {}
     observed = harvest.read_json(state.observed) or {}
     today = harvest.today()
     now = harvest.now_iso()
     read_at = status_fixes.stamp()  # before the tracker is read: the next run reads the version history from here
 
-    found = findings.plan(reader, cfg, decisions, observed, today, items_of(waiting), tickets_of(waiting)) \
-        if cfg.has_tracker else findings.plan_without_tracker(reader, cfg, today, items_of(waiting))
+    found = findings.plan(reader, cfg, decisions, observed, today, items_of(waiting), tickets_of(waiting))
     read_by = status_fixes.stamp()  # after the tracker is read, and before its version history is
     drifts = found["drifts"]
     new_observed = found["observed"]
@@ -134,9 +132,8 @@ def detect(home, cfg, state, mode, seen, told, waiting=()):
     observed = dict(observed, writes={k: v for k, v in (observed.get("writes") or {}).items() if k not in reverted})
     previous = {k: v for k, v in ((seen or {}).get("drifts") or {}).items() if k not in reverted}
     previous = hook_runs.adopt_told_detects(cfg, previous, (seen or {}).get("saved_at", ""), told, decisions)
-    # a drift is new when it was not there, or was there under ignore and is now reported
     new = [d for d in drifts if d.key not in previous
-           or (previous[d.key].get("action") == harvest.IGNORE and cfg.actions[d.kind] != harvest.IGNORE)]
+           or told_more(d.kind, previous[d.key].get("action"), cfg.actions[d.kind])]
     new_keys = {d.key for d in new}
     fixes = status_fixes.plan_fixes(cfg, found, new_keys, observed, decisions, previous, owner, history, read_by) \
         if seen is not None and mode != SHADOW else {}
@@ -162,8 +159,11 @@ def detect(home, cfg, state, mode, seen, told, waiting=()):
             continue  # its detect hooks run in place of telling the owner (detect_events)
         if seen is not None and ((d.key in new_keys and cfg.actions[d.kind] != harvest.IGNORE)
                                  or (fix and (fix.not_fixed or fix.outdated))):
-            events.append(drift_events.event(cfg, found, d, observed.get("ai_tried") or {}, fix))
-            if fix and events[-1]["action"] == harvest.ASK:
+            ev = drift_events.event(cfg, found, d, observed.get("ai_tried") or {}, fix)
+            if ev["action"] == harvest.AI_ONLY and "ai_try" not in ev:
+                continue  # the agent looked for this item's ticket already, and the owner does not want to know
+            events.append(ev)
+            if fix and ev["action"] == harvest.ASK:
                 fix.asked, fix.since = True, read_by
     new_observed["statuses"] = status_fixes.next_statuses(found, observed.get("statuses") or {}, records, read_at)
     new_observed["outdated"] = status_fixes.told_outdated(fixes, observed, decisions)
@@ -184,8 +184,7 @@ def detect(home, cfg, state, mode, seen, told, waiting=()):
     if observed["pending"] and not found["complete"]:
         new_observed["pending"] = observed["pending"]
     if seen is not None and mode != SHADOW:
-        if cfg.has_tracker:
-            tracker_reads.get_tickets(reader, found["tickets"], hook_runs.written_tickets(decisions, observed))
+        tracker_reads.get_tickets(reader, found["tickets"], hook_runs.written_tickets(decisions, observed))
         occurrences = {k: v["occurrence"] for k, v in new_seen["drifts"].items()}
         hooks, new_observed["hooks"] = hook_runs.hook_events(cfg, decisions, observed, found, occurrences)
         detected, new_observed["detect"] = hook_runs.detect_events(cfg, found, new_keys, occurrences, decisions,
@@ -202,6 +201,13 @@ def detect(home, cfg, state, mode, seen, told, waiting=()):
                     notes=reader.notes, writes=records)
     return Result(seen, previous, back, found, drifts, new, events + hooks, fixes, appends, new_seen, new_observed, read_at,
                   now, stats, last_run)
+
+
+def told_more(kind, before, now):
+    """Whether a drift that was there under the action `before` is new under `now`, which tells more of it: one that was
+    ignored and is reported now, or one that only the AI was told of and the owner hears of now."""
+    order = harvest.actions_of(kind)
+    return before in order and order.index(now) < order.index(before)
 
 
 def occurrence(previous, new_keys, key):

@@ -127,8 +127,7 @@ pub fn Watch.after_nothing(before: Watch, now_seconds: i64) -> Watch { Watch { l
 pub enum NoWord {
     CannotBeRead
     Old
-    /// It has something to tell about no pull request and no issue. It may have stopped for that, and then it leaves out
-    /// its other jobs.
+    /// It has a job that may be a stop.
     TellsFirst
 }
 
@@ -146,7 +145,7 @@ pub fn BoxView.silent(box: BoxView, boxes: Vec<BoxView>, now_seconds: i64) -> Ve
             silent.push(Silent { station: read.station, why: .CannotBeRead })
         } else if now_seconds - read.read_at_seconds >= pace_of(boxes, read.station, read.bot).good_for() {
             silent.push(Silent { station: read.station, why: .Old })
-        } else if (read.jobs.any { job => job.action == "tell" && job.subject.pr.is_none() && job.subject.issue.is_none() }) {
+        } else if (read.jobs.any { job => job.may_be_a_stop() }) {
             silent.push(Silent { station: read.station, why: .TellsFirst })
         }
     }

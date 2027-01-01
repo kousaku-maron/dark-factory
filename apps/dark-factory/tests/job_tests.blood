@@ -101,6 +101,16 @@ test "a box lists its repository and what has none, and counts the workers of al
     assert read.running == 2
 }
 
+test "a box also lists what a station has to tell about no pull request and no issue of another repository" {
+    let stop = tell()
+    stop.subject.repository = .Some("OWNER/other")
+    let of_pr = stop.clone()
+    of_pr.subject.pr = .Some(7)
+    let of_issue = stop.clone()
+    of_issue.subject.issue = .Some(8)
+    assert read_of(.CrazyDiamond, [of_pr, stop.clone(), of_issue]).jobs == [stop]
+}
+
 test "what was read of another repository, bot, or station does not count" {
     let repository = Repository { owner: "OWNER", name: "my-app" }
     let saved: Option<BoxJobs> = BoxJobs.parse(std.json.encode(BoxJobs { repository: "owner/my-app", stations: [read_of(.Harvest, [tell()])] }))

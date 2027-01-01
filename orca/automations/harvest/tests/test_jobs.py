@@ -409,40 +409,6 @@ class NoBaseline(Factory, BotHome):
         self.assertEqual(self.states(), {settle("issue-4"): "ready"})
 
 
-class NoTracker(Factory, HookSteps, BotHome):
-    def test_an_issue_left_open_runs_its_detect_hook(self):
-        write_skills(self.home, "example-close-issue")
-        self.config["hooks"] = {"close-issue": {"when": "detect", "kinds": ["issue_left_open"],
-                                                "skill": "example-close-issue"}}
-        del self.config["tracker"], self.config["status_map"]
-        self.write_config()
-        self.gh["items"] = [issue(9), pr(10, body="Closes #9")]
-        self.baseline()
-        self.gh["items"][1] = pr(10, state="MERGED", merged_at=MERGED, body="Closes #9")
-        self.assertEqual(self.states(), {settle("issue-9"): "ready"})
-        self.assertEqual(self.states(), {settle("issue-9"): "ready"})
-        self.take(settle("issue-9"))
-        [ev] = self.claim().values()
-        self.assertEqual((ev["kind"], ev["subject"]), ("hook_due", gh_url(9, "issues")))
-        self.run_hook(ev["run"], ok=True, summary="closed the issue")
-        self.release()
-        self.gh["items"][0] = issue(9, state="CLOSED", reason="COMPLETED")
-        self.assertEqual(self.states(), {})
-        self.assertEqual(self.calls(self.tr_log), [])
-
-    def test_an_issue_left_open_stays_a_job_past_the_window_of_its_pr_until_it_is_closed(self):
-        del self.config["tracker"], self.config["status_map"]
-        self.write_config()
-        self.baseline()
-        self.gh["items"] = [issue(9), pr(10, state="MERGED", merged_at=MERGED, body="Closes #9")]
-        self.assertEqual(self.states(), {settle("issue-9"): "ready"})
-        self.gh["hidden"] = [f"{REPO}#10"]
-        self.assertEqual(self.states("--look"), {settle("issue-9"): "ready"})
-        self.assertEqual(self.states(), {settle("issue-9"): "ready"})
-        self.gh["items"][0] = issue(9, state="CLOSED", reason="COMPLETED")
-        self.assert_gone(settle("issue-9"))
-
-
 class Status(Factory, HookSteps, FixStatusHome):
     def test_a_scan_writes_a_status_and_look_does_not(self):
         self.gh["items"] = [pr(2, state="MERGED", merged_at=MERGED)]

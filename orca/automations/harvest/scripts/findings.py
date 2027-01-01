@@ -82,7 +82,7 @@ def plan(reader, cfg, decisions, observed, today, waiting, waiting_tickets):
                 wanted |= named.get(k.lower(), set())
     tracker_reads.get_tickets(reader, tickets, wanted)
 
-    links, conflicts = model.resolve_links(items, tickets, decided, found)
+    links, conflicts = model.resolve_links(items, tickets, decided, found, cfg.issue_tickets)
     ask = [it for k, it in sorted(items.items()) if k not in links and could_drift(cfg, it, pr_states)
            and (found_cache.get(k) or {}).get("date") != today]
     if ask:
@@ -93,7 +93,7 @@ def plan(reader, cfg, decisions, observed, today, waiting, waiting_tickets):
             if ids:
                 found[it.key] = ids
         tracker_reads.get_tickets(reader, tickets, {i for ids in found.values() for i in ids})
-        links, conflicts = model.resolve_links(items, tickets, decided, found)
+        links, conflicts = model.resolve_links(items, tickets, decided, found, cfg.issue_tickets)
 
     unwritten = url_appends.owner_links(cfg, decisions, observed)
     body_cache = dict(observed.get("bodies") or {})
@@ -102,7 +102,7 @@ def plan(reader, cfg, decisions, observed, today, waiting, waiting_tickets):
         and not tracker_reads.body_fresh(body_cache.get(tid), t))))
     if stale:
         read_bodies(reader, tickets, body_cache, stale)
-        links, conflicts = model.resolve_links(items, tickets, decided, found)
+        links, conflicts = model.resolve_links(items, tickets, decided, found, cfg.issue_tickets)
 
     if not complete:
         # a ticket read now would get an item of an unread one: whose it is decides the state of the ticket read
@@ -110,7 +110,7 @@ def plan(reader, cfg, decisions, observed, today, waiting, waiting_tickets):
         if rivals:
             tracker_reads.get_tickets(reader, tickets, rivals)
             read_bodies(reader, tickets, body_cache, rivals)
-            links, conflicts = model.resolve_links(items, tickets, decided, found)
+            links, conflicts = model.resolve_links(items, tickets, decided, found, cfg.issue_tickets)
 
     appends, appended = url_appends.append_plan(decisions, observed, items, tickets, unwritten)
     unread = {} if complete else unread_links(observed, tickets, links)
@@ -136,13 +136,3 @@ def plan(reader, cfg, decisions, observed, today, waiting, waiting_tickets):
     return {"items": items, "bodies": bodies, "pr_states": pr_states, "tickets": tickets, "links": links,
             "drifts": drifts, "observed": new_observed, "complete": complete, "appends": appends,
             "there": there}
-
-
-def plan_without_tracker(reader, cfg, today, waiting):
-    """What plan returns, for a config with no tracker: GitHub alone, whose only drift is issue_left_open."""
-    items, bodies, pr_states = read_github(reader, cfg, decisions={}, observed={}, tickets={}, today=today,
-                                           waiting=waiting)
-    drifts = sorted(model.issues_left_open(cfg, items, pr_states, {}), key=lambda d: d.key)
-    observed = {"links": {}, "items": {}, "find": {}, "bodies": {}, "reread": [], "appended": {}}
-    return {"items": items, "bodies": bodies, "pr_states": pr_states, "tickets": {}, "links": {},
-            "drifts": drifts, "observed": observed, "complete": True, "appends": {}, "there": {d.key for d in drifts}}

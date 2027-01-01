@@ -43,6 +43,8 @@ STUCK_ISSUE = {"id": "aerosmith.stuck/OWNER/my-app/issue-5", "subject": {"reposi
                "version": "stopped//", "reason": "somebody else works on it"}
 TELL = {"id": "tell", "action": "tell", "subject": {}, "state": "ready", "priority": 0, "needs_worker": False,
         "pr_access": "none", "waits_for_owner": False}
+# A station that stopped names the first repository of its settings, and leaves out the jobs of all of them.
+STOP = dict(TELL, id="moody-blues.tell/stop", subject={"repository": "OWNER/other"})
 
 
 class Factory:
@@ -76,6 +78,14 @@ class Factory:
         self.run("factory", "add", "OWNER/my-app", "--bot", "bot:abc")
         write(f"{self.box}/config.yaml", 'repository: OWNER/my-app\nbot: "bot:abc"\nstations:\n  aerosmith:\n  moody-blues:\n')
         self.run("resume", "my-app")
+
+    def add_box_of_other(self):
+        """A box for OWNER/other with the same station of the same bot, which has the answers that the first box has."""
+        self.run("factory", "add", "OWNER/other", "--bot", "bot:abc")
+        box = f"{self.folder}/dark-factory/factories/other"
+        write(f"{box}/config.yaml", 'repository: OWNER/other\nbot: "bot:abc"\nstations:\n  moody-blues:\n')
+        self.run("resume", "other")
+        self.serve_until(lambda: os.path.exists(f"{box}/jobs.json") and all(s["read_at_seconds"] for s in read(f"{box}/jobs.json")["stations"]))
 
     def run(self, *args):
         return subprocess.run([BUILT, *args], env=self.env, capture_output=True, text=True, timeout=60)
@@ -268,7 +278,11 @@ class Asking(Case):
             with f.change() as world:
                 world["stations"]["moody-blues"]["jobs"] = [TELL]
 
-        for cannot_say in (breaks, tells):
+        def stops_and_names_another_repository(f):
+            with f.change() as world:
+                world["stations"]["moody-blues"]["jobs"] = [STOP]
+
+        for cannot_say in (breaks, tells, stops_and_names_another_repository):
             with self.subTest(cannot_say.__name__):
                 f = self.factory(pull(7, CANCELLED))
                 f.after_an_hour()
@@ -284,6 +298,31 @@ class Asking(Case):
         self.assertEqual(f.next(), "")
         f.ask_stations()
         self.assertIn("Asked on item 1", f.next())
+
+    def test_the_time_of_a_stop_that_names_another_repository_does_not_count(self):
+        for state in ("ready", "running", "asking"):
+            with self.subTest(state):
+                f = self.factory(pull(7), jobs=[dict(STOP, state=state)])
+                f.turn()
+                f.look(minutes=10)
+                self.assertEqual(f.file("stuck")["watched"], [])
+                with f.change() as world:
+                    world["stations"]["moody-blues"]["jobs"] = []
+                f.turn()
+                self.assertEqual([w["quiet_seconds"] for w in f.file("stuck")["watched"]], [0])
+                f.after_an_hour()
+                self.assertIn("Asked on item 1", f.next())
+
+    def test_a_stop_goes_out_once_for_all_boxes_and_also_without_a_box_of_the_repository_that_it_names(self):
+        for has_box_of_other in (True, False):
+            with self.subTest(has_box_of_other=has_box_of_other):
+                f = self.factory(pull(7), jobs=[STOP])
+                f.ask_stations()
+                if has_box_of_other:
+                    f.add_box_of_other()
+                self.assertEqual(f.next(), "Run these skills one at a time, in this order: /moody-blues\n")
+                self.assertEqual(f.next(), "")
+                self.assertEqual([c for c in f.world["calls"] if " take " in c], [f"moody-blues take {STOP['id']}"])
 
     def test_an_old_look_and_a_paused_box_ask_nothing(self):
         f = self.factory(pull(7, CANCELLED))
@@ -624,13 +663,18 @@ class Waiting(Case):
                 world["stations"]["moody-blues"]["jobs"] = [TELL] if is_bad else []
             f.ask_stations()
 
+        def stops_and_names_another_repository(f, is_bad):
+            with f.change() as world:
+                world["stations"]["moody-blues"]["jobs"] = [STOP] if is_bad else []
+            f.ask_stations()
+
         def is_old(f, is_bad):
             if is_bad:
                 f.rewrite("jobs", lambda jobs: jobs["stations"][1].update(read_at_seconds=int(time.time()) - 3600))
             else:
                 f.ask_stations()
 
-        for stops in (cannot_be_read, has_to_tell, is_old):
+        for stops in (cannot_be_read, has_to_tell, stops_and_names_another_repository, is_old):
             with self.subTest(stops.__name__):
                 f = self.answered(CLOSE_PR)
                 stops(f, True)

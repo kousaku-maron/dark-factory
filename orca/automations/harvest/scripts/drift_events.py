@@ -4,7 +4,6 @@ import re
 import harvest
 
 BODY_CHARS = 4000  # body copied into an event the agent judges (ai_try)
-AI_KINDS = ("ticket_missing", "merged_without_ticket")
 
 
 def drift_view(found, drift):
@@ -18,7 +17,8 @@ def drift_view(found, drift):
     view["items"] = [items[k].summary(found["pr_states"].get(k)) for k in drift.items if k in items]
     for k in drift.items:
         link = found["links"].get(k)
-        if link:
+        # a PR that closes several issues counts for each one, and its link is to one of them
+        if link and (drift.kind not in TICKET_SUBJECT_KINDS or link.ticket == drift.ticket):
             view.setdefault("links", {})[k] = {"ticket": link.ticket, "by": link.by, "route": link.route}
     view.update({name: list(v) if isinstance(v, tuple) else v for name, v in drift.detail})
     return view
@@ -70,9 +70,9 @@ def event(cfg, found, drift, ai_tried, fix=None):
     offered = [dict({"name": h.name, "option": h.option}, **({"ask_hint": h.ask_hint} if h.ask_hint else {}))
                for h in cfg.hooks.values()
                if h.when == harvest.ANSWER and drift.kind in h.kinds]
-    if offered:
+    if offered and ev["action"] != harvest.AI_ONLY:
         ev["hooks"] = offered
-    if drift.kind in AI_KINDS:
+    if drift.kind in harvest.AI_KINDS:
         key = drift.items[0]
         it = found["items"][key]
         if ai_tried.get(key) != it.body_hash:
