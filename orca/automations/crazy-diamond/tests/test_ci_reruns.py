@@ -265,6 +265,7 @@ class OnlyCancelled(RerunHome):
         """Its failed check decides, and the cancelled one beside it does not open the question again."""
         self.cancel_in(7, no_machine("test"), TEST, beside=[self.failed(7, "gate")])
         self.assertEqual(len(self.events()), 1)
+        os.remove(os.path.join(self.state, "reruns.json"))  # as after 7 days
         reads = self.reads()
         self.cancel_in(7, no_machine("test"), SUM, beside=[self.failed(7, "gate")])
         self.assert_quiet()

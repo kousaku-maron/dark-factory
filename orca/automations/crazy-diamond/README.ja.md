@@ -67,6 +67,8 @@ precheck は GitHub Actions の実行ごとに、落ちた手順だけを見て�
 - precheck が見た範囲で、同じ準備の手順が、そのリポジトリで7日のうちに3回落ちた。手順そのものが壊れているかもしれないため。
 - どの手順で落ちたかを GitHub から読めないか、その実行のジョブが 100 件を超える。
 
+GitHub は、機械を割り当てられなかったジョブを cancelled で終え、実行を failure にする。そのため、失敗した check が1つもないのに落ちた実行ができる。そのような実行も、同じ決まりで流し直すかを決める。ただし流し直さないときは、失敗した check がないので `ci_failed` のアクションには何も渡さない。人や新しい push が実行全体を打ち切ったときは、流し直さない。
+
 流し直している間、その PR の CI の失敗は全部待つ。GitHub が流し直しを始めないときは、10 分後にアクションに渡す。hold 中の PR と、`exclude` に当たる PR では流し直さない。`ci_failed: ignore` のときは何も流し直さない。
 
 `ci_reruns` に書いたリポジトリでは、PR が原因ではないか、原因が分からないテストや検査の失敗の聞き方も変わる。エージェントは issue を立てて直すことをすすめ、オーナーがそれを選ぶと issue を立てる。書いていないリポジトリでは、issue をすすめない。
@@ -570,7 +572,7 @@ python3 scripts/crazy-diamond/state.py --home . release example-org/example-app 
 
 ## 1回の呼び出しで読むもの
 
-1回の実行は GraphQL の呼び出し1回で、レート制限のポイントを約 7 使う。毎分動かすと、1時間 5000 ポイントのうち約 420 を使う。検索に出なくなった PR があると、その回だけ、閉じたかどうかを確かめる小さな呼び出しを1回足す。閉じた PR やマージした PR は状態から消し、誰も起こさない。ただし[返信が残っていれば](#オーナーが決めた後)知らせる。それも同じ呼び出しで読む。決まった返信が open な PR で書かれないままのときは、小さな呼び出しを1回だけ足す。`ci_reruns` を設定すると、まだ伝えていない失敗のある GitHub Actions の実行ごとに REST の呼び出しを1回足し、流し直すときにもう1回足す。`report_to: github` のときは、リポジトリの公開範囲を聞く小さな呼び出しを毎回1回足す。
+1回の実行は GraphQL の呼び出し1回で、レート制限のポイントを約 7 使う。毎分動かすと、1時間 5000 ポイントのうち約 420 を使う。検索に出なくなった PR があると、その回だけ、閉じたかどうかを確かめる小さな呼び出しを1回足す。閉じた PR やマージした PR は状態から消し、誰も起こさない。ただし[返信が残っていれば](#オーナーが決めた後)知らせる。それも同じ呼び出しで読む。決まった返信が open な PR で書かれないままのときは、小さな呼び出しを1回だけ足す。`ci_reruns` を設定すると、まだ伝えていない失敗のある GitHub Actions の実行ごとに REST の呼び出しを1回足し、流し直すときにもう1回足す。ジョブがキャンセルされただけで落ちた実行も同じで、流し直すかを決めるまで読む。`report_to: github` のときは、リポジトリの公開範囲を聞く小さな呼び出しを毎回1回足す。
 
 | 対象 | 上限 |
 |---|---|
@@ -668,7 +670,7 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 | `replies.json` | `replies.py` | PR とコメントごとの、指摘と返信の文面、それについてのオーナーの答えと元の Orca のイベント、GitHub にあるもの |
 | `reply-notices.json` | precheck と `state.py ack-event` | 残っていないかを調べた返信と、オーナーに知らせた返信 |
 | `issues.json` | `suggestion_issues.py`。`state.py record-merged` もこれを動かす | `issue` と記録した指摘ごとに、issue を最後に書き始めた時刻、issue の URL、最後のエラー |
-| `reruns.json` | precheck と `jobs.py` | [`ci_reruns`](#準備の失敗を流し直す) を設定したときに、7日間残す。準備の手順が落ちたか、流し直した GitHub Actions の実行の attempt ごとに、見つけた時刻、その手順、流し直したか。GitHub に頼む前に書くので、途中で落ちても2回は流し直さない |
+| `reruns.json` | precheck と `jobs.py` | [`ci_reruns`](#準備の失敗を流し直す) を設定したときに、7日間残す。流し直すかを決めた GitHub Actions の実行の attempt ごとに、決めた時刻、落ちた準備の手順、流し直したか。GitHub に頼む前に書くので、途中で落ちても2回は流し直さない |
 | `outlook.json` | precheck。ほかのファイルを変える `state.py` のコマンドも書き直す | [moody-blues](../moody-blues/README.ja.md) が読む。このファイルのために最後に GitHub を読んだ precheck の開始時刻（`written_at`）、open な PR ごとの head コミットと、crazy-diamond がこのあと自分で行うこと（`work`。なければ `null`）と、実行中のチェックが失敗したら worker を始めるか（`ci`）、今は仕事がなくても後で始まる PR だけ、その時刻（`work_from`）、PR ごとの、見送ったかオーナーに質問した指摘（`decided`） |
 | `state.lock` | `state.py` と precheck | `replies.json` を除く、ここにあるすべてのファイルのロック |
 | `replies.lock` | `replies.py` | `replies.json` のロック。返信を GitHub に書く間も持ち続ける |
