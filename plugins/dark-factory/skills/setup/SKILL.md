@@ -28,7 +28,7 @@ Bring a repository to the point where its box runs, this bot is in charge of it,
 
 When `doctor` finds no problem, and the box of this repository names this bot and is not paused, say so, with the last paragraph of this page, and stop. Ask nothing.
 
-**When a box on this computer is not paused, starting the server or repairing something can start its work.** Before you do either, tell the user which box that is and ask whether you may `pause` it. On a no, stop.
+**When a box on this computer is not paused, starting the server or repairing something can start its work, and adding this repository to the settings of one of its stations can change the tickets and pull requests of this repository.** All boxes with the same station of the same bot share its settings. Before you do any of the three, tell the user which box that is and ask whether you may `pause` it. On a no, stop.
 
 Write down the name of each other box that you paused, and of no box that was paused before. However this setup ends, also when it stops before step 5, [these boxes run again](#the-other-boxes-that-you-paused). Tell the user that when you ask whether you may pause them.
 
@@ -56,6 +56,8 @@ When the box names another bot, show that and ask who is to be in charge.
 
    When a `fix` needs a checkout of the repository, use the one that the scripts of this bot link to. When there is none, clone it to `~/dark-factory`. Ask the user to do what only they can, such as a login, and wait for it.
 3. Write the settings of each station. In a file that was just made from an example, replace every example value or take it out. In a file that was there, add only what is missing for this repository.
+
+   **Before you add this repository to the settings of a station, every box that shares them has to be paused**, as the end of step 1 says. When you paused one and a server runs, wait until `dark-factory status <that box>` shows that the station was read or asked after the pause, because a look that began earlier can still write.
 
    **When the station's own Automation is on and its settings lack this repository, adding it starts work at once.** Leave that for step 5, and say in step 4 that the list does not have the jobs of this station yet.
 4. When the user chose Notion for the reports, make the database as the next section says.
