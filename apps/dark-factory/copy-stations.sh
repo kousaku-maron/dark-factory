@@ -34,5 +34,5 @@ for station in "$HERE"/src/stations/*/; do
     if [[ "$part" != prompts || -d "$from" ]]; then copy "$from" "$1/stations/$station/$part"; fi
   done
 done
-# These serve the Bot Config screen and the installer of Automations.
-copy "$ORCA/lib" "$1/lib" tests 'bot_config_*.py' automation_settings.py install.py
+# These serve the Bot Config screen, the installer of Automations, and the setup of the report database.
+copy "$ORCA/lib" "$1/lib" tests 'bot_config_*.py' automation_settings.py install.py setup_report_database.py
