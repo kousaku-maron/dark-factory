@@ -22,7 +22,7 @@ pub enum Asking {
 @derive(Eq, std.Json)
 pub struct Question {
     pub number: i64
-    pub is_issue: bool
+    pub kind: Kind
     pub version: str
     pub state: Asking
     pub tried_at_seconds: i64
@@ -34,9 +34,9 @@ pub fn questions_of(text: str) -> Vec<Question> fails { BadValue } {
     std.json.decode<Vec<Question>>(text) catch { bad => fail BadValue { why: bad.format() } }
 }
 
-/// The questions with this one in the place of the last one about the same number.
+/// The questions with this one in the place of the last one about the same thing.
 pub fn with_question(questions: Vec<Question>, question: Question) -> Vec<Question> {
-    let kept = [q.clone() for q in questions if q.number != question.number]
+    let kept = [q.clone() for q in questions if q.number != question.number || q.kind != question.kind]
     kept.push(question.clone())
     kept
 }
@@ -49,34 +49,39 @@ pub enum Step {
     Withdraw { question: Question, item: i64 }
 }
 
-/// What its bot has to do now for the box.
-pub fn steps_of(box: BoxView, boxes: Vec<BoxView>, watch: Watch, questions: Vec<Question>, now_seconds: i64) -> Vec<Step> {
+/// What its bot has to do now for the box about this topic.
+pub fn steps_of(box: BoxView, boxes: Vec<BoxView>, topic: Topic, watch: Watch, questions: Vec<Question>, now_seconds: i64) -> Vec<Step> {
     if box.paused { return [] }
-    let is_silent = !box.silent(boxes, now_seconds).is_empty()
+    let is_silent = topic == .Stations && !box.silent(boxes, now_seconds).is_empty()
     let steps: Vec<Step> = []
     for q in questions {
         let .Open(item) = q.state else { continue }
+        if q.kind.topic() != topic { continue }
         if now_seconds - q.tried_at_seconds < TRY_AGAIN_AFTER { continue }
         if watch.over.contains(item) {
             steps.push(.Withdraw { question: q.clone(), item })
             continue
         }
         for a in watch.answered {
-            // Leaving it as it is needs no station.
-            let waits = is_silent && q.told_at_seconds.is_some() && a.choice != .Leave
+            // Leaving it as it is needs no station and no end of a run.
+            let waits = a.choice != .Leave && ((is_silent && q.told_at_seconds.is_some()) || watch.waits_for_run(q))
             if a.item == item && !waits { steps.push(.Read { question: q.clone(), item }) }
         }
     }
     if now_seconds - watch.looked_at_seconds >= LOOK_COUNTS_FOR || is_silent { return steps }
     for w in watch.watched {
-        if w.quiet_seconds < ASK_AFTER || !box.still_leaves(w.stuck) { continue }
+        if w.quiet_seconds < ASK_AFTER || w.stuck.waits_for_run || !box.still_leaves(w.stuck) { continue }
         if !(questions.any { q => q.keeps_from_asking(w.stuck, now_seconds) }) { steps.push(.Ask(w.stuck.clone())) }
     }
     steps
 }
 
+priv fn Watch.waits_for_run(watch: Watch, q: Question) -> bool {
+    watch.watched.any { w => w.stuck.kind == q.kind && w.stuck.number == q.number && w.stuck.waits_for_run }
+}
+
 priv fn Question.keeps_from_asking(q: Question, stuck: Stuck, now_seconds: i64) -> bool {
-    if q.number != stuck.number { return false }
+    if q.number != stuck.number || q.kind != stuck.kind { return false }
     if q.state == .Wanted { return now_seconds - q.tried_at_seconds < TRY_AGAIN_AFTER }
     if q.version != stuck.version { return false }
     if q.state is .Over(at_seconds) { now_seconds - at_seconds < ASK_AFTER } else { true }
@@ -90,8 +95,8 @@ pub fn open_question(questions: Vec<Question>, number: i64) -> Option<i64> {
     .None
 }
 
-/// The items whose question is about a state that is over. `now` has the number and the version of each open pull request
-/// and issue that there is a question about.
+/// The items whose question is about a state that is over. `questions` are those of one topic, and `now` has the number and
+/// the version of each open pull request and issue, or each workflow, that there is a question about.
 pub fn over_of(questions: Vec<Question>, now: Vec<(i64, str)>) -> Vec<i64> {
     let over: Vec<i64> = []
     for q in questions {
@@ -144,7 +149,7 @@ pub enum Reply {
 
 /// The owner's newest comment since the newest question, so a later "wait" takes an answer back. .None when the newest
 /// question on the item is not about this version.
-pub fn reply_in(events: Vec<ItemEvent>, number: i64, version: str, is_issue: bool) -> Option<Reply> {
+pub fn reply_in(events: Vec<ItemEvent>, number: i64, version: str, kind: Kind) -> Option<Reply> {
     let asked: Option<str> = .None
     let offered: Vec<str> = []
     let reply = Reply.Nothing
@@ -159,24 +164,24 @@ pub fn reply_in(events: Vec<ItemEvent>, number: i64, version: str, is_issue: boo
         } else if e.actor.kind == "owner" && asked is .Some(id) {
             let words = (data.text ?? "").trim()
             let fits = offered.contains(words) && (data.answers ?? id) == id
-            reply = if fits { reply_of(words, is_issue) } else { .OtherWords }
+            reply = if fits { reply_of(words, kind) } else { .OtherWords }
         }
     }
     if asked.is_none() { .None } else { .Some(reply) }
 }
 
-/// Whether the item says, below its newest question, that the answer waits for a station.
-pub fn says_it_waits(events: Vec<ItemEvent>) -> bool {
+/// Whether dark-factory wrote this line on the item, below its newest question.
+pub fn says_below_question(events: Vec<ItemEvent>, line: str) -> bool {
     let says = false
     for e in events {
         if e.kind != "commented" || e.actor.kind != "bot" { continue }
         let .Some(data) = e.data else { continue }
-        says = data.ask.is_none() && (says || (data.text ?? "").lines().contains(WAITS))
+        says = data.ask.is_none() && (says || (data.text ?? "").lines().contains(line))
     }
     says
 }
 
-priv fn reply_of(text: str, is_issue: bool) -> Reply {
-    for choice in [Choice.Rerun, .Retry, .Close, .Leave] { if text == choice.label(is_issue) { return .Chosen(choice) } }
+priv fn reply_of(text: str, kind: Kind) -> Reply {
+    for choice in [Choice.Rerun, .Retry, .Report, .Close, .Leave] { if text == choice.label(kind) { return .Chosen(choice) } }
     .OtherWords
 }

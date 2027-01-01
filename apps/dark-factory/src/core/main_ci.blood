@@ -1,0 +1,163 @@
+/// The workflows whose CI failed on the default branch and stays so, while no open issue tells of it. The fields are named as
+/// outside/workflows.blood asks for them. Nothing here knows the name of a workflow or the title of an issue.
+namespace dark_factory
+
+/// GitHub starts no run again that is older.
+const RERUN_WITHIN: i64 = 30 * 24 * 3600
+
+@derive(std.Json)
+pub struct Branch {
+    pub name: str
+    pub has_issues: bool
+}
+
+@derive(std.Json)
+pub struct WorkflowFile {
+    pub id: i64
+    pub path: str
+}
+
+@derive(std.Json)
+pub struct BranchRun {
+    pub id: i64
+    pub sha: str
+    pub status: str
+    pub conclusion: Option<str>
+    pub created_at: str
+    pub created_at_seconds: i64
+}
+
+@derive(Copy, Eq)
+pub enum RunResult {
+    Runs
+    Passed
+    Failed
+    /// It was skipped or cancelled, so the run before it counts.
+    SaysNothing
+}
+
+pub fn BranchRun.result(r: BranchRun) -> RunResult {
+    if r.status != "completed" { return .Runs }
+    if r.conclusion == .Some("success") { return .Passed }
+    if is_failure(r.conclusion) { .Failed } else { .SaysNothing }
+}
+
+priv fn is_failure(conclusion: Option<str>) -> bool { conclusion == .Some("failure") || conclusion == .Some("timed_out") || conclusion == .Some("startup_failure") }
+
+/// What the runs of one workflow say since the last one that passed.
+pub struct Streak {
+    /// A run is not over that is newer than every one that failed.
+    pub runs_now: bool
+    /// The newest first.
+    pub failed: Vec<BranchRun>
+    pub passed: Option<i64>
+}
+
+/// Both with every run once and the newest first. GitHub counts the IDs of runs up.
+pub fn with_older(runs: Vec<BranchRun>, more: Vec<BranchRun>) -> Vec<BranchRun> {
+    let all: Vec<BranchRun> = []
+    let next = 0u64
+    for r in runs {
+        while next < more.len() && more[next].id >= r.id {
+            if more[next].id > r.id { all.push(more[next].clone()) }
+            next = next + 1
+        }
+        all.push(r.clone())
+    }
+    for i in next..more.len() { all.push(more[i].clone()) }
+    all
+}
+
+/// `runs` has the newest first.
+pub fn Streak.of(runs: Vec<BranchRun>) -> Streak {
+    let streak = Streak { runs_now: false, failed: [], passed: .None }
+    for r in runs {
+        match r.result() {
+            .Runs => if streak.failed.is_empty() { streak.runs_now = true },
+            .Failed => streak.failed.push(r.clone()),
+            .Passed => {
+                streak.passed = .Some(r.id)
+                return streak
+            }
+            .SaysNothing => {}
+        }
+    }
+    streak
+}
+
+/// When the first one failed, as GitHub writes it.
+pub fn Streak.began(s: Streak) -> str { s.failed[s.failed.len() - 1].created_at.clone() }
+
+/// Whether the run is from after the last one that passed.
+pub fn Streak.holds(s: Streak, run: i64) -> bool { run > (s.passed ?? 0) }
+
+/// The same for every run that fails until one passes, so that each commit on a broken branch is no new failure.
+pub fn Streak.version(s: Streak) -> str { if s.passed is .Some(id) { "after $id" } else { "never passed" } }
+
+@derive(std.Json)
+pub struct RunJob {
+    pub name: str
+    pub conclusion: Option<str>
+    /// 0 when it never got a runner.
+    pub runner: i64
+}
+
+pub fn failed_jobs(jobs: Vec<RunJob>) -> Vec<RunJob> {
+    [j.clone() for j in jobs if j.conclusion != .Some("success") && j.conclusion != .Some("skipped") && j.conclusion != .Some("neutral")]
+}
+
+/// Whether the run failed only because GitHub had no runner for some of its jobs. That says nothing about the code.
+pub fn only_lacked_runners(jobs: Vec<RunJob>) -> bool {
+    let failed = failed_jobs(jobs)
+    !failed.is_empty() && !(failed.any { j => j.runner != 0 })
+}
+
+/// An open issue of a bot, or of somebody who may write to the repository, as `dark-factory` itself opens them.
+@derive(std.Json)
+pub struct OpenIssue {
+    pub is_bot: bool
+    /// The workflow runs of the repository that its text links.
+    pub runs: Vec<i64>
+}
+
+/// A run that an issue links.
+@derive(std.Json)
+pub struct LinkedRun {
+    pub workflow: i64
+    pub branch: Option<str>
+    pub of_pull: bool
+    pub conclusion: Option<str>
+}
+
+pub fn LinkedRun.failed_on(r: LinkedRun, workflow: i64, branch: str) -> bool {
+    r.workflow == workflow && !r.of_pull && (r.branch ?? "") == branch && is_failure(r.conclusion)
+}
+
+/// What the owner is asked about: the last run that failed, with its jobs.
+pub fn stuck_workflow(repository: Repository, branch: Branch, workflow: WorkflowFile, streak: Streak, jobs: Vec<RunJob>, now_seconds: i64) -> Stuck {
+    let last = streak.failed[0]
+    let choices: Vec<Choice> = []
+    if last.conclusion != .Some("startup_failure") && now_seconds - last.created_at_seconds < RERUN_WITHIN { choices.push(.Rerun) }
+    if branch.has_issues { choices.push(.Report) }
+    choices.push(.Leave)
+    Stuck {
+        repository: repository.full_name()
+        number: workflow.id
+        kind: .Workflow
+        given_up: .None
+        version: streak.version()
+        title: "${workflow.path.replace(".github/workflows/", "")} (${branch.name})"
+        why: why_of_workflow(repository, last, streak.passed, failed_jobs(jobs))
+        choices
+        runs: [last.id]
+        waits_for_run: streak.runs_now
+    }
+}
+
+pub enum MainCi {
+    /// It did not fail, or an issue tells of it.
+    Fine
+    /// Nobody can say before the newest run is over.
+    Runs { version: str }
+    Failed { stuck: Stuck }
+}

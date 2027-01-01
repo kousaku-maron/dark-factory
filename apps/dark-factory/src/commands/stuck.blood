@@ -1,4 +1,4 @@
-/// The part of `job next` that asks the owner about what no station goes on with, and does what they answered. It runs in
+/// The part of `job next` that asks the owner about what is stuck, and does what they answered. It runs in
 /// the chat of a bot, which Orca needs for that. No agent reads an answer or decides anything here.
 namespace dark_factory
 
@@ -26,7 +26,11 @@ priv fn Home.steps_now(home: Home, box: BoxView, boxes: Vec<BoxView>, bot: Bot, 
             return []
         }
     }
-    steps_of(box, boxes, home.read_watch(box.name, repository), questions, now)
+    let steps: Vec<Step> = []
+    for topic in [Topic.Stations, .Main] {
+        for step in steps_of(box, boxes, topic, home.read_watch(box.name, topic, repository), questions, now) { steps.push(step.clone()) }
+    }
+    steps
 }
 
 /// Does the steps, and returns a line for each. The first one that fails ends it, because the next one would fail too.
@@ -76,32 +80,38 @@ priv fn Desk.save(d: Desk, question: Question) needs { std.sys.Fs } fails { std.
 /// Writes down before each call that it was tried. When this dies at any point, the next try finds the same item by its
 /// link and title, and does not ask again on one that has the question.
 priv fn Desk.ask(d: Desk, stuck: Stuck) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot, NoOrca } {
-    let is_issue = stuck.given_up.is_some()
-    let question = Question { number: stuck.number, is_issue, version: stuck.version.clone(), state: .Wanted, tried_at_seconds: seconds_of(std.sys.Clock.wall()), told_at_seconds: .None }
+    let question = Question { number: stuck.number, kind: stuck.kind, version: stuck.version.clone(), state: .Wanted, tried_at_seconds: seconds_of(std.sys.Clock.wall()), told_at_seconds: .None }
     d.save(question)?
     let item = item_for(d.home.questions_path(d.box.name), stuck.item_title())?
-    if reply_in(show_item(item)?.events, stuck.number, stuck.version, is_issue).is_none() { ask_on(item, stuck, "")? }
+    if reply_in(show_item(item)?.events, stuck.number, stuck.version, stuck.kind).is_none() { ask_on(item, stuck, "")? }
     question.state = .Open(item)
     question.tried_at_seconds = 0
     d.save(question)?
-    "- Asked on item $item about ${d.repository.full_name()}#${stuck.number}."
+    "- Asked on item $item about ${d.name_of(stuck.kind, stuck.number)}."
 }
 
+priv fn Desk.name_of(d: Desk, kind: Kind, number: i64) -> str { "${d.repository.full_name()}${if kind == .Workflow { " workflow " } else { "#" }}$number" }
+
+/// Writes on the item that the question may come again before it closes the item. When this dies before the last line, the
+/// next try sees that it was not the owner who closed it.
 priv fn Desk.end(d: Desk, question: Question, item: i64, reason: str, state: Asking) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot, NoOrca } {
     let tried = question.clone()
     tried.tried_at_seconds = seconds_of(std.sys.Clock.wall())
     d.save(tried)?
-    if show_item(item)?.is_open { close_item(item, reason)? }
+    let shown = show_item(item)?
+    if shown.is_open {
+        if state is .Over(_) && !says_below_question(shown.events, ENDS) { comment_on(item, ends_text(reason))? }
+        close_item(item, reason)?
+    }
     tried.state = state
     d.save(tried)?
-    "- Closed item $item about ${d.repository.full_name()}#${question.number}."
+    "- Closed item $item about ${d.name_of(question.kind, question.number)}."
 }
 
-/// What the owner says on the item now. Closing it leaves things as they are.
-priv fn said_on(item: i64, q: Question) -> Reply needs { std.sys.Process } fails { NoOrca } {
-    let shown = show_item(item)?
+/// What the owner says on the item. Closing it leaves things as they are.
+priv fn said_on(shown: Item, q: Question) -> Reply {
     if !shown.is_open { return .Chosen(.Leave) }
-    reply_in(shown.events, q.number, q.version, q.is_issue) ?? .Nothing
+    reply_in(shown.events, q.number, q.version, q.kind) ?? .Nothing
 }
 
 /// Does what the owner chose, when it is still stuck in the way that they were asked about. Reads their answer again right
@@ -111,14 +121,17 @@ priv fn Desk.answer(d: Desk, question: Question, item: i64) -> str needs { std.s
     tried.tried_at_seconds = seconds_of(std.sys.Clock.wall())
     d.save(tried)?
     let nothing = "- Nothing to do on item $item."
-    let .Chosen(choice) = said_on(item, question)? else { return nothing }
+    let shown = show_item(item)?
+    if says_below_question(shown.events, ENDS) { return d.end(question, item, ENDED_ABOVE, .Over(seconds_of(std.sys.Clock.wall())))? }
+    let .Chosen(choice) = said_on(shown, question) else { return nothing }
     if choice == .Leave { return d.end(question, item, LEFT, .Ended)? }
     let stuck = match d.still(question)? {
         .Yes(stuck) => stuck,
         .No => return d.end(question, item, WITHDRAWN, .Over(seconds_of(std.sys.Clock.wall())))?,
+        .CiRuns => return nothing,
         .NobodyKnows(silent) => return if question.told_at_seconds.is_some() { nothing } else { d.tell_it_waits(tried, item, choice, silent)? },
     }
-    if said_on(item, question)? != .Chosen(choice) || !stuck.choices.contains(choice) { return nothing }
+    if said_on(show_item(item)?, question) != .Chosen(choice) || !stuck.choices.contains(choice) { return nothing }
     let refused: Option<str> = try { d.act(stuck, choice)?; .None } catch {
         Refused { why } => .Some(why),
         e => fail e,
@@ -126,16 +139,18 @@ priv fn Desk.answer(d: Desk, question: Question, item: i64) -> str needs { std.s
     if refused is .Some(why) {
         tried.told_at_seconds = .None
         d.save(tried)?
-        ask_on(item, stuck, refused_text(choice, question.is_issue, why))?
+        ask_on(item, stuck, refused_text(choice, question.kind, why))?
         return "- GitHub refused it, and item $item says why."
     }
-    d.end(question, item, done_text(choice, question.is_issue), .Ended)?
+    // CI on the default branch may fail again, or the issue may close without a fix, and then nobody would know.
+    let state: Asking = if question.kind == .Workflow { .Over(seconds_of(std.sys.Clock.wall())) } else { .Ended }
+    d.end(question, item, done_text(choice, question.kind), state)?
 }
 
 /// Nothing failed, so the answer is done as soon as the stations answer, without the pause after a failure. When this dies
 /// before the last line, the next try sees on the item that the owner was told.
 priv fn Desk.tell_it_waits(d: Desk, question: Question, item: i64, choice: Choice, silent: Vec<Silent>) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, CouldNot, NoOrca } {
-    if !says_it_waits(show_item(item)?.events) { comment_on(item, waits_text(choice, question.is_issue, silent))? }
+    if !says_below_question(show_item(item)?.events, WAITS) { comment_on(item, waits_text(choice, question.kind, silent))? }
     d.save(Question { told_at_seconds: .Some(question.tried_at_seconds), tried_at_seconds: 0, ..question.clone() })?
     "- Item $item waits for ${std.text.join([s.station.name() for s in silent], ", ")}."
 }
@@ -144,7 +159,8 @@ priv fn Desk.act(d: Desk, stuck: Stuck, choice: Choice) needs { std.sys.Fs, std.
     match choice {
         .Rerun => for run in stuck.runs { rerun(d.repository, run)? },
         .Retry => if stuck.given_up is .Some(given_up) { retry(d.bots, given_up)? },
-        .Close => if stuck.given_up.is_some() { close_issue(d.repository, stuck.number)? } else { close_pull(d.repository, stuck.number)? },
+        .Report => open_issue(d.repository, stuck.issue_title(), stuck.issue_text())?,
+        .Close => if stuck.kind == .Issue { close_issue(d.repository, stuck.number)? } else { close_pull(d.repository, stuck.number)? },
         .Leave => {}
     }
 }
@@ -153,17 +169,20 @@ priv enum Still {
     Yes { stuck: Stuck }
     /// The question is about another state than the one now.
     No
+    /// A newer run of the workflow has to end first.
+    CiRuns
     /// These stations have to answer first.
     NobodyKnows { silent: Vec<Silent> }
 }
 
-/// Asks the newest answers of the stations, and then GitHub.
+/// Asks the newest answers of the stations, and then GitHub. CI on the default branch needs no station.
 priv fn Desk.still(d: Desk, question: Question) -> Still needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, NoAnswer } {
+    if question.kind == .Workflow { return d.still_red(question)? }
     let boxes = d.home.boxes(d.home.config_files()?, d.home.read_state()?)
     let .Some(box) = boxes.find { b => b.name == d.box.name } else { return .No }
     let silent = box.silent(boxes, seconds_of(std.sys.Clock.wall()))
     if !silent.is_empty() { return .NobodyKnows(silent) }
-    let found = if question.is_issue {
+    let found = if question.kind == .Issue {
         if !issue_is_open(d.repository, question.number)? { return .No }
         stuck_issues(box).find { s => s.number == question.number }
     } else {
@@ -172,4 +191,13 @@ priv fn Desk.still(d: Desk, question: Question) -> Still needs { std.sys.Fs, std
         pull.stuck(ci_of(d.repository, pull.sha)?, box, [])
     }
     if found is .Some(s) && s.version == question.version { .Yes(s.clone()) } else { .No }
+}
+
+priv fn Desk.still_red(d: Desk, question: Question) -> Still needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
+    let .Some(workflow) = workflows(d.repository)?.find { w => w.id == question.number } else { return .No }
+    match ask_main(d.repository, default_branch(d.repository)?, workflow, seconds_of(std.sys.Clock.wall()))? {
+        .Fine => .No,
+        .Runs(version) => if version == question.version { .CiRuns } else { .No },
+        .Failed(stuck) => if stuck.version != question.version { .No } else if stuck.waits_for_run { .CiRuns } else { .Yes(stuck.clone()) },
+    }
 }

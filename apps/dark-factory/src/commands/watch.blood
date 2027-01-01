@@ -1,4 +1,4 @@
-/// The part of the server that finds what no station goes on with and sees when the owner wrote on an item. It asks and
+/// The part of the server that finds what is stuck and sees when the owner wrote on an item. It asks and
 /// changes nothing: `job next` does, in the chat of the bot.
 namespace dark_factory
 
@@ -11,7 +11,9 @@ pub fn watch_boxes(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Proces
                 let boxes = home.boxes(home.config_files()?, home.read_state()?)
                 for box in boxes {
                     if box.name != file.name || box.paused { continue }
-                    if box.repository is .Some(repository) { watch_box(home, box, boxes, repository) }
+                    if box.repository is .Some(repository) {
+                        for topic in [Topic.Stations, .Main] { watch_topic(home, box, boxes, repository, topic) }
+                    }
                 }
             }
         } catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is stuck: $path: ${kind.message()}") }
@@ -20,19 +22,25 @@ pub fn watch_boxes(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Proces
 }
 
 /// A look that fails changes nothing. What it found before counts until it is too old.
-priv fn watch_box(home: Home, box: BoxView, boxes: Vec<BoxView>, repository: Repository) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn watch_topic(home: Home, box: BoxView, boxes: Vec<BoxView>, repository: Repository, topic: Topic) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     try {
-        let watch = home.read_watch(box.name, repository)
-        let questions = home.read_questions(box.name)?
+        let watch = home.read_watch(box.name, topic, repository)
+        let questions = [q.clone() for q in home.read_questions(box.name)? if q.kind.topic() == topic]
         let now = seconds_of(std.sys.Clock.wall())
         if now - watch.looked_at_seconds >= LOOK_EVERY {
-            watch = if !box.silent(boxes, now).is_empty() { watch.after_nothing(now) } else { look(watch, box, repository, questions, now)? }
-            home.write_watch(box.name, watch)?
+            watch = if topic == .Main {
+                look_at_main(watch, repository, questions, now)?
+            } else if !box.silent(boxes, now).is_empty() {
+                watch.after_nothing(now)
+            } else {
+                look(watch, box, repository, questions, now)?
+            }
+            home.write_watch(box.name, topic, watch)?
         }
         let answered = answered_on(questions, watch.answered)
         if answered != watch.answered {
             watch.answered = answered
-            home.write_watch(box.name, watch)?
+            home.write_watch(box.name, topic, watch)?
         }
     } catch {
         NoAnswer { why } => std.sys.Stdio.eprintln("dark-factory: what is stuck in ${box.name}: $why"),
@@ -63,9 +71,10 @@ priv fn answered_on(questions: Vec<Question>, before: Vec<Answered>) -> Vec<Answ
         let .Open(number) = q.state else { continue }
         try {
             let item = show_item(number)?
-            if !item.is_open {
+            // One that dark-factory ended only has to be closed and written down.
+            if !item.is_open || says_below_question(item.events, ENDS) {
                 answered.push(Answered { item: number, choice: .Leave })
-            } else if reply_in(item.events, q.number, q.version, q.is_issue) is .Some(.Chosen(choice)) {
+            } else if reply_in(item.events, q.number, q.version, q.kind) is .Some(.Chosen(choice)) {
                 answered.push(Answered { item: number, choice })
             }
         } catch {

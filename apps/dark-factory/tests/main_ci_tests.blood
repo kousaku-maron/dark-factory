@@ -1,0 +1,68 @@
+namespace dark_factory
+
+priv fn a_run(id: i64, conclusion: str) -> BranchRun {
+    BranchRun {
+        id
+        sha: "1e85841"
+        status: if conclusion.is_empty() { "in_progress" } else { "completed" }
+        conclusion: if conclusion.is_empty() { .None } else { .Some(conclusion.clone()) }
+        created_at: "2026-01-01T10:00:00Z"
+        created_at_seconds: AT_NOON - 7200
+    }
+}
+
+priv fn a_job(conclusion: str, runner: i64) -> RunJob { RunJob { name: "test", conclusion: .Some(conclusion.clone()), runner } }
+
+priv fn red() -> Stuck {
+    let workflow = WorkflowFile { id: 900, path: ".github/workflows/check.yml" }
+    let streak = Streak.of([a_run(2, "failure"), a_run(1, "success")])
+    stuck_workflow(Repository { owner: "OWNER", name: "my-app" }, Branch { name: "main", has_issues: true }, workflow, streak, [a_job("failure", 5)], AT_NOON)
+}
+
+priv fn red_for(seconds: i64, stuck: Stuck) -> Watch {
+    Watch { looked_at_seconds: AT_NOON, watched: [Watched { stuck: stuck.clone(), quiet_seconds: seconds }], ..Watch.new(Repository { owner: "OWNER", name: "my-app" }) }
+}
+
+priv fn main_steps(box: BoxView, watch: Watch, questions: Vec<Question>) -> Vec<str> {
+    [match step { .Ask(s) => "ask ${s.number}", .Read { item, .. } => "read $item", .Withdraw { item, .. } => "withdraw $item" } for step in steps_of(box, [box.clone()], .Main, watch, questions, AT_NOON)]
+}
+
+test "the same failure goes on until a run passes, whatever was skipped or cancelled since" {
+    let streak = Streak.of([a_run(6, "cancelled"), a_run(5, "failure"), a_run(4, "skipped"), a_run(3, "timed_out"), a_run(2, "success"), a_run(1, "failure")])
+    assert [r.id for r in streak.failed] == [5, 3] && !streak.runs_now && streak.version() == "after 2"
+    assert Streak.of([a_run(7, "failure"), a_run(2, "success")]).version() == streak.version()
+    assert Streak.of([a_run(3, "success"), a_run(2, "failure")]).failed.is_empty()
+    assert Streak.of([a_run(3, ""), a_run(2, "failure")]).runs_now && !Streak.of([a_run(3, "failure"), a_run(2, "")]).runs_now
+}
+
+test "the last runs that failed and passed fill in what is behind the newest ones" {
+    let newest: Vec<BranchRun> = [a_run(9, "skipped"), a_run(8, "failure")]
+    let all = with_older(with_older(newest, [a_run(8, "failure"), a_run(5, "failure"), a_run(2, "failure")]), [a_run(4, "success")])
+    assert [r.id for r in all] == [9, 8, 5, 4, 2]
+    assert [r.id for r in Streak.of(all).failed] == [8, 5]
+}
+
+test "a run whose every bad job never got a runner did not fail" {
+    assert only_lacked_runners([a_job("success", 4), a_job("cancelled", 0), a_job("skipped", 0)])
+    assert !only_lacked_runners([a_job("cancelled", 0), a_job("failure", 5)]) && !only_lacked_runners([a_job("cancelled", 5)])
+    assert !only_lacked_runners([])
+}
+
+test "red CI is asked about without the stations, and a pull request of the same number is another thing" {
+    assert red().choices == [.Rerun, .Report, .Leave] && red().title == "check.yml (main)"
+    let silent = box_with([tell()])
+    assert main_steps(silent, red_for(3600, red()), []) == ["ask 900"] && main_steps(silent, red_for(3599, red()), []).is_empty()
+    assert main_steps(silent, red_for(3600, Stuck { waits_for_run: true, ..red() }), []).is_empty()
+    let left = Question { number: 900, kind: .Workflow, version: red().version, state: .Ended, tried_at_seconds: 0, told_at_seconds: .None }
+    assert main_steps(silent, red_for(3600, red()), [left.clone()]).is_empty()
+    assert main_steps(silent, red_for(3600, red()), [Question { kind: .Pull, ..left.clone() }]) == ["ask 900"]
+    assert with_question([left.clone()], Question { kind: .Pull, ..left.clone() }).len() == 2
+}
+
+test "an answer about red CI waits for a newer run, and leaving it does not" {
+    let open: Vec<Question> = [Question { number: 900, kind: .Workflow, version: red().version, state: .Open(3), tried_at_seconds: 0, told_at_seconds: .None }]
+    for (choice, waits_for_run, is_read) in [(Choice.Report, false, true), (.Report, true, false), (.Leave, true, true)] {
+        let watch = Watch { answered: [Answered { item: 3, choice }], ..red_for(0, Stuck { waits_for_run, ..red() }) }
+        assert (main_steps(box_with([]), watch, open) == ["read 3"]) == is_read
+    }
+}

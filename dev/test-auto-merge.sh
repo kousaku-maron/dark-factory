@@ -162,6 +162,7 @@ FREE="$(f modified README.md; f modified README.ja.md; f modified AGENTS.md; f m
   f modified apps/bot-network/scripts/webhook-input.ts
   f modified orca/automations/harvest/README.md; f modified orca/automations/harvest/config.example.yaml
   f added orca/automations/crazy-diamond/tests/test-new.py; f added orca/lib/tests/test_notion_codex.py
+  f modified apps/dark-factory/src/main.blood; f modified apps/dark-factory/install.sh
   f removed dev/test-old.sh; f renamed plugins/mstack/b.mjs plugins/mstack/a.mjs; f changed dev/select-tests.sh)"
 held on "a pull request of 1000 files with no held file" "$(i=0; while [ "$i" -lt 970 ]; do f added "plugins/mstack/gen/$i.md"; i=$((i + 1)); done; printf '%s\n' "$FREE")"
 held on "agent rules, checks, dependencies, plugins, bots and their skills, and the Markdown and tests of the framework and the relay" "$FREE"
@@ -179,7 +180,7 @@ $3"
   want=$(printf '%s\n' "$3" | awk -F'\t' -v g="$1" -v only="${4:-}" 'NF {
     for (i = 2; i <= NF; i++) if (only == "" || $i == only) print g ": " $1 " " $i }')
   missing=$(printf '%s\n' "$want" | while IFS= read -r line; do grep -qxF "$line" <<< "$OUT" || echo "$line"; done)
-  extra=$(printf '%s\n' "$OUT" | grep -E '^(hook|mark|leak|deploy|github): ' | grep -vxF "$want" || true)
+  extra=$(printf '%s\n' "$OUT" | grep -E '^(hook|mark|leak|deploy|release|github): ' | grep -vxF "$want" || true)
   if [ -n "$missing" ] || [ -n "$extra" ]; then GOT="notice missing [$missing] extra [$extra]"; fi
   report off "held list ($1): $2"
 }
@@ -208,6 +209,7 @@ hold deploy "the relay's code moved into its tests" "$(f renamed apps/bot-networ
 hold deploy "the relay's code moved into its images" "$(f renamed apps/bot-network/assets/relay.ts apps/bot-network/src/relay.ts)" apps/bot-network/src/relay.ts
 hold deploy "a file moved out of the relay" "$(f renamed dev/relay.ts apps/bot-network/src/relay.ts)" apps/bot-network/src/relay.ts
 hold deploy "the workflow that deploys the relay" "$(f modified .github/workflows/deploy-bot-network.yml)"
+hold release "the version of dark-factory" "$(f modified apps/dark-factory/VERSION)"
 hold github "a workflow" "$(f modified .github/workflows/check.yml)"
 hold github "the ruleset" "$(f modified .github/rulesets/main.json)"
 hold github "the gate itself" "$(f modified .github/scripts/auto-merge-gate.sh)"

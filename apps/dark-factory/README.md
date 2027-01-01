@@ -6,38 +6,46 @@
 
 **A new box is paused.** It then only shows which jobs there are and in which order it would start them. The [Automations](../../orca/README.md) run as before until you [switch over](#switch-a-box-over). [sticky-fingers](../../orca/automations/sticky-fingers/README.md) has none of its own, so it works only in a box that is not paused.
 
-## Set it up
+## Install it
 
 You need:
 
-- Linux or WSL2 with systemd. On WSL2, `/etc/wsl.conf` needs `systemd=true` under `[boot]`. macOS does not work yet.
-- [`gh`](https://cli.github.com/), logged in with `gh auth login`. A login that exists only as `GH_TOKEN` in your shell does not reach the server.
-- The version of [Blood](https://github.com/anomalyco/blood) that [`package.blood`](./package.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer.
+- Linux or WSL2 on x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12. macOS does not work yet.
+- [`gh`](https://cli.github.com/), logged in with `gh auth login`.
+- `python3`, `git`, and `orca`, which the [Automations](../../orca/README.md) need too.
 
-1. From a clone of this repository, build the command and start the server:
+1. Install the command:
 
    ```bash
-   ./apps/dark-factory/setup.sh
+   curl -fsSL https://github.com/kousaku-maron/dark-factory/releases/latest/download/install.sh | sh
    ```
 
-   The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
+   This only puts the command in place. It starts no server and registers nothing, and you can run it again at any time. When `~/.local/bin` is not in your `PATH`, it shows the line to add. To install a certain version, end the line with `| sh -s 0.0.1`.
 
 2. Register a repository, and name the bot that is in charge of it. The ID is `bot:` and then the `id` in `~/.orca/bots/<name>/bot.json`:
 
    ```bash
-   ~/.dark-factory/bin/dark-factory factory add OWNER/my-app --bot bot:abc
+   dark-factory factory add OWNER/my-app --bot bot:abc
    ```
 
-3. After a minute, look at it:
+3. Start the server. It runs in this terminal until you press Ctrl+C:
 
    ```bash
-   ~/.dark-factory/bin/dark-factory status
+   dark-factory serve
    ```
+
+4. In another terminal, look at it:
+
+   ```bash
+   dark-factory status
+   ```
+
+To let the server start with the PC, [register it with systemd](#start-the-server-with-the-pc).
 
 This is what a box looks like after somebody added a station and misspelled it. The path is shortened here:
 
 ```text
-Server: last ran at 2026-12-31 19:37:32, 3 s ago
+Server: version 0.0.1, last ran at 2026-12-31 19:37:32, 3 s ago
 
 my-app
   repository     OWNER/my-app (can be read)
@@ -51,7 +59,56 @@ Problems:
   Fix: write it right and save the file. Until then the server goes on with the last right config.
 ```
 
-Run `setup.sh` again after you pull a change, or whenever something is missing. It puts everything back in place and restarts the server.
+## Update it
+
+```bash
+dark-factory update
+```
+
+This changes to the newest version on [GitHub Releases](https://github.com/kousaku-maron/dark-factory/releases). When a new one gives you trouble, name the one before, as in `dark-factory update 0.0.1`. No old version stays on the PC, so this downloads it again. **While the version is 0.0.x, each new version can break what worked before**, also the settings of a box. You do not need to pause a box first: it stays as it was, and the jobs that a bot has already taken go on. A server under `serve --supervise` changes to the new version by itself, and `status` then shows that version. One that you started by hand goes on with the old version, and `update` tells you to start it again.
+
+**When something goes wrong, the old version stays in place and goes on**, and `update` says why: the download failed, the checksum is wrong, the new version does not run on this PC, or it cannot read the settings of a box. The last one also happens while a `config.yaml` has a mistake, so write that right first.
+
+## Start the server with the PC
+
+`serve --supervise` is for a service manager. It starts the server again when it dies, and waits longer each time when it dies again soon. After 6 times within 15 minutes it gives up and ends, and `status` says why.
+
+With systemd:
+
+1. On WSL2, write `systemd=true` under `[boot]` in `/etc/wsl.conf`, and run `wsl --shutdown` in Windows.
+
+2. Write the service. Run this in a terminal where `gh`, `git`, `python3`, and `orca` work, because the server finds them on the `PATH` of that terminal:
+
+   ```bash
+   mkdir -p ~/.config/systemd/user
+   cat > ~/.config/systemd/user/dark-factory.service <<UNIT
+   [Unit]
+   Description=dark-factory
+
+   [Service]
+   ExecStart=%h/.dark-factory/bin/dark-factory serve --supervise
+   Environment="PATH=$PATH"
+   Restart=on-failure
+
+   [Install]
+   WantedBy=default.target
+   UNIT
+   ```
+
+3. Start it now and from now on, and let your services start before you log in:
+
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user enable --now dark-factory
+   loginctl enable-linger
+   ```
+
+- When you later install one of these commands somewhere else, do steps 2 and 3 again, and then `systemctl --user restart dark-factory`.
+- When `loginctl` refuses, run `sudo loginctl enable-linger "$USER"`.
+- A login of `gh` that exists only as `GH_TOKEN` in your shell does not reach this server.
+- The log is in `journalctl --user -u dark-factory`.
+- After the server gave up, start it with `systemctl --user restart dark-factory`.
+- On WSL2 it starts with the Linux distribution, which Windows starts only when something uses it.
 
 ## Commands
 
@@ -59,14 +116,17 @@ Run `setup.sh` again after you pull a change, or whenever something is missing. 
 |---|---|
 | `factory add <OWNER/REPO> --bot <ID>` | Creates the box, named after the repository, with all five stations. It never overwrites a box |
 | `factory remove <name>` | Deletes the folder of the box, with its settings |
-| `status [name]` | Shows when the server last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
+| `status [name]` | Shows the version of the server and when it last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
 | `resume <name>` | Lets the box hand out jobs |
 | `pause <name>` | Stops that. Jobs that a bot already has go on |
-| `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). It also [asks you about what is stuck](#what-no-station-goes-on-with) and does what you answer. With `--peek` it only looks and changes nothing |
-| `setup` | Installs the running program, registers the service, and starts it. `setup.sh` builds the program and then calls this |
-| `serve` | The server. systemd runs it, not you |
+| `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). It also asks you about [what is stuck](#what-no-station-goes-on-with) and about [CI that stays red](#ci-that-stays-red-on-the-default-branch), and does what you answer. With `--peek` it only looks and changes nothing |
+| `serve` | Runs the server in this terminal. Ctrl+C stops it. It does not start when another one runs already |
+| `serve --supervise` | The same for systemd and the like: starts the server again when it dies, and changes to the new version after an update |
+| `update [version]` | Changes to the newest version, or to the one you name |
+| `version` | Shows the installed version |
+| `check` | Says which settings of a box cannot be read. `update` asks the new version this before it replaces the old one |
 
-The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation.
+The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `serve` exits with 3 when another server runs already.
 
 ## The settings of a box
 
@@ -132,13 +192,13 @@ Problems:
 
 The time is since when the job is in this state. Jobs that ended are not in the list.
 
-The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan` in the home of the bot in charge, `~/.orca/bots/<name>/`, which it finds by the `id` in `bot.json`. When several boxes have the same station of the same bot, it asks once, and the answer goes to all of them. While all these boxes are paused, it adds `--look`, and then the station writes nothing.
+The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan` in the home of the bot in charge, `~/.orca/bots/<name>/`, which it finds by the `id` in `bot.json`. When several boxes have the same station of the same bot, it asks once, and the answer goes to all of them. Each box lists the jobs of its own repository. A job to tell you something about no pull request and no issue, as when the station stopped, is in all of them, whichever repository it names, and goes out once, through a box that is not paused. While all these boxes are paused, it adds `--look`, and then the station writes nothing.
 
 **When a station fails, `status` shows its reason, and none of its jobs start until it answers again.** The other stations go on.
 
 ### How often and how long
 
-The server asks the stations side by side and saves each answer at once, so a slow one holds up no other. It never asks a station of a bot again before the last question has ended. For boxes that share a station of a bot, the shortest `every` and the longest `timeout` that they set count. After a start it asks every station at once. A station whose `timeout` you made longer does not wait for its `every` either: the server asks it within seconds, or once the last question has ended.
+The server asks the stations side by side and saves each answer at once, so a slow one holds up no other. It never asks a station of a bot again before the last question has ended, unless the server itself was started again in between. Then the first answer can take as long as the old question still runs. For boxes that share a station of a bot, the shortest `every` and the longest `timeout` that they set count. After a start it asks every station at once. A station whose `timeout` you made longer does not wait for its `every` either: the server asks it within seconds, or once the last question has ended.
 
 **When a station does not answer within its `timeout`, you get an Orca item that needs you, with a longer `timeout` to set.** The bot in charge writes it, because `job next` hands it that message, also when no job may start. You hear of the same `timeout` once. You hear of it again when a new `timeout` is too short too, or when the station was in time for a day in between. A paused box sends no message, and `status` shows the problem in any case. When you set a longer `timeout` before the bot gets the message, you do not hear of the short one.
 
@@ -180,16 +240,38 @@ You are not asked about a pull request that waits for its turn, is at work, or w
 
 It does not ask twice about the same state, also after you chose to leave it or closed the item. It asks again after a new commit, a new CI run that fails or is cancelled, a reopening, or when the station gives the issue up again. When it closed the item without doing anything and the same state is back, it asks after another hour.
 
-The server looks every 5 minutes. The hour counts only while every station of the box has answered in time and none has to tell its bot about a stop, because nobody can say otherwise what has no station. A paused box asks nothing and does nothing.
+The server looks every 5 minutes. The hour counts only while every station of the box has answered in time and none has to tell its bot about a stop, also one that names another repository, because nobody can say otherwise what has no station. A paused box asks nothing and does nothing.
 
 A station names what it gave up in `stuck` of its `scan`, with a `version` that changes when it gives the same thing up again, and takes it up again with `jobs.py retry <id>`. One without these two gives nothing up.
+
+## CI that stays red on the default branch
+
+CI on the default branch can fail without an open issue that says so, as when the job that opens it failed, or somebody closed it without a fix. **When that lasts for an hour, `dark-factory` asks you once, on an Orca item for each workflow.** It asks and acts [in the same way as above](#what-no-station-goes-on-with): through the same bot, only on the exact words of a choice, and after it looked at GitHub again. It needs no station for this, so one that has stopped holds up neither the question nor your answer.
+
+| You can choose | When it is offered | What `job next` does |
+|---|---|---|
+| Run the CI again | The run is less than 30 days old, and its workflow could start | Starts the newest failed run again |
+| Open an issue | The repository has issues | Opens one as the user of `gh`, assigned to them, with the failed jobs and a link to the run. An aerosmith that [takes the issues](../../orca/automations/aerosmith/README.md#take-issues-from-github) of `@me` starts to fix it |
+| Leave it | Always | Nothing |
+
+**A workflow is red when its newest run on the default branch that is over has failed.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run whose bad jobs all never got a runner did not fail. While a newer run is not over, you are not asked and your answer waits, but the hour goes on.
+
+You are not asked when an open issue already tells of it. It has to have changed since CI began to fail, and to be one of these:
+
+- An issue by a bot account that links a failed run of the same workflow on the default branch, also one from before CI last passed.
+- An issue by a bot account that links no run at all. Nothing shows that it is about something else, so an issue that a bot changes all the time, such as a dashboard, stops these questions.
+- An issue by somebody who may write to the repository, or by `dark-factory`, that links a failed run since CI last passed.
+
+Everything until the next run that passes is the same failure, also when more commits fail. When you leave it, you are asked again only after CI passed and failed anew. When you chose to run it again or to open an issue, and it is red without an issue an hour later, you are asked again. When CI passes or an issue is there, the item closes by itself.
+
+`dark-factory` knows nothing about the names of workflows or the titles of issues, and the workflows need to know nothing about it.
 
 ## Switch a box over
 
 1. Look at `status` for a while. The box is paused, so its order is only what it would do.
 2. Turn off the Automations of the stations, so that no job starts twice.
 3. Give each bot of the box one Automation that asks for work: its precheck is `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek`, and its agent runs the same command without `--peek` and does what it prints.
-4. Run `~/.dark-factory/bin/dark-factory resume <name>`.
+4. Run `dark-factory resume <name>`.
 
 To go back, run `pause <name>`, wait as long as the longest `timeout` of its stations, which is 5 minutes when you set none, and then turn the Automations of the stations on again. A look at the stations that began before the pause can still write their records until it ends.
 
@@ -197,35 +279,49 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 
 | Path | Who writes it |
 |---|---|
-| `~/.dark-factory/bin/dark-factory` | `setup` |
+| `~/.dark-factory/versions/<version>/` | `install.sh` and `update`: everything that belongs to the installed version. It deletes the one before |
+| `~/.dark-factory/bin/dark-factory` | `install.sh` and `update`: a link to the command in that version |
+| `~/.local/bin/dark-factory` | `install.sh` and `update`: a link to the one above |
 | `~/.dark-factory/factories/<name>/config.yaml` | You |
-| `~/.dark-factory/state.json` | The server, after each answer: when it last ran, the last right settings of each box, and whether it could read the repository |
+| `~/.dark-factory/state.json` | The server, after each answer: its version, when it last ran, the last right settings of each box, and whether it could read the repository |
 | `~/.dark-factory/factories/<name>/jobs.json` | The server, each time a station answers or fails to: what it said. `job next`: that the bot was told of a late station |
 | `~/.dark-factory/factories/<name>/stuck.json` | The server: what [no station goes on with](#what-no-station-goes-on-with), for how long, and which items you answered |
-| `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about that, and on which item |
+| `~/.dark-factory/factories/<name>/main_ci.json` | The server: the same for [CI that stays red](#ci-that-stays-red-on-the-default-branch) |
+| `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about these two, and on which item |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
 | `~/.dark-factory/handed.json` | `job next` and the server: the jobs that went out and do not show at their station yet |
 | `/tmp/dark-factory-gate-<user ID>/worker-turn` | The line for workers, which `machine_gate.py` uses too |
-| `~/.config/systemd/user/dark-factory.service` | `setup` |
+| `~/.dark-factory/server.json`, `gave-up.json`, and the lock files | The server: which one runs, and why `serve --supervise` gave up |
+| `~/.config/systemd/user/dark-factory.service` | You, when you want it |
 
-- The server keeps in memory only when it asked which station, and asks them all after a start, so you can stop it at any time. systemd starts it again when it dies.
-- It opens no port. The server only reads from GitHub, through `gh`, and from Orca. `job next` closes a pull request or an issue, or runs CI again, only when you [chose that](#what-no-station-goes-on-with). In the homes of the bots, only the `jobs.py` of the stations writes.
-- The server finds `python3`, `gh`, `git`, and `orca` on the `PATH` that you had when you ran `setup`.
-- `setup` turns on [lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) for your user, so that the server starts with the PC and not when you log in. On WSL2, it starts with the Linux distribution, which Windows starts only when something uses it.
-- The log is in `journalctl --user -u dark-factory`.
+- The server keeps in memory only when it asked which station, and asks them all after a start, so you can stop it at any time.
+- It opens no port. The server only reads from GitHub, through `gh`, and from Orca. `job next` closes a pull request or an issue, opens an issue, or runs CI again, only when you [chose](#what-no-station-goes-on-with) [that](#ci-that-stays-red-on-the-default-branch). In the homes of the bots, only the `jobs.py` of the stations writes.
 
-To remove it all, run `systemctl --user disable --now dark-factory`, then delete `~/.config/systemd/user/dark-factory.service` and `~/.dark-factory`. That deletes the settings of every box.
+To remove it all, stop the server. If you registered it, run `systemctl --user disable --now dark-factory` and delete `~/.config/systemd/user/dark-factory.service`. Then delete `~/.local/bin/dark-factory` and `~/.dark-factory`. That deletes the settings of every box.
 
 ## Development
 
-The code is in [Blood](https://github.com/anomalyco/blood): `src/core/` decides and touches no file, command, or clock, `src/outside/` talks to files, the homes of the bots, `gh`, `orca`, and systemd, and `src/commands/` has the commands.
+The code is in [Blood](https://github.com/anomalyco/blood): `src/core/` decides and touches no file, command, or clock, `src/outside/` talks to files, the homes of the bots, `gh`, and `orca`, and `src/commands/` has the commands.
+
+You need the version of Blood that [`package.blood`](./package.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer. The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
 
 ```bash
-./apps/dark-factory/tests/test-dark-factory.sh
-./apps/dark-factory/tests/test-stuck.sh   # finds what is stuck, asks, and does what the owner answers
+./apps/dark-factory/setup.sh                     # builds this clone and installs it as a version of its own
+./apps/dark-factory/tests/test-install.sh        # install.sh, with a stand-in for the program
+./apps/dark-factory/tests/test-server.sh         # serve, serve --supervise, and update
+./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
+./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
 ```
 
-The tests use a temporary home and stand-ins for `gh`, `orca`, systemd, and the stations. Without Blood, as in CI, they check what they can, say `SKIPPED`, and pass.
+`setup.sh` is only for this. It puts the command in the same place as `install.sh` does, with a version such as `0.0.1-dev+1a2b3c4` that names the commit. `dark-factory update` changes back to the newest release.
 
-`DARK_FACTORY_HOME` names another folder than `~/.dark-factory`, and `DARK_FACTORY_SERVICE` another service than `dark-factory`. Set both to try a change on a PC where the real server runs. `setup` then registers a second service, so remove it afterwards.
+The tests use a temporary home and stand-ins for `gh`, `orca`, and the stations. `test-stuck.sh` also needs `jq`. Without Blood, as in the tests of every pull request, they check what they can, say `SKIPPED`, and pass. [`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) runs them with Blood when a pull request changes this folder.
+
+`DARK_FACTORY_HOME` names another folder than `~/.dark-factory`. Set it to try a change on a PC where the real server runs. `install.sh` then makes no link in `~/.local/bin`. `DARK_FACTORY_RELEASES` names another place than GitHub Releases for `install.sh` and `update`, such as `file:///tmp/releases`. It needs the same folders, `latest/download/` and `download/v<version>/`.
+
+### Release a version
+
+The file [`VERSION`](./VERSION) is the only place that says the version. For now only its last number goes up, by one for each release.
+
+To release what is in `main`, merge a pull request that raises `VERSION`. The workflow then builds it with [`build.sh`](./build.sh) and makes the tag and the release, such as `v0.0.2`, with a list of the pull requests since the one before. Other changes release nothing. A pull request that lowers the version fails in CI, and a version that is released already is never replaced: the workflow fails.

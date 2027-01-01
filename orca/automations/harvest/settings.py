@@ -8,7 +8,11 @@ CAUSE_LABELS = {
     harvest.OWNER_CHANGED: "ステータス修正: 本人変更",
     harvest.OTHER_CHANGED: "ステータス修正: 他者変更",
 }
-ACTION_LABELS = {harvest.NOTIFY: "通知 (notify)", harvest.IGNORE: "無視 (ignore)"}
+ACTION_LABELS = {
+    harvest.NOTIFY: "通知 (notify)",
+    harvest.AI_ONLY: "AI が探すだけ (ai_only)",
+    harvest.IGNORE: "無視 (ignore)",
+}
 KIND_LABELS = {
     "ticket_missing": "通知: チケット未作成",
     "merged_without_ticket": "通知: チケットなしでマージ",
@@ -22,8 +26,51 @@ KIND_LABELS = {
     "link_conflict": "通知: リンク競合",
 }
 
-SETTINGS = AutomationSettingsSpec(
-    fields=(
+ADAPTER_FIELD = SettingFieldSpec(
+    key="tracker.adapter",
+    label="チケットの置き場所",
+    group="tracker",
+    field_type="enum",
+    default=harvest.NOTION,
+    options=tuple(harvest.BUNDLED_ADAPTERS),
+    option_labels={harvest.NOTION: "Notion (notion-codex)", harvest.GITHUB_ISSUES: "GitHub issue (github-issues)"},
+    option_descriptions={
+        harvest.NOTION: "Notion のビューの行をチケットとして読み書きする。先に設定ファイルの tracker へ codex・scope などを書いておく",
+        harvest.GITHUB_ISSUES: "repositories の issues に合う issue をチケットとして読み書きする。設定ファイルの status_map・"
+                               "untracked_statuses・ignored_setters はコメントになる",
+    },
+    extra_pattern=r".*/.*",
+    comments_out={harvest.GITHUB_ISSUES: ("status_map", "untracked_statuses", "ignored_setters")},
+)
+
+NOTION_FIELDS = (
+    SettingFieldSpec(
+        key="tracker.scope.view_url",
+        label="Notion View URL",
+        group="tracker",
+        field_type="string",
+        default="",
+        required=True,
+    ),
+    SettingFieldSpec(
+        key="tracker.url_properties",
+        label="URL プロパティ",
+        group="tracker",
+        field_type="string_list",
+        default=(),
+    ),
+)
+
+
+def adapter_of(data):
+    tracker = data.get("tracker")
+    return (tracker.get("adapter") if isinstance(tracker, dict) else None) or harvest.NOTION
+
+
+def fields_of(adapter):
+    on_issues = adapter == harvest.GITHUB_ISSUES
+    return (
+        ADAPTER_FIELD,
         *(
             SettingFieldSpec(
                 key=f"fix_status.{cause}",
@@ -42,11 +89,11 @@ SETTINGS = AutomationSettingsSpec(
                 label=KIND_LABELS[kind],
                 group="actions",
                 field_type="enum",
-                default=default_action,
-                options=harvest.ACTIONS,
+                default=harvest.default_action(kind, adapter),
+                options=harvest.actions_of(kind),
                 option_labels=ACTION_LABELS,
             )
-            for kind, (_, default_action) in harvest.KINDS.items()
+            for kind in harvest.KINDS if not (on_issues and kind == "issue_left_open")
         ),
         SettingFieldSpec(key="follow_parent_pr", label="親 PR に追従", group="general", field_type="bool", default=True),
         SettingFieldSpec(
@@ -88,21 +135,7 @@ SETTINGS = AutomationSettingsSpec(
             default="",
             pattern=r"^\d{4}-\d{2}-\d{2}$",
         ),
-        SettingFieldSpec(
-            key="tracker.scope.view_url",
-            label="Notion View URL",
-            group="tracker",
-            field_type="string",
-            default="",
-            required=True,
-        ),
-        SettingFieldSpec(
-            key="tracker.url_properties",
-            label="URL プロパティ",
-            group="tracker",
-            field_type="string_list",
-            default=(),
-        ),
+        *(() if on_issues else NOTION_FIELDS),
         SettingFieldSpec(
             key="state_dir",
             label="状態ディレクトリ",
@@ -110,6 +143,11 @@ SETTINGS = AutomationSettingsSpec(
             field_type="string",
             default=harvest.DEFAULT_STATE_DIR,
         ),
-    ),
+    )
+
+
+SETTINGS = AutomationSettingsSpec(
+    fields=fields_of(harvest.NOTION),
+    fields_for=lambda data: fields_of(adapter_of(data)),
     read_config=reader(harvest.parse_config, harvest.ConfigError),
 )

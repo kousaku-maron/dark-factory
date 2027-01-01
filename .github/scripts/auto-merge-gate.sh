@@ -64,6 +64,8 @@ DEPENDABOT="dependabot[bot]"
 #   The pass lines are the files that neither the deployed code nor the deploy
 #   reads. NOT_DEPLOYED in deploy.ts is the same list. A new file is held, since
 #   one such as .npmrc or .env changes a deploy by being there.
+# - release: a merge to main releases dark-factory when it changes this file
+#   (release-dark-factory.yml). No other file of it releases anything.
 # - github: the gate itself, CI, and the ruleset.
 HELD="
 pass	apps/pstack-out-of-tree/tests/*
@@ -90,6 +92,7 @@ pass	apps/bot-network/scripts/webhook-input.ts
 pass	apps/bot-network/tsconfig.node.json
 deploy	apps/bot-network/*
 deploy	.github/workflows/deploy-bot-network.yml
+release	apps/dark-factory/VERSION
 github	.github/*
 "
 

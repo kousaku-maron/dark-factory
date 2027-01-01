@@ -3,10 +3,11 @@ set -euo pipefail
 
 # Opens an issue when the tests fail on main, and another when GitHub has had no
 # macOS runner for them, for the main-alert job in .github/workflows/check.yml.
-# Their titles tell the two apart, because only the first asks for a fix. It
-# never closes an issue.
+# Their titles tell the two apart, because only the first asks for a fix. Opens
+# one for each other workflow that fails on main, for
+# .github/workflows/main-alert.yml. It never closes an issue.
 #
-# RESULTS holds one "<job>=<result>" word per job main-alert needs.
+# For the tests, RESULTS holds one "<job>=<result>" word per job main-alert needs.
 # - Every result is success: does nothing.
 # - Any other result: opens the issue FAILED_TITLE, or comments on the one
 #   already open.
@@ -18,21 +19,34 @@ set -euo pipefail
 # Only a run of main's current head counts: pushes run side by side, and a
 # failure of an older run that finishes later may be fixed on main by now.
 #
+# For another workflow, WORKFLOW is its name, and the run at RUN_URL did not
+# pass. It opens the issue "The <WORKFLOW> workflow fails on main", or comments on
+# the one already open, with only the names and results of the jobs that did not
+# pass, because one of them looks for secrets. Every failed run counts, also when
+# main has moved on: no run may follow for main's head, and a secret scan that
+# passes says nothing about the commits of an earlier push.
+#
 # github-actions[bot] opens at most ISSUES_PER_HOUR issues in an hour and
-# ISSUES_PER_DAY in 24 hours. Every issue it opened counts, whatever its title,
-# closed ones included. At a limit, the script comments on the newest of them
-# instead of opening one, once for each limit and title. check.yml fills both
-# from the repository variables CI_ISSUES_PER_HOUR and CI_ISSUES_PER_DAY, empty
-# when not set.
+# ISSUES_PER_DAY in 24 hours through this script. Every one counts, whatever its
+# title, closed ones included, and no issue that another script opened. At a
+# limit, the script comments on the newest of them instead of opening one. For the
+# tests it does so once for each limit and title. For another workflow it does so
+# for each failed run, because a later run may say nothing about its commits. The
+# workflows fill both from the repository variables CI_ISSUES_PER_HOUR and
+# CI_ISSUES_PER_DAY, empty when not set.
 #
 # The shards come from the jobs of RUN_URL's run and of main's earlier runs. A
 # read that fails fails the script.
 #
 #   REPO=o/r RESULTS="test-ubuntu=failure test-macos=success" RUN_URL=<url>/<run id> SHA=<sha> .github/scripts/main-alert.sh
+#   REPO=o/r WORKFLOW=security RUN_URL=<url>/actions/runs/<run id>/attempts/<n> SHA=<sha> .github/scripts/main-alert.sh
 
-: "${REPO:?}" "${RESULTS:?}" "${RUN_URL:?}" "${SHA:?}"
+WORKFLOW="${WORKFLOW:-}"
+: "${REPO:?}" "${RUN_URL:?}" "${SHA:?}"
+[[ -n "$WORKFLOW" ]] || : "${RESULTS:?}"
 FAILED_TITLE="Tests fail on main"
 NO_RUNNER_TITLE="No macOS runner for the tests on main"
+ALERT_MARKER="<!-- main-alert -->" # in the text of every issue it opens
 MACOS_DAYS=3
 HISTORY=100
 ISSUES_PER_HOUR="${ISSUES_PER_HOUR:-1}"
@@ -57,9 +71,9 @@ open_issue() {
   echo "${found%%$'\n'*}"
 }
 
-# count_recent: counts the issues the bot opened in the last hour and in the last
-# 24 hours, and sets newest to the number of the newest, or 0. GitHub's since
-# compares the last update, so it also lists older issues.
+# count_recent: counts the issues with ALERT_MARKER that the bot opened in the
+# last hour and in the last 24 hours, and sets newest to the number of the newest,
+# or 0. GitHub's since compares the last update, so it also lists older issues.
 count_recent() {
   local now since issues number created
   in_hour=0 in_day=0 newest=0
@@ -67,7 +81,7 @@ count_recent() {
   # perl, because no flag of date prints a past time on both Linux and macOS.
   since="$(perl -MPOSIX=strftime -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(shift))' "$((now - 86400))")"
   issues="$(gh api --paginate "repos/$REPO/issues?state=all&creator=github-actions%5Bbot%5D&since=$since&per_page=100" \
-    --jq '.[] | select(.pull_request == null) | [.number, (.created_at | fromdate)] | @tsv')"
+    --jq ".[] | select(.pull_request == null and (.body // \"\" | contains(\"$ALERT_MARKER\"))) | [.number, (.created_at | fromdate)] | @tsv")"
   while IFS=$'\t' read -r number created; do
     [[ -n "$number" && $((now - created)) -lt 86400 ]] || continue
     in_day=$((in_day + 1))
@@ -116,23 +130,43 @@ last_macos_run() {
   done <<<"$runs"
 }
 
-unpassed="" macos_only=yes
-for result in $RESULTS; do
-  [[ "$result" != *=success ]] || continue
-  unpassed="${unpassed:+$unpassed, }${result%%=*} (${result#*=})"
-  [[ "$result" == test-macos=* ]] || macos_only=no
-done
+unpassed=""
+add_unpassed() {
+  local job="$1" result="$2"
+  unpassed="${unpassed:+$unpassed, }$job ($result)"
+}
 
-[[ -n "$unpassed" ]] || exit 0
+hint="CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\` in its description, where N is the number of this issue."
+if [[ -n "$WORKFLOW" ]]; then
+  macos_only=no
+  title="The $WORKFLOW workflow fails on main"
+  hint="$hint Close it by hand when the fix needs no pull request."
+  jobs="$(gh api "repos/$REPO/actions/runs/${RUN_URL#*/actions/runs/}/jobs?per_page=100" \
+    --jq '.jobs[] | [.conclusion // "none", .name] | @tsv')"
+  while IFS=$'\t' read -r conclusion job; do
+    case "$conclusion" in "" | success | skipped) continue ;; esac
+    add_unpassed "$job" "$conclusion"
+  done <<<"$jobs"
+  # A run canceled while it waited has no job.
+  unpassed="${unpassed:-none started}"
+else
+  macos_only=yes
+  title="$FAILED_TITLE"
+  hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. $hint If the work ends with no pull request that fixes it, close this issue by hand. While it stays open, the next failure only adds a comment here, and nobody starts to fix it."
+  for result in $RESULTS; do
+    [[ "$result" != *=success ]] || continue
+    add_unpassed "${result%%=*}" "${result#*=}"
+    [[ "$result" == test-macos=* ]] || macos_only=no
+  done
+  [[ -n "$unpassed" ]] || exit 0
 
-head="$(gh api "repos/$REPO/commits/main" --jq .sha)"
-if [[ "$head" != "$SHA" ]]; then
-  echo "main has moved on from $SHA to $head; its own run reports."
-  exit 0
+  head="$(gh api "repos/$REPO/commits/main" --jq .sha)"
+  if [[ "$head" != "$SHA" ]]; then
+    echo "main has moved on from $SHA to $head; its own run reports."
+    exit 0
+  fi
 fi
 
-title="$FAILED_TITLE"
-hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\` in its description, where N is the number of this issue."
 what="These jobs did not pass on main at $SHA: $unpassed. Run: $RUN_URL."
 if [[ "$macos_only" == yes ]]; then
   read_macos "${RUN_URL##*/}"
@@ -169,11 +203,13 @@ if [[ "$in_day" -ge "$ISSUES_PER_DAY" ]]; then
   reached="$in_day issue(s) in the last 24 hours, and the limit is $ISSUES_PER_DAY"
 fi
 if [[ -z "$limit" ]]; then
-  gh issue create --repo "$REPO" --title "$title" --body "$what $hint"
+  gh issue create --repo "$REPO" --title "$title" --body "$what $hint
+
+$ALERT_MARKER"
   exit 0
 fi
 
-marker="<!-- main-alert held back: $limit, $title -->"
+marker="<!-- main-alert held back: $limit, $title${WORKFLOW:+, $RUN_URL} -->"
 comments="$(gh api --paginate "repos/$REPO/issues/$newest/comments?per_page=100" \
   --jq '.[] | select(.user.login == "github-actions[bot]") | .body')"
 if [[ "$comments" == *"$marker"* ]]; then

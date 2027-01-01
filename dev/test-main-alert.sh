@@ -8,8 +8,10 @@ set -euo pipefail
 # shards that only got no runner open an issue with another title once every
 # shard last ran more than 3 days ago. At the limit of issues per hour or per 24
 # hours, the alert comments on the bot's newest issue, once, instead of opening
-# one. Also checks that check.yml runs the alert on main only, one at a time,
-# with the result of every test job main runs and the limits.
+# one. Another workflow that fails on main opens an issue of its own, under the
+# same limits, and at a limit each of its failed runs gets a comment. Also checks that check.yml runs the alert on main only, with the
+# result of every test job main runs and the limits, that main-alert.yml runs it
+# for the other workflows, and that all of them run one at a time and wait.
 #
 #   ./dev/test-main-alert.sh
 
@@ -26,8 +28,9 @@ unset ISSUES_PER_HOUR ISSUES_PER_DAY
 FAILURES=0
 
 # The fake gh keeps the bot's issues in FAKE/issues, one
-# "<number> <open|closed> <created> <updated> <issue|pull> <title>" line each,
-# with tabs between and the times in epoch seconds, and each comment in
+# "<number> <open|closed> <created> <updated> <issue|other|pull> <title>" line
+# each, with tabs between and the times in epoch seconds, where "other" is an issue
+# without the alert's mark in its text, and each comment in
 # FAKE/comments/<number>-<count>-<bot|person>. FAKE/next is the next issue number
 # and FAKE/head is main's head. It answers as gh does after --jq, and leaves out
 # only what the request or its filter leaves out. It appends every call to
@@ -35,7 +38,8 @@ FAILURES=0
 # FAKE/text. A read whose path has the text in FAKE/down fails. FAKE/jobs-<run
 # id> holds one "<conclusion> <runner id> <end in epoch seconds> <end>" line per
 # macOS shard of that run, and FAKE/runs one "<run id> <url>" line per run on
-# main, the newest first. A read of a file that is missing fails, and so does
+# main, the newest first. FAKE/jobs-<run id>-<attempt> holds one
+# "<conclusion><tab><name>" line per job of a run of another workflow. A read of a file that is missing fails, and so does
 # any other call, such as gh issue close.
 FAKE="$SANDBOX/fake"
 export FAKE
@@ -48,6 +52,11 @@ if [[ "$1" == api && -f "$FAKE/down" && "$2 $3" == *"$(cat "$FAKE/down")"* ]]; t
 bot="creator=github-actions%5Bbot%5D"
 case "$1 $2 $3" in
   "api repos/o/r/commits/main --jq") cat "$FAKE/head" ;;
+  "api repos/o/r/actions/runs/"*"/attempts/"*"/jobs?per_page=100 --jq")
+    [[ "$4" == '.jobs[] | [.conclusion // "none", .name] | @tsv' ]] || fail "unexpected filter $4"
+    id="${2#repos/o/r/actions/runs/}"
+    id="${id%/jobs*}"
+    cat "$FAKE/jobs-${id/\/attempts\//-}" ;;
   "api repos/o/r/actions/runs/"*"/jobs?per_page=100 --jq")
     id="${2#repos/o/r/actions/runs/}"
     tr ' ' '\t' < "$FAKE/jobs-${id%%/*}" ;;
@@ -60,7 +69,8 @@ case "$1 $2 $3" in
     since="${3#*&since=}"
     since="${since%%&*}"
     while IFS=$'\t' read -r number _ created updated kind _; do
-      [[ "$kind" == issue || "$5" != *"select(.pull_request == null)"* ]] || continue
+      [[ "$kind" != pull || "$5" != *".pull_request == null"* ]] || continue
+      [[ "$kind" != other || "$5" != *'(.body // "" | contains("<!-- main-alert -->"))'* ]] || continue
       updated="$(perl -MPOSIX=strftime -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(shift))' "$updated")"
       [[ "$updated" < "$since" ]] || printf '%s\t%s\n' "$number" "$created"
     done < "$FAKE/issues" ;;
@@ -76,7 +86,9 @@ case "$1 $2 $3" in
     [[ $# -eq 8 && "$4 $5 $7" == "o/r --title --body" ]] || fail "unexpected $*"
     number="$(cat "$FAKE/next")"
     echo "$((number + 1))" > "$FAKE/next"
-    printf '%s\topen\t%s\t%s\tissue\t%s\n' "$number" "$(date +%s)" "$(date +%s)" "$6" >> "$FAKE/issues"
+    kind=other
+    if [[ "$8" == *"<!-- main-alert -->"* ]]; then kind=issue; fi
+    printf '%s\topen\t%s\t%s\t%s\t%s\n' "$number" "$(date +%s)" "$(date +%s)" "$kind" "$6" >> "$FAKE/issues"
     echo "create $number" >> "$FAKE/calls"
     echo "$8" > "$FAKE/text" ;;
   "issue comment "*)
@@ -146,7 +158,7 @@ fresh() {
 }
 
 # What happens on GitHub between two runs.
-# add <number> <open|closed> <seconds ago> <issue|pull> <title>: the bot opened it.
+# add <number> <open|closed> <seconds ago> <issue|other|pull> <title>: the bot opened it.
 add() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$((NOW - $3))" "$((NOW - $3))" "$4" "${*:5}" >> "$FAKE/issues"; }
 # set_field <number> <field> <value>
 set_field() {
@@ -197,6 +209,8 @@ check "the issue names the failed job, and only that one" yes "$(text_has "abc12
 check "the issue links the run" yes "$(text_has "$RUN_URL")"
 check "the issue says that CI does not close it, and how the fix does" yes \
   "$(text_has "CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\`")"
+check "and that a person closes it when no pull request fixes it, and why" yes \
+  "$(text_has "If the work ends with no pull request that fixes it, close this issue by hand. While it stays open, the next failure only adds a comment here, and nobody starts to fix it.")"
 check "a macOS failure opens an issue" "create 7;| open: 7 " "$(run "$MACOS")"
 check "a failure on both opens one issue" "create 7;| open: 7 " "$(run "$(results success failure failure)")"
 check "the issue names both" yes "$(text_has "abc123: test-ubuntu (failure), test-macos (failure). Run: ")"
@@ -278,6 +292,9 @@ check "each title held back gets a comment of its own" "comment 4;comment 4;| op
 check "a pull request of the bot does not count" "create 7;| open: 7 " \
   "$(run "add 4 closed 3000 pull Another title" "$LINUX")"
 
+check "an open issue that other CI opened does not count, and gets no comment" "create 7;comment 7;| open: 4 7 " \
+  "$(ISSUES_PER_DAY=1 run "add 4 open 60 other A model is behind its code" "$LINUX" "$LINUX")"
+
 TWO="add 4 closed 80000 issue A;add 5 closed $HOUR_AGO issue B"
 DAY_TEXT="It has opened 3 issue(s) in the last 24 hours, and the limit is 3 (the repository variable \`CI_ISSUES_PER_DAY\`)."
 check "a third issue in 24 hours opens" "create 7;| open: 7 " "$(run "${TWO%;*}" "${TWO#*;}" "$LINUX")"
@@ -344,6 +361,58 @@ for gone in jobs-1 runs jobs-6; do
   check "a failed read of $gone fails the alert" "1 " "$rc $(tr '\n' ';' < "$FAKE/calls")"
 done
 
+# The other workflows. workflow <name> <job>=<conclusion>...: run RUN_ID of it
+# ended on main, in its second attempt.
+RUN_ID=9
+workflow() {
+  local job url="https://example.invalid/o/r/actions/runs/$RUN_ID/attempts/2"
+  for job in "${@:2}"; do printf '%s\t%s\n' "${job#*=}" "${job%%=*}"; done > "$FAKE/jobs-$RUN_ID-2"
+  RESULTS="" WORKFLOW="$1" RUN_URL="$url" "$ALERT" > "$FAKE/out" 2>&1 || echo "exit $?" >> "$FAKE/calls"
+}
+secrets() { workflow security "Workflow audit (zizmor)=success" "Secret scan (gitleaks)=failure"; }
+deploy() { workflow "Deploy bot-network" "Test bot-network=failure" "Deploy bot-network=skipped"; }
+desk() { workflow review-desk "Extension (review-desk)=cancelled"; }
+# push <run id> <sha>: another push to main, whose runs the next steps report.
+push() {
+  RUN_ID="$1" RUN_URL="https://example.invalid/run/$1" SHA="$2"
+  set_head "$SHA"
+}
+# reported <number>: the commit and the run that each comment on the issue names.
+reported() { sed -n 's/^.* on main at \([^:]*\): .* Run: \([^ ]*\)\. .*$/\1 \2/p' "$FAKE/comments/$1"-*; }
+
+check "a failed secret scan on main opens an issue" "create 7;| open: 7 " "$(run secrets)"
+check "its title names the workflow" "The security workflow fails on main;" "$(titles)"
+check "its text is the job, the run, and how to close it, and nothing else" \
+  "These jobs did not pass on main at abc123: Secret scan (gitleaks) (failure). Run: https://example.invalid/o/r/actions/runs/9/attempts/2. CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\` in its description, where N is the number of this issue. Close it by hand when the fix needs no pull request.
+
+<!-- main-alert -->" \
+  "$(cat "$FAKE/text")"
+check "a failed deploy opens an issue" "create 7;| open: 7 " "$(run deploy)"
+check "its title names the workflow" "The Deploy bot-network workflow fails on main;" "$(titles)"
+check "a skipped job is not named" yes "$(text_has "abc123: Test bot-network (failure). Run: ")"
+check "a review-desk build that did not finish opens an issue" "create 7;| open: 7 " "$(run desk)"
+check "its title names the workflow" "The review-desk workflow fails on main;" "$(titles)"
+check "a run canceled before any job started opens an issue" "create 7;| open: 7 " "$(run "workflow review-desk")"
+check "which says so" yes "$(text_has "abc123: none started. Run: ")"
+check "a second failure comments on the open issue" "create 7;comment 7;| open: 7 " "$(run secrets secrets)"
+check "a failure counts after main has moved on" "create 7;| open: 7 " "$(run "set_head def456" secrets)"
+check "the limits count the issues of every workflow" "create 7;comment 7;comment 7;comment 7;| open: 7 " \
+  "$(run "$LINUX" secrets deploy desk secrets)"
+check "the comment names the issue held back" yes "$(text_has "CI did not open the issue \"The review-desk workflow fails on main\".")"
+check "at a limit, the failed secret scan of each push gets a comment, and a repeat of one run does not" \
+  "create 7;comment 7;comment 7;| open: 7 " \
+  "$(run "$LINUX" "push 10 def456" secrets "push 11 fed789" secrets secrets)"
+check "and each comment has the commit and the run of its own push" \
+  "def456 https://example.invalid/o/r/actions/runs/10/attempts/2
+fed789 https://example.invalid/o/r/actions/runs/11/attempts/2" "$(reported 7)"
+check "but the failed tests of several pushes get one comment" "comment 4;| open: " \
+  "$(run "add 4 closed 3000 issue Another title" "push 10 def456" "$LINUX" "push 11 fed789" "$LINUX")"
+check "which has the commit and the run of the first" "def456 https://example.invalid/run/10" "$(reported 4)"
+check "an issue of another workflow holds back the one about the tests" "create 7;comment 7;| open: 7 " "$(run secrets "$LINUX")"
+check "after the hour each opens its own" "create 7;create 8;| open: 7 8 " "$(run "$LINUX" "age 7 $HOUR_AGO" secrets)"
+echo "/attempts/" > "$SANDBOX/down"
+check "a failed read of the jobs fails the alert" "exit 1;| open: " "$(run "cp $SANDBOX/down $FAKE/down" secrets)"
+
 # The Bash 3.2 jobs run only in a pull request.
 WF="$ROOT/.github/workflows/check.yml"
 job="$(awk '/^  main-alert:/ { on = 1; print; next } on && /^  [a-z]/ { exit } on' "$WF")"
@@ -363,12 +432,35 @@ done
 group="$(sed -n 's/^      group: //p' <<<"$job")"
 check "every alert is in one concurrency group" yes "$([[ -n "$group" && "$group" != *"{{"* ]] && echo yes || echo no)"
 check "and none cancels another" yes "$(has "      cancel-in-progress: false")"
+check "nor takes the place of one that waits" yes "$(has "      queue: max")"
 check "the alert runs this script" yes "$(has '        run: .github/scripts/main-alert.sh')"
 prefix="$(sed -n 's/.*startswith("\([^"]*\)").*/\1/p' "$ALERT")"
 check "the alert finds the macOS shards by the name check.yml gives them" yes \
   "$(grep -qF "    name: $prefix \${{ matrix.shard }})" "$WF" && echo yes || echo no)"
 check "the alert may read the runs" yes "$(grep -q '^      actions: read' <<<"$job" && echo yes || echo no)"
 check "only the alert job may write issues" "1" "$(grep -c 'issues: write' "$WF" | tr -d ' ')"
+
+OTHERS="$ROOT/.github/workflows/main-alert.yml"
+job="$(cat "$OTHERS")"
+names=""
+for file in "$ROOT/.github/workflows/security.yml" "$ROOT/.github/workflows/deploy-bot-network.yml" \
+  "$ROOT/.github/workflows/review-desk.yml"; do
+  names="${names:+$names, }$(sed -n 's/^name: //p' "$file")"
+done
+check "main-alert.yml waits for the three other workflows by their names" yes "$(has "    workflows: [$names]")"
+check "on main only" yes "$(has "    branches: [main]")"
+check "and never for a pull request or a pass" yes \
+  "$(has "    if: github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.conclusion != 'success'")"
+check "it is in the concurrency group of the tests' alert" yes "$(has "      group: $group")"
+check "and cancels none" yes "$(has "      cancel-in-progress: false")"
+check "nor takes the place of one that waits" yes "$(has "      queue: max")"
+check "it gives the script the name of the workflow" yes "$(has "          WORKFLOW: \${{ github.event.workflow_run.name }}")"
+check "and the attempt that ended" yes \
+  "$(has "          RUN_URL: \${{ github.event.workflow_run.html_url }}/attempts/\${{ github.event.workflow_run.run_attempt }}")"
+for name in ISSUES_PER_HOUR ISSUES_PER_DAY; do
+  check "and the repository variable CI_$name" yes "$(has "          $name: \${{ vars.CI_$name }}")"
+done
+check "it runs this script" yes "$(has '        run: .github/scripts/main-alert.sh')"
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "test-main-alert: $FAILURES failure(s)." >&2

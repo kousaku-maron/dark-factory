@@ -74,20 +74,28 @@ spec = importlib.util.spec_from_file_location("settings", path)
 
 `main` のテストのジョブが、Ubuntu か macOS で落ちるか、終わらなかったときは、`main-alert` のジョブが issue「Tests fail on main」を開きます（`.github/scripts/main-alert.sh`）。issue には、そのジョブの名前と実行へのリンクを書きます。その issue が開いている間にまた落ちると、コメントします。`main` の先頭でなくなったコミットの実行は、何も知らせません。
 
-CI は issue を閉じません。落ちた原因を直す PR が、説明に `Closes #N` と書いて閉じます。
+CI は issue を閉じません。落ちた原因を直す PR が、説明に `Closes #N` と書いて閉じます。worker が直すものを見つけられず、そのままにすると決めたときのように、直す PR がないまま「Tests fail on main」の作業が終わったら、issue を手で閉じてください。開いたままだと、次の失敗はその issue へのコメントになるだけで、aerosmith はコメントでは修正を始めません。閉じてあれば、次の失敗は、下の上限の範囲で新しい issue になります。
 
 runner に一度も割り当たらなかった macOS のシャードは、失敗とはみなしません。GitHub の macOS の runner が空いていないことがよくあるためです。実行の問題がそれだけなら、`main-alert` は issue「Tests fail on main」を開きません。別の issue「No macOS runner for the tests on main」を開くのは、macOS の全シャードが最後まで流れた（成功か失敗かは問わない）最後の実行から 3 日を過ぎたときと、`main` の新しい 100 回の実行にそのような実行がないときだけです。その issue には、最後に流れた日時と実行へのリンクを書きます。直すものはありません。macOS のテストがまた流れたら、手で閉じます。開いている間にテストが落ちると、「Tests fail on main」が別に開きます。`main-alert` はこれを実行のジョブから読みます。割り当たらなかったシャードは `runner_id` が 0 です。読み取れなかったときは、`main-alert` のジョブが失敗します。
 
-### 新しい issue の上限
+## main でほかのワークフローが落ちたとき
 
-`main-alert` が issue を開くのは、`github-actions[bot]` がこのリポジトリで開いた issue の数が、次の数より少ない間だけです。タイトルにかかわらず、閉じたものも含めて数えます。
+`security.yml`、`deploy-bot-network.yml`、`review-desk.yml` が `main` で成功しなかったときは、`.github/workflows/main-alert.yml` が issue を開きます。タイトルは「The security workflow fails on main」のように、ワークフローの名前を含みます。issue に書くのは、成功しなかったジョブの名前と実行へのリンクだけです。その issue が開いている間にまた落ちると、コメントします。直す PR が説明に `Closes #N` と書いて閉じます。デプロイのトークンの更新のように PR が要らないときは、手で閉じます。
+
+テストと違い、`main` の先頭でなくなったコミットの実行も知らせます。これらのワークフローは Auto-merge のあとには動かないので、`main` の先頭のコミットの実行があとに続くとは限りません。また、秘密情報の検査はその push のコミットだけを読むので、あとの実行が成功しても、秘密情報がなくなったとはいえません。
+
+知らせるジョブは、テストのものも含めて 1 つずつ動きます。順番を待てるのは 100 個までで、それを超えた分は GitHub が取り消します。
+
+## 新しい issue の上限
+
+テストの知らせも、ほかのワークフローの知らせも、issue を開くのは、`main` の失敗について CI が開いた issue の数が、次の数より少ない間だけです。タイトルにかかわらず、閉じたものも含めて数えます。`main-alert.sh` は本文の目印 `<!-- main-alert -->` で見分けるので、ほかの CI が開いた issue は数えません。
 
 | リポジトリの変数 | 数える範囲 | 既定値 |
 |------|------|------|
 | `CI_ISSUES_PER_HOUR` | 直近 1 時間 | 1 |
 | `CI_ISSUES_PER_DAY` | 直近 24 時間 | 3 |
 
-どちらかの上限に達していると、`main-alert` は issue を開く代わりに、そのうちいちばん新しい issue に、開いていても閉じていてもコメントします。コメントには、どちらの上限か、どの issue を開かなかったか、何が落ちたかを書きます。コメントは上限とタイトルの組ごとに 1 回だけで、そのあとの実行はログにだけ書きます。数が上限より少なくなったあと、`main` で次に落ちた実行が issue を開きます。すでに開いている issue へのコメントに、上限はありません。
+どちらかの上限に達していると、issue を開く代わりに、そのうちいちばん新しい issue に、開いていても閉じていてもコメントします。コメントには、どちらの上限か、どの issue を開かなかったか、何が落ちたかを書きます。テストの知らせでは、コメントは上限とタイトルの組ごとに 1 回だけで、そのあとの実行はログにだけ書きます。ほかのワークフローでは、落ちた実行ごとに、そのコミットと実行へのリンクをコメントします。そのコミットを、あとの実行が知らせるとは限らないためです。数が上限より少なくなったあと、`main` で次に落ちた実行が issue を開きます。すでに開いている issue へのコメントに、上限はありません。
 
 上限を変えるには、変数を設定します。既定値に戻すには、変数を消します。
 
@@ -98,6 +106,20 @@ gh variable delete CI_ISSUES_PER_DAY
 ```
 
 値は 1 から 9999 までの整数です。0 を含むほかの値にすると、`main-alert` のジョブが `main` の実行のたびに失敗し、その変数の名前を出します。
+
+## TLA+ のモデルがコードより古くなったとき
+
+`.agents/skills/` の TLA+ のモデルは、あとから変わったコードについては何も確かめていません。`.github/workflows/model-drift.yml` が、毎週月曜の 05:30 JST に、すべてのモデルを対象のコードと比べます（`.github/scripts/model-drift.sh`）。使うのは git だけで、AI は使いません。手でも始められます。
+
+```bash
+gh workflow run model-drift.yml
+```
+
+`.tla` のファイルを持つスキルには、同じフォルダに `sync.txt` があります。1 行目は、モデルがコードと合うことを最後に確かめたコミットの完全な SHA です。2 行目からは、モデルの対象のファイルかフォルダを 1 行に 1 つずつ書きます。新しいモデルにも必要です。
+
+- そのコミットと `main` で対象のコードが違うと、issue「`TLA+ model <スキル> is behind its code`」を開きます。issue には、コミットの一覧と、することを書きます。その issue が開いている間は、新しく開きません。
+- CI は issue を閉じません。モデルをコードに合わせる PR が閉じます。その PR は、モデルを直さなくてよかったときも、`sync.txt` のコミットを進めます。進めないと、次の実行がまた issue を開きます。
+- 比べられないモデルがあると、実行は失敗し、そのモデルの名前を出します。`sync.txt` がない、対象のファイルがなくなった、コミットが `main` の履歴にない、などのときです。ほかのモデルの issue は開きます。失敗した実行についての issue は開きません。
 
 ## シャード
 
@@ -140,11 +162,12 @@ shellcheck は、シャードが `dev/check-repo.sh`、`dev/test-check-repo.sh`�
   - GitHub の ruleset が `crazy-diamond` のステータスを必須にしていない間の、npm の major 更新。それまでは、CI のほかに誰も見ていないためです。
   - オーナーか、オーナーとして動く `crazy-diamond` の worker が push した更新のうち、どれかのグループの止めるファイルに触れるもの。action の更新は必ず触れます。
   - ほかの誰かが push した更新。commit の作者は push する人が自由に書けるので、ゲートはその branch に誰が push したかを GitHub に聞きます。push にはこのリポジトリへの書き込みの権限が要るので、フォークからはできません。
-- オーナーが `main` に出した、ドラフトでない PR のうち、止めるファイル（held file）を追加・変更・名前変更・削除しないもの。大きさは問いません。GitHub の ruleset が `crazy-diamond` のステータスを必須にしていない間は、README だけの PR も含めて、オーナーがマージするまで待ちます。必須の間は、CI が通り、検証と修正が終わったことを `crazy-diamond` のステータスが示せばマージされます。あとから見つかった問題は、issue を立てて直します。止めるファイルは `.github/scripts/auto-merge-gate.sh` の `HELD` に 5 つのグループで並んでおり、ゲートの notice は当たったファイルをグループの名前つきで示します。
+- オーナーが `main` に出した、ドラフトでない PR のうち、止めるファイル（held file）を追加・変更・名前変更・削除しないもの。大きさは問いません。GitHub の ruleset が `crazy-diamond` のステータスを必須にしていない間は、README だけの PR も含めて、オーナーがマージするまで待ちます。必須の間は、CI が通り、検証と修正が終わったことを `crazy-diamond` のステータスが示せばマージされます。あとから見つかった問題は、issue を立てて直します。止めるファイルは `.github/scripts/auto-merge-gate.sh` の `HELD` に 6 つのグループで並んでおり、ゲートの notice は当たったファイルをグループの名前つきで示します。
   - `hook`: `apps/pstack-out-of-tree/` の下の、Markdown と `tests/` 以外すべて。`install.sh` がフレームワークを `~/.config` にリンクし、その hook を各 wrapper に登録するので、マージした変更はこの PC のすべてのエージェントで動きます。
   - `mark`: bot のコミットステータスの状態を決めて、GitHub に書くコード。`orca/lib/commit_status.py` と、`crazy-diamond` と `moody-blues` の `pr_statuses.py` です。ここを間違えると、そのあとの PR がどれも検証なしでマージされるおそれがあります。`crazy-diamond` の `outlook.py` のように、判断の材料を渡すだけのファイルは止めません。worker が誰の PR を扱うか、つまり誰のコードがオーナーの PC で動くかを決める `orca/lib/pr_authors.py` と、worker が誰の issue を扱うか、つまり誰の文章に従うかを決める `aerosmith` の `issue_trust.py` も、このグループに入れています。`sticky-fingers` のうち、オーナーの答えを読み、マージしてよいかを確かめ、マージする4つのファイル（`actions.py`、`github.py`、`merge_question.py`、`readiness.py`）も同じです。ここを間違えると、オーナーが許していない PR がマージされるおそれがあります。
   - `leak`: PR のレポートを GitHub に出してよいかを決めるコード。`orca/lib/pr_artifact.py`、`orca/lib/repo_visibility.py`、`orca/lib/report_to.py` です。レポートには指摘の再現手順まで載り、公開リポジトリに一度出たものは取り消せません。`orca/lib/report_pages.py` のように、レポートを Notion に書くコードは止めません。
   - `deploy`: `.github/workflows/deploy-bot-network.yml` と、`apps/bot-network/` の下のうち、テスト、Markdown、README の画像（`assets/`）、`tsconfig.node.json`、オーナーが使うコマンド（`scripts/` の `bots.ts`、`printable.ts`、`webhook-input.ts`）を除くすべて。`main` へのマージで中継が Cloudflare にデプロイされるので、マージがオーナーの承認になります。このワークフローが使う action の更新も、このファイルを変えるので止まります。
+  - `release`: `apps/dark-factory/VERSION`。ここの番号を上げた PR を `main` にマージすると、`.github/workflows/release-dark-factory.yml` が `dark-factory` をリリースします。ほかの変更ではリリースしないので、このマージがオーナーの承認になります。
   - `github`: `.github/` の下すべて。ゲート自身、CI、ruleset です。
 
 ruleset は `crazy-diamond` のステータスを必須にします。書くのは[同じ名前の Automation](../orca/automations/crazy-diamond/README.ja.md#pr-のコミットステータス) で、オーナーのトークンを使います。GitHub Actions が書くものではないので、`main.json` のその行にはアプリを書きません。`main.json` を自動で反映する仕組みはありません。変えたあとは、オーナーが GitHub の ruleset を変えます。ステータスを必須にするのは、開いている PR に Automation がそれを書くようになってからにしてください。先に必須にすると、どの PR もマージできなくなります。必須にしたあと、それまで止まっていた PR をゲートに判定し直させるには、PR ごとに、`no-auto-merge` 以外のラベルを 1 つ付けるか push します。
@@ -155,4 +178,4 @@ ruleset は `crazy-diamond` のステータスを必須にします。書くの�
 
 PR のマージ先が変わると、`.github/workflows/auto-merge-base-change.yml` がゲートをもう一度動かします。積み上げた PR で、下の PR がマージされてマージ先が `main` に変わったときなどです。題名や本文だけの編集では判定しません。このチェックの名前は `Decide again for the new base / Auto-merge gate` で、必須ではありません。必須の `Auto-merge gate` には、`auto-merge.yml` の最後の実行の結果が残ります。そのため、マージ先が変わったときの実行が失敗すると、Auto-merge は前の状態のままです。その実行をもう一度動かしてください。1 つの PR の判定は 1 つずつ順番に動くので、最後に動いた判定は、その時点のマージ先とラベルを読みます。`auto-merge.yml` の新しい実行は、同じワークフローの古い実行を取り消しますが、マージ先が変わったときの判定は何にも取り消されません。取り消されたチェックは head に残り、crazy-diamond と moody-blues が「成功していないチェック」に数えるからです。
 
-Auto-merge は `GITHUB_TOKEN` でマージするので、GitHub は push のワークフローを起動しません。そこで `.github/workflows/main-tests.yml` が、必須のチェックを持つワークフローか `auto-merge-base-change.yml` が PR で終わるたびと、コミットステータスが `success` になるたびに動きます。ステータスの名前は問いません。マージを最大 3 分待ち（`.github/scripts/wait-for-auto-merge.sh`）、`main` で `check.yml` を起動します（`.github/scripts/start-main-tests.sh`）。起動は 1 つずつ行います。`GITHUB_TOKEN` で書いたステータスはワークフローを起動しないので、必須にしないでください。ruleset を変えただけでは、GitHub は何もマージしません。新しい条件を満たした PR は、次のチェックかステータスが届いたときにマージされます。Auto-merge がマージしなかったときと、`main` の先頭にもう実行があるときは起動しません。起動できなかったときは失敗します。`main` への push で動くほかのワークフロー（`security.yml`、`review-desk.yml`、`deploy-bot-network.yml`）は、このマージのあとには動きません。デプロイされるものを変える PR は Auto-merge の対象にならないので、`deploy-bot-network.yml` が動かなくて困ることはほとんどありません。`scripts/deploy.ts` は、`main` に中継の新しい版があるとそのコミットを飛ばしますが、Auto-merge がマージしてよいファイルは新しい版に数えません。手で起動するのは、デプロイの前に失敗した実行があり、中継のテストだけを直すような修正を Auto-merge がマージしたときです。起動のしかたは[あとから中継を変える](../apps/bot-network/README.ja.md#あとから中継を変える)にあります。
+Auto-merge は `GITHUB_TOKEN` でマージするので、GitHub は push のワークフローを起動しません。そこで `.github/workflows/main-tests.yml` が、必須のチェックを持つワークフローか `auto-merge-base-change.yml` が PR で終わるたびと、コミットステータスが `success` になるたびに動きます。ステータスの名前は問いません。マージを最大 3 分待ち（`.github/scripts/wait-for-auto-merge.sh`）、`main` で `check.yml` を起動します（`.github/scripts/start-main-tests.sh`）。起動は 1 つずつ行います。`GITHUB_TOKEN` で書いたステータスはワークフローを起動しないので、必須にしないでください。ruleset を変えただけでは、GitHub は何もマージしません。新しい条件を満たした PR は、次のチェックかステータスが届いたときにマージされます。Auto-merge がマージしなかったときと、`main` の先頭にもう実行があるときは起動しません。起動できなかったときは失敗します。`main` への push で動くほかのワークフロー（`security.yml`、`review-desk.yml`、`deploy-bot-network.yml`、`release-dark-factory.yml`）は、このマージのあとには動きません。デプロイされるものを変える PR は Auto-merge の対象にならないので、`deploy-bot-network.yml` が動かなくて困ることはほとんどありません。`scripts/deploy.ts` は、`main` に中継の新しい版があるとそのコミットを飛ばしますが、Auto-merge がマージしてよいファイルは新しい版に数えません。手で起動するのは、デプロイの前に失敗した実行があり、中継のテストだけを直すような修正を Auto-merge がマージしたときです。起動のしかたは[あとから中継を変える](../apps/bot-network/README.ja.md#あとから中継を変える)にあります。

@@ -30,7 +30,24 @@ test "pause and resume take one name" {
     assert refused(["resume", "my-app", "other"])
 }
 
+test "serve is started by a person, by a service manager, or by the supervisor" {
+    assert Order.parse(["serve"])? is .Serve(supervisor) && supervisor.is_none()
+    assert Order.parse(["serve", "--supervise"])? is .Supervise
+    assert Order.parse(["serve", "--supervised", "12"])? is .Serve(supervisor) && supervisor == .Some(12)
+    assert refused(["serve", "--supervised"])
+    assert !USAGE.contains("--supervised")
+}
+
+test "update takes one version or none" {
+    assert Order.parse(["update"])? is .Update(version) && version.is_none()
+    assert Order.parse(["update", "0.1.0"])? is .Update(version) && version == .Some("0.1.0")
+    for wrong in ["v0.1.0", "0.1", "0.1.", "0.1.0-dev", "--help"] { assert refused(["update", wrong.clone()]) }
+    assert refused(["update", "0.1.0", "0.2.0"])
+}
+
 test "anything else is refused" {
+    assert refused(["setup"])
+    assert refused(["update", "now"])
     assert Order.parse(["--help"])? is .Help
     assert refused([])
     assert refused(["serve", "now"])

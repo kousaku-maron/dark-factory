@@ -8,7 +8,7 @@ import harvest
 import model
 import reading
 
-NOTION_LIST_SECONDS = 120  # for reading the scope view; the rest of the Automation's 300 s is GitHub and the run
+LIST_SECONDS = 120  # for reading the scope view; the rest of the Automation's 300 s is GitHub and the run
 UNREAD_SCOPE_KINDS = ("ticket_missing", "merged_without_ticket")  # an unread ticket could make these false
 
 
@@ -77,13 +77,13 @@ def body_fresh(cached, ticket):
 def list_tickets(reader, cfg, observed, reread):
     """({id: Ticket} of the tickets read from the scope view, with the GitHub URLs of their bodies when they are
     cached and current (not for the ids in `reread`, whose cached body is not trusted), whether the whole view was
-    read within NOTION_LIST_SECONDS)."""
+    read within LIST_SECONDS)."""
     bodies = observed.get("bodies") or {}
     tickets = {}
-    listed = reader.adapter("list", {"view_url": cfg.view_url, "seconds": NOTION_LIST_SECONDS})
+    listed = reader.adapter("list", {"view_url": cfg.view_url, "seconds": LIST_SECONDS})
     complete = listed.get("complete", True)
     if not complete:
-        reader.note(f"the scope view was read for {NOTION_LIST_SECONDS} s: {len(listed.get('tickets') or [])} tickets "
+        reader.note(f"the scope view was read for {LIST_SECONDS} s: {len(listed.get('tickets') or [])} tickets "
                     f"read, the rest were not; {' and '.join(UNREAD_SCOPE_KINDS)} are not reported this run")
     for entry in listed.get("tickets") or []:
         t = ticket_from(entry, listed=True)
@@ -100,3 +100,10 @@ def get_tickets(reader, tickets, ids):
         for entry in reader.adapter("get", {"ids": ids}).get("tickets") or []:
             t = ticket_from(entry, listed=False)
             tickets[t.id] = t
+
+
+def read_status_again(reader, tickets, ids):
+    """Gives each of these tickets the status it has now. One that `get` no longer finds keeps the status it had."""
+    now = {}
+    get_tickets(reader, now, ids)
+    tickets.update({tid: dataclasses.replace(tickets[tid], status=t.status) for tid, t in now.items() if not t.missing})

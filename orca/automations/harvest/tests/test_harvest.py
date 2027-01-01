@@ -2059,7 +2059,7 @@ class HookConfigTest(unittest.TestCase):
                       self.problems(hooks={"h": self.hook(then="a"), "a": dict(after, then="b"), "b": dict(after, then="a")}))
 
     def test_actions_take_no_skill(self):
-        self.assertIn("actions.ticket_missing: skill:example is not one of notify, ignore",
+        self.assertIn("actions.ticket_missing: skill:example is not one of notify, ai_only, ignore",
                       self.problems(actions={"ticket_missing": "skill:example"}))
 
     def test_reserved_keys(self):

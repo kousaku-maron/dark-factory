@@ -45,7 +45,7 @@ class Fix:
 
 
 class Owner:
-    """The owner's Notion user, asked of the adapter once a run and only when a cause needs it."""
+    """The owner's tracker user, asked of the adapter once a run and only when a cause needs it."""
 
     def __init__(self, reader):
         self.reader, self.value = reader, None
@@ -93,6 +93,63 @@ class History:
         return self.answers[since]
 
 
+def is_landed_issue(cfg, drift):
+    """Whether the drift says that an issue as ticket should be closed, because a PR of it landed."""
+    return cfg.issue_tickets and dict(drift.detail).get("ticket_state") == model.LANDED
+
+
+def last_merges(cfg, found):
+    """{ticket: the last merge of a landed PR that says it closes this issue}. A PR merged into the branch of a PR that was
+    then closed never landed, so its merge closes nothing."""
+    out = {}
+    for key, item in found["items"].items():
+        for ticket in model.tickets_of(cfg, item, found["links"].get(key)) & set(item.ticket_ids):
+            if item.merged_at and found["pr_states"].get(key) == model.LANDED:
+                out[ticket] = max(item.merged_at, out.get(ticket, ""))
+    return out
+
+
+def moved_since(cfg, drift, recorded_at, last_merge):
+    """The `since` of a drift whose cause is that GitHub moved on: `recorded_at`, the time of the ticket's status record.
+    An issue as ticket is also landed again, with no new merge, when a PR that kept it from being so is closed. Someone may
+    have reopened it after the merge and before the record, so its `since` is no later than the last merge that closes it."""
+    if not is_landed_issue(cfg, drift):
+        return recorded_at
+    return min(recorded_at, last_merge or recorded_at, key=model.parse_time)
+
+
+def no_new_merge(ticket, last_merge, known, answer, history):
+    """Why GitHub did not move on although this issue as ticket is landed again, or "" when it did. Without a merge after
+    the one in observed known_merges, or after the owner answered keep, only a PR that kept it from being so was closed.
+    The reason names who closed or reopened the issue since that merge, as far back as one call reads (HISTORY_DAYS)."""
+    seen = [known.get(ticket), answer.get("at") if answer.get("answer") == "keep" else None]
+    if not last_merge or not any(at and model.parse_time(last_merge) <= model.parse_time(at) for at in seen):
+        return ""
+    editors = ((history(last_merge).get("tickets") or {}).get(ticket) or {}).get("editors")
+    who = f"; {', '.join(editors)} closed or reopened it after its last merge" if editors else ""
+    return ("no PR that closes the issue has merged since harvest first saw the issue or asked about it, or since the owner "
+            f"kept it open{who}")
+
+
+def next_known_merges(cfg, found, observed, fixes, asked):
+    """observed known_merges: {issue as ticket: the last merge that closes it, as of when harvest first saw the issue or
+    last asked the owner about it as landed}, for no_new_merge in a later run. `asked` holds the keys of the drifts this
+    run asked about. An issue that waits for an answer and has no record was asked about by a run that died before it
+    saved observed.json. An issue keeps its record while it is listed, also when its PRs are not read."""
+    if not cfg.issue_tickets:
+        return {}
+    statuses = observed.get("statuses") or {}
+    listed = {tid for tid, t in found["tickets"].items() if t.listed}
+    out = {tid: at for tid, at in (observed.get("known_merges") or {}).items() if tid in listed or not found["complete"]}
+    landed = [d for d in found["drifts"] if is_landed_issue(cfg, d)]
+    asked_now = {d.ticket for d in landed if d.key in asked}
+    waiting = {d.ticket for d in landed if d.key in fixes and fixes[d.key].mode == harvest.ASK}
+    for tid, last_merge in last_merges(cfg, found).items():
+        if tid in asked_now or (tid in listed and tid not in out and (tid not in statuses or tid in waiting)):
+            out[tid] = last_merge
+    return dict(sorted(out.items()))
+
+
 def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, history, read_by):
     """{drift key: Fix} for each fixable drift with a set_to, and for each one with no set_to whose cause is an ignored
     setter. A drift seen.json does not hold has its cause decided now from the status the last run saw; one it holds
@@ -101,12 +158,15 @@ def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, hi
     it never writes and tells no one, on this run and later ones, and has no open ask.
     A drift written once (observed writes) is never written again. An answer whose status or set_to no longer holds
     is not acted on: the drift's event asks again, once per answer (observed outdated), with the status as it is now.
-    A Fix's `since` is `read_by`, a time after this run read the tickets, for a drift found now, but the time of the
-    status record when GitHub moved on: that cause says no one changed the status from there on."""
+    A status that no PR writes down (model.says_closed) is asked about whatever the cause.
+    A Fix's `since` is `read_by`, a time after this run read the tickets, for a drift found now, but moved_since when
+    GitHub moved on: that cause says no one changed the status from there on. An issue as ticket that is landed again with
+    no_new_merge did not get there by GitHub moving on, so its cause is unknown."""
     statuses = observed.get("statuses") or {}
     written = observed.get("writes") or {}
     told = observed.get("outdated") or {}
     answers = decisions.get("fixes") or {}
+    merges, known = last_merges(cfg, found), observed.get("known_merges") or {}
     current = {d.key for d in found["drifts"]}
     gone = {}  # ticket -> what the owner answered fix to, for a drift the last run had and this one does not
     for key, answer in answers.items():
@@ -127,8 +187,13 @@ def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, hi
             continue
         if d.key not in seen_drifts:
             cause, why = model.fix_cause(ticket, statuses.get(d.ticket), owner, history, ignored)
+            last_merge = merges.get(d.ticket, "")
+            if cause == harvest.GITHUB_MOVED and is_landed_issue(cfg, d):
+                why = no_new_merge(d.ticket, last_merge, known, answers.get(d.key) or {}, history)
+                cause = harvest.UNKNOWN_CAUSE if why else cause
             status, asked = ticket.status, False
-            since = statuses[d.ticket].get("at") if cause == harvest.GITHUB_MOVED else read_by
+            since = (moved_since(cfg, d, statuses[d.ticket]["at"], last_merge) if cause == harvest.GITHUB_MOVED
+                     else read_by)
         else:
             seen = seen_drifts[d.key].get("fix") or {}
             cause, why = seen.get("cause", harvest.UNKNOWN_CAUSE), seen.get("cause_detail", "")
@@ -137,6 +202,8 @@ def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, hi
         if not set_to and cause != harvest.IGNORED_SETTER:
             continue
         mode = model.fix_mode(cfg, cause) if reported else harvest.IGNORE
+        if mode == harvest.AUTO and not detail.get("written", True):
+            mode = harvest.ASK
         fix = Fix(d.ticket, status, set_to, cause, why, mode, write=False, since=since, asked=asked)
         if fix.mode == harvest.IGNORE:
             fixes[d.key] = fix

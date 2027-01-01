@@ -1,4 +1,4 @@
-"""What test-stuck.sh checks with the built command."""
+"""What test-stuck.sh checks with the built command about pull requests and issues, and the factory that it checks it in."""
 import json
 import os
 import shutil
@@ -17,6 +17,8 @@ RERUN, RETRY, CLOSE_PR, CLOSE_ISSUE, LEAVE = (
 CLOSED_7 = "PATCH repos/OWNER/my-app/pulls/7 state=closed"
 RERAN_70 = "POST repos/OWNER/my-app/actions/runs/70/rerun"
 WITHDRAWN = "聞いた後に状態が変わった"
+# The files in which the server writes what it found: of pull requests and issues, and of CI on the default branch.
+LOOKS = ("stuck", "main_ci")
 
 
 def check(number, conclusion, run=70, name="test"):
@@ -41,6 +43,8 @@ STUCK_ISSUE = {"id": "aerosmith.stuck/OWNER/my-app/issue-5", "subject": {"reposi
                "version": "stopped//", "reason": "somebody else works on it"}
 TELL = {"id": "tell", "action": "tell", "subject": {}, "state": "ready", "priority": 0, "needs_worker": False,
         "pr_access": "none", "waits_for_owner": False}
+# A station that stopped names the first repository of its settings, and leaves out the jobs of all of them.
+STOP = dict(TELL, id="moody-blues.tell/stop", subject={"repository": "OWNER/other"})
 
 
 class Factory:
@@ -66,13 +70,22 @@ class Factory:
         write(f"{bot}/bot.json", '{"id": "abc", "name": "a"}')
         write(self.world_path, json.dumps({
             "pulls": {}, "issues": {}, "items": {}, "calls": [], "writes": [], "hooks": [], "gh_fails": [], "orca_is_down": False,
+            "workflows": [], "open_issues": [], "has_issues": True,
             "stations": {"aerosmith": {"max_workers": 4, "jobs": [], "stuck": []}, "moody-blues": {"max_workers": 4, "jobs": []}}}))
         self.env = dict(os.environ, HOME=self.home, WORLD=self.world_path, PATH=f"{folder}/bin:{os.environ['PATH']}",
-                        PYTHONPATH=HERE, DARK_FACTORY_HOME=f"{folder}/dark-factory", DARK_FACTORY_SERVICE="df-test",
+                        PYTHONPATH=HERE, DARK_FACTORY_HOME=f"{folder}/dark-factory",
                         DARK_FACTORY_GATE_DIR=f"{folder}/gate", DARK_FACTORY_GATE_PROC=f"{folder}/proc")
         self.run("factory", "add", "OWNER/my-app", "--bot", "bot:abc")
         write(f"{self.box}/config.yaml", 'repository: OWNER/my-app\nbot: "bot:abc"\nstations:\n  aerosmith:\n  moody-blues:\n')
         self.run("resume", "my-app")
+
+    def add_box_of_other(self):
+        """A box for OWNER/other with the same station of the same bot, which has the answers that the first box has."""
+        self.run("factory", "add", "OWNER/other", "--bot", "bot:abc")
+        box = f"{self.folder}/dark-factory/factories/other"
+        write(f"{box}/config.yaml", 'repository: OWNER/other\nbot: "bot:abc"\nstations:\n  moody-blues:\n')
+        self.run("resume", "other")
+        self.serve_until(lambda: os.path.exists(f"{box}/jobs.json") and all(s["read_at_seconds"] for s in read(f"{box}/jobs.json")["stations"]))
 
     def run(self, *args):
         return subprocess.run([BUILT, *args], env=self.env, capture_output=True, text=True, timeout=60)
@@ -120,13 +133,14 @@ class Factory:
 
     def look(self, minutes=5):
         """A look of the server at GitHub and at the open items, this long after the last one."""
-        if os.path.exists(f"{self.box}/stuck.json"):
-            self.rewrite("stuck", lambda watch: watch.update(looked_at_seconds=int(time.time()) - minutes * 60 - 1))
+        for name in LOOKS:
+            if os.path.exists(f"{self.box}/{name}.json"):
+                self.rewrite(name, lambda watch: watch.update(looked_at_seconds=int(time.time()) - minutes * 60 - 1))
         calls, started = len(self.world["calls"]), int(time.time())
         items = [q["state"]["open"]["item"] for q in self.questions() if "open" in q["state"]]
 
         def is_done():
-            if not os.path.exists(f"{self.box}/stuck.json") or self.file("stuck")["looked_at_seconds"] < started:
+            if any(not os.path.exists(f"{self.box}/{name}.json") or self.file(name)["looked_at_seconds"] < started for name in LOOKS):
                 return False
             shown = [c.split()[2] for c in self.world["calls"][calls:] if c.startswith("orca show")]
             # The server writes down what it saw right after its last call.
@@ -145,11 +159,17 @@ class Factory:
     def after_an_hour(self):
         """Lets what is stuck now be so for an hour, and looks again."""
         self.turn()
-        self.rewrite("stuck", lambda watch: [w.update(quiet_seconds=3600) for w in watch["watched"]])
+        for name in LOOKS:
+            self.rewrite(name, lambda watch: [w.update(quiet_seconds=3600) for w in watch["watched"]])
         self.look()
 
     def ten_minutes_later(self):
         self.rewrite("questions", lambda questions: [q.update(tried_at_seconds=q["tried_at_seconds"] - 600) for q in questions])
+
+    def an_hour_after_the_question(self):
+        """An hour after a question ended that may be asked again. One that the owner ended stays so."""
+        self.rewrite("questions", lambda questions: [
+            q["state"]["over"].update(at_seconds=int(time.time()) - 3600) for q in questions if "over" in q["state"]])
 
     def say(self, text, item=1, actor="owner", **data):
         with self.change() as world:
@@ -263,7 +283,11 @@ class Asking(Case):
             with f.change() as world:
                 world["stations"]["moody-blues"]["jobs"] = [TELL]
 
-        for cannot_say in (breaks, tells):
+        def stops_and_names_another_repository(f):
+            with f.change() as world:
+                world["stations"]["moody-blues"]["jobs"] = [STOP]
+
+        for cannot_say in (breaks, tells, stops_and_names_another_repository):
             with self.subTest(cannot_say.__name__):
                 f = self.factory(pull(7, CANCELLED))
                 f.after_an_hour()
@@ -279,6 +303,31 @@ class Asking(Case):
         self.assertEqual(f.next(), "")
         f.ask_stations()
         self.assertIn("Asked on item 1", f.next())
+
+    def test_the_time_of_a_stop_that_names_another_repository_does_not_count(self):
+        for state in ("ready", "running", "asking"):
+            with self.subTest(state):
+                f = self.factory(pull(7), jobs=[dict(STOP, state=state)])
+                f.turn()
+                f.look(minutes=10)
+                self.assertEqual(f.file("stuck")["watched"], [])
+                with f.change() as world:
+                    world["stations"]["moody-blues"]["jobs"] = []
+                f.turn()
+                self.assertEqual([w["quiet_seconds"] for w in f.file("stuck")["watched"]], [0])
+                f.after_an_hour()
+                self.assertIn("Asked on item 1", f.next())
+
+    def test_a_stop_goes_out_once_for_all_boxes_and_also_without_a_box_of_the_repository_that_it_names(self):
+        for has_box_of_other in (True, False):
+            with self.subTest(has_box_of_other=has_box_of_other):
+                f = self.factory(pull(7), jobs=[STOP])
+                f.ask_stations()
+                if has_box_of_other:
+                    f.add_box_of_other()
+                self.assertEqual(f.next(), "Run these skills one at a time, in this order: /moody-blues\n")
+                self.assertEqual(f.next(), "")
+                self.assertEqual([c for c in f.world["calls"] if " take " in c], [f"moody-blues take {STOP['id']}"])
 
     def test_an_old_look_and_a_paused_box_ask_nothing(self):
         f = self.factory(pull(7, CANCELLED))
@@ -463,8 +512,31 @@ class NothingIsDone(Case):
             world["stations"]["moody-blues"]["jobs"] = []
         f.after_an_hour()
         self.assertEqual(f.next(), "")
-        f.rewrite("questions", lambda questions: [q["state"]["over"].update(at_seconds=int(time.time()) - 3600) for q in questions])
+        f.an_hour_after_the_question()
         self.assertIn("Asked on item 2", f.next())
+
+    def test_it_is_asked_again_when_it_dies_while_it_withdraws_the_question(self):
+        for at in ("orca done", "orca comment"):
+            with self.subTest(at):
+                f = self.asked_about(pull(7, CANCELLED))
+                f.say(CLOSE_PR)
+                f.look()
+                with f.change() as world:
+                    world["stations"]["moody-blues"]["jobs"] = [job(7, "running")]
+                    world["hooks"] = [{"at": [at], "kill": True}]
+                f.ask_stations()
+                self.assertEqual(f.next(), "")
+                self.assertEqual(f.world["hooks"], [])
+                # The same state is back before the next try.
+                with f.change() as world:
+                    world["stations"]["moody-blues"]["jobs"] = []
+                f.ten_minutes_later()
+                f.after_an_hour()
+                self.assertIn("Closed item 1", f.next())
+                self.assertIsNotNone(f.item()["item"]["closedAt"])
+                f.an_hour_after_the_question()
+                self.assertIn("Asked on item 2", f.next())
+                self.assertEqual(f.world["writes"], [])
 
     def test_when_the_issue_changed_after_the_answer(self):
         def closes(world):
@@ -619,13 +691,18 @@ class Waiting(Case):
                 world["stations"]["moody-blues"]["jobs"] = [TELL] if is_bad else []
             f.ask_stations()
 
+        def stops_and_names_another_repository(f, is_bad):
+            with f.change() as world:
+                world["stations"]["moody-blues"]["jobs"] = [STOP] if is_bad else []
+            f.ask_stations()
+
         def is_old(f, is_bad):
             if is_bad:
                 f.rewrite("jobs", lambda jobs: jobs["stations"][1].update(read_at_seconds=int(time.time()) - 3600))
             else:
                 f.ask_stations()
 
-        for stops in (cannot_be_read, has_to_tell, is_old):
+        for stops in (cannot_be_read, has_to_tell, stops_and_names_another_repository, is_old):
             with self.subTest(stops.__name__):
                 f = self.answered(CLOSE_PR)
                 stops(f, True)
@@ -708,6 +785,3 @@ class Waiting(Case):
         self.assertIn("Item 1 waits for moody-blues", f.next())
         self.assertEqual(len(self.told(f)), 2)
 
-
-if __name__ == "__main__":
-    unittest.main()

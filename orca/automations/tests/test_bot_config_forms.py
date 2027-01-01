@@ -41,7 +41,6 @@ KEYS_WITHOUT_FORM = {
     },
     "harvest": {
         "repositories": NESTED,
-        "tracker.adapter": SETUP,
         "tracker.codex": SETUP,
         "tracker.title_property": SETUP,
         "tracker.status_property": SETUP,
@@ -138,7 +137,11 @@ TAKES_LOWER_NUMBERS = {"hierophant-green: max_active": "0 refuses every new regi
 
 
 # A second config of an automation whose fields depend on the config.
-OTHER_CONFIGS = {"aerosmith": {"source": "github", "repository": "example-org/example-app"}}
+OTHER_CONFIGS = {
+    "aerosmith": {"source": "github", "repository": "example-org/example-app"},
+    "harvest": {"repositories": {"example-org/example-app": {"issues": "is:issue"}},
+                "tracker": {"adapter": "github-issues"}},
+}
 
 
 def _put(data: dict, path: tuple[str, ...], value) -> dict:
