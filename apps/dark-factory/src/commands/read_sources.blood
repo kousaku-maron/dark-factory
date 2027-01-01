@@ -1,0 +1,34 @@
+/// The part of the server that reads GitHub once for all stations of a box.
+namespace dark_factory
+
+/// Reads every box, also a paused one, and then waits as long as the points of the read ask for.
+pub fn read_sources(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let kept: Map<str, Closed> = Map.new()
+    while true {
+        let timer = std.time.Timer.start()
+        let points = 0i64
+        try {
+            for box in home.boxes_without_jobs(home.config_files()?, home.read_state()?) {
+                if box.repository is .Some(repository) { read_box(home, box.name, repository, mut kept, mut points) }
+            }
+        } catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is on GitHub: $path: ${kind.message()}") }
+        let left = read_again_after(points) * 1_000_000_000 - timer.elapsed_ns().to_i64()
+        std.sys.Clock.sleep(std.time.Duration { ns: std.num.max(left, 1_000_000_000) })
+    }
+}
+
+priv fn read_box(home: Home, name: str, repository: Repository, mut kept: Map<str, Closed>, mut points: i64) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try {
+        let (file, closed) = read_github(repository, kept.lookup(name), mut points)?
+        home.write_github(name, file)?
+        kept.insert(name.clone(), closed)
+    } catch {
+        NoAnswer { why } => {
+            std.sys.Stdio.eprintln("dark-factory: what is on GitHub for $name: $why")
+            home.write_github_failed(name, repository, why, seconds_of(std.sys.Clock.wall())) catch {
+                std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: $path: ${kind.message()}")
+            }
+        }
+        std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is on GitHub for $name: $path: ${kind.message()}"),
+    }
+}

@@ -33,23 +33,23 @@ The model came before the code. Until `job report` is in `apps/dark-factory/`, t
 | `StopsAtLimit` | The same inputs go out at most 3 times before the owner is asked | A job that always fails runs for ever |
 | `RunsSuffice` | The config has enough run numbers | None: it shows that the bound on runs hides no path |
 
-`NoWorkLost` assumes weak fairness for the server, for `job next`, and for a live worker: each does a step that it can do. Inputs, questions, answers, and faults never have to happen.
+`NoWorkLost` assumes weak fairness for the server, for `job next`, and for a live worker: each does a step that it can do. Inputs, questions, answers, and faults never have to happen. An input that goes away by itself, such as a check of an old commit, needs nobody any more.
 
 ## Configs and bounds
 
 `Limit` is 3 everywhere, as in the design.
 
-| Config | Jobs | Inputs for each job | Dead or failed runs | Live runs taken for lost | Late reports | Questions | Dead scans |
-|---|---|---|---|---|---|---|---|
-| `Base` | 1 | 2 | 1 | 1 | 1 | 1 | 1 |
-| `Longer` | 1 | 2 | 2 | 1 | 2 | 2 | 1 |
-| `TwoJobs` | 2 on one pull request | 1 | 1 | 1 | 1 | 1 | 0 |
-| `TwoJobsLonger` | 2 on one pull request | 2 | 0 | 1 | 0 | 1 | 0 |
-| `Stops` | 1 | 2 | 4 | 0 | 1 | 0 | 0 |
+| Config | Jobs | Inputs for each job | Dead or failed runs | Live runs taken for lost | Late reports | Questions | Dead scans | Inputs that go away |
+|---|---|---|---|---|---|---|---|---|
+| `Base` | 1 | 2 | 1 | 1 | 1 | 1 | 1 | 1 |
+| `Longer` | 1 | 2 | 2 | 1 | 2 | 2 | 1 | 0 |
+| `TwoJobs` | 2 on one pull request | 1 | 1 | 1 | 1 | 1 | 0 | 1 |
+| `TwoJobsLonger` | 2 on one pull request | 2 | 0 | 1 | 0 | 1 | 0 | 0 |
+| `Stops` | 1 | 2 | 4 | 0 | 1 | 0 | 0 | 0 |
 
-Every rule holds in these. The largest is `Longer`, with 4,542,170 states and about 9 minutes on GitHub. `TwoJobsLonger` has 2,057,817 states and takes about 4 minutes. With a dead run as well, it did not finish in 12 minutes. Each other config takes less than a minute.
+Every rule holds in these. The largest is `Longer`, with 4,542,170 states and 9 to 17 minutes on GitHub. `TwoJobsLonger` has 2,057,817 states and takes about 5 minutes. With a dead run as well, it did not finish in 12 minutes. `Base` has 821,430 states and `TwoJobs` 549,527, and each takes about 2 minutes. Each other config takes less than a minute.
 
-Each of the others takes one rule out of the design, to prove that the model notices.
+Each of the others takes one rule out of the design, to prove that the model notices. `AskedLeftOut` takes out two: it also counts the inputs of a closed question as asked, as the design did when the model found that hole. Now that they go out again, `NoWorkLost` holds without the rule of `AskedLeftOut` too.
 
 | Config | The rule taken out | Breaks |
 |---|---|---|
@@ -58,6 +58,7 @@ Each of the others takes one rule out of the design, to prove that the model not
 | `NoPrCheck` | `job next` starts no job on a pull request where another one is at work | `OneOnPr`, `WritesAlone` |
 | `TakesBackBlind` | A run that was taken for lost goes on only while no other job has its pull request | `OneOnPr`, `WritesAlone` |
 | `AskedLeftOut` | A run that starts while a question is open also gets the inputs of that question | `NoWorkLost` |
+| `ClosedStaysAsked` | The inputs of a closed question go out again when the run that closed it does not settle them | `NoWorkLost` |
 | `DropsAllResults` | A scan removes only the results and the questions that it was given | `ResultReaches`, `AnswerKept`, `StopsAtLimit` |
 | `CountsTwice` | The station remembers the runs whose result it has | `ResultOnce` |
 | `NoLimit` | `job next` stops after 3 lost or failed runs | `StopsAtLimit` |
@@ -68,6 +69,7 @@ Each of the others takes one rule out of the design, to prove that the model not
 
 - **A lost run could come back beside another job.** The design took a late `started` or `working` of a lost run as long as the same job had no newer run. Job A is taken for lost, job B gets the pull request, and then A reports `working`. Both are at work and both may push (`TakesBackBlind`). Such a report now gets exit code 3 while another job is at work on the pull request.
 - **Inputs of an open question could stay for ever.** The design did not say which inputs a new run gets while a question about the same job is open. Suppose that it gets only the new ones, closes the old question, and reports `done`. The old inputs stay hidden behind a question that nobody can answer (`AskedLeftOut`). The new run now gets all inputs of the job.
+- **Inputs of a closed question could stay for ever.** The design counted them as asked, as those of an open question. Suppose that a run closes the question and dies, and the new input that it was started for goes away by itself. What is left is only in the closed question, so no worker gets it, and the owner has nothing to answer (`ClosedStaysAsked`). Only an open question, and one whose answer is not settled, now keep their inputs back.
 
 ## What the code has to do
 
@@ -75,15 +77,16 @@ Each row is one action of the model. `job next` and `job report` each read and w
 
 | Action | What it stands for |
 |---|---|
-| `ScanWrites` | A scan starts: it gets the `done` records and the questions as they are now. The station settles the inputs of each `done` and answers with the inputs of each job that are not settled. While a question is open, a job is in the answer only when it has an input that is not in the question |
+| `ScanWrites` | A scan starts: it gets the `done` records and the questions as they are now. The station settles the inputs of each `done` and answers with the inputs of each job that are not settled. While a question is open, a job is in the answer only when it has an input that is not in the question. A closed question keeps nothing back |
 | `ScanSaved` | The server saves the answer. It removes the `done` records that this scan was given, the questions whose answer is settled, and the unanswered questions whose inputs are all settled. A question that was answered during the scan stays |
 | `ScanDies` | The station wrote its memory, and the answer was never saved. The same results come again |
-| `HandOut` | `job next` hands out a job, with a new run number. It looks at the records, because the answer of the scan may be older: no `handed`, `working`, or `done` record of the job, no other job at work on the pull request, and an input that is in no question of the job, answered or not. An input that no earlier run of the record had sets the count of failures to 0 |
+| `HandOut` | `job next` hands out a job, with a new run number. It looks at the records, because the answer of the scan may be older: no `handed`, `working`, or `done` record of the job, no other job at work on the pull request, and an input that is in no open question of the job and in no answered one whose answer is not settled. A closed question does not count. An input that no earlier run of the record had sets the count of failures to 0 |
 | `More`, `Ack` | `more` of `job next`: the worker gets the new inputs, and a later `working --inputs` writes them down and sets the count to 0. In between, `more` shows them again. `done` names the inputs that the worker handled, so one that it never got comes back |
 | `Start`, `Write` | `started`, and `working` right before a push or a reply. They bring a lost run back, and take its failure off the count, when the record is still that of the run and no other job is at work on the pull request |
 | `Done`, `Ask`, `Fail` | `done`, `asking`, `failed`. A lost run may still report each of them |
 | `Again` | A report of a run that is over. The same one again gets 0 and changes nothing. Any other one gets 3, so the first end of a run stays. After a run was taken for lost, its first report counts |
-| `Close` | A run closes the item of an older question of its job |
+| `Close` | A run closes the item of an older question of its job. The record of the question has to say so, because from then on its inputs go out again when the run does not settle them |
+| `GoAway` | No command: an input is no longer there when the next scan looks |
 | `LostDead`, `LostAlive` | The server takes a run for lost, rightly or wrongly |
 | `TellOwner` | After 3 lost or failed runs, the owner gets one question |
 
@@ -111,7 +114,7 @@ When a verdict changes, replay the path with the real commands before you trust 
 - The item of a question. The worker makes the item first and reports `asking` with its number after that. When it dies in between, or gets a 3, the item is open and no record knows it, so an answer there reaches nobody. The job itself comes back.
 - Time: 15 minutes to start, 10 minutes of grace, 10 minutes after `failed`, and the age at which an answer is too old. In the model each may pass at any moment.
 - What the owner chooses after 3 lost or failed runs.
-- Inputs that go away by themselves, such as a check of an old commit.
 - The order of jobs, `below`, jobs that only read a pull request, the limit on workers, paused boxes, settings, notes, and `hold`.
 - Two scans of one station at once. The server starts the next one after the last one ended.
+- An input that goes away in a job that fails 4 times or more. A new input sets the count of failures to 0. When it then goes away, the older inputs alone go out again, a fourth time in all, so `StopsAtLimit` breaks when `Stops` has an input that goes away.
 - Bounds: 2 jobs, 2 inputs for each job, and the faults in the table. A rule that holds under a config holds only within its bounds.
