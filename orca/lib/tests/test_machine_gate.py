@@ -128,12 +128,12 @@ class Wait(Case):
 
     def test_waits_behind_the_first_one_even_when_there_is_room(self):
         first = open(self.place.gate, "a", encoding="utf-8")
-        self.assertTrue(machine_gate._try_lock(first))
+        self.assertTrue(machine_gate.try_lock(first))
         self.assertEqual(self.wait(Machine(CALM, [(30, first.close)]))["waited"], 30)
 
     def test_behind_a_first_one_that_never_goes_it_starts_after_45_minutes_and_is_counted(self):
         with open(self.place.gate, "a", encoding="utf-8") as first:
-            machine_gate._try_lock(first)
+            machine_gate.try_lock(first)
             self.assertEqual(self.wait(Machine(CALM))["why"], "waited-too-long")
         self.assertEqual([run["run"] for run in self.place.running()], ["mine"])
 
@@ -192,7 +192,7 @@ class Wait(Case):
         self.assertEqual([run["run"] for run in self.place.running()], ["other"])
         self.assertEqual(os.listdir(self.place.waiting_dir), [])
         with open(self.place.gate, "a", encoding="utf-8") as gate:
-            self.assertTrue(machine_gate._try_lock(gate))
+            self.assertTrue(machine_gate.try_lock(gate))
 
     def test_a_run_is_counted_from_its_start_while_others_clean_up(self):
         stop = threading.Event()
@@ -569,7 +569,7 @@ class AskForWorker(Case):
 
     def test_starts_as_before_when_another_one_hangs_with_the_lock(self):
         with open(self.place.worker_turn, "a", encoding="utf-8") as f:
-            machine_gate._try_lock(f)
+            machine_gate.try_lock(f)
             self.assert_starts(self.ask(START, "a", self.SHORT), "the gate failed")
 
     def test_a_file_that_was_cut_off_counts_as_none(self):

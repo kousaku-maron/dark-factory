@@ -17,7 +17,7 @@ fi
 take_turn "$(
   root="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
   cost_of_part "${SCRIPT_DIR#"$root"/}/${0##*/}" "${TEST_PART:-}"
-)" "$BASH" "$0" "$@"
+)" "" "$BASH" "$0" "$@"
 
 if [[ -x /bin/bash ]]; then
   PATH="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../bin" && pwd):$PATH"

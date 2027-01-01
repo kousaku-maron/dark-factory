@@ -14,7 +14,7 @@ Everything is in one folder per machine and user (Place), which may vanish at an
 
     waiting/     one file per run that waits, named by when it came, and locked for as long as it waits
     gate.lock    held by the one that is first in the queue, while it looks at the machine. The one that came first
-                 takes it, so runs start in the order they came
+                 takes it, so runs start in the order they came. dev/lib/start_now.py holds it for a moment too
     running/     one file per run that started, locked for as long as it runs
     last-start   its modification time is when the last run started
     log.jsonl    one line per event; log.1.jsonl holds the older ones
@@ -29,8 +29,9 @@ files so that no child gets them, so a program that a test leaves behind holds n
 A failure of the gate never stops the work: run() then says so, logs it, and runs the command without a turn, and
 ask_for_worker() says so, logs it, and answers yes.
 
-It does not see work that starts without it, other than by the load it makes. Python standard library only, and all but
-the report is in this one file, so that `python3 -I` runs it.
+It does not see work that starts without it, other than by the load it makes. Python standard library only, and
+`python3 -I` runs this file alone. Elsewhere are the report (gate_report.py) and the run that ends instead of waiting
+(dev/lib/start_now.py).
 """
 from __future__ import annotations
 
@@ -233,7 +234,7 @@ def _locked_files(folder):
         path = os.path.join(folder, name)
         try:
             with open(path, encoding="utf-8") as f:
-                if _try_lock(f, fcntl.LOCK_SH):
+                if try_lock(f, fcntl.LOCK_SH):
                     os.unlink(path)
                 else:
                     found[name] = parse(f.read())
@@ -272,7 +273,7 @@ class Slot:
         self.file.close()
 
 
-def _try_lock(f, kind=fcntl.LOCK_EX):
+def try_lock(f, kind=fcntl.LOCK_EX):
     try:
         fcntl.flock(f, kind | fcntl.LOCK_NB)
         return True
@@ -341,18 +342,24 @@ class Log:
 class View:
     answer: Answer
     running: list
-    load: Load | None
-    problem: str | None  # why the load is None
+    load: Load | None  # None when it cannot be read
+
+    def what_goes_on(self, now):
+        runs = ", ".join(f"{os.path.basename(run.get('where', '?'))} for {duration(now - run.get('at', now))}"
+                         for run in self.running)
+        return f"Running: {runs or 'nothing'}. {self.load or 'load unknown'}."
 
 
-def look(place, now, read=read_load, limits=LIMITS):
-    running = place.running()
-    load = problem = None
+def look(place, machine, limits, log):
+    running, load = place.running(), None
+    for run in running:
+        if "pid" in run and not alive(run["pid"]):
+            log.trouble("lock-left", f"process {run['pid']} is gone, but something holds its lock", run["run"])
     try:
-        load = read()
+        load = machine.load()
     except (OSError, ValueError) as e:
-        problem = str(e)
-    return View(decide(len(running), place.since_start(now), load, limits), running, load, problem)
+        log.trouble("load-unreadable", e)
+    return View(decide(len(running), place.since_start(machine.wall()), load, limits), running, load)
 
 
 class Interrupted(Exception):
@@ -404,13 +411,8 @@ def wait_for_turn(place, about, machine, limits, log, say):
         while True:
             if machine.stop_signal:
                 raise Interrupted
-            first = first or not place.waiting(before=ticket) and _try_lock(gate)
-            view = look(place, machine.wall(), machine.load, limits)
-            for run in view.running:
-                if "pid" in run and not alive(run["pid"]):
-                    log.trouble("lock-left", f"process {run['pid']} is gone, but something holds its lock", run["run"])
-            if view.problem:
-                log.trouble("load-unreadable", view.problem)
+            first = first or not place.waiting(before=ticket) and try_lock(gate)
+            view = look(place, machine, limits, log)
             waited = machine.steady() - began
             left = limits.longest_wait - waited
             answer = view.answer if first else Answer(False, "not-first")
@@ -419,26 +421,26 @@ def wait_for_turn(place, about, machine, limits, log, say):
                 log.trouble("waited-too-long", f"starts after {duration(waited)} without a turn")
                 answer = Answer(True, "waited-too-long")
             if answer.start:
-                slot = place.take_slot({**about, "at": machine.wall()})
-                place.mark_start(machine.wall())
                 if first:
                     log.rotate(limits.log_bytes)
-                log.add("start", why=answer.why, waited=round(waited, 1), others=len(view.running),
-                        load=view.load and dataclasses.asdict(view.load))
+                slot = start_run(place, about, machine, log, view, answer.why, waited)
                 if said is not None:
                     say(f"starts after {duration(waited)}")
                 return slot
             if said is None or waited - said >= limits.say_every:
                 said = waited
-                say(_waiting_line(waited, answer, view, machine.wall()))
+                say(f"waited {duration(waited)}: {WAITS_FOR[answer.why]}. {view.what_goes_on(machine.wall())} "
+                    f"{SKIP}=off starts without waiting.")
             machine.sleep(min(limits.look_every, left) if left > 0 else limits.look_every)
 
 
-def _waiting_line(waited, answer, view, now):
-    runs = ", ".join(f"{os.path.basename(run.get('where', '?'))} for {duration(now - run.get('at', now))}"
-                     for run in view.running)
-    return (f"waited {duration(waited)}: {WAITS_FOR[answer.why]}. Running: {runs or 'nothing'}. "
-            f"{view.load or 'load unknown'}. {SKIP}=off starts without waiting.")
+def start_run(place, about, machine, log, view, why, waited=0.0):
+    """The Slot of a run that starts now."""
+    slot = place.take_slot({**about, "at": machine.wall()})
+    place.mark_start(machine.wall())
+    log.add("start", why=why, waited=round(waited, 1), others=len(view.running),
+            load=view.load and dataclasses.asdict(view.load))
+    return slot
 
 
 def duration(seconds):
@@ -619,7 +621,7 @@ def ask_for_worker(step, who=None, idle=False, place=None, read=read_memory, rea
 def _lock_soon(f):
     """The others hold this lock for milliseconds, so one that keeps it hangs."""
     for _ in range(20):
-        if _try_lock(f):
+        if try_lock(f):
             return
         time.sleep(0.1)
     raise TimeoutError(f"{f.name} stays locked")
@@ -638,15 +640,15 @@ def say(text):
         pass
 
 
-def run(command, place, machine, limits=LIMITS):
-    """Waits for a turn and runs the command. Returns its exit code, TIMEOUT, or minus the signal that ended the run."""
+def run(command, place, machine, limits=LIMITS, wait=wait_for_turn):
+    """Runs the command in the Slot wait() gets. Returns its exit code, TIMEOUT, or minus the signal that ended the run."""
     about = {"run": uuid.uuid4().hex[:12], "pid": os.getpid(), "where": _folder()}
     log = Log(place, about["run"], machine.wall, say)
     slot = None
     try:
         place.create()
         log.add("wait", pid=about["pid"], where=about["where"], command=" ".join(command)[:200])
-        slot = wait_for_turn(place, about, machine, limits, log, say)
+        slot = wait(place, about, machine, limits, log, say)
     except Interrupted:
         log.add("end", outcome="interrupted")
         return -machine.stop_signal
@@ -757,6 +759,14 @@ def _send(pid, number):
         pass
 
 
+def exit_code(code):
+    """Of what run() returns. After a signal this process ends as the signal does, so that a loop around it ends too."""
+    if code < 0:
+        signal.signal(-code, signal.SIG_DFL)
+        os.kill(os.getpid(), -code)
+    return code
+
+
 def main(limits=LIMITS):
     parser = argparse.ArgumentParser(description="One start of heavy work at a time on this machine.")
     actions = parser.add_subparsers(dest="action", required=True)
@@ -771,11 +781,7 @@ def main(limits=LIMITS):
     actions.add_parser("run", help="waits for a turn and runs the command").add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.action == "run":
-        code = run(args.command, Place(), Machine(), limits)
-        if code < 0:  # ends as the signal does, so that a loop around this ends too
-            signal.signal(-code, signal.SIG_DFL)
-            os.kill(os.getpid(), -code)
-        return code
+        return exit_code(run(args.command, Place(), Machine(), limits))
     if args.action == "worker":
         answer = ask_for_worker(LOOK if args.look else START, args.who, idle=bool(args.who) and not args.running,
                                 limits=limits)

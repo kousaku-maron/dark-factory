@@ -1,11 +1,12 @@
 # shellcheck shell=bash
-# What each test entry point costs, and the wait for a turn on this machine
-# (orca/lib/machine_gate.py) before tests that cost much, so that several runs
-# do not slow each other down. dev/run-all.sh sources this, and so does
-# dev/lib/system-bash.sh, so a test waits however it is started. A wait takes at
-# most 45 minutes, and a run that waited its turn is stopped after 90 minutes.
-# DARK_FACTORY_GATE=off skips both, and so does CI, whose machines have one run
-# each. What the waits were like:
+# What each test entry point costs, and the turn on this machine
+# (orca/lib/machine_gate.py) that tests that cost much need, so that several runs
+# do not slow each other down. dev/run-all.sh sources this, and does not start
+# when it cannot have a turn at once. So does dev/lib/system-bash.sh, for a test
+# that is started directly, which waits for its turn for at most 45 minutes. A
+# run that took a turn is stopped after 90 minutes. DARK_FACTORY_GATE=off skips
+# all of this, and so does CI, whose machines have one run each. What the runs
+# were like:
 #
 #   python3 orca/lib/machine_gate.py report
 
@@ -14,7 +15,7 @@
 # it splits into. A slower or busy machine takes up to 1.5 times as long. Only an
 # entry point that reads TEST_PART splits. Name an entry point here when it costs
 # more than the default: shards are balanced by these numbers, and a costly test
-# that is missing here does not wait for a turn.
+# that is missing here takes no turn.
 cost_of() {
   # Without Blood, as on the machines of check.yml, these skip what costs much.
   if has_blood; then
@@ -45,7 +46,7 @@ cost_of() {
     dev/test-remote-run.sh | dev/test-run-all.sh | dev/test-selection-size.sh) echo 12 1 ;;
     apps/pstack-out-of-tree/tests/test-install-wrapper.sh) echo 12 1 ;;
     # These wait more than they compute, so the cost is the time they take.
-    dev/test-run-queue.sh) echo 80 1 ;;
+    dev/test-run-queue.sh) echo 95 1 ;;
     plugins/mstack/tests/test-image-skills.sh) echo 18 1 ;;
     apps/pstack-out-of-tree/tests/test-opencode-plugin.sh) echo 12 1 ;;
     plugins/mstack/tests/test-add-pr-supplements.sh) echo 10 1 ;;
@@ -72,24 +73,28 @@ cost_of_part() {
 # every --changed, cost 32 together.
 LIGHT=50
 
-# take_turn <cost> <command>...: returns when the caller may run tests of this
-# cost. When they must wait, it hands <command>, which starts the caller again
-# in the same folder, to the gate, which runs it when it is its turn, with
-# DARK_FACTORY_GATE set. What runs inside a turn therefore takes no other. A
-# gate that cannot even start, for example without python3, leaves a line in its
-# log, in the folder that Place names there.
+# take_turn <cost> <text> <command>...: returns when the caller may run tests of
+# this cost. When they need a turn, it hands <command>, which starts the caller
+# again in the same folder, to the gate, which runs it with DARK_FACTORY_GATE
+# set. What runs inside a turn therefore takes no other. With an empty <text>
+# the gate waits until it is its turn. With any other it runs <command> at once
+# or not at all: then it prints <text>, which says what to do instead, and exits
+# with 75 (dev/lib/start_now.py). A gate that cannot even start, for example
+# without python3, leaves a line in its log, in the folder that Place names
+# there.
 take_turn() {
-  local cost="$1" gate dir
-  shift
+  local cost="$1" how="${2:-run}" gate=orca/lib/machine_gate.py root dir
+  if [[ -n "$2" ]]; then gate=dev/lib/start_now.py; fi
+  shift 2
   [[ -z "${DARK_FACTORY_GATE:-}" && -z "${GITHUB_ACTIONS:-}" && "$cost" -gt "$LIGHT" ]] || return 0
-  gate="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)/orca/lib/machine_gate.py"
+  root="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
   # Python sets LC_CTYPE when no locale is set. The tests get the one from here.
   local env_args=(-u LC_CTYPE)
   if [[ -n "${LC_CTYPE+set}" ]]; then env_args=("LC_CTYPE=$LC_CTYPE"); fi
-  if python3 -I "$gate" check; then
-    exec python3 -I "$gate" run env "${env_args[@]}" "$@"
+  if python3 -I "$root/$gate" check; then
+    exec python3 -I "$root/$gate" "$how" env "${env_args[@]}" "$@"
   fi
-  echo "take-turn: warning: orca/lib/machine_gate.py does not start, so the tests run without waiting for a turn." >&2
+  echo "take-turn: warning: $gate does not start, so the tests run without a turn." >&2
   export DARK_FACTORY_GATE=off
   dir="${DARK_FACTORY_GATE_DIR:-/tmp/dark-factory-gate-$(id -u)}"
   mkdir -m 700 "$dir" 2>/dev/null || true
