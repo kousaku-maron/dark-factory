@@ -647,7 +647,7 @@ class PrecheckAndStateTests(unittest.TestCase):
 
         # Acknowledge -> next run suppresses duplicate notification.
         self.assertEqual(json.loads(self.run_script("state.py", "next").stdout)["missing_skills"], payload["missing_skills"])
-        self.assertEqual(self.run_script("state.py", "ack-missing-skills").returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-missing-skills", "7").returncode, 0)
         r2 = self.run_script("precheck.py", "--skills-home", self.skills_home.name)
         self.assertEqual(r2.returncode, 1)
         self.assertIn("missing skills already reported", r2.stdout)
@@ -657,7 +657,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         r3 = self.run_script("precheck.py", "--skills-home", self.skills_home.name)
         self.assertEqual(r3.returncode, 0, r3.stderr)
         self.assertEqual(json.loads(r3.stdout)["missing_skills"]["skills"], ["blast-radius"])
-        self.assertEqual(self.run_script("state.py", "ack-missing-skills").returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-missing-skills", "7").returncode, 0)
 
         # Installing the remaining skill clears missing_skills.json and proceeds via env override.
         self.install_skill(".claude/skills/blast-radius/SKILL.md")
@@ -721,7 +721,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertEqual(w.returncode, 0)  # wakes once for unreported stop
         self.assertEqual(self.run_script("state.py", "unreported-stop").returncode, 0)
         since = json.loads(self.run_script("state.py", "show").stdout)["stop"]["since"]
-        self.assertEqual(self.run_script("state.py", "ack-stop", since).returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", since, "7").returncode, 0)
         self.assertEqual(self.run_script("state.py", "unreported-stop").returncode, 1)
         w2 = self.run_script("automation-precheck.sh")
         self.assertEqual(w2.returncode, 1)  # already reported
@@ -872,7 +872,7 @@ class PrecheckAndStateTests(unittest.TestCase):
         self.assertEqual(json.loads(r1.stdout)["missing_skills"]["skills"], ["interrogate"])
         self.assertIsNone(self.read_seen())
 
-        self.assertEqual(self.run_script("state.py", "ack-missing-skills").returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-missing-skills", "7").returncode, 0)
         r2 = self.run_script("precheck.py", "--skills-home", self.skills_home.name)
         self.assertEqual(r2.returncode, 1)
         self.assertIsNone(self.read_seen())

@@ -10,8 +10,8 @@
                                          is at work; exit 3 and no change when it is not stuck any more
 
 The jobs: label, a ticket whose tasks need a label or a goal; repair, a goal whose tasks need a worker; tell, everything
-that the owner or a running worker has to hear of, as one job, and a stop as another. An agent does one batch at a time,
-so nothing else can start while one is at work.
+that the owner or a running worker has to hear of, as one job, a stop as another, and a reminder of questions without an
+answer as a third. An agent does one batch at a time, so nothing else can start while one is at work.
 
 `stuck` in the output of scan: the issues from GitHub with which nothing goes on though nobody told the owner so
 (work_ledger.is_stuck). It is missing while aerosmith is stopped.
@@ -24,6 +24,7 @@ import sys
 import aerosmith
 import github
 import issues
+import owner_questions
 import pr_stack
 import routing
 import state_files
@@ -241,26 +242,31 @@ def read(home, cfg, state, look):
 
 def scan(home, look):
     try:
-        return survey.recorded(home, lambda cfg, state: (cfg.max_parallel_workers, *read(home, cfg, state, look)), look)
+        def found(cfg, state):
+            jobs, stuck = read(home, cfg, state, look)
+            return cfg.max_parallel_workers, jobs + file_jobs(cfg, state, None), stuck
+        return survey.recorded(home, found, look)
     except Stop as e:
         cfg, state = survey.settings(home)
-        jobs = [stop_job(cfg, state, survey.stop_entry(state, e))]
+        jobs = file_jobs(cfg, state, survey.stop_entry(state, e))
         saved = work_ledger.read_ledger(state)
         if cfg and saved and saved["source"] == cfg.source:
             jobs += station_jobs.hold([w.job for w in open_work(cfg, state, saved)], f"aerosmith stopped: {e.message}")
         return cfg.max_parallel_workers if cfg else 0, jobs
 
 
-def stop_job(cfg, state, stop):
-    waits = survey.age(state.pending)
-    return station_jobs.stop_job(STATION, stop, cfg and cfg.repository,
-                                 waits is not None and waits < survey.BUSY_PENDING_SECONDS)
+def file_jobs(cfg, state, stop):
+    """The jobs that need no pending.json: of stop.json, and to remind the owner of questions."""
+    waits, questions = survey.age(state.pending), owner_questions.of(state).questions_record()
+    return [station_jobs.file_job(STATION, what, told, cfg and cfg.repository,
+                                  waits is not None and waits < survey.BUSY_PENDING_SECONDS)
+            for what, told in ((station_jobs.STOP, stop), (station_jobs.QUESTIONS, questions)) if told]
 
 
 def take(home, ids):
     cfg, state = survey.settings(home)
-    if station_jobs.stop_id(STATION) in ids:
-        return take_stop(cfg, state, ids)
+    if {station_jobs.file_id(STATION, what) for what in (station_jobs.STOP, station_jobs.QUESTIONS)}.issuperset(ids):
+        return take_files(cfg, state, ids)
     if cfg is None:
         raise Refused("the config cannot be read")
     try:
@@ -274,7 +280,8 @@ def take(home, ids):
         if saved is None:
             raise Refused("there is no state.json")
         found = open_work(cfg, state, saved)
-        station_jobs.check_ready([w.job for w in found], ids)
+        # the questions need nothing in pending.json: every agent reminds the owner of them before it claims that
+        station_jobs.check_ready([w.job for w in found] + file_jobs(cfg, state, None), ids)
         chosen = [w for w in found if w.job.id in ids]
         running = len(work_ledger.bundles(saved, (work_ledger.RUNNING,)))
         if sum(w.job.needs_worker for w in chosen) > cfg.max_parallel_workers - running:
@@ -303,12 +310,12 @@ def write_batch(writer, cfg, state, ledger, launch, chosen):
     writer.write_processing(None)
 
 
-def take_stop(cfg, state, ids):
+def take_files(cfg, state, ids):
     """An agent tells the owner of stop.json when there is no pending.json, so one that no agent claimed goes away, and
     the ledger keeps what it had to tell."""
     with state_writer.locked(state) as writer:
         stop = state_files.read_json(state.stop)
-        station_jobs.check_ready([stop_job(cfg, state, stop)] if stop else [], ids)
+        station_jobs.check_ready(file_jobs(cfg, state, stop), ids)
         unclaimed, ledger = state_files.read_json(state.pending), work_ledger.read_ledger(state)
         if unclaimed and ledger:
             kept = ledger.get(survey.UNTOLD, {})
@@ -316,7 +323,10 @@ def take_stop(cfg, state, ids):
                                          for key in ("changed", "events")), unclaimed["generated_at"])
             writer.write_ledger(ledger)
         writer.write_pending(None)
-        writer.write_stop(dict(stop, taken_at=state_files.now_iso()))
+        if station_jobs.file_id(STATION, station_jobs.STOP) in ids:
+            writer.write_stop(dict(stop, taken_at=state_files.now_iso()))
+        if station_jobs.file_id(STATION, station_jobs.QUESTIONS) in ids:
+            owner_questions.of(state).take_questions(writer)
 
 
 def retry(home, wanted):
@@ -331,6 +341,7 @@ def retry(home, wanted):
             raise Refused(f"{wanted} is not stuck any more")
         work_ledger.retry(ledger, tid, state_files.now_iso("microseconds"))
         writer.write_ledger(ledger)
+        owner_questions.of(state).prune(writer)
 
 
 def main(argv):

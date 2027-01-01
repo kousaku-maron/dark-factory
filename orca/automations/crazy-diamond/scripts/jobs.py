@@ -13,8 +13,8 @@ take finds the work once more and writes pending.json with all changes of the PR
 that died left there stays in it. chosen.json says which PRs `state.py next` may start, each once: a PR whose work comes
 back waits for another take. The next precheck that runs deletes it, and decides itself again.
 
-For a stop or wrong columns alone, take reads no GitHub, which may be what stopped, and leaves no pending.json. What an
-agent run that died left waits in processing.json for the next take.
+For a stop, wrong columns, or questions to remind the owner of, and nothing else, take reads no GitHub, which may be what
+stopped, and leaves no pending.json. What an agent run that died left waits in processing.json for the next take.
 
     fix       a worker is to change the PR. ".../pr-41/more" is news for the worker that runs on it
     triage    a worker is to sort the suggestions left on a merged PR
@@ -33,6 +33,7 @@ import cli_args
 import crazy_diamond
 import open_comments
 import outlook
+import owner_questions
 import pr_holds
 import pr_statuses
 import precheck
@@ -196,9 +197,11 @@ def _worker_job(key, action, sha, state, since, **more):
 
 
 def _tells(cfg, state, stop, columns):
-    """The jobs of stop.json and columns.json, which the agent reads itself when there is no pending.json."""
+    """The jobs of stop.json and columns.json, which the agent reads itself when there is no pending.json, and of the
+    questions that the owner is reminded of."""
+    questions = owner_questions.of(state).questions_record()
     return [station_jobs.file_job(STATION, what, told, cfg.repositories[0] if cfg else None, precheck.busy(state))
-            for what, told in ((STOP, stop), (COLUMNS, columns)) if told]
+            for what, told in ((STOP, stop), (COLUMNS, columns), (station_jobs.QUESTIONS, questions)) if told]
 
 
 def _merged_at(read, key):
@@ -291,7 +294,8 @@ def scan(home, look):
 
 def take(home, ids):
     state = state_files.State(crazy_diamond.resolve_state_dir(home))
-    files = [name for name in ids if name in (station_jobs.file_id(STATION, what) for what in (STOP, COLUMNS))]
+    files = [name for name in ids
+             if name in (station_jobs.file_id(STATION, what) for what in (STOP, COLUMNS, station_jobs.QUESTIONS))]
     asked = [name for name in ids if name not in files]  # with these, the owner hears of the files in a later run
     if precheck.busy(state):
         raise Refused(AT_WORK)
@@ -329,6 +333,8 @@ def _take_files(writer, state, files):
         told = state_files.read_json(path)
         if told and station_jobs.file_id(STATION, what) in files:
             write(dict(told, taken_at=state_files.now_iso()))
+    if station_jobs.file_id(STATION, station_jobs.QUESTIONS) in files:
+        owner_questions.of(state).take_questions(writer)
 
 
 def _take(writer, work, state, home, asked):

@@ -45,3 +45,6 @@ class _Writer(Writer):
 
     def write_stop(self, data):
         self._put(self._state.stop, data)
+
+    def write_owner_questions(self, data):
+        self._put(self._state.owner_questions, data)

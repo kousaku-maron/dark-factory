@@ -47,7 +47,7 @@ harvest が追うのは、保存した Notion のビュー 1 つ（`tracker.scop
 
 - チケットを決めるのは、ビューに保存したフィルターだけ。グループや列の非表示、並べ替え、ボードと表の切り替えは何も変えない。
 - フィルターは担当者だけにするのがよい。完了したチケットを除くビューでは、PR がまだ開いているのにチケットが完了になっているずれを見つけられない。
-- data source には「最終更新日時」（Last edited time）型のプロパティが要る。ビューでは非表示でよい。Notion はその値をミリ秒で返し、harvest はこれが変わったチケットだけ本文を読み直す。ないときは precheck が 14 で止まり、エージェントが停止の Orca の item で、プロパティを足すようオーナーに 1 回だけ頼む。足すまでは、チケットを読まず、何も書かず、フックも動かさない。足した後の実行が `stop.json` を消し、harvest はまた動く。
+- data source には「最終更新日時」（Last edited time）型のプロパティが要る。ビューでは非表示でよい。Notion はその値をミリ秒で返し、harvest はこれが変わったチケットだけ本文を読み直す。ないときは precheck が 14 で止まり、エージェントが停止の Orca の item で、プロパティを足すようオーナーに頼む。足すまでは、チケットを読まず、何も書かず、フックも動かさない。足した後の実行が `stop.json` を消し、harvest はまた動く。
 - `list` は毎回 Notion のカーソルでビューを最後まで読む。Codex の呼び出し 1 回で 100 行なので、100 行増えるごとに 1 回増える。増えすぎを抑えるには日付のフィルターを足す。読む時間の上限（[1 回の実行のコスト](#1-回の実行のコスト) を参照）に達したときは先に読んだ行が残るので、大事なチケットが先に来るようにビューを並べる。Notion が続きがあると言ったのにカーソルを返さないときは、precheck は 15 で止まる。ビューの一部だけで続けることはない。
 - URL はブラウザからそのまま貼る（`https://...?v=...` か `view://...`）。ビューの名前は変えてよい。ビューを消したり作り直したりすると URL が変わり、設定を直すまで precheck は 14 で止まる。
 
@@ -364,7 +364,7 @@ python3 scripts/harvest/precheck.py --home .             # baseline
 orca automations edit <id> --enabled
 ```
 
-`automation-precheck.sh` は、新しいずれがあるとき、または precheck が新しく止まったときだけエージェントを起こす。止まった理由はエージェントが 1 回だけ、`state/harvest/stop.json` にリンクした item に書く。
+`automation-precheck.sh` は、新しいずれがあるとき、precheck が新しく止まったとき、止まったまま[1日](../../README.ja.md#まだ待っていることは1日に1回もう一度知らせる)たったときだけエージェントを起こす。止まった理由はエージェントが、`state/harvest/stop.json` にリンクした item に書く。
 
 `--results-to none` で実行結果を bot の home にもチャットにも残さないので、エージェントの最後のメッセージは誰にも届かない。エージェントはどの実行も `NO_REPLY` で終える。オーナーに伝えることは Orca の item にだけ書き、item はずれの subject（[正規化 JSONL](#正規化-jsonl) の `subject` のとおり、チケットか issue・PR）ごとに1つにする。ずれの種類が変わっても、同じものの item は1つのまま。item を足す前に `orca bot item list --link <subject の URL>` で同じものの item を探すので、同じものについての次の実行も同じ item に書く。オーナーの確認や判断が要るとき（`notify` と `ask` のずれすべて、precheck の停止）は、item を質問と選択肢つきの Needs you にする。オーナーにすることがない実行は何も書かない。
 
@@ -515,7 +515,7 @@ UTF-8 で、1 行に 1 つの JSON オブジェクト。空行は飛ばし、知
 | `pending.json` | precheck、`jobs.py take` | エージェントを待っている 1 回分のイベント |
 | `untold.json` | `jobs.py`。precheck は中のイベントを引き取る | `jobs.py scan` が見つけ、まだどのエージェントにも渡していないイベント（`events`）と、それぞれを見つけた時刻（`since`） |
 | `processing.json` | `state.py claim`。残っているものは上書きしない。消すのは `state.py release <generated_at>` で、受け取ったエージェントのものだけを消す | エージェントが処理中のイベント |
-| `stop.json` | precheck。伝えた印は `state.py ack-stop <since>` が、その `since` の停止だけに付ける | 止まった理由と、エージェントが伝えたか |
+| `stop.json` | precheck。伝えた印は `state.py ack-stop <since>` が、その `since` の停止だけに付ける。そのあとは1日ごとに `state.py remind` | 止まった理由、エージェントが伝えたか、最後に伝えた時刻と item |
 | `last-run.json` | precheck | 直近の実行の件数・API 回数・時間・`notes` |
 | `snapshot.jsonl` | `precheck.py --shadow` だけ | 直近の shadow 実行の結びつき・ずれ・API 回数（[正規化 JSONL](#正規化-jsonl)） |
 

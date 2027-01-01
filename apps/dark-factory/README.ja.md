@@ -309,6 +309,8 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 | `~/.dark-factory/factories/<名前>/jobs.json` | サーバー。持ち場が答えるか、答えずに終わるたびに、その内容を書く。`job next` は、遅い持ち場を Bot に伝えたことを書く |
 | `~/.dark-factory/factories/<名前>/stuck.json` | サーバー。[どの持ち場も進めていない物](#どの持ち場も進めていない物)と、その長さ、あなたが答えたアイテム |
 | `~/.dark-factory/factories/<名前>/main_ci.json` | サーバー。[落ちたままの CI](#デフォルトブランチで落ちたままの-ci) について、同じ内容 |
+| `~/.dark-factory/factories/<名前>/outside/github.json` | サーバーが、およそ1分ごと。リポジトリの開いている PR と issue の全部と、14日以内に閉じた物。まだどの持ち場も使っていません |
+| `~/.dark-factory/factories/<名前>/outside/github_failed.json` | サーバーが、それを読めなかったとき。その理由。`github.json` は前のまま残り、`status` に理由が出ます。次に読めたら消えます |
 | `~/.dark-factory/factories/<名前>/questions.json` | `job next`。この2つのことで何をどのアイテムで聞いたか |
 | `~/.dark-factory/factories/<名前>/resumed` | `resume`。`pause` が消す。これがない箱は止まっている |
 | `~/.dark-factory/factories/<名前>/log.jsonl` | `job next` とサーバー。渡した仕事と理由 |
@@ -344,11 +346,12 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 ./apps/dark-factory/tests/test-dark-factory.sh   # 箱、持ち場、仕事
 ./apps/dark-factory/tests/test-stuck.sh          # 止まった物と落ちたままの CI を見つけ、聞き、答えのとおりに動かす
 ./apps/dark-factory/tests/test-doctor.sh         # doctor。1つずつ悪くして確かめる
+./apps/dark-factory/tests/test-github-read.sh    # サーバーが持ち場のために GitHub から読む物。2分かかる
 ```
 
 `setup.sh` は、開発中に手元で試すためだけの物です。`install.sh` と同じ場所にコマンドを置き、版は `0.0.1-dev+1a2b3c4` のようにコミットを示します。`dark-factory update` で、公開されている最新版に戻ります。
 
-テストは一時的なホームと、`gh`、`orca`、持ち場の代役を使います。`test-stuck.sh` には `jq` も要ります。どの PR でも流れるテストのように Blood がない所では、できる分だけ確かめ、`SKIPPED` と出して通ります。PR がこのフォルダを変えるときは、[`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) が Blood を入れて同じテストを流します。
+テストは一時的なホームと、`gh`、`orca`、持ち場の代役を使います。`test-stuck.sh` と `test-github-read.sh` には `jq` も要ります。どの PR でも流れるテストのように Blood がない所では、できる分だけ確かめ、`SKIPPED` と出して通ります。PR がこのフォルダを変えるときは、[`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) が Blood を入れて同じテストを流します。
 
 `DARK_FACTORY_HOME` で、`~/.dark-factory` の代わりのフォルダを指定できます。本物のサーバーが動いている PC で変更を試すときに使います。このとき `install.sh` は `~/.local/bin` にリンクを作りません。`DARK_FACTORY_RELEASES` で、`install.sh` と `update` が GitHub Releases の代わりに見る場所を指定できます。`file:///tmp/releases` のように書き、中は同じ `latest/download/` と `download/v<版>/` にします。
 

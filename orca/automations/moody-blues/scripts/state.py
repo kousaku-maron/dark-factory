@@ -10,16 +10,22 @@
                                                                    when run R is no longer the PR's worker, which must
                                                                    then change nothing
     state.py [--home DIR] done <pr key> --run R                    deletes the record of a worker that ended
-    state.py [--home DIR] ack-stop <since>                         the owner has been told about the stop.json with this
-                                                                   since; exit 1 when it is about another stop by now
+    state.py [--home DIR] ack-stop <since> <item>                  the owner has been told about the stop.json with this
+                                                                   since, on the Orca item with this number; exit 1
+                                                                   when it is about another stop by now
     state.py [--home DIR] unreported-stop
-    state.py [--home DIR] ack-columns <since>                      the owner has been told about the columns.json with this
-                                                                   since; exit 1 when it is about other problems by now
+    state.py [--home DIR] ack-columns <since> <item>               the owner has been told about the columns.json with this
+                                                                   since, on that item; exit 1 when it is about other
+                                                                   problems by now
     state.py [--home DIR] unreported-columns                       exit 0 when columns.json is not reported yet
     state.py [--home DIR] recheck-columns                          the owner says that the columns in Notion are right: the
                                                                    next precheck with a report to write has them looked
                                                                    at, and the owner is told again of what is still wrong
-    state.py [--home DIR] ack-missing-skills
+    state.py [--home DIR] ack-missing-skills <item>
+    state.py [--home DIR] reminder-due                             exit 0 when the owner was told of stop.json,
+                                                                   columns.json, or missing_skills.json a day ago or
+                                                                   more
+    state.py [--home DIR] remind                                   then tells them again, on the same item
     state.py [--home DIR] ack-outlook-unreadable                   the owner has been told about outlook_unreadable.json;
                                                                    the PRs of pending.json are next
     state.py [--home DIR] blood-trial                              how often the Blood program decided as turns.decide,
@@ -47,6 +53,7 @@ import blood_trial
 import cli_args
 import machine_gate
 import moody_blues
+import reminders
 import state_files
 import state_writer
 import verification_artifacts
@@ -160,7 +167,7 @@ def parse_flags(args, required, optional, usage):
     return pairs
 
 
-def ack_stop(state, writer, since):
+def ack_stop(state, writer, since, item):
     stop = state_files.read_json(state.stop)
     if not stop:
         print("no stop to acknowledge")
@@ -169,12 +176,12 @@ def ack_stop(state, writer, since):
         print(f"stop.json is about another stop, since {stop.get('since')}: {stop.get('message')}; nothing was "
               "acknowledged", file=sys.stderr)
         return 1
-    writer.write_stop(dict(stop, reported=True))
+    writer.write_stop(dict(stop, reported=True, told=reminders.told_on(item)))
     print(f"acknowledged: {stop.get('message')}")
     return 0
 
 
-def ack_columns(state, writer, since):
+def ack_columns(state, writer, since, item):
     columns = state_files.read_json(state.columns)
     if not columns:
         print("no wrong columns to acknowledge")
@@ -183,17 +190,17 @@ def ack_columns(state, writer, since):
         print(f"columns.json is about other problems, since {columns['since']}: {' '.join(columns['problems'])}; nothing was "
               "acknowledged", file=sys.stderr)
         return 1
-    writer.write_columns(dict(columns, reported=True))
+    writer.write_columns(dict(columns, reported=True, told=reminders.told_on(item)))
     print(f"acknowledged: {' '.join(columns['problems'])}")
     return 0
 
 
-def ack_missing_skills(state, writer):
+def ack_missing_skills(state, writer, item):
     missing = state_files.read_json(state.missing_skills)
     if not missing:
         print("no missing skills to acknowledge")
         return 0
-    writer.write_missing_skills(dict(missing, reported=True))
+    writer.write_missing_skills(dict(missing, reported=True, told=reminders.told_on(item)))
     writer.write_pending(None)
     print(f"acknowledged missing skills for {missing.get('agent')}: {', '.join(missing.get('skills') or [])}")
     return 0
@@ -463,15 +470,15 @@ def run_command(argv):
         opts = parse_flags(args[1:], ("--run",), (), "usage: state.py done <pr key> --run <run>")
         with state_writer.locked(state) as writer:
             return done(state, writer, artifacts_dir, args[0], opts["--run"])
-    if cmd == "ack-stop" and len(args) == 1:
+    if cmd == "ack-stop" and len(args) == 2 and args[1].isdigit():
         with state_writer.locked(state) as writer:
-            return ack_stop(state, writer, args[0])
+            return ack_stop(state, writer, *args)
     if cmd == "unreported-stop" and not args:
         stop = state_files.read_json(state.stop)
         return 0 if stop and not stop.get("reported") else 1
-    if cmd == "ack-columns" and len(args) == 1:
+    if cmd == "ack-columns" and len(args) == 2 and args[1].isdigit():
         with state_writer.locked(state) as writer:
-            return ack_columns(state, writer, args[0])
+            return ack_columns(state, writer, *args)
     if cmd == "unreported-columns" and not args:
         columns = state_files.read_json(state.columns)
         return 0 if columns and not columns["reported"] else 1
@@ -480,9 +487,12 @@ def run_command(argv):
             writer.write_columns(None)
         print("the next precheck with a report to write has the columns looked at")
         return 0
-    if cmd == "ack-missing-skills" and not args:
+    if cmd == "ack-missing-skills" and len(args) == 1 and args[0].isdigit():
         with state_writer.locked(state) as writer:
-            return ack_missing_skills(state, writer)
+            return ack_missing_skills(state, writer, args[0])
+    if cmd in ("reminder-due", "remind") and not args:
+        told = reminders.Reminders(state, state_writer.locked, ("stop", "columns", "missing_skills"))
+        return told.send() if cmd == "remind" else 0 if told.due() else 1
     if cmd == "ack-outlook-unreadable" and not args:
         with state_writer.locked(state) as writer:
             return ack_outlook_unreadable(state, writer)

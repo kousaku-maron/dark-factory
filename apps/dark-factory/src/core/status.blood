@@ -30,6 +30,7 @@ pub fn status_text(files: Vec<ConfigFile>, server: Server, seen: Seen, now: Now,
         let reading = Reading.of(file, server.last, known)
         text.push(box_text(file, reading, program, mut problems))
         if reading.in_force.is_some() { text.push(jobs_text(file.name, seen, now, program, mut problems)) }
+        for f in seen.failed_reads { if f.box_name == file.name { problems.push(f.failed.problem(f.box_name, now)) } }
     }
     if problems.is_empty() { return text }
     text.push("\nProblems:\n")

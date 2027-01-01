@@ -17,7 +17,9 @@ if os.path.exists(os.environ["FAKES"] + "/logged-out"):
     sys.exit(4)
 if "repos/OWNER/gone" in sys.argv:
     sys.exit("gh: Not Found (HTTP 404)")
-print('{"page": {"more": false, "cursor": null}, "nodes": []}' if "graphql" in sys.argv else "{}")
+# What reads GitHub for the stations asks at any time, and no test here is about it. test-github-read.sh tests it.
+about = '{"viewer": "owner", "default_branch": "main", "visibility": "PRIVATE"}' if "viewer {" in " ".join(sys.argv) else ""
+print('{"cost": 1, "page": {"more": false, "cursor": null}, "nodes": [%s]}' % about if "graphql" in sys.argv else "{}")
 """
 ORCA = """
 import json, os, sys

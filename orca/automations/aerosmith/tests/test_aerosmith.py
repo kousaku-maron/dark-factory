@@ -21,6 +21,8 @@ os.environ.setdefault("DARK_FACTORY_GATE", "off")
 HERE = os.path.dirname(os.path.abspath(__file__))
 AUTOMATION = os.path.dirname(HERE)
 SCRIPTS = os.path.join(AUTOMATION, "scripts")
+sys.path.insert(0, os.path.join(AUTOMATION, "..", "..", "lib", "tests"))
+import fake_items  # noqa: E402
 FAKE = os.path.join(HERE, "fake_codex.py")
 FAKE_GH = os.path.join(HERE, "fake_gh.py")
 FAKE_ORCA = os.path.join(HERE, "fake_orca.py")
@@ -108,11 +110,17 @@ class BotHome(unittest.TestCase):
         os.chmod(os.path.join(self.bin, "gh"), 0o755)
         os.symlink(FAKE_ORCA, os.path.join(self.bin, "orca"))
         self.orca_file = os.path.join(self.home, "orca.json")
+        self.orca_items = fake_items.Items(self.orca_file)
         self.write_gh({})
         self.write_config(base_config())
         self.write_fixture(dict(base_fixture(), rows=[]))
         self.baseline()
         self.write_fixture(base_fixture())
+
+    def ask_about(self, item=7, prompt="もう一度開きますか？"):
+        """Asks the owner on the item, and returns what ack-event and ack-idle take of it."""
+        self.orca_items.asks(item, prompt)
+        return ["--item", str(item), "--question", prompt]
 
     def baseline(self):
         r = self.run_script("precheck.py", "--baseline")
@@ -961,7 +969,7 @@ class EditedColumn(BotHome):
         self.assertIsNone(self.state_file("pending.json"))
         wake = lambda: self.run_script("automation-precheck.sh", self.home).returncode  # noqa: E731
         self.assertEqual(wake(), 0, "wakes the agent to ask the owner")
-        self.ok("ack-stop", self.state_file("stop.json")["since"])
+        self.ok("ack-stop", self.state_file("stop.json")["since"], "7")
         self.assertEqual(wake(), 1, "asked once")
         self.assertEqual(self.state_file("stop.json")["kind"], "edited_column", "the ask stays recorded")
         self.write_fixture(base_fixture())
@@ -1273,7 +1281,7 @@ class Stops(BotHome):
         fx["links"] = []
         self.write_fixture(fx)
         first = self.assert_stop(11, "account", "log in")
-        self.assertEqual(self.run_script("state.py", "ack-stop", first["since"]).returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", first["since"], "7").returncode, 0)
         self.precheck()
         again = self.state_file("stop.json")
         self.assertEqual(again["since"], first["since"])
@@ -1298,7 +1306,7 @@ class AutomationPrecheck(BotHome):
         self.write_config(cfg)
         self.assertEqual(self.wake(), 0)
         self.assertEqual(self.wake(), 0, "not reported yet: wake again")
-        self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"])
+        self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"], "7")
         self.assertEqual(self.wake(), 1)
         cfg["codex"]["link_name"] = "Another"
         self.write_config(cfg)
