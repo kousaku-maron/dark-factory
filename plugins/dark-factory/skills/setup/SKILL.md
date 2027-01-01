@@ -99,7 +99,7 @@ Ask whether to start. Offer to register the server with the service manager, to 
 4. Run `dark-factory resume <name>`, and then let [the other boxes](#the-other-boxes-that-you-paused) run again.
 5. Run `doctor` until it finds no problem. A server that has just started needs up to a minute.
 
-When a step fails and you cannot put it right, run `dark-factory pause <name>`, let [the other boxes](#the-other-boxes-that-you-paused) run again, turn the old Automations you turned off on again, and say what failed.
+When a step fails and you cannot put it right, run `dark-factory pause <name>`, let [the other boxes](#the-other-boxes-that-you-paused) run again, wait as long as the README says for going back under "Switch a box over", and only then turn the old Automations you turned off on again. Say what failed.
 
 **On a no**, end the server you started in step 3, let [the other boxes](#the-other-boxes-that-you-paused) run again, and change nothing else.
 
