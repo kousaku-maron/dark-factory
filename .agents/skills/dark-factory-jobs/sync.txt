@@ -2,6 +2,7 @@
 apps/dark-factory/lib/station.py
 apps/dark-factory/src/core/calls.blood
 apps/dark-factory/src/core/handed.blood
+apps/dark-factory/src/core/handout.blood
 apps/dark-factory/src/core/job.blood
 apps/dark-factory/src/core/lost.blood
 apps/dark-factory/src/core/plan.blood

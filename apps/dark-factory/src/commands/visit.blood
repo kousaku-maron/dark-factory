@@ -21,12 +21,12 @@ priv fn scan_once(home: Home, bots: str, ask: Ask) -> bool needs { std.sys.Fs, s
     try {
         let told = home.tell(bots, ask)?
         let scan = home.scan_box(ask, told)?
-        save_scan(home, ask, Answer { assignment: ask.assignment.clone(), read_at_seconds: told.read_at_seconds, scan: .Ok(scan) }, .Some(told.heard))?
+        save_scan(home, ask, Answer { assignment: ask.assignment.clone(), read_at_seconds: told.read_at_seconds, scan: .Ok(scan), look: ask.look }, .Some(told.heard))?
         true
     } catch {
         Failure { why, fix, waited_seconds, no_python } => {
             let failure = Failure { why, fix, waited_seconds, no_python }
-            save_scan(home, ask, Answer { assignment: ask.assignment.clone(), read_at_seconds: now, scan: .Err(failure) }, .None)?
+            save_scan(home, ask, Answer { assignment: ask.assignment.clone(), read_at_seconds: now, scan: .Err(failure), look: ask.look }, .None)?
             false
         }
         e => fail e,

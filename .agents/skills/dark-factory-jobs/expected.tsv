@@ -85,7 +85,7 @@ LeavesItemOpen	NoWorkLost	breaks
 LeavesItemOpen	OneOnPr	holds
 LeavesItemOpen	OnlyOwnReport	holds
 LeavesItemOpen	OpenHasRecord	breaks
-LeavesItemOpen	OverEnds	holds
+LeavesItemOpen	OverEnds	breaks
 LeavesItemOpen	ResultOnce	holds
 LeavesItemOpen	ResultReaches	holds
 LeavesItemOpen	RunsSuffice	holds

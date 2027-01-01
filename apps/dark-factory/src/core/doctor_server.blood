@@ -42,7 +42,10 @@ pub fn server_read_findings(reads: Vec<ServerRead>, failed: Vec<BoxFailure>, box
         }
     }
     for box in boxes {
-        for read in box.stations { if read.failure is .Some(failure) { add_failure(mut findings, box.name, read, failure, found) } }
+        for i in 0..box.stations.len() {
+            let read = box.stations[i]
+            if read.failure is .Some(failure) { add_failure(mut findings, box.name, read, failure, next_try(boxes, box.assignments[i], failure), found) }
+        }
     }
     findings
 }
@@ -73,8 +76,33 @@ priv fn add_access(mut findings: Vec<Finding>, read: ServerRead, name: Trouble, 
     findings.push(Finding { name, boxes, what, fix })
 }
 
+/// When the server asks the station again. Until then the problem stays, also when its cause is gone.
+priv fn next_try(boxes: Vec<BoxView>, assignment: Assignment, failure: Failure) -> str {
+    let when = if failure.no_python {
+        "usually within ${time_text(longest_without_python(boxes))}"
+    } else if assignment.per_box {
+        "after the next read of GitHub"
+    } else {
+        "usually within ${time_text(pace_of(boxes, assignment.station, assignment.bot.id).every_seconds)}"
+    }
+    "It tries again by itself $when, or at once when the server starts again. Until then this shows its last try."
+}
+
+/// That python3 is missing is one problem for all stations, and it stays until the last of them was asked again.
+priv fn longest_without_python(boxes: Vec<BoxView>) -> i64 {
+    let longest = USUAL_EVERY_SECONDS
+    for box in boxes {
+        for i in 0..box.stations.len() {
+            let a = box.assignments[i]
+            if a.per_box || !(box.stations[i].failure is .Some(failure) && failure.no_python) { continue }
+            longest = std.num.max(longest, pace_of(boxes, a.station, a.bot.id).every_seconds)
+        }
+    }
+    longest
+}
+
 /// A station of a bot answers for all boxes at once, and without python3 none of them answers.
-priv fn add_failure(mut findings: Vec<Finding>, box_name: str, read: StationJobs, failure: Failure, found: Vec<Finding>) {
+priv fn add_failure(mut findings: Vec<Finding>, box_name: str, read: StationJobs, failure: Failure, again: str, found: Vec<Finding>) {
     if failure.no_python && is_found(found, .PythonMissing, box_name) || read.lacks_its_home(box_name, found) { return }
     let name = if failure.no_python { Trouble.PythonMissing } else { Trouble.JobsNotRead }
     for f in mut findings {
@@ -85,11 +113,11 @@ priv fn add_failure(mut findings: Vec<Finding>, box_name: str, read: StationJobs
     }
     let about = Finding { name, boxes: [box_name.clone()], stations: [read.station.name.clone()], what: "", fix: "" }
     if failure.no_python {
-        about.what = "The server did not find python3, so it cannot read the jobs of the stations. $TRIES_AGAIN"
+        about.what = "The server did not find python3, so it cannot read the jobs of the stations. $again"
         about.fix = "put python3 into the PATH of the server: $SAME_PATH"
     } else {
         about.bot = .Some(read.bot.clone())
-        about.what = "The server could not read the jobs of ${read.station.name} of ${read.bot}: ${failure.why}. $TRIES_AGAIN"
+        about.what = "The server could not read the jobs of ${read.station.name} of ${read.bot}: ${failure.why}. $again"
         about.fix = "$DIFFERS ${failure.fix}"
     }
     findings.push(about)

@@ -98,6 +98,32 @@ test "a job that a bot has not started yet is not held up by our place" {
     }
 }
 
+/// What the line says when this box has the run, whose station answered long ago, and 6 GB are free.
+priv fn says_beside(run: JobRun) -> str {
+    let read = read_of(CRAZY_DIAMOND, [])
+    read.read_at_seconds = AT_NOON - 3600
+    let box = box_of("my-app", [read])
+    box.runs = [run.clone()]
+    let line = Line.of(Turn.empty(), roomy(6.0), [box], [], T)
+    says(line.ask())
+}
+
+test "a run in work.json takes the memory of its worker until two minutes after its start" {
+    let w = Work {}
+    hand_out(mut w, 41, ["ci"], "r1", AT_NOON - 600)?
+    assert says_beside(w.runs[0]) == "yes: 6.0 GB of memory free, 1 worker expected"
+    let (alone, unheard, over) = (w.runs[0].clone(), w.runs[0].clone(), w.clone())
+    alone.needs_worker = false
+    unheard.handed_at_seconds = AT_NOON - 15 * 60
+    reports(mut over, ID_41, "r1", .Failed("x"), AT_NOON)?
+    for run in [alone, unheard, over.runs[0].clone()] { assert says_beside(run) == "yes: 6.0 GB of memory free, 0 workers expected" }
+    for (ago, expected) in [(119i64, "1 worker"), (120, "0 workers")] {
+        let started = w.clone()
+        reports(mut started, ID_41, "r1", .Started(.None), AT_NOON - ago)?
+        assert says_beside(started.runs[0]) == "yes: 6.0 GB of memory free, $expected expected"
+    }
+}
+
 /// Whether we wait in line for the job that is left, when a station said this about another job `age` seconds ago.
 priv fn lines_up(job: Job, reason: Option<str>, age: i64) -> bool {
     let other = job.clone()

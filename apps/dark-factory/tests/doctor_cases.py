@@ -258,6 +258,23 @@ class Doctor(unittest.TestCase):
             self.about(problem, [station])
             self.assertIn("the state is broken", problem["what"])
 
+    def test_a_station_with_a_long_interval_says_when_it_is_asked_again(self):
+        write(f"{self.home}/factories/my-app/config.yaml",
+              "repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations:\n  aerosmith:\n  harvest: {every: 15m}\n")
+        write(f"{self.folder}/station-fails", "")
+        server = self.serve()
+        aerosmith, harvest = self.finds("jobs_not_read", "jobs_not_read")
+        self.assertIn("usually within 1m, or at once when the server starts again", aerosmith["what"])
+        self.assertIn("usually within 15m, or at once when the server starts again", harvest["what"])
+        os.unlink(f"{self.folder}/station-fails")
+        server.kill()
+        server.wait()
+        self.serve()
+        until = time.monotonic() + 20
+        while self.run_command("doctor").returncode:
+            self.assertLess(time.monotonic(), until, "the new server did not ask every station at once")
+            time.sleep(0.2)
+
     def test_a_station_without_its_script_is_one_problem(self):
         os.unlink(f"{self.bot}/scripts/harvest")
         write(f"{self.folder}/station-fails", "")
