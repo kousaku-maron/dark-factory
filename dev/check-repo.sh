@@ -4,8 +4,9 @@ set -euo pipefail
 # Development-only static checks that enforce the AGENTS.md Non-Negotiables
 # for this repository. Lives in dev/, not apps/pstack-out-of-tree/scripts/, which
 # installed machines and wrappers run through ~/.config/pstack-out-of-tree.
-# Reads files only: it never runs install.sh or init-wrapper.sh and never
-# touches $HOME. Run it locally and in CI with the same command:
+# Reads files only: it never runs install.sh or init-wrapper.sh, and all it
+# reads in $HOME is whether Blood is there. Run it locally and in CI with the
+# same command:
 #
 #   ./dev/check-repo.sh [<repo-root>]
 #
@@ -396,6 +397,13 @@ done < <(printf '%s\0' "${FILES[@]}" | xargs -0 perl -e '
     read $fh, my $head, 8;
     print "$f\n" if $head =~ /^(?:\x7fELF|\xfe\xed\xfa[\xce\xcf]|[\xce\xcf]\xfa\xed\xfe|\xca\xfe\xba\xbe|!<arch>\n)/;
   }' || echo "The check for built programs failed, so no file")
+
+# Rule 21: one version of Blood, with its official skill where
+# .agents/skills/blood/SKILL.md says. Exit 2 is a machine without that version,
+# which can only compare the versions.
+got=0
+said="$("$SCRIPT_DIR/blood-toolchain.sh" "$ROOT" 2>&1)" || got=$?
+[[ "$got" -eq 0 || "$got" -eq 2 ]] || fail "$said (AGENTS.md rule 21)."
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "check-repo: $FAILURES failure(s)." >&2

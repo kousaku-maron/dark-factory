@@ -40,6 +40,7 @@ jobs:
       tests: ${{ steps.plan.outputs.tests }}
       shards: ${{ steps.plan.outputs.shards }}
       configs: ${{ steps.plan.outputs.configs }}
+      blood: ${{ steps.plan.outputs.blood }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +73,10 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
+      # In every shard or in none: run-all.sh splits the tests by their cost, which
+      # depends on whether Blood is there, and all shards must split them alike.
+      - if: needs.plan.outputs.blood == 'yes'
+        run: .github/scripts/install-blood.sh
       - env:
           SHARD: ${{ matrix.shard }}
           TESTS: ${{ needs.plan.outputs.tests }}

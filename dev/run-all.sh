@@ -138,27 +138,19 @@ start_or_refuse() {
 # advice <unit lines>: prints what to do when these units do not run here. It is
 # for whoever started this run, often an AI that reads nothing else.
 advice() {
-  local names tests t
-  names="$(awk '!seen[$2]++ { print $2 }' <<<"$1")"
+  local tests
   if [[ "$mode" == changed ]]; then
     tests=--changed
   elif [[ -z "$only" && "$mode" != shard ]]; then
     # shellcheck disable=SC2016 # for the shell of the reader
     tests='$(./dev/run-all.sh --list)'
   else
-    tests="$(paste -s -d' ' - <<<"$names")"
+    tests="$(awk 'NF && !seen[$2]++ { print $2 }' <<<"$1" | paste -s -d' ' -)"
   fi
   echo "No test ran. Exit code 75 means that they neither passed nor failed."
   echo "Do not wait and do not try again on this machine. Run them on GitHub:"
   echo "  1. Commit, and push the branch. This repository is public, so what you push, the run, and its logs are public."
   echo "  2. ./dev/remote-run.sh tests $tests"
-  # A test that needs Blood has a line that sets where it is.
-  # shellcheck disable=SC2086 # the names hold no spaces
-  names="$(grep -l '^BLOOD=' $names || true)"
-  [[ -n "$names" ]] || return 0
-  echo "GitHub does not have the compiler Blood, so these tests skip some or all of their work there."
-  echo "Run them here too, one after another. Each waits for its turn by itself:"
-  for t in $names; do echo "  ./$t"; done
 }
 
 # run_units <jobs> <unit lines>: runs every unit, at most <jobs> at once, in
