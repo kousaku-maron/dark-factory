@@ -1,0 +1,277 @@
+/// The jobs of one box that the bots have, and what they reported about them. It outlives the chat that got the job.
+namespace dark_factory
+
+const RESTS_FOR: i64 = 10 * 60
+const GIVES_UP_AFTER: i64 = 3
+
+@derive(std.Json)
+pub struct Work {
+    /// At most one for each job id.
+    pub runs: Vec<JobRun> = []
+    pub questions: Vec<JobQuestion> = []
+}
+
+/// One time that a job was handed out.
+@derive(std.Json)
+pub struct JobRun {
+    pub id: str
+    /// Never used twice, which tells a late report about an older run from one about this run.
+    pub run: str
+    pub station: Station
+    pub bot: str
+    pub subject: Subject
+    pub needs_worker: bool
+    pub pr_access: PrAccess
+    pub handed_at_seconds: i64
+    pub started_at_seconds: Option<i64>
+    pub chat: Option<str>
+    pub dispatch: Option<str>
+    pub inputs: Vec<str>
+    /// Each input that this run or one in `before` had. Only one that is not in it is new, so one that comes and goes is not.
+    pub tried: Vec<str>
+    /// How many runs in a row before this one failed or were lost, since the last new input.
+    pub failures: i64
+    pub before: Vec<Before>
+    pub state: RunState
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum RunState {
+    Handed
+    Working
+    Done { at_seconds: i64, inputs: Vec<str>, result: Option<std.json.Value>, notes: Vec<Note> }
+    Failed { at_seconds: i64, why: str, result: Option<std.json.Value> }
+    Lost { at_seconds: i64, why: str }
+}
+
+/// For the other stations. Nothing here reads `data`.
+@derive(std.Json)
+pub struct Note {
+    pub kind: str
+    pub data: std.json.Value
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Ended { Failed, Lost }
+
+@derive(std.Json)
+pub struct Before {
+    pub run: str
+    pub ended: Ended
+    pub why: str
+    pub dispatch: Option<str>
+    pub result: Option<std.json.Value>
+}
+
+/// A question to the owner. Its run is over. A newer one about the same job does not take its place, because the owner may
+/// have answered this one.
+@derive(Eq, std.Json)
+pub struct JobQuestion {
+    pub id: str
+    pub run: str
+    pub item: i64
+    pub subject: Subject
+    pub inputs: Vec<str>
+}
+
+/// Whether a job may go out.
+@derive(Copy, Eq)
+pub enum Standing {
+    Free
+    /// A bot has it, or it is done and its station has not heard of that.
+    Taken
+    /// Each input is in a question.
+    Asked
+    Rests { until_seconds: i64 }
+    GivenUp
+}
+
+pub struct Report {
+    pub id: str
+    pub run: str
+    pub said: Said
+    pub result: Option<std.json.Value> = .None
+    pub notes: Vec<Note> = []
+}
+
+@derive(Eq)
+pub enum Said {
+    Started { dispatch: Option<str> }
+    Working { inputs: Vec<str> }
+    Asking { item: i64, inputs: Vec<str> }
+    Done { inputs: Vec<str> }
+    Failed { why: str }
+}
+
+/// The run that reports may do nothing more.
+pub struct NotCurrent { pub why: str }
+
+pub fn Work.parse(text: str) -> Work fails { BadValue } {
+    let work = std.json.decode<Work>(text) catch { bad => fail BadValue { why: bad.format() } }
+    let ids: Vec<str> = []
+    for r in work.runs {
+        if ids.contains(r.id) { fail BadValue { why: "the job ${r.id} is in it twice" } }
+        ids.push(r.id.clone())
+    }
+    work
+}
+
+/// `offered` is every input that the station shows for the job.
+pub fn Work.standing(w: Work, id: str, offered: Vec<str>, now_seconds: i64) -> Standing {
+    let last = w.last_of(id)
+    if last is .Some(r) && !(r.state_at(now_seconds) is .Failed { .. } | .Lost { .. }) { return .Taken }
+    let asked: Vec<str> = []
+    for q in w.questions { if q.id == id { for input in q.inputs { asked.push(input.clone()) } } }
+    if !asked.is_empty() && !has_new(offered, asked) { return .Asked }
+    let .Some(r) = last else { return .Free }
+    if r.failures + 1 >= GIVES_UP_AFTER && !has_new(offered, r.tried) { return .GivenUp }
+    if r.state is .Failed { at_seconds, .. } && now_seconds - at_seconds < RESTS_FOR { return .Rests(at_seconds + RESTS_FOR) }
+    .Free
+}
+
+/// The new run takes the place of the one that failed or was lost. It gets every input in `offered`, also those in a
+/// question: it may close that question, and then no other run would get them.
+pub fn Work.hand_out(mut w: Work, p: Planned, offered: Vec<str>, run: str, now_seconds: i64) fails { BadValue } {
+    let id = p.job.id.clone()
+    if w.standing(id, offered, now_seconds) != .Free { fail BadValue { why: "the job $id may not go out now" } }
+    if w.has_run(run) { fail BadValue { why: "the run $run was there before" } }
+    w.lose_unstarted(now_seconds)
+    let failures = 0
+    let before: Vec<Before> = []
+    let tried: Vec<str> = []
+    if w.last_of(id) is .Some(old) {
+        tried = old.tried.clone()
+        if !has_new(offered, tried) { failures = old.failures + 1 }
+        before = old.before.clone()
+        if old.as_before() is .Some(b) { before.push(b.clone()) }
+    }
+    w.runs.retain { r => r.id != id }
+    w.runs.push(JobRun {
+        id
+        run: run.clone()
+        station: p.station.clone()
+        bot: p.bot.clone()
+        subject: p.job.subject.clone()
+        needs_worker: p.job.needs_worker
+        pr_access: p.job.pr_access
+        handed_at_seconds: now_seconds
+        started_at_seconds: .None
+        chat: .None
+        dispatch: .None
+        inputs: offered.clone()
+        tried: with_all(tried, offered)
+        failures
+        before
+        state: .Handed
+    })
+}
+
+/// Nobody reports that a bot did not start, so the time has to show it.
+pub fn Work.lose_unstarted(mut w: Work, now_seconds: i64) {
+    for i in 0..w.runs.len() { w.runs[i].state = w.runs[i].state_at(now_seconds) }
+}
+
+/// True when something changed, and false for a report that was here before. `boxes` is the work of every box, because two
+/// boxes may have the same repository.
+pub fn Work.report(mut w: Work, r: Report, chat: Option<str>, boxes: Vec<Work>, now_seconds: i64) -> bool fails { NotCurrent } {
+    let .Some(i) = w.runs.find_index { run => run.id == r.id && run.run == r.run } else { return w.report_without_run(r)? }
+    match w.runs[i].state {
+        .Done { .. } => if r.said is .Done(_) { return false } else { fail NotCurrent { why: "this run is done" } },
+        .Failed { .. } => if r.said is .Failed(_) { return false } else { fail NotCurrent { why: "this run has failed" } },
+        .Handed | .Working | .Lost { .. } => {}
+    }
+    if r.said is .Started(_) | .Working(_) && w.runs[i].state_at(now_seconds) is .Lost { .. } {
+        for box in boxes {
+            for other in box.runs {
+                if other.keeps_from_pr(w.runs[i], now_seconds) { fail NotCurrent { why: "it was lost, and ${other.id} has the pull request now" } }
+            }
+        }
+    }
+    match r.said {
+        .Started(dispatch) => return w.runs[i].goes_on(chat, dispatch, [], now_seconds),
+        .Working(inputs) => return w.runs[i].goes_on(.None, .None, inputs, now_seconds),
+        .Asking { item, inputs } => {
+            w.questions.push(JobQuestion { id: r.id.clone(), run: r.run.clone(), item, subject: w.runs[i].subject.clone(), inputs: inputs.clone() })
+            w.runs.retain { run => run.id != r.id }
+        }
+        .Done(inputs) => {
+            w.runs[i].state = .Done { at_seconds: now_seconds, inputs: inputs.clone(), result: r.result.clone(), notes: r.notes.clone() }
+        }
+        .Failed(why) => w.runs[i].state = .Failed { at_seconds: now_seconds, why: why.clone(), result: r.result.clone() },
+    }
+    true
+}
+
+priv fn Work.report_without_run(w: Work, r: Report) -> bool fails { NotCurrent } {
+    for q in w.questions {
+        if q.id != r.id || q.run != r.run { continue }
+        if r.said is .Asking { .. } { return false }
+        fail NotCurrent { why: "this run ended when it asked the owner on item ${q.item}" }
+    }
+    if w.last_of(r.id) is .Some(now) { fail NotCurrent { why: "the job is now in the run ${now.run}" } }
+    fail NotCurrent { why: "no job is in this run" }
+}
+
+/// Also one that is over, as far as the file still says so.
+pub fn Work.has_run(w: Work, run: str) -> bool {
+    for r in w.runs { if r.run == run || (r.before.any { b => b.run == run }) { return true } }
+    w.questions.any { q => q.run == run }
+}
+
+pub fn Work.about(w: Work, id: str) -> Work {
+    Work { runs: [r.clone() for r in w.runs if r.id == id], questions: [q.clone() for q in w.questions if q.id == id] }
+}
+
+pub fn Work.is_empty(w: Work) -> bool { w.runs.is_empty() && w.questions.is_empty() }
+
+priv fn Work.last_of(w: Work, id: str) -> Option<JobRun> {
+    for r in w.runs { if r.id == id { return .Some(r.clone()) } }
+    .None
+}
+
+priv fn JobRun.state_at(r: JobRun, now_seconds: i64) -> RunState {
+    let until = r.handed_at_seconds + START_WITHIN
+    if r.state is .Handed && now_seconds >= until {
+        return .Lost { at_seconds: until, why: "${r.bot} did not start it in ${duration(START_WITHIN)}" }
+    }
+    r.state.clone()
+}
+
+/// Whether this run is at work and both change the same pull request.
+priv fn JobRun.keeps_from_pr(r: JobRun, other: JobRun, now_seconds: i64) -> bool {
+    if r.run == other.run || r.pr_access != .Changes || other.pr_access != .Changes { return false }
+    if !(r.state_at(now_seconds) is .Handed | .Working) { return false }
+    let (.Some(pr), .Some(repository)) = (r.subject.pr, r.subject.repository.clone()) else { return false }
+    let (.Some(other_pr), .Some(other_repository)) = (other.subject.pr, other.subject.repository.clone()) else { return false }
+    pr == other_pr && repository_key(repository) == repository_key(other_repository)
+}
+
+priv fn JobRun.goes_on(mut r: JobRun, chat: Option<str>, dispatch: Option<str>, inputs: Vec<str>, now_seconds: i64) -> bool {
+    let was = std.json.encode(r)
+    if r.started_at_seconds.is_none() { r.started_at_seconds = .Some(now_seconds) }
+    if chat.is_some() { r.chat = chat.clone() }
+    if dispatch.is_some() { r.dispatch = dispatch.clone() }
+    if has_new(inputs, r.tried) { r.failures = 0 }
+    r.inputs = with_all(r.inputs, inputs)
+    r.tried = with_all(r.tried, inputs)
+    r.state = .Working
+    std.json.encode(r) != was
+}
+
+priv fn JobRun.as_before(r: JobRun) -> Option<Before> {
+    match r.state {
+        .Failed { why, result, .. } => .Some(Before { run: r.run.clone(), ended: .Failed, why: why.clone(), dispatch: r.dispatch.clone(), result: result.clone() }),
+        .Lost { why, .. } => .Some(Before { run: r.run.clone(), ended: .Lost, why: why.clone(), dispatch: r.dispatch.clone(), result: .None }),
+        .Handed | .Working | .Done { .. } => .None,
+    }
+}
+
+priv fn has_new(inputs: Vec<str>, known: Vec<str>) -> bool { inputs.any { i => !known.contains(i) } }
+
+priv fn with_all(inputs: Vec<str>, more: Vec<str>) -> Vec<str> {
+    let all = inputs.clone()
+    for m in more { if !all.contains(m) { all.push(m.clone()) } }
+    all
+}

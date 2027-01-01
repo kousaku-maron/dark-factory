@@ -132,10 +132,11 @@ class Factory:
                          and all(s["asked_at_seconds"] for s in self.file("jobs")["stations"]))
 
     def look(self, minutes=5):
-        """A look of the server at GitHub and at the open items, this long after the last one."""
+        """A look of the server at GitHub and at the open items, this long after the last one. Returns when that one was."""
+        last = int(time.time()) - minutes * 60 - 1
         for name in LOOKS:
             if os.path.exists(f"{self.box}/{name}.json"):
-                self.rewrite(name, lambda watch: watch.update(looked_at_seconds=int(time.time()) - minutes * 60 - 1))
+                self.rewrite(name, lambda watch: watch.update(looked_at_seconds=last))
         calls, started = len(self.world["calls"]), int(time.time())
         items = [q["state"]["open"]["item"] for q in self.questions() if "open" in q["state"]]
 
@@ -148,6 +149,7 @@ class Factory:
             return is_quiet and (self.world["orca_is_down"] or all(str(item) in shown for item in items))
 
         self.serve_until(is_done)
+        return last
 
     def turn(self, minutes=5):
         self.ask_stations()
@@ -195,11 +197,6 @@ def write(path, text):
 
 
 class Case(unittest.TestCase):
-    def assert_quiet(self, f, name, seconds):
-        """The server may look a few seconds after the test set the clock back."""
-        quiet, = (w["quiet_seconds"] for w in f.file(name)["watched"])
-        self.assertIn(quiet, range(seconds, seconds + 10))
-
     def factory(self, *pulls, issue=None, jobs=()):
         folder = tempfile.mkdtemp()
         # A call of the killed server can still write here. test-stuck.sh deletes what is left.
@@ -220,6 +217,14 @@ class Case(unittest.TestCase):
         self.assertIn("Asked on item 1", f.next())
         return f
 
+    def assert_a_look_adds_the_time_since_the_last(self, f, name):
+        """Takes the time of the look from the server, because how long it takes to start depends on the machine."""
+        [before] = f.file(name)["watched"]
+        last = f.look(minutes=8)
+        watch = f.file(name)
+        [after] = watch["watched"]
+        self.assertEqual(after["quiet_seconds"] - before["quiet_seconds"], watch["looked_at_seconds"] - last)
+
     def assert_left(self, f, item=1):
         """Nothing was done, and the question stays."""
         self.assertEqual(f.world["writes"], [])
@@ -235,8 +240,7 @@ class Asking(Case):
         f = self.factory(pull(7, CANCELLED))
         f.turn()
         self.assertEqual(f.next("--peek"), "")
-        f.look(minutes=8)
-        self.assert_quiet(f, "stuck", 481)
+        self.assert_a_look_adds_the_time_since_the_last(f, "stuck")
         self.assertEqual(f.next(), "")
         f.after_an_hour()
         self.assertIn("something to ask the owner", f.next("--peek"))

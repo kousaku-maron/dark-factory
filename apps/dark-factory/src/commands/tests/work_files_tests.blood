@@ -1,0 +1,12 @@
+namespace dark_factory
+
+test "the number of a run is 12 hex digits and another one each time" {
+    provide { std.sys.Host } {
+        let seen: Vec<str> = []
+        for _ in 0..100 {
+            let run = new_run()?
+            assert run.len() == 12 && std.enc.is_lower_hex(run) && !seen.contains(run)
+            seen.push(run)
+        }
+    }
+}

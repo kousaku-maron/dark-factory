@@ -37,6 +37,12 @@ def ci_failures_wait(cfg, prs, heads, workers, answers, now):
             and (others_run(pr) or worker_on_another_head(pr))}
 
 
+def reported_failures(seen_pr, pr):
+    """The names of the failed checks on the head of the PR that an event had already."""
+    ci = seen_pr.get("ci") or {}
+    return set(ci.get("reported", [])) if ci.get("sha") == pr.head_sha else set()
+
+
 def limited_in_queue(cfg, workers, prs, rounds_prs):
     """The limit_reached events of queued PRs that reached the total limit after their changes were routed, which plan
     never sees again. The record keeps its place until the limit is reset. Notes each in rounds_prs as told. As in plan,
@@ -89,8 +95,7 @@ def plan(cfg, viewer, seen_prs, prs, blocked=frozenset(), ci_waits=frozenset(), 
         if mergeable == "CONFLICTING" and prev.get("mergeable") != "CONFLICTING":
             found.append(("conflict", pr.head_sha, {}))
 
-        ci = prev.get("ci") or {}
-        reported = set(ci.get("reported", [])) if ci.get("sha") == pr.head_sha else set()
+        reported = reported_failures(prev, pr)
         failing = [c.name for c in pr.failing] if pr.key not in ci_waits else []
         new = [name for name in failing if name not in reported]
         if new:

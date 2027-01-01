@@ -241,12 +241,14 @@ def find_missing_skills(cfg, worker_launch, skills_home):
 
 
 def missing_skills_record(state, missing):
-    """What missing_skills.json says about them. The same ones keep their time, and whether the owner has heard of them."""
+    """What missing_skills.json says about them. The same ones keep their time, and what state.py and jobs.py
+    noted in it."""
     prev = state_files.read_json(state.missing_skills) or {}
     same = prev.get("agent") == missing["agent"] and sorted(prev.get("skills") or []) == sorted(missing["skills"])
-    return {"agent": missing["agent"], "skills": sorted(missing["skills"]), "searched": missing["searched"],
-            "since": prev["since"] if same and prev.get("since") else state_files.now_iso(),
-            "reported": bool(same and prev.get("reported"))}
+    skills = sorted(missing["skills"])
+    return {"since": state_files.now_iso(), "reported": False, **(prev if same else {}),
+            "agent": missing["agent"], "skills": skills, "searched": missing["searched"],
+            "message": f"{missing['agent']} lacks these skills, so nothing is verified: {', '.join(skills)}"}
 
 
 def check_missing_skills(cfg, state, worker_launch, skills_home, dry_run=False):
@@ -491,18 +493,12 @@ def run(cfg, state, home, decide, agent=None, skills_home=None, dry_run=False):
 
 
 def stop_record(state, stop):
-    """What stop.json says about the Stop. One that goes on keeps its time, whether the owner has heard of it, and when
-    jobs.py handed it to an agent."""
+    """What stop.json says about the Stop. One that goes on keeps its time, and what state.py and jobs.py noted
+    in it."""
     previous = state_files.read_json(state.stop) or {}
     same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    return {
-        "code": stop.code,
-        "kind": stop.kind,
-        "message": stop.message,
-        "since": previous["since"] if same else state_files.now_iso(),
-        "reported": bool(previous.get("reported")) if same else False,
-        **({"taken_at": previous["taken_at"]} if same and "taken_at" in previous else {}),
-    }
+    return {"since": state_files.now_iso(), "reported": False, **(previous if same else {}),
+            "code": stop.code, "kind": stop.kind, "message": stop.message}
 
 
 def record_stop(state, stop):

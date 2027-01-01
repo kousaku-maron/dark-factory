@@ -412,8 +412,8 @@ When the Coding Agent is known (`claude`, `antigravity`, or `codex`), `precheck.
 If any enabled skill is missing:
 
 - `precheck.py` does not select PRs for workers, records `state/moody-blues/missing_skills.json`, writes `pending.json` with `"prs": []` and `"missing_skills": {"agent": ..., "skills": [...], "searched": [...]}`, and exits `0`.
-- The agent puts a Needs you item on `state/moody-blues/missing_skills.json` asking to install the missing `pstack` skill (`pstack-claude` / `open-pstack`) and rerun, then runs `state.py ack-missing-skills`.
-- While the same `(agent, skills)` pair remains marked `reported: true`, `precheck.py` exits `1` so it does not trigger duplicate wakeups. Once the skills are installed, `missing_skills.json` is cleared automatically and normal PR checks resume.
+- The agent puts a Needs you item on `state/moody-blues/missing_skills.json` asking to install the missing `pstack` skill (`pstack-claude` / `open-pstack`) and rerun, then runs `state.py ack-missing-skills <item>`.
+- While the same `(agent, skills)` pair remains marked `reported: true`, `precheck.py` exits `1` so it does not trigger duplicate wakeups, and the owner is reminded [once a day](../../README.md#what-still-waits-for-you-comes-back-each-day). Once the skills are installed, `missing_skills.json` is cleared automatically and normal PR checks resume.
 
 When no `bot.json` exists and `--agent` is omitted, or for an agent outside those three IDs, the skill precheck is skipped.
 
@@ -445,9 +445,9 @@ When `state/moody-blues/seen.json` does not exist, the first run records the cur
 | 13 | GitHub refuses the [commit status](#the-commit-status-on-a-pr), or something else writes one with that name. Verification goes on: a run with PRs to verify exits `0` |
 | 14 | Nothing to do, and [the columns in Notion are wrong](../../README.md#reports-in-notion). Verification goes on: every other code comes before this one |
 
-When `precheck.py` exits `10` to `13`, the reason is recorded in `state/moody-blues/stop.json`. `automation-precheck.sh` wakes the agent once for each new stop until `state.py ack-stop <since>` marks it reported. `<since>` is the `since` of the stop the agent told you about: when `stop.json` is about another stop by then, the command changes nothing and exits `1`.
+When `precheck.py` exits `10` to `13`, the reason is recorded in `state/moody-blues/stop.json`. `automation-precheck.sh` wakes the agent once for each new stop until `state.py ack-stop <since> <item>` marks it reported, and then [once a day](../../README.md#what-still-waits-for-you-comes-back-each-day) while it lasts. `<since>` is the `since` of the stop the agent told you about: when `stop.json` is about another stop by then, the command changes nothing and exits `1`.
 
-What is wrong with the columns is in `state/moody-blues/columns.json`, apart from `stop.json`, so that neither hides the other. The agent puts it once on an item linked to that file. `state.py ack-columns <since>` marks it reported, in the same way as `ack-stop`. `state.py recheck-columns` deletes it, and the next precheck with a report to write has the columns looked at again at once.
+What is wrong with the columns is in `state/moody-blues/columns.json`, apart from `stop.json`, so that neither hides the other. The agent puts it on an item linked to that file. `state.py ack-columns <since> <item>` marks it reported, and it comes back each day, in the same way as a stop. `state.py recheck-columns` deletes it, and the next precheck with a report to write has the columns looked at again at once.
 
 ### `state.py`
 
@@ -456,12 +456,14 @@ cd ~/.orca/bots/<bot>
 python3 scripts/moody-blues/state.py --home . next
 python3 scripts/moody-blues/state.py --home . started <OWNER/REPO#N> --run <run> --dispatch <id> [--item <N>]
 python3 scripts/moody-blues/state.py --home . done <OWNER/REPO#N> --run <run>
-python3 scripts/moody-blues/state.py --home . ack-stop <since>
+python3 scripts/moody-blues/state.py --home . ack-stop <since> <item>
 python3 scripts/moody-blues/state.py --home . unreported-stop
-python3 scripts/moody-blues/state.py --home . ack-columns <since>
+python3 scripts/moody-blues/state.py --home . ack-columns <since> <item>
 python3 scripts/moody-blues/state.py --home . unreported-columns
 python3 scripts/moody-blues/state.py --home . recheck-columns
-python3 scripts/moody-blues/state.py --home . ack-missing-skills
+python3 scripts/moody-blues/state.py --home . ack-missing-skills <item>
+python3 scripts/moody-blues/state.py --home . reminder-due
+python3 scripts/moody-blues/state.py --home . remind
 python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
 python3 scripts/moody-blues/state.py --home . show
 python3 scripts/moody-blues/state.py --home . blood-trial

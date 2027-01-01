@@ -25,6 +25,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 }
                 line
             }
+            .JobReport(report) => return job_report(report)?,
+            .JobShow(id) => job_show(id)?,
             .Check => check()?,
             .Update(version) => update(version)?,
             .Version => own_version(),

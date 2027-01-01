@@ -1,8 +1,9 @@
-"""The Orca items of sticky-fingers, through the `orca` command. Call nothing here while state.lock is held. Python
-standard library only.
+"""The Orca items of a bot, through the `orca` command. Call nothing here while a state.lock is held. Python standard
+library only.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 import subprocess
@@ -12,6 +13,18 @@ TIMEOUT_SECONDS = 20
 
 class OrcaError(Exception):
     pass
+
+
+class NoItem(OrcaError):
+    """Orca has no item with this number."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Item:
+    number: int
+    is_open: bool
+    version: int   # which write of the item this is; None when Orca does not say
+    events: tuple  # oldest first
 
 
 def _orca(*args, text=None):
@@ -31,7 +44,8 @@ def _orca(*args, text=None):
     except ValueError:
         raise OrcaError(f"{what} exited with {r.returncode} and printed no JSON. {r.stderr.strip()[-300:]}") from None
     if answer.get("ok") is not True:
-        raise OrcaError(f"{what}: {(answer.get('error') or {}).get('message') or answer}")
+        error = answer.get("error") or {}
+        raise (NoItem if error.get("code") == "not_found" else OrcaError)(f"{what}: {error.get('message') or answer}")
     return answer["result"]
 
 
@@ -45,9 +59,9 @@ def _pages(after, *args):
 
 
 def show(number):
-    """(whether the item is open, every event of it, oldest first)"""
     pages = list(_pages("--after", "show", number))
-    return pages[0]["item"]["closedAt"] is None, [event for page in pages for event in page["events"]]
+    item = pages[0]["item"]
+    return Item(number, item["closedAt"] is None, item.get("version"), tuple(e for page in pages for e in page["events"]))
 
 
 def find(link, title):
@@ -67,6 +81,22 @@ def add(link, title, done_means):
 def ask(number, comment, prompt, options):
     args = [arg for label in options for arg in ("--option", label)]
     _orca("set", number, "--status", "needs-you", "--comment-file", "-", "--ask", prompt, *args, text=comment)
+
+
+def remind(item, comment):
+    """Needs you again, with this comment. Without --ask, the questions that nobody answered stay as they are. Raises
+    OrcaError when somebody wrote to the item since it was read."""
+    unchanged = ("--expected-version", item.version) if item.version is not None else ()
+    _orca("set", item.number, "--status", "needs-you", *unchanged, "--comment-file", "-", text=comment)
+
+
+def reopen(number):
+    _orca("set", number, "--status", "in-progress")
+
+
+def comment(number, text):
+    """What the owner can read on the item, closed or not, without a Needs you."""
+    _orca("comment", number, "--text-file", "-", text=text)
 
 
 def rest(number, comment):

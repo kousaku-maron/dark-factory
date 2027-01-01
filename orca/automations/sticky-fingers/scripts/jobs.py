@@ -53,7 +53,7 @@ COMPUTING = "GitHub still computes whether it can be merged"
 class Found:
     """What GitHub and Orca say now."""
     looks: dict  # {ledger key: readiness.Look} of every open PR
-    items: dict  # {ledger key: (is open, events) of the item, or None when Orca did not give it}
+    items: dict  # {ledger key: orca_items.Item, or None when Orca did not give it}
 
 
 def find(cfg, state):
@@ -133,9 +133,8 @@ def _asked_job(look, entry, item, at):
         return None
     if item is None:
         return _job(ASK, pr.name, ASKING, since, sha=pr.sha, reason="the Orca item with the question cannot be read now")
-    is_open, events = item
-    choice = merge_question.read_answer(events, pr.name, pr.number, pr.sha, pr.reopened).choice
-    if not is_open or choice in (merge_question.LATER, merge_question.REFUSED, merge_question.NOT_ASKED):
+    choice = merge_question.read_answer(item.events, pr.name, pr.number, pr.sha, pr.reopened).choice
+    if not item.is_open or choice in (merge_question.LATER, merge_question.REFUSED, merge_question.NOT_ASKED):
         return None
     if choice == merge_question.MERGE:
         computing = look.verdict == readiness.UNKNOWN

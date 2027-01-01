@@ -31,10 +31,12 @@ First run `ls state/sticky-fingers/crashes/*.txt`. Each file it lists is about a
 
 When a `python3` command of this skill prints a traceback instead of its answer, put it on that same item and finish.
 
+Then run `python3 S/state.py remind`. It writes to the same item again about a stop that the owner heard of a day ago or more. Never write such a reminder yourself. When it says `its item is gone`, `reported` is `false` again, and the step below tells them on a new item. When it exits 1, Orca failed: go on, and a later run tries again.
+
 Then run `python3 S/state.py claim`.
 
 - It prints the jobs: go to "2. Do each job". Keep `generated_at` for the end.
-- It exits 1 with `nothing is pending`: run `python3 S/state.py unreported-stop`. When that exits 0, read `state/sticky-fingers/stop.json`, put its `message` on the item that links `$PWD/state/sticky-fingers/stop.json`, ask whether the cause is fixed, and run `python3 S/state.py ack-stop <since>` with the `since` of the file. When it exits 1 because of another stop, read the file again and do the same. Then finish. On any other exit, finish.
+- It exits 1 with `nothing is pending`: run `python3 S/state.py unreported-stop`. When that exits 0, read `state/sticky-fingers/stop.json`, put its `message` on the item that links `$PWD/state/sticky-fingers/stop.json`, ask whether the cause is fixed, and run `python3 S/state.py ack-stop <since> <n>` with the `since` of the file and the number of the item. When it exits 1 because of another stop, read the file again and do the same. Then finish. On any other exit, finish.
 - It exits 1 because of another claim: finish.
 
 ## 2. Do each job

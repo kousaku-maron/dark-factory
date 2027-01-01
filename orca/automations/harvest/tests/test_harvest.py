@@ -19,6 +19,9 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 AUTOMATION = os.path.dirname(HERE)
 SCRIPTS = os.path.join(AUTOMATION, "scripts")
+LIB_TESTS = os.path.join(AUTOMATION, "..", "..", "lib", "tests")
+sys.path.insert(0, LIB_TESTS)
+import fake_items  # noqa: E402
 REPO = "example-org/example-app"
 T1, T2, T3 = "1" * 32, "2" * 32, "3" * 32
 
@@ -768,12 +771,38 @@ class RunTest(BotHome):
         self.script("precheck.py")  # writes the fixtures
         run = lambda: subprocess.run([wrapper, self.home], capture_output=True, text=True, env=self.env())
         self.assertEqual(run().returncode, 0)
-        self.assertEqual(self.script("state.py", "ack-stop", self.read("stop")["since"]).returncode, 0)
+        self.assertEqual(self.script("state.py", "ack-stop", self.read("stop")["since"], "7").returncode, 0)
         self.assertEqual(run().returncode, 1)
         self.gh.pop("fail")
         self.script("state.py", "show")
         self.assertEqual(run().returncode, 1)  # baseline
         self.assertIsNone(self.read("stop"))
+
+    def test_a_stop_that_goes_on_wakes_the_agent_once_a_day(self):
+        os.symlink(os.path.join(LIB_TESTS, "fake_items.py"), os.path.join(self.bin, "orca"))
+        self.extra_env = {"FAKE_ORCA": os.path.join(self.home, "orca.json"),
+                          "FAKE_ORCA_LOCK": os.path.join(self.state, "state.lock")}
+        items = fake_items.Items(self.extra_env["FAKE_ORCA"])
+        items.asks(7, "直りましたか？")
+        self.gh["fail"] = {"exit": 1, "stderr": "HTTP 502"}
+        self.assertEqual(self.precheck().returncode, 12)
+        self.assertEqual(self.script("state.py", "ack-stop", self.read("stop")["since"], "7").returncode, 0)
+        wrapper = os.path.join(SCRIPTS, "automation-precheck.sh")
+        run = lambda: subprocess.run([wrapper, self.home], capture_output=True, text=True, env=self.env())
+        for day in (1, 2):
+            self.assertEqual(run().returncode, 1)
+            fake_items.a_day_passes(self.state)
+            self.assertEqual(run().returncode, 0)
+            for _ in range(2):
+                self.assertEqual(self.script("state.py", "remind").returncode, 0)
+            self.assertEqual(len(items.reminders(7)), day)
+            self.assertIn("HTTP 502", items.reminders(7)[-1])
+        fake_items.a_day_passes(self.state)
+        self.gh.pop("fail")
+        self.script("state.py", "show")  # writes the fixtures
+        self.assertEqual(run().returncode, 1)
+        self.assertEqual(self.script("state.py", "remind").returncode, 0)
+        self.assertEqual(len(items.reminders(7)), 2)
 
 
 class EditedPropertyTest(BotHome):
@@ -801,7 +830,7 @@ class EditedPropertyTest(BotHome):
         self.assertEqual((stop["code"], stop["kind"], stop["reported"]), (14, "schema", False))
         self.assertIn("no last edited time property", stop["message"])
         self.assertIn("hidden in the view", stop["message"])
-        self.assertEqual(self.script("state.py", "ack-stop", self.read("stop")["since"]).returncode, 0)  # the agent asked
+        self.assertEqual(self.script("state.py", "ack-stop", self.read("stop")["since"], "7").returncode, 0)  # the agent asked
         for _ in range(3):
             self.assertEqual(self.automation(), 1)  # asked once: later runs wake nobody
         self.assertEqual({c["op"] for c in self.calls(self.tr_log)}, {"accounts", "schema"})  # no reads, no writes

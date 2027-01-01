@@ -199,8 +199,8 @@ class Arguments(ScriptCase):
 
     def test_commands_with_nothing_to_do(self):
         for args, code, stdout, stderr in (
-                (["next"], 1, "", "nothing pending\n"), (["ack-stop", "x"], 0, "no stop to acknowledge\n", ""),
-                (["ack-missing-skills"], 0, "no missing skills to acknowledge\n", ""),
+                (["next"], 1, "", "nothing pending\n"), (["ack-stop", "x", "7"], 0, "no stop to acknowledge\n", ""),
+                (["ack-missing-skills", "7"], 0, "no missing skills to acknowledge\n", ""),
                 (["ack-outlook-unreadable"], 0, "crazy-diamond's outlook.json can be read again\n", ""),
                 (["unreported-stop"], 1, "", ""), (["list-artifacts"], 0, "[]\n", "")):
             with self.subTest(args=args):
