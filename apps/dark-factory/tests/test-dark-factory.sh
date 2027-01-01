@@ -108,9 +108,9 @@ def is_done():
     if saved_at <= os.stat(calls).st_mtime_ns:
         return False
     for box in json.loads(state)["factories"]:
-        if box["last_right_config"] is None:
+        if box["last_right"] is None:
             continue
-        if re.search(r"^repository: (.*)$", box["last_right_config"], re.M)[1] not in asked:
+        if re.search(r"^repository: (.*)$", box["last_right"]["config"], re.M)[1] not in asked:
             return False
         folder = f"{home}/factories/{box['name']}"
         if not os.path.exists(folder):
@@ -280,10 +280,10 @@ for _ in 1 2; do
   not_called never
   exits 0 "$COMMAND" status
   says "OWNER/my-app (can be read)"
-  says "$(config my-app):7:3: there is no station \"harvst\""
+  says "$(config my-app):8:3: there is no station \"harvst\""
   says "goes on with the last right config"
   says "never: does not run"
-  says "$(config never):2:1: there is no item \"bots\""
+  says "$(config never):3:1: there is no item \"bots\""
 done
 sed 's/^bots:/bot:/' "$SANDBOX/wrong" >"$(config never)"
 cp "$SANDBOX/right" "$(config my-app)"
@@ -291,6 +291,40 @@ run_one_turn
 asks OWNER/never
 exits 0 "$COMMAND" status
 silent_on "Problems"
+
+SOURCES="$HOME_FOLDER/config.yaml"
+cp "$SOURCES" "$SANDBOX/right-sources"
+exits 0 "$COMMAND" context my-app harvest
+equal "what a station is told" "$(cat "$SANDBOX/said")" '{"box":"my-app","repository":"OWNER/my-app","bot":"bot:abc","source":{"kind":"github","connection":null},"tickets":null,"reports":null,"settings":{}}'
+exits 1 "$COMMAND" context my-app harvst
+says 'the box my-app has no station "harvst". It has: aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers'
+sed 's/kind:/knd:/' "$SANDBOX/right-sources" >"$SOURCES"
+# The server and the commands go on with the last right sources, and a change of a box counts at once.
+sed 's/^  harvest:/  harvest: {max_workers: 2, landed_bases: ["^main$"]}/' "$SANDBOX/right" >"$(config my-app)"
+for _ in 1 2; do
+  exits 0 "$COMMAND" context my-app harvest
+  says '"settings":{"max_workers":2,"landed_bases":["^main$"]}'
+  run_one_turn
+  asks OWNER/my-app
+  exits 0 "$COMMAND" status
+  says "OWNER/my-app (can be read)"
+  says "$SOURCES:4:5: a source has no item \"knd\""
+  says "each box goes on with the last right sources"
+done
+exits 1 "$COMMAND" check
+says "$SOURCES:4:5: a source has no item \"knd\""
+exits 1 "$COMMAND" factory add OWNER/third --bot bot:abc
+says "no box was added, because the sources are wrong: $SOURCES:4:5: "
+sed 's/^  github:/  gitlab:/' "$SANDBOX/right-sources" >"$SOURCES"
+exits 1 "$COMMAND" check
+says "$(config my-app):2:9: there is no source \"github\". Write one of: gitlab, or register another"
+exits 0 "$COMMAND" context my-app harvest
+exits 0 "$COMMAND" factory add OWNER/third --bot bot:abc
+grep -qx 'source: "gitlab"' "$(config third)" || fail "a new box does not name the source that is registered: $(cat "$(config third)")"
+exits 0 "$COMMAND" factory remove third
+cp "$SANDBOX/right-sources" "$SOURCES"
+cp "$SANDBOX/right" "$(config my-app)"
+exits 0 "$COMMAND" check
 
 write_jobs() { # write_jobs STATION JOB...
   local station="$1" list=""

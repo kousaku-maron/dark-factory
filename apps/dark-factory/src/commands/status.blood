@@ -9,5 +9,5 @@ pub fn status(name: Option<str>) -> str needs { std.sys.Stdio, std.sys.Env, std.
     let now = std.sys.Clock.wall()
     let zone_seconds = std.sys.Clock.zone_offset(now)?
     let server = Server { runs: home.running()? != .Nothing, last, gave_up: home.read_gave_up()?, installed: home.installed_version() }
-    status_text(files, server, seen, Now { seconds: seconds_of(now), zone_seconds }, home.program(), home.known)
+    status_text(files, home.sources_file(), server, seen, Now { seconds: seconds_of(now), zone_seconds }, home.program(), home.known)
 }

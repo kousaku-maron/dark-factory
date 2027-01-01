@@ -83,13 +83,13 @@ priv fn turn(home: Home, version: str) -> Vec<Factory> needs { std.sys.Stdio, st
     let repositories: Vec<Option<Repository>> = []
     for file in home.config_files()? {
         let reading = Reading.of(file, last, home.known)
-        let text: Option<str> = .None
+        let texts: Option<SettingsTexts> = .None
         let repository: Option<Repository> = .None
         if reading.in_force is .Some(right) {
-            text = .Some(right.text.clone())
+            texts = .Some(right.texts.clone())
             repository = .Some(right.config.repository.clone())
         }
-        factories.push(Factory { name: file.name.clone(), last_right_config: text, access: reading.access.clone() })
+        factories.push(Factory { name: file.name.clone(), last_right: texts, access: reading.access.clone() })
         repositories.push(repository)
     }
     save(home, version, factories)?

@@ -1,0 +1,67 @@
+/// What a station is told about its box, as JSON, so that it reads no settings file itself.
+namespace dark_factory
+
+@derive(std.Json)
+priv struct Context {
+    box: str
+    repository: str
+    bot: str
+    source: Connection
+    tickets: Option<TicketsContext>
+    reports: Option<ReportsContext>
+    settings: std.json.Value
+}
+
+@derive(std.Json)
+priv struct Connection {
+    kind: SourceKind
+    connection: Option<str>
+}
+
+@derive(std.Json)
+priv struct TicketsContext {
+    kind: SourceKind
+    connection: Option<str>
+    table: Option<TicketTable>
+}
+
+@derive(std.Json)
+priv struct ReportsContext {
+    kind: SourceKind
+    connection: Option<str>
+    database: Option<str>
+}
+
+pub fn Config.context(config: Config, box_name: str, station: str) -> str fails { BadValue } {
+    for i in 0..config.assignments.len() {
+        if config.assignments[i].station.name != station { continue }
+        let tickets: Option<TicketsContext> = .None
+        if config.tickets is .Some(t) { tickets = .Some(TicketsContext { kind: t.source.kind, connection: t.source.connection.clone(), table: t.table.clone() }) }
+        let reports: Option<ReportsContext> = .None
+        if config.reports is .Some(r) { reports = .Some(ReportsContext { kind: r.source.kind, connection: r.source.connection.clone(), database: r.database.clone() }) }
+        return std.json.encode(Context {
+            box: box_name.clone()
+            repository: config.repository.full_name()
+            bot: config.assignments[i].bot.id.clone()
+            source: Connection { kind: config.source.kind, connection: config.source.connection.clone() }
+            tickets
+            reports
+            settings: config.settings[i].json()
+        })
+    }
+    let there = std.text.join([a.station.name.clone() for a in config.assignments], ", ")
+    fail BadValue { why: "the box $box_name has no station \"$station\". It has: $there" }
+}
+
+/// An item that nobody wrote is left out, and then the station takes what is usual for it.
+priv fn StationSettings.json(s: StationSettings) -> std.json.Value {
+    let object = std.json.object()
+    if s.authors is .Some(authors) {
+        let items: buf<std.json.Value> = std.buf.new()
+        for author in authors { items.push(.Str(author.clone())) }
+        object.push("authors", .List(items))
+    }
+    if s.max_workers is .Some(count) { object.push("max_workers", std.json.Value.from_i64(count)) }
+    for item in s.own { object.push(item.name, item.value) }
+    object.finish()
+}

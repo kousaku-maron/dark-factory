@@ -51,7 +51,7 @@ pub struct Pace {
 pub const USUAL_EVERY_SECONDS: i64 = 60
 pub const LONGEST_SECONDS: i64 = 24 * 3600
 
-priv fn seconds_of_text(text: str) -> i64 fails { BadValue } {
+fn seconds_of_text(text: str) -> i64 fails { BadValue } {
     for (unit, seconds) in [("s", 1i64), ("m", 60), ("h", 3600)] {
         if !text.ends_with(unit) { continue }
         let count = std.num.parse_i64(text[0..text.len() - 1].clone()) ?? 0
@@ -76,139 +76,125 @@ pub struct Assignment {
 /// Whether both are the same station of the same bot, at whatever pace.
 pub fn Assignment.is_same(a: Assignment, b: Assignment) -> bool { a.station == b.station && a.bot == b.bot }
 
+/// What the owner set for a station, besides its bot and its pace.
+pub struct StationSettings {
+    pub station: Station
+    /// Its own, or those of the box. None: the station decides.
+    pub authors: Option<Vec<str>>
+    pub max_workers: Option<i64>
+    /// The items that only the station knows, as they are written.
+    pub own: Vec<OwnItem>
+}
+
+pub struct OwnItem {
+    pub name: str
+    pub value: std.json.Value
+}
+
 pub struct Config {
     pub repository: Repository
+    /// Where the repository is.
+    pub source: Source
+    pub tickets: Option<Tickets>
+    pub reports: Option<Reports>
     pub assignments: Vec<Assignment>
+    /// One for each assignment, in the same order.
+    pub settings: Vec<StationSettings>
 }
 
-@derive(Copy)
-pub struct Place {
-    pub line: u64
-    pub column: u64
-}
-
-pub struct Mistake {
-    pub at: Option<Place>
-    pub what: str
-}
-
-pub fn Mistake.text(m: Mistake, path: str) -> str {
-    let place = if m.at is .Some(at) { ":${at.line}:${at.column}" } else { "" }
-    "$path$place: ${m.what}."
-}
-
-pub fn Config.text(repository: Repository, bot: Bot, known: [Traits]) -> str {
-    let text = "repository: ${repository.full_name()}\nbot: \"${bot.id}\"\nstations: # Delete the ones that shall not run.\n"
+pub fn Config.text(repository: Repository, source: str, bot: Bot, known: [Traits]) -> str {
+    let text = "repository: ${repository.full_name()}\nsource: \"$source\"\nbot: \"${bot.id}\"\nstations: # Delete the ones that shall not run.\n"
     for t in known { text.push("  ${t.station.name}:\n") }
     text
 }
 
-/// `known` has every station that there is.
-pub fn Config.parse(text: str, known: [Traits]) -> Config fails { Mistake } {
-    let doc = yaml.parse_with(text, options()) catch {
-        yaml.Error { line, col, msg, .. } => fail Mistake {
-            at: .Some(Place { line, column: col })
-            what: "this is not YAML: $msg. Write each item as `key: value`, indented with spaces"
-        }
-    }
-    let source = Source { text: text.clone(), doc }
-    let .Some(root) = source.doc.root_id() else { fail Mistake { at: .None, what: "the file is empty. $SHAPE" } }
+const SHAPE: str = "Write the items repository, source, bot, and stations, and when you need them authors, max_workers, tickets, and reports"
+
+/// `known` has every station that there is, and `sources` every connection that is registered.
+pub fn Config.parse(text: str, known: [Traits], sources: Vec<Source>) -> Config fails { Mistake } {
+    let settings = SettingsText.parse(text)?
+    let items = settings.items(SHAPE)?
+    if items.is_empty() { fail Mistake { at: .None, what: "the file is empty. $SHAPE" } }
     let repository: Option<Repository> = .None
+    let source: Option<Source> = .None
     let bot: Option<Bot> = .None
+    let of_box = Shared { authors: .None, max_workers: .None }
+    let tickets: Option<Tickets> = .None
+    let reports: Option<Reports> = .None
     let stations: Option<Pair> = .None
-    for pair in source.pairs(root, root, SHAPE)? {
+    for pair in items {
         match pair.name {
             "repository" => {
-                let name = source.value(pair)?
-                repository = .Some(Repository.parse(name) catch { BadValue { why } => fail source.mistake(pair.value, why) })
+                let name = settings.value(pair)?
+                repository = .Some(Repository.parse(name) catch { BadValue { why } => fail settings.mistake(pair.value, why) })
             }
-            "bot" => bot = .Some(source.bot(pair)?),
+            "source" => source = .Some(settings.repository_source(pair, sources)?),
+            "bot" => bot = .Some(settings.bot(pair)?),
+            "authors" => of_box.authors = .Some(settings.authors(pair)?),
+            "max_workers" => of_box.max_workers = .Some(settings.count(pair)?),
+            "tickets" => tickets = .Some(settings.tickets(pair, sources)?),
+            "reports" => reports = .Some(settings.reports(pair, sources)?),
             "stations" => stations = .Some(pair.clone()),
-            other => fail source.mistake(pair.key, "there is no item \"$other\". $SHAPE"),
+            other => fail settings.mistake(pair.key, "there is no item \"$other\". $SHAPE"),
         }
     }
     let .Some(repository) = repository else { fail missing("repository", "repository: OWNER/my-app") }
+    let .Some(source) = source else { fail Mistake { at: .None, what: "the item source is missing. ${how_to_name(sources)}" } }
     let .Some(bot) = bot else { fail missing("bot", "bot: \"bot:abc\"") }
     let .Some(stations) = stations else { fail missing("stations", "stations: and below it, indented, one of ${station_names(known)}, each with a colon") }
-    Config { repository, assignments: source.assignments(stations, bot, known)? }
+    let config = Config { repository, source, tickets, reports, assignments: [], settings: [] }
+    settings.read_stations(stations, bot, of_box, known, mut config)?
+    config
 }
-
-const SHAPE: str = "Write the three items repository, bot, and stations"
 
 priv fn missing(name: str, example: str) -> Mistake { Mistake { at: .None, what: "the item $name is missing. Write $example" } }
 
-priv fn options() -> yaml.Options { yaml.Options { allow_duplicate_keys: false, validate_aliases: true, ..yaml.Options.default() } }
-
-priv struct Source {
-    text: str
-    doc: yaml.Doc
+/// What a box sets for all of its stations, and a station for itself.
+priv struct Shared {
+    authors: Option<Vec<str>>
+    max_workers: Option<i64>
 }
 
-priv struct Pair {
-    name: str
-    key: yaml.NodeId
-    value: yaml.NodeId
-}
-
-/// yaml.Doc does not keep where a node is. A parse that may only read the nodes before this one stops exactly at it.
-priv fn Source.mistake(s: Source, node: yaml.NodeId, what: str) -> Mistake {
-    let only_before = yaml.Options { max_nodes: node.idx.to_u64(), ..options() }
-    let at: Option<Place> = try { yaml.parse_with(s.text, only_before)?; .None } catch {
-        yaml.Error { line, col, .. } => .Some(Place { line, column: col })
-    }
-    Mistake { at, what: what.clone() }
-}
-
-/// The pairs of the mapping `node`. `place` is where a mistake is shown, because an empty value has no place of its own.
-priv fn Source.pairs(s: Source, place: yaml.NodeId, node: yaml.NodeId, shape: str) -> Vec<Pair> fails { Mistake } {
-    let map = s.doc.resolve(node) ?? node
-    if s.doc.kind(map) != .Map { fail s.mistake(place, "this is not a list of `key: value`. $shape") }
-    let pairs: Vec<Pair> = []
-    for i in 0..s.doc.pair_count(map) {
-        if s.doc.at(map, i * 2) is .Some(key) && s.doc.at(map, i * 2 + 1) is .Some(value) {
-            let .Some(name) = s.doc.as_str(s.doc.resolve(key) ?? key) else { fail s.mistake(key, "this key is not a name. $shape") }
-            pairs.push(Pair { name, key, value })
-        }
-    }
-    pairs
-}
-
-priv fn Source.value(s: Source, pair: Pair) -> str fails { Mistake } {
-    let node = s.doc.resolve(pair.value) ?? pair.value
-    if s.doc.is_null(node) { fail s.mistake(pair.key, "${pair.name} has no value. Write one behind the colon") }
-    let .Some(text) = s.doc.as_str(node) else { fail s.mistake(pair.value, "${pair.name} takes one text, no list and no mapping") }
-    text
-}
-
-priv fn Source.bot(s: Source, pair: Pair) -> Bot fails { Mistake } {
+priv fn SettingsText.bot(s: SettingsText, pair: Pair) -> Bot fails { Mistake } {
     let text = s.value(pair)?
     Bot.parse(text) catch { BadValue { why } => fail s.mistake(pair.value, why) }
 }
 
-priv fn Source.seconds(s: Source, pair: Pair) -> i64 fails { Mistake } {
-    let text = s.value(pair)?
-    seconds_of_text(text) catch { BadValue { why } => fail s.mistake(pair.value, why) }
+/// Written as the stations read them.
+priv fn SettingsText.authors(s: SettingsText, pair: Pair) -> Vec<str> fails { Mistake } {
+    let authors: Vec<str> = []
+    for entry in s.entries(pair, "[\"@me\", \"dependabot[bot]\"]")? {
+        let login = if entry.text.ends_with("[bot]") { entry.text[0..entry.text.len() - 5].clone() } else { entry.text.clone() }
+        if entry.text != "@me" && (!only(login, "-_") || login.starts_with("-") || login.starts_with("_")) {
+            fail s.mistake(entry.node, "\"${entry.text}\" is not an author. Write \"@me\", a login of GitHub, or one with [bot] behind it, as in \"dependabot[bot]\"")
+        }
+        authors.push(entry.text.clone())
+    }
+    authors
 }
 
-priv fn Source.assignments(s: Source, stations: Pair, bot: Bot, known: [Traits]) -> Vec<Assignment> fails { Mistake } {
+/// What dark-factory knows below a station it reads. All the rest is for the station, which says itself what is wrong with it.
+priv fn SettingsText.read_stations(s: SettingsText, stations: Pair, bot: Bot, of_box: Shared, known: [Traits], mut config: Config) fails { Mistake } {
     let how = "Write below `stations:`, indented, one or more of ${station_names(known)}, each with a colon"
-    let assignments: Vec<Assignment> = []
-    for pair in s.pairs(stations.key, stations.value, how)? {
+    for pair in s.pairs(stations, how)? {
         let .Some(traits) = traits_of(known, pair.name) else { fail s.mistake(pair.key, "there is no station \"${pair.name}\". $how") }
-        let own = Assignment { station: traits.station.clone(), bot: bot.clone(), pace: traits.usual_pace() }
-        if !s.doc.is_null(s.doc.resolve(pair.value) ?? pair.value) {
-            let how = "Write `${pair.name}:` to change nothing, or one or more of the items bot, every, and timeout, as in `${pair.name}: {every: 15m, timeout: 5m}`"
-            for item in s.pairs(pair.key, pair.value, how)? {
+        let assignment = Assignment { station: traits.station.clone(), bot: bot.clone(), pace: traits.usual_pace() }
+        let own = StationSettings { station: traits.station.clone(), authors: of_box.authors.clone(), max_workers: of_box.max_workers, own: [] }
+        if !s.is_empty(pair) {
+            let how = "Write `${pair.name}:` to change nothing, or its items indented below it, as in `${pair.name}: {max_workers: 2}`"
+            for item in s.pairs(pair, how)? {
                 match item.name {
-                    "bot" => own.bot = s.bot(item)?,
-                    "every" => own.pace.every_seconds = s.seconds(item)?,
-                    "timeout" => own.pace.timeout_seconds = s.seconds(item)?,
-                    other => fail s.mistake(item.key, "a station has no item \"$other\". $how"),
+                    "bot" => assignment.bot = s.bot(item)?,
+                    "every" => assignment.pace.every_seconds = s.seconds(item)?,
+                    "timeout" => assignment.pace.timeout_seconds = s.seconds(item)?,
+                    "authors" => own.authors = .Some(s.authors(item)?),
+                    "max_workers" => own.max_workers = .Some(s.count(item)?),
+                    other => own.own.push(OwnItem { name: other.clone(), value: s.json(item)? }),
                 }
             }
         }
-        assignments.push(own)
+        config.assignments.push(assignment)
+        config.settings.push(own)
     }
-    if assignments.is_empty() { fail s.mistake(stations.key, "there is no station. $how") }
-    assignments
+    if config.assignments.is_empty() { fail s.mistake(stations.key, "there is no station. $how") }
 }

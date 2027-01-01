@@ -25,6 +25,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 }
                 line
             }
+            .Context { box_name, station } => context(box_name, station)?,
             .Check => check()?,
             .Update(version) => update(version)?,
             .Version => own_version(),

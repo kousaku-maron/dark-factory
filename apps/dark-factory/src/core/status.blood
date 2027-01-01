@@ -22,9 +22,13 @@ pub struct Server {
     pub installed: Option<str>
 }
 
-pub fn status_text(files: Vec<ConfigFile>, server: Server, seen: Seen, now: Now, program: str, known: [Traits]) -> str {
+pub fn status_text(files: Vec<ConfigFile>, sources: SourcesFile, server: Server, seen: Seen, now: Now, program: str, known: [Traits]) -> str {
     let problems: Vec<Problem> = []
     let text = server_text(server, now, program, mut problems)
+    if sources.mistake() is .Some(mistake) {
+        let fix = "write it right and save the file. Until then each box goes on with the last right sources, and one that never had any does not run."
+        problems.push(Problem { what: mistake.text(sources.path), fix })
+    }
     if files.is_empty() { text.push("\nThere is no box yet. Add one: $program factory add OWNER/REPO --bot ID\n") }
     for file in files {
         let reading = Reading.of(file, server.last, known)

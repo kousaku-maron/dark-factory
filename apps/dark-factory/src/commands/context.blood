@@ -1,0 +1,11 @@
+namespace dark_factory
+
+/// Of the settings in force now, also while a file is wrong.
+pub fn context(box_name: str, station: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find(STATIONS)?
+    let file = home.config_file(box_name)?
+    let .Some(right) = Reading.of(file, home.read_state()?, home.known).in_force else {
+        fail CouldNot { why: "the box $box_name never had right settings. See what is wrong with them: ${home.program()} check" }
+    }
+    right.config.context(box_name, station) catch { BadValue { why } => fail CouldNot { why } }
+}

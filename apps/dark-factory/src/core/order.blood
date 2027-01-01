@@ -8,6 +8,7 @@ Usage: dark-factory COMMAND
   status [NAME]                     show how the server and the boxes go, and how to fix what is wrong
   pause NAME                        hand out no job of a box, and only show the order it would choose
   resume NAME                       hand out the jobs of a box to its bots
+  context NAME STATION              show as JSON what the settings of a box say to a station (the stations read this)
   job next --bot ID [--peek]        give a bot the jobs that it may start now, or only show them (the bots run this)
   check                             read the config.yaml of each box and show what is wrong
   update [VERSION]                  change to the newest version, or to the one you name, such as 0.0.1
@@ -24,6 +25,7 @@ pub enum Order {
     Pause { name: str }
     Resume { name: str }
     JobNext { bot: Bot, peek: bool }
+    Context { box_name: str, station: str }
     Check
     Update { version: Option<str> }
     Version
@@ -45,6 +47,7 @@ pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
     if first == "job" && (count == 4 || (count == 5 && args[4] == "--peek")) && args[1] == "next" && args[2] == "--bot" {
         return .JobNext { bot: Bot.parse(args[3])?, peek: count == 5 }
     }
+    if first == "context" && count == 3 { return .Context { box_name: args[1].clone(), station: args[2].clone() } }
     if first == "status" && count <= 2 { return .Status(args.get_cloned(1)) }
     if first == "serve" && count == 2 && args[1] == "--supervise" { return .Supervise }
     if first == "serve" && count == 3 && args[1] == "--supervised" {
