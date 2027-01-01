@@ -18,12 +18,8 @@ if ! command -v node >/dev/null 2>&1 \
   exit 1
 fi
 
-# Before HOME is isolated, so npm uses its real cache. npm writes the marker
-# file at the end of an install, so an interrupted one is repeated.
-MARKER=node_modules/.package-lock.json
-if [[ ! -f "$MARKER" || package-lock.json -nt "$MARKER" ]]; then
-  npm ci --ignore-scripts --workspaces=false --no-audit --no-fund
-fi
+# Before HOME is isolated, so npm uses its real cache. CI runs it in a step of its own before.
+node tests/install-packages.ts
 
 SANDBOX="$(mktemp -d)"
 TESTS_PID=""

@@ -4,7 +4,8 @@ set -euo pipefail
 # Tests .github/scripts/scan-secrets.sh with the gitleaks release CI runs, on
 # throwaway repositories: a made-up key fails the scan however the commit hides
 # it, commits without one pass, and a scan that cannot read the commits fails.
-# It downloads gitleaks into its sandbox.
+# It downloads gitleaks once into <repo>/.cache/gitleaks/ (gitignored), which CI
+# does in a step of its own before.
 #
 #   ./dev/test-scan-secrets.sh
 
@@ -21,8 +22,8 @@ git config --global user.email t@example.com
 git config --global init.defaultBranch main
 FAILURES=0
 
-"$ROOT/.github/scripts/install-gitleaks.sh" "$SANDBOX/bin"
-export PATH="$SANDBOX/bin:$PATH"
+"$ROOT/.github/scripts/install-gitleaks.sh" "$ROOT/.cache/gitleaks"
+export PATH="$ROOT/.cache/gitleaks:$PATH"
 
 # Put together here, because this repository is public: a key's shape in a file
 # would set off secret scanning, and this scan.
