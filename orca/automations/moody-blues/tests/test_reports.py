@@ -421,7 +421,7 @@ class TheOwnerHearsOfWrongColumns(ReportCase):
         return r.returncode
 
     def ack(self):
-        r = self.run_script("state.py", "ack-columns", self.state("columns.json")["since"])
+        r = self.run_script("state.py", "ack-columns", self.state("columns.json")["since"], "7")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_once_and_the_status_is_written_all_the_same(self):
@@ -491,7 +491,7 @@ class TheOwnerHearsOfWrongColumns(ReportCase):
         self.github(pr_node(1), refuse_statuses={REPO: "gh: Forbidden (HTTP 403)"})
         self.precheck(code=13)
         self.settle()
-        self.assertEqual(self.run_script("state.py", "ack-stop", self.state("stop.json")["since"]).returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state("stop.json")["since"], "7").returncode, 0)
         self.precheck(code=13)
         self.assertEqual(self.wakes(), 0)
         self.ack()
@@ -518,7 +518,7 @@ class TheOwnerHearsOfWrongColumns(ReportCase):
         self.settle()
         found = self.state("columns.json")
         self.assertEqual((len(found["problems"]), found["reported"]), (3, False))
-        r = self.run_script("state.py", "ack-columns", since)
+        r = self.run_script("state.py", "ack-columns", since, "7")
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"columns.json is about other problems, since {found['since']}: ", r.stderr)
         self.assertEqual(self.state("columns.json"), found)

@@ -22,6 +22,8 @@ os.environ.setdefault("DARK_FACTORY_GATE", "off")
 HERE = os.path.dirname(os.path.abspath(__file__))
 AUTOMATION = os.path.dirname(HERE)
 SCRIPTS = os.path.join(AUTOMATION, "scripts")
+sys.path.insert(0, os.path.join(AUTOMATION, "..", "..", "lib", "tests"))
+import fake_items  # noqa: E402
 REPO = "example-org/example-app"
 OTHER_REPO = "example-org/example-lib"
 NOT_WRONG = {
@@ -105,6 +107,7 @@ class BotHome(unittest.TestCase):
         os.makedirs(self.bin)
         os.symlink(os.path.join(HERE, "fake_gh.py"), os.path.join(self.bin, "gh"))
         os.symlink(os.path.join(HERE, "fake_orca.py"), os.path.join(self.bin, "orca"))
+        self.orca_items = fake_items.Items(os.path.join(self.home, "orca.json"))
         self.write_config(base_config())
         self.write_fixture({"viewer": "alice", "repos": [REPO, OTHER_REPO], "prs": [pr_node(1), pr_node(2)]})
         r = self.precheck()
@@ -187,6 +190,14 @@ class BotHome(unittest.TestCase):
         with open(os.path.join(self.state, name), "w") as f:
             json.dump(data, f)
 
+    def ask_about(self, ev):
+        """Asks the owner on the PR's item, when the event needs an answer. Returns what ack-event takes of it."""
+        if ev.get("kind") not in ("limit_reached", "worker_lost"):
+            return []
+        prompt = f"{ev['kind']}: もう一度始めますか？"
+        self.orca_items.asks(ev["pr"]["number"], prompt)
+        return ["--item", str(ev["pr"]["number"]), "--question", prompt]
+
     def route_all(self):
         claimed = self.run_script("state.py", "claim")
         self.assertEqual(claimed.returncode, 0, claimed.stderr)
@@ -196,7 +207,7 @@ class BotHome(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             routes.append(json.loads(r.stdout))
             if routes[-1]["to"] in ("owner", "worker"):
-                self.assertEqual(self.run_script("state.py", "ack-event", ev["key"]).returncode, 0)
+                self.assertEqual(self.run_script("state.py", "ack-event", ev["key"], *self.ask_about(ev)).returncode, 0)
         self.finish()
         return routes
 
@@ -520,7 +531,7 @@ class Stops(BotHome):
         self.assertIn("stopped (11 auth)", r.stdout)
         self.assertEqual(self.state_file("stop.json")["code"], 11)
         self.assertEqual(self.run_script("automation-precheck.sh", self.home).returncode, 0, "tells the owner once")
-        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"]).returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"], "7").returncode, 0)
         self.assertEqual(self.run_script("automation-precheck.sh", self.home).returncode, 1)
         self.write_fixture(dict(self.fx, fail=None))
         self.assert_quiet()

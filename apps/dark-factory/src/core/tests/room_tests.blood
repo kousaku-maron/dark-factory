@@ -57,7 +57,7 @@ test "without room for half an hour, one starts when nothing runs" {
     let line = line_in(turn, roomy(1.0))
     assert says(line.ask()).starts_with("yes: there was no room for too long")
     assert says(line.ask()).starts_with("no: ")
-    let running = box_of("my-app", [read_of(.Harvest, [as_state(fix_of_pr(1), .Running)])])
+    let running = box_of("my-app", [read_of(HARVEST, [as_state(fix_of_pr(1), .Running)])])
     let other = Line.of(turn, roomy(1.0), [running], [], T)
     assert says(other.ask()).starts_with("no: ")
 }
@@ -90,7 +90,7 @@ test "a refusal keeps our place, and a yes gives it up once the bot has the job"
 
 test "a job that a bot has not started yet is not held up by our place" {
     for (phase, enters) in [(Phase.Taken, false), (Phase.Started { at_seconds: AT_NOON }, true)] {
-        let line = Line.of(Turn.empty(), roomy(1.0), [], [handed_job(fix_of_pr(1), .CrazyDiamond, 60, phase)], T)
+        let line = Line.of(Turn.empty(), roomy(1.0), [], [handed_job(fix_of_pr(1), CRAZY_DIAMOND, 60, phase)], T)
         assert says(line.ask()).starts_with("no: ")
         for asker in [Asker.Server, .Bot] {
             assert (line.left(asker) is .Some(left) && left.waiting.contains("dark-factory")) == enters
@@ -102,7 +102,7 @@ test "a job that a bot has not started yet is not held up by our place" {
 priv fn lines_up(job: Job, reason: Option<str>, age: i64) -> bool {
     let other = job.clone()
     other.reason = reason.clone()
-    let read = read_of(.CrazyDiamond, [other])
+    let read = read_of(CRAZY_DIAMOND, [other])
     read.read_at_seconds = AT_NOON - age
     let line = Line.of(Turn.empty(), roomy(1.0), [box_of("my-app", [read])], [], T)
     let _ = line.ask()

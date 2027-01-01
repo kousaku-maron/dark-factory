@@ -11,11 +11,11 @@ priv fn with_pace(station: Station, every_seconds: i64, timeout_seconds: i64) ->
 /// What is asked after everything that is due now was asked `ago` seconds before and has answered or not.
 priv fn asked_again(before: Vec<BoxView>, now: Vec<BoxView>, answered: bool, ago: i64) -> Vec<str> {
     let asked = [Asked { ask: a.clone(), at_seconds: 1000 - ago, answered } for a in due(before, [], 0)]
-    [a.assignment.station.name() for a in due(now, asked, 1000)]
+    [a.assignment.station.name.clone() for a in due(now, asked, 1000)]
 }
 
 test "each station is asked at its own interval, however long another one takes" {
-    let boxes: Vec<BoxView> = [having("one", [with_pace(.Harvest, 900, 60), with_pace(.Aerosmith, 60, 60)])]
+    let boxes: Vec<BoxView> = [having("one", [with_pace(HARVEST, 900, 60), with_pace(AEROSMITH, 60, 60)])]
     assert asked_again(boxes, boxes, true, 59).is_empty()
     assert asked_again(boxes, boxes, true, 60) == ["aerosmith"]
     assert asked_again(boxes, boxes, true, 900) == ["harvest", "aerosmith"]
@@ -23,22 +23,22 @@ test "each station is asked at its own interval, however long another one takes"
 }
 
 test "boxes with the same station of a bot share one question, which satisfies them all" {
-    let two = having("two", [with_pace(.Harvest, 60, 120)])
+    let two = having("two", [with_pace(HARVEST, 60, 120)])
     two.paused = true
-    let other = having("three", [assigned(.Harvest, "bot:other")])
-    let asks = due([having("one", [with_pace(.Harvest, 900, 60)]), two.clone(), other], [], 0)
+    let other = having("three", [assigned(HARVEST, "bot:other")])
+    let asks = due([having("one", [with_pace(HARVEST, 900, 60)]), two.clone(), other], [], 0)
     assert asks == [
-        Ask { assignment: with_pace(.Harvest, 60, 120), look: false, box_names: ["one", "two"] },
-        Ask { assignment: assigned(.Harvest, "bot:other"), look: false, box_names: ["three"] },
+        Ask { assignment: with_pace(HARVEST, 60, 120), look: false, box_names: ["one", "two"] },
+        Ask { assignment: assigned(HARVEST, "bot:other"), look: false, box_names: ["three"] },
     ]
     assert due([two], [], 0)[0].look
 }
 
 test "a box that is new or was resumed does not wait for the interval" {
-    let one: Vec<BoxView> = [having("one", [with_pace(.Harvest, 900, 60)])]
+    let one: Vec<BoxView> = [having("one", [with_pace(HARVEST, 900, 60)])]
     let paused = one.clone()
     paused[0].paused = true
-    let both: Vec<BoxView> = [one[0].clone(), having("two", [with_pace(.Harvest, 900, 60)])]
+    let both: Vec<BoxView> = [one[0].clone(), having("two", [with_pace(HARVEST, 900, 60)])]
     assert asked_again(one, both, true, 5) == ["harvest"]
     assert asked_again(paused, one, true, 5) == ["harvest"]
     assert asked_again(paused, one, false, 5).is_empty()
@@ -47,8 +47,8 @@ test "a box that is new or was resumed does not wait for the interval" {
 }
 
 test "a station with a longer timeout does not wait for the interval, but for the end of the last question" {
-    let short: Vec<BoxView> = [having("one", [with_pace(.Harvest, 900, 60), with_pace(.Aerosmith, 900, 60)])]
-    let longer: Vec<BoxView> = [having("one", [with_pace(.Harvest, 900, 120), with_pace(.Aerosmith, 900, 60)])]
+    let short: Vec<BoxView> = [having("one", [with_pace(HARVEST, 900, 60), with_pace(AEROSMITH, 900, 60)])]
+    let longer: Vec<BoxView> = [having("one", [with_pace(HARVEST, 900, 120), with_pace(AEROSMITH, 900, 60)])]
     assert asked_again(short, longer, true, 5) == ["harvest"]
     assert asked_again(short, longer, false, 5).is_empty()
     assert asked_again(longer, longer, true, 5).is_empty()

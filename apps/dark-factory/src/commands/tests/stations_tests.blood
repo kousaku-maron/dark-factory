@@ -1,0 +1,22 @@
+namespace dark_factory
+
+test "a new box has every station, and each has its own time to answer" {
+    let text = Config.text(Repository { owner: "OWNER", name: "my-app" }, Bot { id: "bot:abc" }, STATIONS)
+    assert text == """
+repository: OWNER/my-app
+bot: "bot:abc"
+stations: # Delete the ones that shall not run.
+  aerosmith:
+  moody-blues:
+  crazy-diamond:
+  harvest:
+  sticky-fingers:
+
+"""
+    assert ["${a.station.name} ${a.pace.every_seconds} ${a.pace.timeout_seconds}" for a in Config.parse(text, STATIONS)?.assignments] ==
+        ["aerosmith 60 120", "moody-blues 60 60", "crazy-diamond 60 60", "harvest 60 300", "sticky-fingers 60 60"]
+}
+
+test "only aerosmith takes the issues of the user of gh" {
+    assert [t.station.name.clone() for t in STATIONS if t.takes_issues_of_me] == ["aerosmith"]
+}

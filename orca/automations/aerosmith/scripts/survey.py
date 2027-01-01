@@ -353,13 +353,11 @@ def check_source(cfg, saved):
 
 def stop_entry(state, stop):
     """stop.json for this Stop. The since names the stop, so it is exact enough that no two stops share it. A stop for the
-    same reason as the one there is that stop, and keeps its since, and when jobs.py handed it to an agent."""
+    same reason as the one there is that stop, and keeps its since, and what state.py and jobs.py noted in it."""
     previous = state_files.read_json(state.stop) or {}
     same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    taken = {"taken_at": previous["taken_at"]} if same and "taken_at" in previous else {}
-    return {"code": stop.code, "kind": stop.kind, "message": stop.message,
-            "since": previous["since"] if same else state_files.now_iso("microseconds"),
-            "reported": bool(previous.get("reported")) if same else False, **taken}
+    return {"since": state_files.now_iso("microseconds"), "reported": False, **(previous if same else {}),
+            "code": stop.code, "kind": stop.kind, "message": stop.message}
 
 
 def stopped_since(state):

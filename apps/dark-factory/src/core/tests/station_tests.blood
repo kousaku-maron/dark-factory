@@ -1,0 +1,26 @@
+namespace dark_factory
+
+/// The saved text as a version with more stations would have written it.
+priv fn of_another_version(text: str) -> str { text.replace("\"harvest\"", "\"new-station\"") }
+
+test "a saved file that names a station of another version is not read" {
+    let taken: Vec<Handed> = [handed_job(tell(), HARVEST, 5, .Taken)]
+    let handed = std.json.encode(taken)
+    assert handed.contains("\"station\":\"harvest\"")
+    assert (try handed_of(of_another_version(handed), SAMPLES)).is_err()
+
+    let read = read_of(HARVEST, [])
+    read.stuck = [StuckIssue { id: "a", subject: Subject { repository: .None, pr: .None, sha: .None, issue: .Some(5), ticket: .None }, version: "v", reason: "" }]
+    let box = box_of("my-app", [read])
+    let jobs = std.json.encode(BoxJobs { repository: HERE, stations: box.stations.clone() })
+    assert BoxJobs.parse(jobs, SAMPLES).is_some() && BoxJobs.parse(of_another_version(jobs), SAMPLES).is_none()
+
+    let watch = std.json.encode(Watch.new(Repository { owner: "OWNER", name: "my-app" }).after(stuck_issues(box), AT_NOON))
+    assert Watch.parse(watch, SAMPLES).is_some() && Watch.parse(of_another_version(watch), SAMPLES).is_none()
+}
+
+test "the owner reads which station starts on an issue that they have opened" {
+    let red = Stuck { repository: HERE, number: 9, kind: .Workflow, given_up: .None, version: "v", title: "x", why: [], choices: [.Report], runs: [5] }
+    assert red.context("", SAMPLES).contains("担当にして立てる。`@me` の issue を拾う aerosmith がいれば直し始める\n")
+    assert red.context("", [SAMPLES[3]]).contains("担当にして立てる\n")
+}

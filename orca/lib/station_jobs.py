@@ -12,8 +12,12 @@ import datetime
 import json
 import sys
 
+import reminders
+
 READY, RUNNING, ASKING, BLOCKED = "ready", "running", "asking", "blocked"
 TELL = "tell"  # the action of a job that needs the owner told, and changes nothing
+# What an id has after TELL: a stop, and a reminder of the questions that the owner has not answered
+STOP, QUESTIONS = "stop", "questions"
 # An agent that was handed a stop and has not said by then that it told the owner is dead.
 STOP_TOLD_WITHIN = datetime.timedelta(minutes=15)
 REFUSED = 3
@@ -86,18 +90,19 @@ def file_id(station, what):
 
 
 def stop_id(station):
-    return file_id(station, "stop")
+    return file_id(station, STOP)
 
 
 def stop_job(station, stop, repository, pending_waits):
-    return file_job(station, "stop", stop, repository, pending_waits)
+    return file_job(station, STOP, stop, repository, pending_waits)
 
 
 def file_job(station, what, told, repository, pending_waits):
     """The job to tell the owner of a file such as stop.json. The agent looks at it only when there is no pending.json, so it
-    waits for one that another agent is about to claim. repository is None when the config cannot be read."""
+    waits for one that another agent is about to claim. Once the owner was told, the job can start again each day
+    (reminders.py). repository is None when the config cannot be read."""
     taken = told.get("taken_at")
-    if told["reported"]:
+    if told["reported"] and not reminders.is_due(told):
         state = ASKING
     elif taken and datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(taken) < STOP_TOLD_WITHIN:
         state = RUNNING

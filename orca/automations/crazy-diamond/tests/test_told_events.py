@@ -32,7 +32,7 @@ class Agent:
         return json.loads(r.stdout)
 
     def ack(self, event, code=0):
-        r = self.run_script("state.py", "ack-event", event["key"])
+        r = self.run_script("state.py", "ack-event", event["key"], *self.ask_about(event))
         self.assertEqual(r.returncode, code, r.stdout + r.stderr)
         return r
 

@@ -1,0 +1,45 @@
+namespace dark_factory
+
+priv fn parsed(line: str) -> ReportOrder fails { BadValue } { ReportOrder.parse(line.split(" "))? }
+
+/// Why the arguments are refused, or "".
+priv fn refusal(line: str) -> str {
+    try { ReportOrder.parse(line.split(" "))?; "" } catch { BadValue { why } => why }
+}
+
+test "each state takes its options in any order" {
+    let started = parsed("fix-41 started --dispatch ctx_1 --run r1")?
+    assert started.id == "fix-41" && started.run == "r1" && started.said == .Started(.Some("ctx_1"))
+    assert parsed("fix-41 started --run r1")?.said == .Started(.None)
+    assert parsed("fix-41 working --run r1")?.said == .Working([])
+    assert parsed("fix-41 working --inputs a,b --run r1")?.said == .Working(["a", "b"])
+    assert parsed("fix-41 asking --inputs a --run r1 --item 88")?.said == .Asking { item: 88, inputs: ["a"] }
+    let done = parsed("fix-41 done --note verification=/v=1.json --inputs a --result /r.json --run r1 --note decisions=/d.json")?
+    assert done.said == .Done(["a"]) && done.result_path == .Some("/r.json")
+    assert [n.kind.clone() for n in done.notes] == ["verification", "decisions"] && done.notes[0].path == "/v=1.json"
+    let failed = ReportOrder.parse(["fix-41", "failed", "--why", "-- no room", "--run", "r1"])?
+    assert failed.said == .Failed("-- no room") && failed.result_path.is_none()
+}
+
+test "wrong arguments are refused by name" {
+    assert refusal("--run r1").contains("id of a job")
+    assert refusal("fix-41 paused --run r1").contains("\"paused\"")
+    assert refusal("fix-41 started").contains("--run is missing")
+    assert refusal("fix-41 started --run").contains("--run has no value")
+    assert refusal("fix-41 failed --why --run r1").contains("--why has no value")
+    assert refusal("fix-41 started --run r1 --run r2").contains("--run is there twice")
+    assert refusal("fix-41 started --run r1 --why x").contains("takes no --why")
+    assert refusal("fix-41 started --run r1 --loud").contains("\"--loud\"")
+    assert refusal("fix-41 asking --run r1 --inputs a").contains("--item is missing")
+    assert refusal("fix-41 asking --run r1 --inputs a --item x").contains("--item")
+    assert refusal("fix-41 done --run r1").contains("--inputs is missing")
+    assert refusal("fix-41 done --run r1 --inputs a,,b").contains("--inputs has an empty one")
+    assert refusal("fix-41 done --run r1 --inputs a --note x").contains("--note takes KIND=FILE")
+    assert refusal("fix-41 done --run r1 --inputs a --note x=/1 --note x=/2").contains("twice for x")
+}
+
+test "job show takes one job" {
+    assert shown_job(["fix-41"])? == "fix-41"
+    assert (try shown_job([])).is_err()
+    assert (try shown_job(["fix-41", "fix-42"])).is_err()
+}

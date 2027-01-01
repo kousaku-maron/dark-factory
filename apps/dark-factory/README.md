@@ -302,9 +302,18 @@ To remove it all, stop the server. If you registered it, run `systemctl --user d
 
 ## Development
 
-The code is in [Blood](https://github.com/anomalyco/blood): `src/core/` decides and touches no file, command, or clock, `src/outside/` talks to files, the homes of the bots, `gh`, and `orca`, and `src/commands/` has the commands.
+The code is in [Blood](https://github.com/anomalyco/blood), in one package for each of these folders:
 
-You need the version of Blood that [`package.blood`](./package.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer. The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
+| Package | What it does | What it may use |
+|---|---|---|
+| `src/core/` | Decides. It touches no file, command, or clock, and names no station | Nothing but Blood's `yaml` |
+| `src/outside/` | Talks to files, the homes of the bots, `gh`, and `orca`. It names no station | `core` |
+| `src/stations/<name>/` | Says how one station differs from the others, such as how long it may take to answer | `core` |
+| `src/commands/` | Has the commands, and the only list of all stations, `stations.blood` | All of them |
+
+`blood check` fails when a package uses one that its `package.blood` does not list. `src/commands/tests/packages_tests.blood` fails when a `package.blood` lists more than this table allows, when `core` or a station gets a file, a command, or a clock from its caller, and when `core` or `outside` names a station.
+
+You need the version of Blood that [`workspace.blood`](./workspace.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer. The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
 
 ```bash
 ./apps/dark-factory/setup.sh                     # builds this clone and installs it as a version of its own

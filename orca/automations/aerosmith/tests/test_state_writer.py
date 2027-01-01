@@ -347,7 +347,7 @@ class Stops(Race):
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.save("stop", stop("the old stop"))
-                self.race(("state.py", "ack-stop", LONG_AGO), before, PRECHECK)
+                self.race(("state.py", "ack-stop", LONG_AGO, "7"), before, PRECHECK)
                 found = self.read("stop")
                 self.assertIn("no-such-adapter", found["message"])
                 self.assertIs(found["reported"], False)
@@ -356,15 +356,16 @@ class Stops(Race):
         self.save("stop", stop("the old stop"))
         self.adapter_fails()
         self.assertEqual(self.precheck().returncode, 13)
-        ack = self.run_script("state.py", "ack-stop", LONG_AGO)  # the agent read and told the old stop
+        ack = self.run_script("state.py", "ack-stop", LONG_AGO, "7")  # the agent read and told the old stop
         found = self.read("stop")
         self.assertIn("no-such-adapter", found["message"])
         self.assertIs(found["reported"], False)
         self.assertEqual((ack.returncode, ack.stdout, ack.stderr), (
             1, "", f"stop.json is about another stop, since {found['since']}: {found['message']}; nothing was "
                    "acknowledged\n"))
-        self.assertEqual(self.run_script("state.py", "ack-stop", found["since"]).returncode, 0)
-        self.assertEqual(self.read("stop"), dict(found, reported=True))
+        self.assertEqual(self.run_script("state.py", "ack-stop", found["since"], "7").returncode, 0)
+        told = self.read("stop")
+        self.assertEqual(told, dict(found, reported=True, told={"item": 7, "at": told["told"]["at"]}))
 
     def test_ack_stop_does_not_mark_another_stop_of_the_same_second(self):
         time.sleep(1 - time.time() % 1)  # both stops then fall in the second that starts now
@@ -373,7 +374,7 @@ class Stops(Race):
         told = self.read("stop")["since"]
         self.adapter_fails("no-such-two")
         self.main(precheck)
-        code, _, err = self.main(state_command, "ack-stop", told)
+        code, _, err = self.main(state_command, "ack-stop", told, "7")
         self.assertEqual((code, err.split(",")[0]), (1, "stop.json is about another stop"))
         self.assertIn("no-such-two", self.read("stop")["message"])
         self.assertIs(self.read("stop")["reported"], False)
@@ -381,7 +382,7 @@ class Stops(Race):
     def test_a_precheck_that_stops_again_does_not_undo_ack_stop(self):
         self.adapter_fails()
         self.precheck()
-        self.race(PRECHECK, "stop.json", ("state.py", "ack-stop", self.read("stop")["since"]))
+        self.race(PRECHECK, "stop.json", ("state.py", "ack-stop", self.read("stop")["since"], "7"))
         self.assertIs(self.read("stop")["reported"], True)
 
     def test_a_precheck_does_not_delete_a_stop_of_after_its_start(self):
@@ -400,7 +401,7 @@ class Stops(Race):
     def test_a_stop_that_comes_back_while_a_good_precheck_clears_it_is_told_again(self):
         self.adapter_fails()
         self.precheck()
-        self.ok("ack-stop", self.read("stop")["since"])
+        self.ok("ack-stop", self.read("stop")["since"], "7")
         self.write_config(base_config())
 
         def the_same_stop_again():
@@ -422,7 +423,7 @@ class Stops(Race):
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.save("stop", stop("over"))
-                self.race(("state.py", "ack-stop", LONG_AGO), before, PRECHECK)
+                self.race(("state.py", "ack-stop", LONG_AGO, "7"), before, PRECHECK)
                 self.assertIsNone(self.read("stop"))
 
 
@@ -524,11 +525,11 @@ class HeldLock(Race):
         with self.held():
             for script, *args in (
                     (precheck,), (precheck, "--baseline"), (state_command, "claim"), (state_command, "release", LONG_AGO),
-                    (state_command, "ack-stop", LONG_AGO), (state_command, "label", body(A), "bug"),
+                    (state_command, "ack-stop", LONG_AGO, "7"), (state_command, "label", body(A), "bug"),
                     (state_command, "stop-task", body(A), "why"), (state_command, "reopen-task", body(A)),
                     (state_command, "ask-target", key(1)), (state_command, "route"), (state_command, "answer", A, "new"),
                     (state_command, "ack-ask", A, key(1)), (state_command, "ack-handoff", bundle, "d", key(1)),
-                    (state_command, "ack-idle", body(A)), (state_command, "ack-event", LONG_AGO, A),
+                    (state_command, "ack-event", LONG_AGO, A),
                     (state_command, "next"), (state_command, "started", bundle, "--run", "1", "--dispatch", "d"),
                     (state_command, "take-handed", bundle, "--run", "1", "--report", report),
                     (state_command, "done", bundle, "--run", "1", "--report", report),

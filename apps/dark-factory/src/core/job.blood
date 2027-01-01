@@ -146,7 +146,7 @@ priv fn belongs_to(subject: Subject, repository: Repository) -> bool {
 pub fn StationJobs.unread(assignment: Assignment) -> StationJobs {
     let bot = assignment.bot.id.clone()
     StationJobs {
-        station: assignment.station
+        station: assignment.station.clone()
         bot
         asked_at_seconds: 0
         read_at_seconds: 0
@@ -164,8 +164,9 @@ pub struct BoxJobs {
     pub stations: Vec<StationJobs>
 }
 
-pub fn BoxJobs.parse(text: str) -> Option<BoxJobs> {
+pub fn BoxJobs.parse(text: str, known: [Traits]) -> Option<BoxJobs> {
     let jobs = std.json.decode<BoxJobs>(text) catch { std.json.Bad { .. } => return .None }
+    check_known(known, [s.station.clone() for s in jobs.stations]) catch { BadValue { .. } => return .None }
     .Some(jobs)
 }
 

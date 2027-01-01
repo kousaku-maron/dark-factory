@@ -412,8 +412,8 @@ Coding Agent が判明している場合（`claude`、`antigravity`、`codex`）
 有効なスキルが 1 つでも欠けている場合:
 
 - `precheck.py` は worker 起動対象の PR を選ばず、`state/moody-blues/missing_skills.json` を記録し、`"prs": []` と `"missing_skills": {"agent": ..., "skills": [...], "searched": [...]}` を含む `pending.json` を書いて終了コード `0` で終わる。
-- エージェントは worker を起動せず、`state/moody-blues/missing_skills.json` に紐づく Orca item を Needs you にして「pstack（pstack-claude / open-pstack）の `<スキル名>` が見つからないため検証できません。インストール後に再実行してください」と案内し、`state.py ack-missing-skills` を実行する。
-- 同じ `(agent, skills)` の組が `reported: true` の間は `precheck.py` が終了コード `1` を返して二重通知を抑止する。スキルが導入されると `missing_skills.json` は自動で削除され、通常の PR 検証に戻る。
+- エージェントは worker を起動せず、`state/moody-blues/missing_skills.json` に紐づく Orca item を Needs you にして「pstack（pstack-claude / open-pstack）の `<スキル名>` が見つからないため検証できません。インストール後に再実行してください」と案内し、`state.py ack-missing-skills <item>` を実行する。
+- 同じ `(agent, skills)` の組が `reported: true` の間は `precheck.py` が終了コード `1` を返して二重通知を抑止し、オーナーには[1日に1回](../../README.ja.md#まだ待っていることは1日に1回もう一度知らせる)もう一度知らせる。スキルが導入されると `missing_skills.json` は自動で削除され、通常の PR 検証に戻る。
 
 `bot.json` がなく `--agent` も未指定の場合や、上記 3 種以外の Agent の場合はスキル実在チェックをスキップする。
 
@@ -445,9 +445,9 @@ python3 scripts/moody-blues/precheck.py --home . [--agent ID] [--skills-home DIR
 | 13 | [コミットステータス](#pr-のコミットステータス)を GitHub に断られた、またはほかの何かが同じ名前で書いている。検証は止まらず、検証する PR がある実行は `0` で終わる |
 | 14 | 対象がなく、[Notion の列が必要な構成と違う](../../README.ja.md#notion-のレポート)。検証は止まらない。ほかのコードになる実行は、そのコードで終わる |
 
-終了コード `10` から `13` のときは理由を `state/moody-blues/stop.json` に記録する。`automation-precheck.sh` は `state.py ack-stop <since>` が実行されるまで、新しい停止ごとに 1 回だけエージェントを起こす。`<since>` は、エージェントがオーナーに伝えた停止の `since`。そのときの `stop.json` が別の停止なら、何も変えずに `1` で終わる。
+終了コード `10` から `13` のときは理由を `state/moody-blues/stop.json` に記録する。`automation-precheck.sh` は `state.py ack-stop <since> <item>` が実行されるまで、新しい停止ごとに 1 回だけエージェントを起こす。そのあとは、止まっている間、[1日に1回](../../README.ja.md#まだ待っていることは1日に1回もう一度知らせる)起こす。`<since>` は、エージェントがオーナーに伝えた停止の `since`。そのときの `stop.json` が別の停止なら、何も変えずに `1` で終わる。
 
-列のどこが違うかは `state/moody-blues/columns.json` に残す。`stop.json` とは別なので、片方がもう片方を隠さない。エージェントは、このファイルに紐づく item に 1 回だけ書く。`state.py ack-columns <since>` が、`ack-stop` と同じように、伝えた印を付ける。`state.py recheck-columns` はこのファイルを消す。書くレポートがある次の precheck で、列をすぐに見直す。
+列のどこが違うかは `state/moody-blues/columns.json` に残す。`stop.json` とは別なので、片方がもう片方を隠さない。エージェントは、このファイルに紐づく item に書く。`state.py ack-columns <since> <item>` が、`ack-stop` と同じように、伝えた印を付ける。停止と同じように、1日に1回もう一度知らせる。`state.py recheck-columns` はこのファイルを消す。書くレポートがある次の precheck で、列をすぐに見直す。
 
 ### `state.py`
 
@@ -456,12 +456,14 @@ cd ~/.orca/bots/<bot>
 python3 scripts/moody-blues/state.py --home . next
 python3 scripts/moody-blues/state.py --home . started <OWNER/REPO#N> --run <run> --dispatch <id> [--item <N>]
 python3 scripts/moody-blues/state.py --home . done <OWNER/REPO#N> --run <run>
-python3 scripts/moody-blues/state.py --home . ack-stop <since>
+python3 scripts/moody-blues/state.py --home . ack-stop <since> <item>
 python3 scripts/moody-blues/state.py --home . unreported-stop
-python3 scripts/moody-blues/state.py --home . ack-columns <since>
+python3 scripts/moody-blues/state.py --home . ack-columns <since> <item>
 python3 scripts/moody-blues/state.py --home . unreported-columns
 python3 scripts/moody-blues/state.py --home . recheck-columns
-python3 scripts/moody-blues/state.py --home . ack-missing-skills
+python3 scripts/moody-blues/state.py --home . ack-missing-skills <item>
+python3 scripts/moody-blues/state.py --home . reminder-due
+python3 scripts/moody-blues/state.py --home . remind
 python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
 python3 scripts/moody-blues/state.py --home . show
 python3 scripts/moody-blues/state.py --home . blood-trial

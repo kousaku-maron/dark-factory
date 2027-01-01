@@ -18,7 +18,7 @@ priv fn nothing() -> Seen { Seen { boxes: [], handed: [], turn: Turn.empty(), ma
 
 priv fn server(last: State) -> Server { Server { runs: true, last: .Some(last.clone()), gave_up: .None, installed: .Some("12") } }
 
-priv fn status_of(files: Vec<ConfigFile>, server: Server) -> str { status_text(files, server, nothing(), NOW, "/f/bin/dark-factory") }
+priv fn status_of(files: Vec<ConfigFile>, server: Server) -> str { status_text(files, server, nothing(), NOW, "/f/bin/dark-factory", SAMPLES) }
 
 test "all is well" {
     assert status_of([file(config("OWNER/my-app"))], server(state(12, .Readable))) == """

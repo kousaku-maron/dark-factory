@@ -56,14 +56,19 @@ pub fn Choice.label(c: Choice, kind: Kind) -> str {
     }
 }
 
-priv fn Choice.effect(c: Choice, kind: Kind) -> str {
+priv fn Choice.effect(c: Choice, kind: Kind, known: [Traits]) -> str {
     match c {
         .Rerun => if kind == .Workflow { "失敗した一番新しい実行を、同じコミットで流し直す。1時間たっても落ちたままなら、もう一度聞く" } else { "失敗したかキャンセルされたワークフローを、同じコミットで流し直す" },
         .Retry => "止めた持ち場に戻し、もう一度 worker に直させる",
-        .Report => "`gh` のユーザーの名前で、そのユーザーを担当にして立てる。`@me` の issue を拾う aerosmith がいれば直し始める",
+        .Report => "`gh` のユーザーの名前で、そのユーザーを担当にして立てる${who_starts(known)}",
         .Close => if kind == .Issue { "直さずに閉じる" } else { "マージせずに閉じる。ブランチは残る" },
         .Leave => if kind == .Workflow { "何もしない。一度直ってまた落ちるまで、もう聞かない" } else { "何もしない。状態が変わるまで、もう聞かない" },
     }
+}
+
+priv fn who_starts(known: [Traits]) -> str {
+    let who = [t.station.name.clone() for t in known if t.takes_issues_of_me]
+    if who.is_empty() { "" } else { "。`@me` の issue を拾う ${std.text.join(who, "か ")} がいれば直し始める" }
 }
 
 pub fn Stuck.item_title(s: Stuck) -> str {
@@ -77,7 +82,7 @@ pub const DONE_MEANS: str = "答えのとおりに動かしたか、止まって
 /// Nothing else has the same line, so an answer below it is about this state and no other.
 pub fn version_line(number: i64, version: str) -> str { "**状態**: `#$number $version`" }
 
-pub fn Stuck.context(s: Stuck, note: str) -> str {
+pub fn Stuck.context(s: Stuck, note: str, known: [Traits]) -> str {
     let text = if note.is_empty() { "" } else { "$note\n\n" }
     let place = "https://github.com/${s.repository}"
     if s.kind == .Workflow {
@@ -89,7 +94,7 @@ pub fn Stuck.context(s: Stuck, note: str) -> str {
     }
     for why in s.why { text.push("- $why\n") }
     text.push("\n**選ぶとどうなるか**\n\n")
-    for choice in s.choices { text.push("- ${choice.label(s.kind)}: ${choice.effect(s.kind)}\n") }
+    for choice in s.choices { text.push("- ${choice.label(s.kind)}: ${choice.effect(s.kind, known)}\n") }
     text.push("\n答えは dark-factory が読んで、数分のうちに動かします。動くのは、上の選択肢と同じ言葉だけの答えです。Bot は、この答えを受け取っても何も操作しないでください。\n\n")
     text.push("${version_line(s.number, s.version)}\n")
     text
@@ -131,7 +136,7 @@ pub const WAITS: str = "まだ動かしていません。次の持ち場の今�
 
 pub fn waits_text(choice: Choice, kind: Kind, silent: Vec<Silent>) -> str {
     let text = "$WAITS\n\n"
-    for s in silent { text.push("- ${s.station.name()}: ${s.why.text()}\n") }
+    for s in silent { text.push("- ${s.station.name}: ${s.why.text()}\n") }
     text.push("\n箱の持ち場が全部答えるようになったら、選んだ「${choice.label(kind)}」のとおりに動かします。それまで、この件ではもう知らせません。持ち場の様子は `dark-factory status` に出ます。待つのをやめるときは、「${Choice.Leave.label(kind)}」と答えてください。\n")
     text
 }

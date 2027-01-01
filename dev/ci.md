@@ -126,7 +126,7 @@ Each skill with a `.tla` file has a `sync.txt` beside it. The first line is the 
 
 `dev/select-tests.sh` gives each kind of job one shard per budget of cost, up to 10 shards on Ubuntu, 2 on macOS, and 3 for Bash 3.2. All 10 Ubuntu jobs start at once, each asks `dev/select-tests.sh --ubuntu-shard <k>` for its own shard, and a job past the shards the pull request needs runs nothing; only the macOS and Bash 3.2 jobs wait for the Select tests job.
 
-A job installs shellcheck only when its shard runs `dev/check-repo.sh`, `dev/test-check-repo.sh`, or `orca/automations/tests/test-new-automation.sh`.
+What a job downloads, it downloads before the tests, in steps named `Fetch ...`, and only what its shard needs. So the name of the failed step tells a failed download from a failed test. `needs_of` in `dev/select-tests.sh` says what each entry point needs. When a new test needs something else from outside, add it there and give it a step in `check.yml`. On your machine the tests still download what is missing themselves.
 
 `cost_of` in `dev/lib/take-turn.sh` holds what each entry point costs and how many parts it splits into: `dev/test-check-repo.sh`, `apps/pstack-out-of-tree/tests/test-pre-tool-use.sh`, `apps/pstack-out-of-tree/tests/test-guardrail-runner.sh`, and the tests under `orca/` read `TEST_PART=<k>/<n>` and run only that part of their cases. `--shard` gives each part, costliest first, to the shard with the least cost so far.
 

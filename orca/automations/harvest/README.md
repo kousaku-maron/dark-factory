@@ -47,7 +47,7 @@ harvest tracks one saved Notion view, `tracker.scope.view_url`, and compares Git
 
 - Only the view's saved filters decide the tickets. Hiding groups or columns, sorting, and switching between board and table change nothing.
 - Prefer a filter on the assignee alone. A view that leaves out completed tickets cannot catch a ticket marked done while its PR is still open.
-- The data source needs a property of the type Last edited time. It can stay hidden in the view. Notion gives its value to the millisecond, and harvest reads a ticket's body again only when it changes. When the data source has none, the precheck stops with 14, and the agent asks you once, on the stop's Orca item, to add one. Until you do, harvest reads no ticket, writes nothing, and runs no hook. The run after you add it removes `stop.json`, and harvest goes on.
+- The data source needs a property of the type Last edited time. It can stay hidden in the view. Notion gives its value to the millisecond, and harvest reads a ticket's body again only when it changes. When the data source has none, the precheck stops with 14, and the agent asks you, on the stop's Orca item, to add one. Until you do, harvest reads no ticket, writes nothing, and runs no hook. The run after you add it removes `stop.json`, and harvest goes on.
 - `list` reads the whole view every run, 100 rows per Codex call, with Notion's cursor. Each further 100 rows adds one call. To cap growth, add a date filter. When reading runs out of its time budget (see [What one run costs](#what-one-run-costs)), the rows read first are kept, so sort the view with the tickets that matter most first. If Notion says the view has more rows but gives no cursor, the precheck stops with 15; it never works from part of the view.
 - Copy the URL from the browser (`https://...?v=...` or `view://...`). Renaming the view is fine. Deleting or recreating it changes its URL, and the precheck stops with 14 until you update the config.
 
@@ -364,7 +364,7 @@ Once the precheck runs by hand as [Configuration](#configuration) shows, enable 
 orca automations edit <id> --enabled
 ```
 
-`automation-precheck.sh` wakes the agent only for new drift, or when the precheck has newly stopped. The agent puts the stop reason once on an item linked to `state/harvest/stop.json`.
+`automation-precheck.sh` wakes the agent only for new drift, when the precheck has newly stopped, or [once a day](../../README.md#what-still-waits-for-you-comes-back-each-day) while it stays stopped. The agent puts the stop reason on an item linked to `state/harvest/stop.json`.
 
 `--results-to none` keeps run results out of the bot's home and chat, so the agent's final message reaches no one and it ends every run with `NO_REPLY`. It writes to you only on Orca items, one per drift subject (the ticket, or the issue or PR, as `subject` in [Normalized JSONL](#normalized-jsonl) says), so one case keeps one item as its drift kind changes. It finds a case's item again with `orca bot item list --link <subject URL>` before it adds one, so a new run on the same case writes to the same item. When you have something to check or decide (every `notify` or `ask` event, a stop), the item turns Needs you with a question and options. A run with nothing for you writes nothing.
 
@@ -515,7 +515,7 @@ All in `state/harvest/`.
 | `pending.json` | the precheck, `jobs.py take` | The events of one run, waiting for the agent |
 | `untold.json` | `jobs.py`; the precheck takes its events | The events `jobs.py scan` found and no agent was handed yet (`events`), and when each was found (`since`) |
 | `processing.json` | `state.py claim`, never over another; `state.py release <generated_at>` deletes it, and only for the agent that claimed it | The events the agent is working on |
-| `stop.json` | the precheck; `state.py ack-stop <since>` marks it reported, and only the stop with that `since` | Why it stopped, and whether the agent told you |
+| `stop.json` | the precheck; `state.py ack-stop <since>` marks it reported, and only the stop with that `since`; `state.py remind`, each day after that | Why it stopped, whether the agent told you, and when and on which item it last did |
 | `last-run.json` | the precheck | Counts, API calls, time, and `notes` of the last run |
 | `snapshot.jsonl` | `precheck.py --shadow` only | The links, drift, and API counts of the last shadow run (see [Normalized JSONL](#normalized-jsonl)) |
 

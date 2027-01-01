@@ -125,7 +125,7 @@ class AsksTheOwner(Agent):
             self.assertEqual(self.pending()["idle"], [{"ticket": A, "item": 1, "tasks": [body(A)]}])
             self.ok("claim")
             self.die()
-        self.ok("ack-idle", body(A))
+        self.ok("ack-idle", body(A), *self.ask_about())
         self.assertEqual(self.pending()["idle"], [])
 
     def edit_ledger(self, change):

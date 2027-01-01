@@ -1,9 +1,9 @@
 namespace dark_factory
 
 priv fn late_box(name: str, told: bool, waited_seconds: i64) -> BoxView {
-    let read = read_of(.Harvest, [])
+    let read = read_of(HARVEST, [])
     read.timed_out = .Some(TimedOut { at_seconds: AT_NOON, waited_seconds, told })
-    box_of(name, [read, read_of(.Aerosmith, [])]).waiting(waited_seconds)
+    box_of(name, [read, read_of(AEROSMITH, [])]).waiting(waited_seconds)
 }
 
 /// The box with this `timeout` for harvest.
@@ -13,7 +13,7 @@ priv fn BoxView.waiting(box: BoxView, timeout_seconds: i64) -> BoxView {
     changed
 }
 
-priv fn named(boxes: Vec<BoxView>, bot: str) -> Vec<str> { ["${l.box_name} ${l.station.name()} ${l.waited_seconds}" for l in late_of(boxes, bot)] }
+priv fn named(boxes: Vec<BoxView>, bot: str) -> Vec<str> { ["${l.box_name} ${l.station.name} ${l.waited_seconds}" for l in late_of(boxes, bot)] }
 
 test "a bot is told of its late station once, for one of the boxes that share it" {
     assert named([late_box("one", false, 60), late_box("two", false, 60)], "bot:abc") == ["one harvest 60"]
@@ -36,16 +36,16 @@ test "a bot hears nothing of a timeout that is longer by now" {
 test "the longest timeout of the boxes that share a station counts" {
     let late = late_box("one", false, 60)
     assert named([late.clone(), late_box("two", false, 60).waiting(120)], "bot:abc").is_empty()
-    let other = box_of("two", [read_of(.Aerosmith, [])]).waiting(120)
+    let other = box_of("two", [read_of(AEROSMITH, [])]).waiting(120)
     assert named([late, other], "bot:abc") == ["one harvest 60"]
 }
 
 test "telling marks the station of the bot and nothing else" {
     let jobs = BoxJobs { repository: "OWNER/my-app", stations: late_box("one", false, 60).stations }
-    let after = jobs.with_told("bot:abc", .Harvest)
+    let after = jobs.with_told("bot:abc", HARVEST)
     assert after.stations[0].timed_out is .Some(t) && t.told && t.waited_seconds == 60 && t.at_seconds == AT_NOON
     assert after.stations[1] == jobs.stations[1]
-    assert jobs.with_told("bot:other", .Harvest) == jobs
+    assert jobs.with_told("bot:other", HARVEST) == jobs
 }
 
 test "the bot reads where the item is, what happened, and what to recommend" {

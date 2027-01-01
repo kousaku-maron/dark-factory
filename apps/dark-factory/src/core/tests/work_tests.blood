@@ -1,0 +1,220 @@
+namespace dark_factory
+
+const ID: str = "fix-41"
+const MINUTE: i64 = 60
+
+priv fn given_to(bot: str) -> Planned {
+    Planned { box_name: "my-app", station: CRAZY_DIAMOND, bot: bot.clone(), job: fix_of_pr(41), verdict: .Start("") }
+}
+
+/// A box where the job went out at noon for the input `ci` as the run `r1`.
+priv fn handed_at_noon() -> Work fails { BadValue } {
+    let w = Work {}
+    w.hand_out(given_to("bot:abc"), ["ci"], "r1", AT_NOON)?
+    w
+}
+
+/// What `job report` answers.
+priv fn answer_to(mut w: Work, run: str, said: Said, now_seconds: i64) -> str {
+    let changed = w.report(Report { id: ID, run: run.clone(), said: said.clone() }, .None, [w.clone()], now_seconds) catch { NotCurrent { .. } => return "stop" }
+    if changed { "taken" } else { "had it" }
+}
+
+/// Whether the same runs and questions are there as in `before`.
+priv fn is_same(w: Work, before: Work) -> bool { std.json.encode(w) == std.json.encode(before) }
+
+test "never started: it is lost after 15 minutes and goes out again" {
+    let w = handed_at_noon()?
+    assert w.standing(ID, ["ci"], AT_NOON + 15 * MINUTE - 1) == .Taken
+    assert w.standing(ID, ["ci"], AT_NOON + 15 * MINUTE) == .Free
+    w.hand_out(given_to("bot:xyz"), ["ci"], "r2", AT_NOON + 15 * MINUTE)?
+    assert w.runs.len() == 1 && w.runs[0].run == "r2" && w.runs[0].bot == "bot:xyz" && w.runs[0].failures == 1
+    assert w.runs[0].before.len() == 1 && w.runs[0].before[0].run == "r1" && w.runs[0].before[0].ended == .Lost
+    assert w.runs[0].before[0].why == "bot:abc did not start it in 15 min"
+}
+
+test "a job that started is not lost by the time alone" {
+    let w = handed_at_noon()?
+    assert answer_to(mut w, "r1", .Started(.Some("ctx_1")), AT_NOON + MINUTE) == "taken"
+    assert w.standing(ID, ["ci"], AT_NOON + 24 * 60 * MINUTE) == .Taken
+}
+
+test "the chat that asked died: its run is over, the question stays, and the answer goes to another bot" {
+    let w = handed_at_noon()?
+    assert answer_to(mut w, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON + MINUTE) == "taken"
+    assert w.runs.is_empty() && w.questions.len() == 1 && w.questions[0].item == 88
+    assert answer_to(mut w, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON + MINUTE) == "had it"
+    assert answer_to(mut w, "r1", .Working([]), AT_NOON + MINUTE) == "stop"
+    assert w.standing(ID, ["ci"], AT_NOON + 24 * 60 * MINUTE) == .Asked
+    assert w.standing(ID, ["ci", "answer:88"], AT_NOON + 2 * MINUTE) == .Free
+    w.hand_out(given_to("bot:xyz"), ["ci", "answer:88"], "r2", AT_NOON + 2 * MINUTE)?
+    assert w.runs[0].bot == "bot:xyz" && w.runs[0].failures == 0 && w.questions.len() == 1
+    assert answer_to(mut w, "r2", .Asking { item: 89, inputs: ["ci", "answer:88"] }, AT_NOON + 3 * MINUTE) == "taken"
+    assert [q.item for q in w.questions] == [88, 89]
+}
+
+test "a job whose inputs are all in its questions waits, and with a new one all of them go out" {
+    let w = handed_at_noon()?
+    assert answer_to(mut w, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON + MINUTE) == "taken"
+    w.hand_out(given_to("bot:abc"), ["ci", "comment"], "r2", AT_NOON + 2 * MINUTE)?
+    assert w.runs[0].inputs == ["ci", "comment"]
+    assert answer_to(mut w, "r2", .Asking { item: 89, inputs: ["comment"] }, AT_NOON + 3 * MINUTE) == "taken"
+    assert w.standing(ID, ["ci", "comment"], AT_NOON + 4 * MINUTE) == .Asked
+    assert w.standing(ID, ["ci", "comment", "answer:88"], AT_NOON + 4 * MINUTE) == .Free
+}
+
+test "done twice: the first one stays" {
+    let w = handed_at_noon()?
+    assert answer_to(mut w, "r1", .Done(["ci"]), AT_NOON + MINUTE) == "taken"
+    let first = w.clone()
+    assert answer_to(mut w, "r1", .Done(["ci", "other"]), AT_NOON + 2 * MINUTE) == "had it"
+    assert is_same(w, first)
+    assert w.standing(ID, ["ci", "new"], AT_NOON + 24 * 60 * MINUTE) == .Taken
+}
+
+test "failed after done: refused, and the first one stays" {
+    let w = handed_at_noon()?
+    assert answer_to(mut w, "r1", .Done(["ci"]), AT_NOON + MINUTE) == "taken"
+    let first = w.clone()
+    assert answer_to(mut w, "r1", .Failed("x"), AT_NOON + 2 * MINUTE) == "stop"
+    assert is_same(w, first)
+}
+
+test "a late report after it was lost is taken while the job is not handed out again" {
+    for late in [Said.Started(.None), .Working([]), .Asking { item: 88, inputs: ["ci"] }, .Done(["ci"]), .Failed("x")] {
+        let w = handed_at_noon()?
+        w.hand_out(given_to("bot:abc"), ["ci"], "r2", AT_NOON + 15 * MINUTE)?
+        w.lose_unstarted(AT_NOON + 30 * MINUTE)
+        assert w.runs[0].state is .Lost { .. }
+        assert answer_to(mut w, "r2", late, AT_NOON + 31 * MINUTE) == "taken"
+        if late is .Asking { .. } { assert w.runs.is_empty() } else { assert w.runs[0].failures == 1 }
+        if late is .Working(_) { assert w.runs[0].state is .Working && w.standing(ID, ["ci"], AT_NOON + 60 * MINUTE) == .Taken }
+    }
+}
+
+test "taken for lost while its worker lives, and handed out again: the old run may do nothing more" {
+    let w = handed_at_noon()?
+    w.hand_out(given_to("bot:xyz"), ["ci"], "r2", AT_NOON + 15 * MINUTE)?
+    let newer = w.clone()
+    for late in [Said.Started(.Some("ctx_1")), .Working(["new"]), .Asking { item: 88, inputs: ["ci"] }, .Done(["ci"]), .Failed("x")] {
+        assert answer_to(mut w, "r1", late, AT_NOON + 16 * MINUTE) == "stop"
+        assert is_same(w, newer)
+    }
+}
+
+/// What a late `started` or `working` of the lost run of PR 41 gets while this other job is out.
+priv fn beside(other: Job, later: i64, in_another_box: bool) -> Vec<str> fails { BadValue } {
+    let answers: Vec<str> = []
+    for late in [Said.Started(.None), .Working([])] {
+        let w = handed_at_noon()?
+        let another = Work {}
+        let p = given_to("bot:xyz")
+        p.job = other.clone()
+        if in_another_box { another.hand_out(p, ["comment"], "r2", AT_NOON + 15 * MINUTE)? } else { w.hand_out(p, ["comment"], "r2", AT_NOON + 15 * MINUTE)? }
+        let changed = w.report(Report { id: ID, run: "r1", said: late.clone() }, .None, [w.clone(), another], AT_NOON + 15 * MINUTE + later) catch {
+            NotCurrent { .. } => { answers.push("stop"); continue }
+        }
+        answers.push(if changed { "taken" } else { "had it" })
+    }
+    answers
+}
+
+test "taken for lost, and another job got its pull request: it does not go on beside that" {
+    let other = fix_of_pr(41)
+    other.id = "reply-41"
+    for in_another_box in [false, true] { assert beside(other, MINUTE, in_another_box)? == ["stop", "stop"] }
+    assert beside(other, 15 * MINUTE, false)? == ["taken", "taken"]
+    assert beside(fix_of_pr(42), MINUTE, false)? == ["taken", "taken"]
+    assert beside(verify_of_pr(41), MINUTE, false)? == ["taken", "taken"]
+}
+
+test "failed: it rests for 10 minutes and goes out with what became of it before" {
+    let w = handed_at_noon()?
+    assert answer_to(mut w, "r1", .Started(.Some("ctx_1")), AT_NOON) == "taken"
+    let result = std.json.Value.parse("{\"tried\": [1]}")?
+    assert w.report(Report { id: ID, run: "r1", said: .Failed("no room"), result: .Some(result.clone()) }, .None, [], AT_NOON + MINUTE)?
+    assert answer_to(mut w, "r1", .Failed("again"), AT_NOON + 2 * MINUTE) == "had it"
+    assert w.standing(ID, ["ci"], AT_NOON + 11 * MINUTE - 1) == .Rests(AT_NOON + 11 * MINUTE)
+    assert (try w.hand_out(given_to("bot:abc"), ["ci"], "r2", AT_NOON + 11 * MINUTE - 1)).is_err()
+    w.hand_out(given_to("bot:abc"), ["ci"], "r2", AT_NOON + 11 * MINUTE)?
+    let before = w.runs[0].before[0].clone()
+    assert before.run == "r1" && before.ended == .Failed && before.why == "no room" && before.dispatch == .Some("ctx_1")
+    assert before.result is .Some(kept) && kept.encode() == result.encode()
+}
+
+/// The job was lost, lost, and failed, one after the other. The last one was at 31 minutes past noon.
+priv fn failed_three_times() -> Work fails { BadValue } {
+    let w = handed_at_noon()?
+    w.hand_out(given_to("bot:abc"), ["ci"], "r2", AT_NOON + 15 * MINUTE)?
+    w.hand_out(given_to("bot:abc"), ["ci"], "r3", AT_NOON + 30 * MINUTE)?
+    if answer_to(mut w, "r3", .Failed("x"), AT_NOON + 31 * MINUTE) != "taken" { fail BadValue { why: "the third was refused" } }
+    w
+}
+
+test "three failed or lost in a row: it goes out no more until there is a new input" {
+    let w = failed_three_times()?
+    assert w.standing(ID, ["ci"], AT_NOON + 24 * 60 * MINUTE) == .GivenUp
+    assert (try w.hand_out(given_to("bot:abc"), ["ci"], "r4", AT_NOON + 60 * MINUTE)).is_err()
+    w.hand_out(given_to("bot:abc"), ["ci", "comment"], "r4", AT_NOON + 60 * MINUTE)?
+    assert w.runs[0].failures == 0 && [b.run.clone() for b in w.runs[0].before] == ["r1", "r2", "r3"]
+}
+
+test "three failed or lost in a row: an input that comes back is not new" {
+    let w = Work {}
+    w.hand_out(given_to("bot:abc"), ["ci", "comment"], "r1", AT_NOON)?
+    w.hand_out(given_to("bot:abc"), ["ci"], "r2", AT_NOON + 15 * MINUTE)?
+    w.hand_out(given_to("bot:abc"), ["ci", "comment"], "r3", AT_NOON + 30 * MINUTE)?
+    assert w.runs[0].failures == 2 && w.standing(ID, ["ci", "comment"], AT_NOON + 45 * MINUTE) == .GivenUp
+}
+
+test "three failed or lost in a row: a new input while it works, or a done, starts the count again" {
+    let w = handed_at_noon()?
+    w.hand_out(given_to("bot:abc"), ["ci"], "r2", AT_NOON + 15 * MINUTE)?
+    w.hand_out(given_to("bot:abc"), ["ci"], "r3", AT_NOON + 30 * MINUTE)?
+    let other = w.clone()
+    assert answer_to(mut w, "r3", .Working(["ci"]), AT_NOON + 31 * MINUTE) == "taken" && w.runs[0].failures == 2
+    assert answer_to(mut w, "r3", .Working(["comment"]), AT_NOON + 31 * MINUTE) == "taken" && w.runs[0].failures == 0
+    assert w.runs[0].inputs == ["ci", "comment"]
+    assert answer_to(mut w, "r3", .Failed("x"), AT_NOON + 32 * MINUTE) == "taken"
+    assert w.standing(ID, ["ci", "comment"], AT_NOON + 42 * MINUTE) == .Free
+
+    assert answer_to(mut other, "r3", .Done(["ci"]), AT_NOON + 31 * MINUTE) == "taken"
+    // The station has the result now, and then its run goes.
+    other.runs = []
+    other.hand_out(given_to("bot:abc"), ["ci"], "r4", AT_NOON + 32 * MINUTE)?
+    assert other.runs[0].failures == 0 && other.runs[0].before.is_empty()
+}
+
+test "started and working keep the first start and the newest chat and dispatch, and say the same twice" {
+    let w = handed_at_noon()?
+    let started = Report { id: ID, run: "r1", said: .Started(.Some("ctx_1")) }
+    assert w.report(started, .Some("chat-1"), [], AT_NOON + MINUTE)?
+    assert !w.report(started, .Some("chat-1"), [], AT_NOON + 2 * MINUTE)?
+    assert w.report(Report { id: ID, run: "r1", said: .Started(.None) }, .Some("chat-2"), [], AT_NOON + 3 * MINUTE)?
+    assert !w.report(Report { id: ID, run: "r1", said: .Working([]) }, .Some("chat-3"), [], AT_NOON + 4 * MINUTE)?
+    let r = w.runs[0].clone()
+    assert r.started_at_seconds == .Some(AT_NOON + MINUTE) && r.chat == .Some("chat-2") && r.dispatch == .Some("ctx_1")
+}
+
+test "the number of a run is never used again" {
+    let w = handed_at_noon()?
+    w.hand_out(given_to("bot:abc"), ["ci"], "r2", AT_NOON + 15 * MINUTE)?
+    let other = given_to("bot:abc")
+    other.job = fix_of_pr(42)
+    for known in ["r1", "r2"] { assert (try w.hand_out(other, ["ci"], known, AT_NOON + 15 * MINUTE)).is_err() }
+    assert answer_to(mut w, "r2", .Asking { item: 88, inputs: ["ci"] }, AT_NOON + 16 * MINUTE) == "taken"
+    assert (try w.hand_out(other, ["ci"], "r2", AT_NOON + 16 * MINUTE)).is_err()
+    w.hand_out(other, ["ci"], "r3", AT_NOON + 16 * MINUTE)?
+}
+
+test "what is saved is read again, and what is broken is refused" {
+    let w = failed_three_times()?
+    w.hand_out(given_to("bot:abc"), ["ci", "comment"], "r4", AT_NOON + 60 * MINUTE)?
+    assert answer_to(mut w, "r4", .Done(["ci"]), AT_NOON + 61 * MINUTE) == "taken"
+    w.questions.push(JobQuestion { id: "ask-1", run: "r9", item: 88, subject: fix_of_pr(41).subject, inputs: ["ready"] })
+    assert is_same(Work.parse(std.json.encode(w))?, w)
+    assert Work.parse("{}")?.is_empty()
+    for broken in ["", "[]", "{\"runs\": [{}]}"] { assert (try Work.parse(broken)).is_err() }
+    w.runs.push(w.runs[0].clone())
+    assert (try Work.parse(std.json.encode(w))).is_err()
+}

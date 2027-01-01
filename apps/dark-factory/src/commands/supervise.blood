@@ -13,7 +13,7 @@ priv enum Ending {
 
 /// Starts the server again when it fails, and changes itself and the server to a newly installed version.
 pub fn supervise() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
-    let home = Home.find()?
+    let home = Home.find(STATIONS)?
     let lock = home.lock_supervisor() catch {
         std.sys.IoError { kind, .. } if kind is .TimedOut => fail CouldNot { why: "another `serve --supervise` runs already for ${home.path}" }
         e => fail e,

@@ -1,0 +1,5 @@
+Package {
+    name: "dark_factory.outside"
+    caps: []
+    deps: [Dep { name: "dark_factory.core" }]
+}
