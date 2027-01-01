@@ -14,6 +14,8 @@
 - `gh auth login` でログインした [`gh`](https://cli.github.com/)。
 - `python3`、`git`、`orca`。[Automation](../../orca/README.ja.md) にも要る物です。
 
+Bot のチャットで [`/dark-factory:setup`](../../plugins/README.ja.md#dark-factory-を使い始める) と打つと、ここからの手順と[切り替え](#箱を切り替える)を、聞かれたことに答えながら進められます。自分で行うときは、次のとおりです。
+
 1. コマンドを入れます。
 
    ```bash

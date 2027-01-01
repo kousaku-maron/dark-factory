@@ -2,10 +2,13 @@
 
 > [English (`README.md`)](./README.md) | **日本語 (`README.ja.md`)**
 
-コーディングエージェント用のスキルです。`mstack` プラグインにまとめて、このリポジトリの marketplace `dark-factory` に載せています。どのリポジトリからも使えます。
+コーディングエージェント用のスキルです。プラグインは2つあり、どちらもこのリポジトリの marketplace `dark-factory` に載せています。
 
-| スキル | すること |
-|--------|----------|
+- **`mstack`** は開発用のスキルで、どのリポジトリからも使えます。
+- **`dark-factory`** のスキルは `setup` だけです。Bot のチャットで [dark-factory を使い始める](#dark-factory-を使い始める)ときに打ちます。
+
+| `mstack` のスキル | すること |
+|-------------------|----------|
 | [`capture`](./mstack/skills/capture/) | 動いているアプリの画面を、操作の動画、スクリーンショット、修正前後の比較にする。PR の作業中なら、確認を待たずに PR の説明に付ける。「付けないで」と言えば、手元に残すだけにする |
 | [`pr-summary`](./mstack/skills/pr-summary/) | 自分が出した open の PR を、何を待っているかで分け、1本ずつ1行の状況つきで並べる。GitHub には書かない |
 | [`add-pr-supplements`](./mstack/skills/add-pr-supplements/) | 変更のきっかけと何をしたかを、レビュアー向けに PR の会話欄へ話題ごとに書く。既定では下書きを出すだけで、投稿は設定したときだけ |
@@ -14,13 +17,13 @@
 | [`nano-banana`](./mstack/skills/nano-banana/) | Gemini API の Nano Banana のモデルで画像を作るか直し、PNG で保存する。上書きはしない |
 | [`x-read`](./mstack/skills/x-read/) | X（旧 Twitter）の投稿、続きのスレッド、X の記事を、ログインなしで読んで Markdown で返す。公開ミラー API を通して読み、X には書き込まない |
 
-`x-read` のほかのスキルは、名前を指定して呼んだときだけ動きます。`x-read` だけは、投稿の URL を貼ってその中身が要るときに、エージェントが自分で使います。
+どちらのプラグインでも、`x-read` のほかのスキルは、名前を指定して呼んだときだけ動きます。`x-read` だけは、投稿の URL を貼ってその中身が要るときに、エージェントが自分で使います。
 
 このフォルダの中の1つのフォルダが、1つのプラグインです。開発用のスキルは `mstack` に、ほかの用途のスキルは隣の新しいフォルダに入れます。[`orca/plugins/`](../orca/plugins/) は別のもので、Orca の画面に足すプラグインです。
 
 ## 入れ方
 
-どのエージェントでも、そのエージェント自身のプラグインのコマンドで `mstack` を入れます。使うエージェントの節を開きます。
+どのエージェントでも、そのエージェント自身のプラグインのコマンドで入れます。下のコマンドは `mstack` の例です。`dark-factory` を入れるときは、プラグイン名の `mstack` を `dark-factory` に替えます。使うエージェントの節を開きます。
 
 <details>
 <summary><strong>Claude Code</strong></summary>
@@ -137,6 +140,25 @@ OpenCode は、起動したときと24時間ごとに新しい版を確かめま
 </details>
 
 Claude Code 以外では、`$mstack:pr-summary --repo OWNER/NAME` のように、したいことをスキル名と同じメッセージに書きます。
+
+## dark-factory を使い始める
+
+[`/dark-factory:setup`](./dark-factory/skills/setup/SKILL.md) は、リポジトリで [dark-factory](../apps/dark-factory/README.ja.md) を使い始めるためのスキルです。プラグインは、Bot が使うエージェントに入れます。Claude Code なら次のとおりです。
+
+```bash
+claude plugin marketplace add kousaku-maron/dark-factory --scope user
+claude plugin install dark-factory@dark-factory --scope user
+```
+
+担当にする Bot で新しいチャットを開き、次のように打ちます。リポジトリは省けます。
+
+```text
+/dark-factory:setup OWNER/my-app
+```
+
+今ある物を調べ、使う持ち場を聞き、足りない物だけを入れます。次に、箱を止めたまま仕事の一覧を見せます。仕事を始めること、古い Automation を無効にすること、サービスを登録することは、「はい」と答えた後にだけ行います。断れば、箱は止まったままです。いつ打ち直してもかまいません。途中からの続きを進め、同じ物を二重に作らず、今ある設定も残します。
+
+[`dark-factory` に要る物](../apps/dark-factory/README.ja.md#インストール)と、Orca で作った Bot と、コマンド `doctor` のある版の `dark-factory` が要ります。0.0.1 に `doctor` はありません。
 
 ## 必要なもの
 
