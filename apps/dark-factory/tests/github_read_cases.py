@@ -253,3 +253,35 @@ class Reading(unittest.TestCase):
         self.assertEqual([p["state"] for p in file["pulls"]], ["MERGED"] * 69)
         self.assertEqual(file["issues"][0]["state"], "CLOSED")
         self.assertEqual(len([c for c in self.calls() if "pullRequests(states: [CLOSED, MERGED]" in c]), 1)
+
+    def test_a_closed_one_that_could_not_be_read_to_its_end_is_complete_after_the_next_read(self):
+        def closed(number, **more):
+            return {"updatedAt": ago(days=1, minutes=number), **more}
+
+        pulls = [pull(n, "MERGED", **closed(n)) for n in range(1, 31)]
+        issues = [issue(n, "CLOSED", **closed(n)) for n in range(101, 131)]
+        pulls[19]["files"] = [{"path": f"f{n}"} for n in range(250)]
+        for i in (issues[19], issues[24]):
+            i["comments"] = [remark(n) for n in range(130)]
+        self.write_world(pulls, issues, fails=['node(id: "P20")', 'node(id: "I120")', 'node(id: "I125")'])
+
+        def not_complete():
+            file = json.loads(self.file.read_text())
+            self.assertEqual((len(file["pulls"]), len(file["issues"])), (30, 30))
+            return [x["number"] for x in [*file["pulls"], *file["issues"]] if not x["complete"]]
+
+        with self.serving():
+            self.wait_for(self.file.exists)
+            first = self.file.stat().st_mtime_ns
+            self.assertEqual(not_complete(), [20, 120, 125])
+            # GitHub answers again, but somebody deleted an issue. That holds up none of the others.
+            self.write_world(pulls, [i for i in issues if i["number"] != 125])
+            self.wait_for(lambda: self.file.stat().st_mtime_ns > first, 120)
+        self.assertEqual(not_complete(), [125])
+        file = json.loads(self.file.read_text())
+        self.assertEqual(file["pulls"][19]["files"], [f"f{n}" for n in range(250)])
+        self.assertEqual(len(file["issues"][19]["comments"]), 130)
+        self.assertFalse(self.failed.exists())
+        # Only these are asked for again, and not every closed one.
+        self.assertEqual([len([c for c in self.calls() if asked in c]) for asked in (
+            "pullRequest(number: ", "issue(number: ", "pullRequests(states: [CLOSED, MERGED]", "issues(states: CLOSED")], [1, 2, 1, 1])
