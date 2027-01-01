@@ -1,0 +1,20 @@
+name: trial-setup
+
+# A throwaway trial of crazy-diamond's ci_reruns. Never merge this.
+on: pull_request
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: trial setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Fetch a thing that fails once
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" -gt 1
