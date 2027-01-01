@@ -226,12 +226,12 @@ pub fn Work.about(w: Work, id: str) -> Work {
 
 pub fn Work.is_empty(w: Work) -> bool { w.runs.is_empty() && w.questions.is_empty() }
 
-priv fn Work.last_of(w: Work, id: str) -> Option<JobRun> {
+fn Work.last_of(w: Work, id: str) -> Option<JobRun> {
     for r in w.runs { if r.id == id { return .Some(r.clone()) } }
     .None
 }
 
-priv fn JobRun.state_at(r: JobRun, now_seconds: i64) -> RunState {
+fn JobRun.state_at(r: JobRun, now_seconds: i64) -> RunState {
     let until = r.handed_at_seconds + START_WITHIN
     if r.state is .Handed && now_seconds >= until {
         return .Lost { at_seconds: until, why: "${r.bot} did not start it in ${duration(START_WITHIN)}" }
