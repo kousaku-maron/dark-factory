@@ -246,6 +246,8 @@ pub struct BoxView {
     pub repository: Option<Repository> = .None
     pub assignments: Vec<Assignment>
     pub stations: Vec<StationJobs>
+    /// Those in its work.json, whichever station they are of.
+    pub runs: Vec<JobRun> = []
     /// work.json cannot be read, so nobody knows which pull requests of the repository its jobs change.
     pub record_unreadable: bool = false
 }

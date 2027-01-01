@@ -252,6 +252,11 @@ fn JobRun.state_at(r: JobRun, now_seconds: i64) -> RunState {
     r.state.clone()
 }
 
+/// Whether the free memory of the PC still counts what its worker is going to take.
+fn JobRun.worker_has_no_memory_yet(r: JobRun, now_seconds: i64) -> bool {
+    if r.started_at_seconds is .Some(at) { now_seconds - at < MEMORY_SHOWS_AFTER } else { true }
+}
+
 /// Whether this run is at work and both change the same pull request.
 priv fn JobRun.keeps_from_pr(r: JobRun, other: JobRun, now_seconds: i64) -> bool {
     if r.run == other.run || r.pr_access != .Changes || other.pr_access != .Changes { return false }

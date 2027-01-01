@@ -1,5 +1,6 @@
 7e630c3f26766cd508287c37f1de5246a075651d
 apps/dark-factory/src/core/handed.blood
+apps/dark-factory/src/core/handout.blood
 apps/dark-factory/src/core/lost.blood
 apps/dark-factory/src/core/plan.blood
 apps/dark-factory/src/core/report.blood

@@ -1,0 +1,107 @@
+/// What `job next` gives a bot of the stations that are called for each box. `work.json` has the jobs, and no station is
+/// told, so a bot needs nothing else than this to do a job and to report it.
+namespace dark_factory
+
+@derive(std.Json)
+pub struct Handout {
+    pub jobs: Vec<JobGiven>
+    pub more: Vec<MoreInputs>
+}
+
+@derive(std.Json)
+pub struct JobGiven {
+    pub id: str
+    pub run: str
+    box: str
+    action: str
+    subject: Subject
+    skill: str
+    /// For the items with the questions of this run. It finds one that was never reported.
+    link: str
+    needs_worker: bool
+    inputs: Vec<JobInput>
+    before: Vec<Before>
+}
+
+/// What came up for a job since a worker got it.
+@derive(std.Json)
+pub struct MoreInputs {
+    pub id: str
+    run: str
+    dispatch: Option<str>
+    pub inputs: Vec<JobInput>
+}
+
+/// Hands the job out as `run`. Save the record before a bot hears of it: a run that nobody heard of is lost after
+/// START_WITHIN and goes out again, and a job that is in no record would go out twice.
+pub fn Work.give(mut w: Work, p: Planned, run: str, skill: str, link: str, now_seconds: i64) -> JobGiven fails { BadValue } {
+    w.hand_out(p, [i.id.clone() for i in p.job.inputs], run, now_seconds)?
+    JobGiven {
+        id: p.job.id.clone()
+        run: run.clone()
+        box: p.box_name.clone()
+        action: p.job.action.clone()
+        subject: p.job.subject.clone()
+        skill: skill.clone()
+        link: link.clone()
+        needs_worker: p.job.needs_worker
+        inputs: p.job.inputs.clone()
+        before: if w.last_of(p.job.id) is .Some(r) { r.before.clone() } else { [] }
+    }
+}
+
+/// The new inputs for the jobs that this bot has at work. They come again until `working --inputs` names them. `chat` is the
+/// one that asks: a job without a worker is done by the chat that started it, and no other chat could pass anything on.
+pub fn more_of(boxes: Vec<BoxView>, bot: str, chat: Option<str>, now_seconds: i64) -> Vec<MoreInputs> {
+    let more: Vec<MoreInputs> = []
+    for box in boxes {
+        if box.paused { continue }
+        for r in box.runs {
+            if r.bot != bot || !(r.state is .Working(_)) { continue }
+            if r.dispatch.is_none() && r.chat.is_some() && r.chat != chat { continue }
+            let inputs = box.offered_now(r, now_seconds)
+            inputs.retain { i => !r.inputs.contains(i.id) }
+            if !inputs.is_empty() { more.push(MoreInputs { id: r.id.clone(), run: r.run.clone(), dispatch: r.dispatch.clone(), inputs }) }
+        }
+    }
+    more
+}
+
+/// The inputs that the station shows for the job of this run, and none when its answer is too old to go by.
+priv fn BoxView.offered_now(box: BoxView, r: JobRun, now_seconds: i64) -> Vec<JobInput> {
+    for i in 0..box.stations.len() {
+        let read = box.stations[i]
+        if read.station != r.station || read.failure.is_some() || now_seconds - read.read_at_seconds >= box.assignments[i].pace.good_for() { continue }
+        for job in read.jobs { if job.id == r.id { return job.inputs.clone() } }
+    }
+    []
+}
+
+/// What the bot reads, with the JSON in the last line. "" when there is nothing.
+pub fn Handout.text(h: Handout, program: str) -> str {
+    let text = ""
+    if !h.jobs.is_empty() {
+        text.push("""
+Do the `jobs` of the JSON in the last line one after the other, in this order. For each, read the file in `skill` and follow it for the `inputs` of the job. `before` says how the earlier runs of the job ended.
+- Report with `$program job report <id> <state> --run <run>`. The state is `started` when you begin, with `--dispatch <ID>` when a worker does the job. It is `working` right before each push and each answer. At the end it is `done --inputs <id,...>` with the inputs that were dealt with, `asking`, or `failed --why <text>`.
+- When a report ends with exit code 3, the job is not yours any more: write, push, and answer nothing more for it, and stop. Tell each worker to do the same.
+- Ask the owner each question on an Orca item of its own, and always add that item with `--link '<link>'`, where `<link>` is the `link` of the job, `<folder of its box>/work.json#<run>`. Without it nobody finds the answer when you stop before you report the question. Then report `asking --item <number> --inputs <id,...>`.
+
+""")
+    }
+    if !h.more.is_empty() {
+        text.push("""
+In the JSON in the last line, `more` has new inputs for jobs that are at work. Send them to the worker in `dispatch`. When that is null, you do the job yourself, so take them on. Then report `$program job report <id> working --run <run> --inputs <id,...>`, or they come again. When that ends with exit code 3, the job is over: write nothing, and tell the worker to stop.
+
+""")
+    }
+    if text.is_empty() { "" } else { "$text${std.json.encode(h)}\n" }
+}
+
+/// What `--peek` shows in its place: nothing is handed out, so no job has a run yet.
+pub fn peek_text(jobs: Vec<Planned>, more: Vec<MoreInputs>) -> str {
+    let text = ""
+    if !jobs.is_empty() { text.push("These jobs may start now: ${std.text.join([p.job.id.clone() for p in jobs], ", ")}\n") }
+    if !more.is_empty() { text.push("There are new inputs for these jobs at work: ${std.text.join([m.id.clone() for m in more], ", ")}\n") }
+    text
+}
