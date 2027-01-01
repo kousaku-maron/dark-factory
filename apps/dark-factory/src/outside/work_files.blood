@@ -5,7 +5,7 @@ const DEEPEST: u64 = 64
 
 fn Home.work_path(h: Home, name: str) -> str { "${h.box_folder(name)}/work.json" }
 
-/// What the item of each question of this run links, so that the question is found also when nobody reports it.
+/// For the items with the questions of this run.
 pub fn Home.question_link(h: Home, name: str, run: str) -> str { "${h.work_path(name)}#$run" }
 
 pub fn Home.read_work(h: Home, name: str) -> Work needs { std.sys.Fs } fails { std.sys.IoError, CouldNot } {
