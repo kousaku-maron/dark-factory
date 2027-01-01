@@ -92,6 +92,23 @@ class CloseTest(IssuesHome):
         self.assertEqual(self.events(), {})
         self.assert_closes(9)
 
+    def test_an_issue_that_a_merge_closes_while_the_run_reads_is_not_asked_about(self):
+        del self.config["fix_status"]
+        self.write_config()
+        self.begin(issue(9), pr(10, body="Closes #9"))
+        self.gh["then_items"] = [issue(9, state="CLOSED", reason="COMPLETED"), landed(10, "Closes #9")]
+        self.assertEqual(self.events(), {})
+        self.gh["items"] = self.gh.pop("then_items")
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.mutations(), [])
+
+    def test_an_issue_that_a_merge_leaves_open_while_the_run_reads_is_asked_about(self):
+        del self.config["fix_status"]
+        self.write_config()
+        self.begin(issue(9), pr(10, body="Closes #9"))
+        self.gh["then_items"] = [issue(9), landed(10, "Closes #9")]
+        self.assertEqual([(k, ev["action"]) for k, ev in self.events().items()], [(LANDED_OPEN, "ask")])
+
     def test_an_issue_waits_while_another_pr_that_closes_it_is_open(self):
         self.begin(issue(9), pr(10, body="Closes #9"), pr(11, body="Closes #9"))
         self.gh["items"][1] = landed(10, "Closes #9")
@@ -177,6 +194,32 @@ class PersonTest(IssuesHome):
         self.gh["items"][3] = pr(12, state="CLOSED", body="Closes #9")
         self.assertEqual(self.events(), {})
         self.assert_closes(9)
+
+    def merge_a_stacked_pr_after_a_reopen(self):
+        """#9 is reopened, and then a PR that closes it merges into the branch of an open PR for #8."""
+        self.reopened_by(SOMEONE)
+        self.gh["items"][0]["events"][0]["createdAt"] = hours_ago(2)
+        self.gh["items"] += [issue(8), pr(11, body="Closes #8"), pr(12, base="feature/11", body="Closes #9")]
+        self.assertEqual(self.events(), {})
+        self.gh["items"][4] = pr(12, state="MERGED", base="feature/11", merged_at=hours_ago(1), body="Closes #9")
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.mutations(), [])
+
+    def test_a_reopened_issue_is_asked_about_again_when_a_stacked_pr_never_lands(self):
+        self.merge_a_stacked_pr_after_a_reopen()
+        self.gh["items"][3] = pr(11, state="CLOSED", body="Closes #8")
+        events = self.events()
+        self.assertEqual(self.mutations(), [])
+        self.assertEqual(sorted(ev["kind"] for ev in events.values()), ["all_prs_closed", "status_mismatch"])
+        ev = events[LANDED_OPEN]
+        self.assertEqual((ev["action"], ev["cause"]), ("ask", "unknown"))
+        self.assertIn(SOMEONE, ev["cause_detail"])
+
+    def test_a_reopened_issue_is_closed_without_asking_when_a_stacked_pr_lands(self):
+        self.merge_a_stacked_pr_after_a_reopen()
+        self.gh["items"][3] = pr(11, state="MERGED", merged_at=stamp(), body="Closes #8")
+        self.assertEqual(self.events(), {})
+        self.assert_closes(8, 9)
 
 
 class AiTest(IssuesHome):
@@ -267,6 +310,13 @@ class JobsTest(Factory, IssuesHome):
         self.assertEqual(self.states(), {settle("issue-9"): "asking"})
         self.gh["items"][0] = issue(9, state="CLOSED", reason="COMPLETED")
         self.assert_gone(settle("issue-9"))
+
+    def test_an_issue_that_a_merge_closes_while_the_scan_reads_makes_no_job(self):
+        del self.config["fix_status"]
+        self.write_config()
+        self.begin(issue(9), pr(10, body="Closes #9"))
+        self.gh["then_items"] = [issue(9, state="CLOSED", reason="COMPLETED"), landed(10, "Closes #9")]
+        self.assertEqual(self.scan(), {})
 
     def test_a_scan_closes_an_issue_and_look_does_not(self):
         self.begin(issue(9), pr(10, body="Closes #9"))

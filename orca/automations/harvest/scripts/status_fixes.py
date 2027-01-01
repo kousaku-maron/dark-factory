@@ -96,11 +96,12 @@ class History:
 def moved_since(cfg, found, drift, recorded_at):
     """The `since` of a drift whose cause is that GitHub moved on: `recorded_at`, the time of the ticket's status record.
     An issue as ticket is also landed again, with no new merge, when a PR that kept it from being so is closed. Someone may
-    have reopened it after the merge and before the record, so its `since` is no later than the last merge that closes it."""
+    have reopened it after the merge and before the record, so its `since` is no later than the last merge that closes it.
+    A PR merged into the branch of a PR that was then closed never landed, so its merge closes nothing."""
     if not cfg.issue_tickets or dict(drift.detail)["ticket_state"] != model.LANDED:
         return recorded_at
-    prs = [found["items"][key] for key in drift.items]
-    last_merge = max((i.merged_at for i in prs if drift.ticket in i.ticket_ids), default="")
+    landed = [found["items"][key] for key in drift.items if found["pr_states"].get(key) == model.LANDED]
+    last_merge = max((i.merged_at for i in landed if drift.ticket in i.ticket_ids), default="")
     return min(recorded_at, last_merge or recorded_at, key=model.parse_time)
 
 

@@ -92,19 +92,24 @@ priv fn Desk.ask(d: Desk, stuck: Stuck) -> str needs { std.sys.Fs, std.sys.Proce
 
 priv fn Desk.name_of(d: Desk, kind: Kind, number: i64) -> str { "${d.repository.full_name()}${if kind == .Workflow { " workflow " } else { "#" }}$number" }
 
+/// Writes on the item that the question may come again before it closes the item. When this dies before the last line, the
+/// next try sees that it was not the owner who closed it.
 priv fn Desk.end(d: Desk, question: Question, item: i64, reason: str, state: Asking) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot, NoOrca } {
     let tried = question.clone()
     tried.tried_at_seconds = seconds_of(std.sys.Clock.wall())
     d.save(tried)?
-    if show_item(item)?.is_open { close_item(item, reason)? }
+    let shown = show_item(item)?
+    if shown.is_open {
+        if state is .Over(_) && !says_below_question(shown.events, ENDS) { comment_on(item, ends_text(reason))? }
+        close_item(item, reason)?
+    }
     tried.state = state
     d.save(tried)?
     "- Closed item $item about ${d.name_of(question.kind, question.number)}."
 }
 
-/// What the owner says on the item now. Closing it leaves things as they are.
-priv fn said_on(item: i64, q: Question) -> Reply needs { std.sys.Process } fails { NoOrca } {
-    let shown = show_item(item)?
+/// What the owner says on the item. Closing it leaves things as they are.
+priv fn said_on(shown: Item, q: Question) -> Reply {
     if !shown.is_open { return .Chosen(.Leave) }
     reply_in(shown.events, q.number, q.version, q.kind) ?? .Nothing
 }
@@ -116,7 +121,9 @@ priv fn Desk.answer(d: Desk, question: Question, item: i64) -> str needs { std.s
     tried.tried_at_seconds = seconds_of(std.sys.Clock.wall())
     d.save(tried)?
     let nothing = "- Nothing to do on item $item."
-    let .Chosen(choice) = said_on(item, question)? else { return nothing }
+    let shown = show_item(item)?
+    if says_below_question(shown.events, ENDS) { return d.end(question, item, ENDED_ABOVE, .Over(seconds_of(std.sys.Clock.wall())))? }
+    let .Chosen(choice) = said_on(shown, question) else { return nothing }
     if choice == .Leave { return d.end(question, item, LEFT, .Ended)? }
     let stuck = match d.still(question)? {
         .Yes(stuck) => stuck,
@@ -124,7 +131,7 @@ priv fn Desk.answer(d: Desk, question: Question, item: i64) -> str needs { std.s
         .CiRuns => return nothing,
         .NobodyKnows(silent) => return if question.told_at_seconds.is_some() { nothing } else { d.tell_it_waits(tried, item, choice, silent)? },
     }
-    if said_on(item, question)? != .Chosen(choice) || !stuck.choices.contains(choice) { return nothing }
+    if said_on(show_item(item)?, question) != .Chosen(choice) || !stuck.choices.contains(choice) { return nothing }
     let refused: Option<str> = try { d.act(stuck, choice)?; .None } catch {
         Refused { why } => .Some(why),
         e => fail e,
@@ -143,7 +150,7 @@ priv fn Desk.answer(d: Desk, question: Question, item: i64) -> str needs { std.s
 /// Nothing failed, so the answer is done as soon as the stations answer, without the pause after a failure. When this dies
 /// before the last line, the next try sees on the item that the owner was told.
 priv fn Desk.tell_it_waits(d: Desk, question: Question, item: i64, choice: Choice, silent: Vec<Silent>) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, CouldNot, NoOrca } {
-    if !says_it_waits(show_item(item)?.events) { comment_on(item, waits_text(choice, question.kind, silent))? }
+    if !says_below_question(show_item(item)?.events, WAITS) { comment_on(item, waits_text(choice, question.kind, silent))? }
     d.save(Question { told_at_seconds: .Some(question.tried_at_seconds), tried_at_seconds: 0, ..question.clone() })?
     "- Item $item waits for ${std.text.join([s.station.name.clone() for s in silent], ", ")}."
 }

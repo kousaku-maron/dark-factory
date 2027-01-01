@@ -1,0 +1,39 @@
+name: model-drift
+
+# Opens an issue for each TLA+ model in .agents/skills/ whose code has changed
+# since the model was last checked against it. .github/scripts/model-drift.sh
+# says how it decides.
+on:
+  # Every Monday at 05:30 JST.
+  schedule:
+    - cron: "30 20 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, because two runs at once could open the same issue twice. None
+# is canceled between its look for an open issue and the new one.
+concurrency:
+  group: model-drift
+  cancel-in-progress: false
+
+jobs:
+  model-drift:
+    name: Compare the TLA+ models with their code
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # to check out the repository
+      issues: write # to open an issue for a model that is behind its code
+    steps:
+      # The full history, because the script compares with older commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: .github/scripts/model-drift.sh

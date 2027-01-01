@@ -65,10 +65,11 @@ Each action of `BotNetworkDelivery.tla` names its function in a comment above it
 - `relay.ts`: `call` and `tick` (one transaction for each call and each sweep), `toRecord`, `wakeIfUnread`
 - `wake.ts`: `retryDelay`, `retryAfter`; `limits.ts`; and `schema.ts` (`request_once`, `reply_once`)
 
-Sync commit: `cda314e`. The model describes the covered code at this commit, and every config ran there. Move it forward in each change to the model, and otherwise only after you confirm that the model still describes the code at the new commit.
+The first line of `sync.txt` is the sync commit: the model describes the covered code at it, and every config ran there. Move it forward in each change to the model, and otherwise only after you confirm that the model still describes the code at the new commit. The other lines are the files and folders that `.github/scripts/model-drift.sh` compares each week ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)); change them when covered code moves.
 
 ```bash
-git log --oneline cda314e..HEAD -- apps/bot-network/src/{ledger,registry,relay,wake,limits,schema}.ts
+sync=.agents/skills/bot-network-delivery/sync.txt
+git log --oneline "$(head -n 1 $sync)..HEAD" -- $(tail -n +2 $sync)
 ```
 
 Every commit this prints may need the model updated. `apps/bot-network/tests/messages.test.ts` and `wake.test.ts` run the real relay with a clock the test moves; replay a path there before you trust a changed verdict.
