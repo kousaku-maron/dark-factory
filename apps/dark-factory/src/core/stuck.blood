@@ -96,16 +96,13 @@ pub fn Watch.after(before: Watch, found: Vec<Stuck>, now_seconds: i64) -> Watch 
 /// After a look that could not say which ones no station goes on with. That time does not count.
 pub fn Watch.after_nothing(before: Watch, now_seconds: i64) -> Watch { Watch { looked_at_seconds: now_seconds, ..before.clone() } }
 
-/// Why nobody can say now what no station goes on with: one of them has no answer that counts. One that has something to
-/// tell about no pull request and no issue may have stopped for it, and then it leaves out its other jobs.
+/// Why nobody can say now what no station goes on with: one of them has no answer that counts, or may have stopped.
 pub fn BoxView.unsure(box: BoxView, boxes: Vec<BoxView>, now_seconds: i64) -> Option<str> {
     for read in box.stations {
         let name = read.station.name()
         if read.failure.is_some() || read.read_at_seconds == 0 { return .Some("the jobs of $name cannot be read") }
         if now_seconds - read.read_at_seconds >= pace_of(boxes, read.station, read.bot).good_for() { return .Some("the jobs of $name are old") }
-        for job in read.jobs {
-            if job.action == "tell" && job.subject.pr.is_none() && job.subject.issue.is_none() { return .Some("$name has something to tell first") }
-        }
+        for job in read.jobs { if job.may_be_a_stop() { return .Some("$name has something to tell first") } }
     }
     .None
 }
