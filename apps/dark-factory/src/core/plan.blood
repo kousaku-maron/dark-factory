@@ -208,7 +208,7 @@ priv fn Pass.unavailable(p: Pass, handed: Vec<Handed>, read: StationJobs, job: J
 priv fn Pass.held_up(p: Pass, boxes: Vec<BoxView>, handed: Vec<Handed>, box: BoxView, read: StationJobs, job: Job) -> Option<str> {
     let station = read.station.name
     if box.holds_back(job, p.now) is .Some(why) { return .Some(why) }
-    if p.pr_obstacle(read, job) is .Some(why) { return .Some(why) }
+    if p.pr_obstacle(boxes, read, job) is .Some(why) { return .Some(why) }
     for h in handed {
         if h.is_outstanding() && h.bot == read.bot && h.station == read.station { return .Some("${read.bot} has not started the last jobs of $station yet") }
     }
@@ -238,7 +238,7 @@ priv fn Pass.workers(p: Pass, boxes: Vec<BoxView>, read: StationJobs) -> i64 {
     running
 }
 
-priv fn Pass.pr_obstacle(p: Pass, read: StationJobs, job: Job) -> Option<str> {
+priv fn Pass.pr_obstacle(p: Pass, boxes: Vec<BoxView>, read: StationJobs, job: Job) -> Option<str> {
     if job.pr_access == .None { return .None }
     let .Some(name) = job.subject.repository.clone() else { return .None }
     let .Some(pr) = job.subject.pr else { return .None }
@@ -247,6 +247,11 @@ priv fn Pass.pr_obstacle(p: Pass, read: StationJobs, job: Job) -> Option<str> {
     let waits_for: Vec<i64> = job.below.clone()
     if job.pr_access == .Changes {
         for c in others { if c.at_work && c.is_on(repository, pr) { return .Some("${c.text()} is at work on PR #$pr") } }
+        for box in boxes {
+            if box.record_unreadable && box.repository is .Some(r) && r.is_named(name) {
+                return .Some("work.json of the box ${box.name} cannot be read, so another job may be at work on PR #$pr")
+            }
+        }
     } else {
         waits_for.push(pr)
     }

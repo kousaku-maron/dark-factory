@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import shutil
+import subprocess
 import time
 
 import fake_world
@@ -106,6 +107,10 @@ class StationBox(Box):
         lines = [line for line in self.run_it("status").splitlines() if " PR #" in line]
         return {int(line.split("PR #")[1].split()[0]): " ".join(line.split()) for line in lines}
 
+    def assert_nothing_goes_out(self):
+        p = subprocess.run([os.environ["DARK_FACTORY_BUILT"], "job", "next", "--bot", "bot:abc"], env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual((p.returncode, p.stdout), (1, "No job may start now.\n"), p.stderr)
+
     def station(self):
         return json.loads((self.box / "jobs.json").read_text())["stations"][0]
 
@@ -176,6 +181,22 @@ class Visits(StationBox):
             self.settings("only_suggestions: fix, max_workers: 2")
             self.wait_for(lambda: self.recorded() == ([], []))
         self.assertEqual((self.station()["failure"], self.station()["max_workers"]), (None, 2))
+
+    def test_a_broken_record_keeps_every_station_off_the_pull_requests_until_it_can_be_read(self):
+        with fake_world.changing(self.world_path) as world:
+            world["stations"]["moody-blues"]["jobs"][0].update(id="merge-41", action="merge", subject={"repository": "OWNER/my-app", "pr": 41}, pr_access="changes")
+        self.work.write_text("{")
+        self.serve_until(lambda: (self.box / "jobs.json").exists() and json.loads((self.box / "jobs.json").read_text())["stations"][1]["read_at_seconds"])
+        status = self.run_it("status")
+        self.assertRegex(status, r"moody-blues +merge +PR #41 +waiting .* work\.json of the box my-app cannot be read, so another job may be at work on PR #41\n")
+        self.assertRegex(status, r"- my-app: the jobs of crazy-diamond cannot be read: \S*/work\.json is broken")
+        self.assert_nothing_goes_out()
+
+        self.record(run_of(41, "r1", "ci:sha41:test"))
+        self.assertRegex(self.run_it("status"), r"moody-blues +merge +PR #41 +waiting .* is at work on PR #41\n")
+        self.assert_nothing_goes_out()
+        self.record()
+        self.assertIn("in this order: /moody-blues\n", self.run_it("job", "next", "--bot", "bot:abc"))
 
     def test_a_paused_box_only_looks(self):
         self.run_it("pause", "my-app")

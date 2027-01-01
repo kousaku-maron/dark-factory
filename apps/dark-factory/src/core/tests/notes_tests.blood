@@ -55,7 +55,7 @@ test "the newer note about the same commit wins, whichever file has it" {
 }
 
 test "a station is told the notes of both files, and only those of its repository" {
-    let config = Config.parse("repository: owner/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond:\n", SAMPLES, sources_of(SOURCES)?)?
+    let config = config_of("repository: owner/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond:\n")?
     let kept = notes_of_runs([done_with(HERE, 41, [("verification", "a")], 1798787000)?, done_with("OWNER/old", 41, [("verification", "b")], AT_NOON)?])
     let work = Work { runs: [done_with(HERE, 42, [("size", "c")], 1798787060)?] }
     let call = CRAZY_DIAMOND.call(config.context("my-app", config.assignments[0], "/m"), "/g", work, kept, false, AT_NOON)
