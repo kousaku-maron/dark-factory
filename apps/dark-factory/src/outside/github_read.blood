@@ -1,9 +1,10 @@
 /// Reads from GitHub what core/github.blood has, and keeps it in the folder outside/ of the box.
 namespace dark_factory
 
-const OPEN_PULLS_PER_PAGE: i64 = 20
-const OPEN_ISSUES_PER_PAGE: i64 = 50
-/// GitHub needs seconds for these and gives up after ten.
+/// GitHub gives up on a question whose answer is too much, and how much there is in a page nobody knows before. Then the
+/// page is asked for again with half as many entries.
+const OPEN_PULLS_PER_PAGE: i64 = 10
+const OPEN_ISSUES_PER_PAGE: i64 = 25
 const CLOSED_PER_PAGE: i64 = 25
 /// When only the last changes of the closed ones are wanted, which are few.
 const CHANGED_PER_PAGE: i64 = 10
@@ -39,6 +40,9 @@ priv struct HeadChecks {
     whole: bool
 }
 
+/// What a question counts for that failed, because GitHub does not say what it cost.
+const FAILED_POINTS: i64 = 10
+
 /// `points` counts what the questions cost, also those of a read that fails later.
 pub fn read_github(repository: Repository, kept: Option<Closed>, mut points: i64) -> (GithubFile, Closed) needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
     let now = seconds_of(std.sys.Clock.wall())
@@ -64,11 +68,20 @@ pub fn read_github(repository: Repository, kept: Option<Closed>, mut points: i64
 }
 
 priv fn ask<T: std.Json>(q: GithubQuestion, mut points: i64) -> GithubPage<T> needs { std.sys.Process } fails { NoAnswer } {
+    points += FAILED_POINTS
     let output = gh(["api", "graphql", "-f", "query=${q.query}", "--jq", q.jq.clone()])?
     if !(output.status is .Code(0)) { fail NoAnswer { why: "gh: ${first_line(output.stderr)}" } }
     let found = std.json.decode<GithubPage<T>>(output.stdout) catch { bad => fail NoAnswer { why: "GitHub's answer: ${bad.format()}" } }
-    points += found.cost
+    points += found.cost - FAILED_POINTS
     found
+}
+
+/// Whether GitHub may answer when it is asked for less at once.
+priv fn is_too_much(why: str) -> bool {
+    for sign in ["Something went wrong", "Resource limits", "HTTP 502", "HTTP 504"] {
+        if why.contains(sign) { return true }
+    }
+    false
 }
 
 /// Every page of the pull requests or issues, but of the closed ones none after the first one that did not change since then.
@@ -76,8 +89,15 @@ priv fn items<T: std.Json + Numbered + std.Clone>(repository: Repository, q: Ite
     needs { std.sys.Process } fails { NoAnswer } {
     let all: Vec<T> = []
     let after: Option<str> = .None
+    let size = first
     while true {
-        let found = ask<T>(items_question(repository, q, which, first, after), mut points)?
+        let found = ask<T>(items_question(repository, q, which, size, after), mut points) catch {
+            NoAnswer { why } if size > 1 && is_too_much(why) => {
+                size = size / 2
+                continue
+            }
+            e => fail e,
+        }
         for n in found.nodes { all.push(n.clone()) }
         for u in found.unread { unread.push(u.clone()) }
         if !found.page.more { return all }
@@ -94,10 +114,17 @@ priv fn cursor_after(before: Option<str>, page: NextPage) -> Option<str> fails {
 
 priv fn add_checks(repository: Repository, mut pulls: Vec<GithubPull>, mut unread: Vec<Unread>, mut points: i64) needs { std.sys.Process } fails { NoAnswer } {
     let start = 0u64
+    let size = OPEN_PULLS_PER_PAGE.to_u64()
     while start < pulls.len() {
-        let end = std.num.min(start + OPEN_PULLS_PER_PAGE.to_u64(), pulls.len())
+        let end = std.num.min(start + size, pulls.len())
         let heads = [(pulls[i].number, (pulls[i].head.sha ?? "").clone()) for i in start..end]
-        let found = ask<HeadChecks>(checks_question(repository, heads), mut points)?
+        let found = ask<HeadChecks>(checks_question(repository, heads), mut points) catch {
+            NoAnswer { why } if size > 1 && is_too_much(why) => {
+                size = size / 2
+                continue
+            }
+            e => fail e,
+        }
         for c in found.nodes {
             for i in start..end {
                 if pulls[i].number != c.number { continue }
@@ -115,9 +142,16 @@ priv fn rest<T: std.Json + std.Clone>(repository: Repository, u: Unread, timer: 
     needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
     let all: Vec<T> = []
     let next = u.clone()
+    let size = MOST
     while true {
         if timer.elapsed_ns() > REST_NS { fail NoAnswer { why: "no time is left" } }
-        let found = ask<T>(rest_question(repository, next), mut points)?
+        let found = ask<T>(rest_question(repository, next, size), mut points) catch {
+            NoAnswer { why } if size > 1 && is_too_much(why) => {
+                size = size / 2
+                continue
+            }
+            e => fail e,
+        }
         if !found.whole { fail NoAnswer { why: "GitHub did not give all of a list" } }
         for n in found.nodes { all.push(n.clone()) }
         for i in found.unread { unread.push(i.clone()) }
@@ -150,6 +184,7 @@ priv fn finish_pull(repository: Repository, mut p: GithubPull, u: Unread, timer:
     try {
         match u.list {
             .Labels => p.labels.append_move(rest<str>(repository, u, timer, mut unread, mut points)?),
+            .Assignees => p.assignees.append_move(rest<Account>(repository, u, timer, mut unread, mut points)?),
             .Files => p.files.append_move(rest<str>(repository, u, timer, mut unread, mut points)?),
             .Closes => p.closes.append_move(rest<Reference>(repository, u, timer, mut unread, mut points)?),
             .Drafts | .DraftComments => p.drafts.append_move(rest<str>(repository, u, timer, mut unread, mut points)?),
@@ -163,7 +198,7 @@ priv fn finish_pull(repository: Repository, mut p: GithubPull, u: Unread, timer:
                 p.threads = .Some(threads)
             }
             .Checks => p.checks = .Some(joined(p.checks, rest<GithubCheck>(repository, u, timer, mut unread, mut points)?)),
-            .Assignees | .ClosedBy | .MentionedBy | .Events => p.complete = false,
+            .ClosedBy | .MentionedBy | .Events => p.complete = false,
         }
     } catch { NoAnswer { .. } => p.complete = false }
 }

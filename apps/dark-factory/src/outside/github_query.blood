@@ -172,11 +172,11 @@ head: {ref: .headRefName, sha: .headRefOid}, base: {ref: .baseRefName, sha: .bas
 fork: (.isCrossRepository or .headRepository == null), merge_commit: .mergeCommit.oid, auto_merge: (.autoMergeRequest != null),
 mergeable: (.mergeable // "UNKNOWN"), merge_state: (.mergeStateStatus // "UNKNOWN"), reopened_at: .reopened.nodes[0].at, files_total: .files.total
 """
-const ISSUE_SHAPE: str = "number, url, title, body, state, state_reason, author, created_at, updated_at, closed_at, reopened_at: .reopened.nodes[0].at"
+const ISSUE_SHAPE: str = "id, number, url, title, body, state, state_reason, author, created_at, updated_at, closed_at, reopened_at: .reopened.nodes[0].at"
 
 /// For one that is closed, GitHub computes nothing about the merge, and nobody reads what was said on it.
 pub fn pull_query(open: bool) -> ItemQuery {
-    let lists: Vec<ListName> = [.Labels, .Files, .Closes, .Drafts]
+    let lists: Vec<ListName> = [.Assignees, .Labels, .Files, .Closes, .Drafts]
     if open { for l in [ListName.Comments, .Reviews, .Threads] { lists.push(l) } }
     let merge = if open { "mergeable mergeStateStatus" } else { "" }
     ItemQuery { field: "pullRequests", on: "PullRequest", fields: "$PULL_FIELDS_ALL author $WHO $merge", shape: PULL_SHAPE, lists }
@@ -236,9 +236,9 @@ fn items_question(repository: Repository, q: ItemQuery, which: Which, first: i64
 }
 
 /// The next page of one list.
-fn rest_question(repository: Repository, u: Unread) -> GithubQuestion {
+fn rest_question(repository: Repository, u: Unread, first: i64) -> GithubQuestion {
     let l = list_query(u.list, u.number)
-    let asked = l.ask("found", MOST, u.cursor)
+    let asked = l.ask("found", first, u.cursor)
     let (query, at) = if u.list == .Checks {
         (on_repository(repository, "object(oid: ${std.json.encode(u.id)}) { ... on Commit { statusCheckRollup { $asked } } }"), ".data.repository.object.statusCheckRollup.found")
     } else {

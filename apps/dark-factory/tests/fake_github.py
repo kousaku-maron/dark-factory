@@ -11,6 +11,7 @@ import fake_world
 
 TOKEN = re.compile(r'\s*(\.\.\.|"(?:[^"\\]|\\.)*"|[A-Za-z_]\w*|-?\d+|[{}()\[\]:,])[\s,]*')
 MOST = 100  # GitHub refuses to give more at once
+given = [0]  # the entries of all lists
 
 
 class Query:
@@ -85,15 +86,16 @@ def connection(rows, arguments):
     start, first = int(arguments.get("after", 0)), arguments["first"]
     assert 0 < first <= MOST, first
     end = start + first
+    given[0] += len(rows[start:end])
     return {"nodes": rows[start:end], "totalCount": len(rows), "pageInfo": {"hasNextPage": end < len(rows), "endCursor": str(end)}}
 
 
 def answer(world, thing, fields):
-    given = {}
+    said = {}
     for alias, name, arguments, inner in fields:
         if alias is None:
             if name in (thing["__typename"], "Actor"):
-                given.update(answer(world, thing, inner))
+                said.update(answer(world, thing, inner))
             continue
         if name == "node":
             value = world["by_id"][arguments["id"]]
@@ -106,14 +108,14 @@ def answer(world, thing, fields):
         if inner is not None and isinstance(value, list):
             value = connection(value, arguments)
         if inner is None or value is None:
-            given[alias] = value
+            said[alias] = value
         elif "nodes" in value and "pageInfo" in value:
-            given[alias] = {a: value[n] if n != "nodes" and n != "pageInfo" else
+            said[alias] = {a: value[n] if n != "nodes" and n != "pageInfo" else
                             [None if row is None else answer(world, row, f) for row in value["nodes"]] if n == "nodes" else
                             answer(world, value["pageInfo"], f) for a, n, _, f in inner}
         else:
-            given[alias] = answer(world, value, inner)
-    return given
+            said[alias] = answer(world, value, inner)
+    return said
 
 
 def main(argv):
@@ -128,10 +130,12 @@ def main(argv):
     world = json.loads(fake_world.answered(os.environ["WORLD"], query, json.dumps))
     for failure in world["gh_fails"]:
         if failure in query:
-            sys.exit("gh: Something went wrong while executing your query")
+            sys.exit("gh: API rate limit exceeded")
     parsed = Query(query)
     parsed.take("query")
     data = {"data": answer(world, world["github"], parsed.fields())}
+    if given[0] > world["most_given"]:
+        sys.exit("gh: Resource limits for this query exceeded.")
     p = subprocess.run(["jq", "-c", argv[argv.index("--jq") + 1]], input=json.dumps(data), capture_output=True, text=True)
     sys.stdout.write(p.stdout)
     if p.returncode:

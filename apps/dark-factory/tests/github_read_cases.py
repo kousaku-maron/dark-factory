@@ -49,7 +49,7 @@ def pull(number, state="OPEN", **more):
             "mergedAt": closed if state == "MERGED" else None, "mergeCommit": {"oid": "abc"} if state == "MERGED" else None,
             "isDraft": False, "isCrossRepository": False, "headRefName": f"fix-{number}", "headRefOid": f"sha{number}", "headRepository": NAME,
             "repository": NAME, "baseRefName": "main", "baseRef": {"target": {"oid": "base"}}, "reviewDecision": None, "autoMergeRequest": None,
-            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "timelineItems": [], "labels": [], "files": [{"path": "src/a.py"}],
+            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "timelineItems": [], "assignedActors": [], "labels": [], "files": [{"path": "src/a.py"}],
             "closingIssuesReferences": [], "comments": [], "reviews": [], "reviewThreads": [], **more}
 
 
@@ -77,11 +77,11 @@ class Reading(unittest.TestCase):
         self.write_world([], [])
         self.run_it("factory", "add", "OWNER/my-app", "--bot", "bot:abc")
 
-    def write_world(self, pulls, issues, checks=None, fails=()):
+    def write_world(self, pulls, issues, checks=None, fails=(), most_given=10000):
         heads = {p["headRefOid"]: {"__typename": "Commit", "oid": p["headRefOid"], "statusCheckRollup":
                                    {"contexts": checks[p["number"]]} if p["number"] in (checks or {}) else None} for p in pulls}
         things = [*pulls, *issues, *(t for p in pulls for t in p["reviewThreads"])]
-        world = {"calls": [], "hooks": [], "gh_fails": list(fails), "by_id": {**heads, **{t["id"]: t for t in things}}, "github": {
+        world = {"calls": [], "hooks": [], "gh_fails": list(fails), "most_given": most_given, "by_id": {**heads, **{t["id"]: t for t in things}}, "github": {
             "rateLimit": {"cost": 1}, "viewer": {"login": "owner"}, "repository": {
                 "defaultBranchRef": {"name": "main"}, "visibility": "PRIVATE", "pullRequests": pulls, "issues": issues}}}
         if not os.path.exists(self.world_path):
@@ -105,7 +105,7 @@ class Reading(unittest.TestCase):
             server.send_signal(signal.SIGKILL)
             server.wait()
 
-    def wait_for(self, done, seconds=30):
+    def wait_for(self, done, seconds=60):
         until = time.monotonic() + seconds
         while not done():
             self.assertLess(time.monotonic(), until, (self.folder / "log").read_text())
@@ -126,7 +126,7 @@ class Reading(unittest.TestCase):
         reopened = {"__typename": "ReopenedEvent", "createdAt": CHANGED, "actor": None}
         self.write_world([
             pull(41, body="Closes #12", isDraft=True, headRepository=None, baseRef=None, reviewDecision="APPROVED",
-                 autoMergeRequest={"enabledAt": CHANGED}, timelineItems=[reopened], labels=[{"name": "bug"}],
+                 autoMergeRequest={"enabledAt": CHANGED}, timelineItems=[reopened], assignedActors=[BOT], labels=[{"name": "bug"}],
                  closingIssuesReferences=[{"number": 12, "repository": NAME}], comments=[remark(1, author=None)],
                  reviews=[remark(2, state="APPROVED"), remark(3, id="V1", state="PENDING", __typename="PullRequestReview",
                                                             comments=[{"body": "draft"}])],
@@ -157,7 +157,7 @@ class Reading(unittest.TestCase):
             "head": {"ref": "fix-41", "sha": "sha41"}, "base": {"ref": "main", "sha": None}, "draft": True, "fork": True,
             "created_at": CREATED, "updated_at": CHANGED, "closed_at": None, "merged_at": None, "merge_commit": None,
             "mergeable": "MERGEABLE", "merge_state": "CLEAN", "review": "APPROVED", "auto_merge": True, "reopened_at": CHANGED,
-            "labels": ["bug"], "files": ["src/a.py"], "files_total": 1, "closes": [{"repository": "OWNER/my-app", "number": 12}],
+            "assignees": [bot], "labels": ["bug"], "files": ["src/a.py"], "files_total": 1, "closes": [{"repository": "OWNER/my-app", "number": 12}],
             "drafts": ["draft"], "comments": [said(1)], "reviews": [said(2, bot, "APPROVED"), said(3, bot, "PENDING", id="V1")],
             "threads": [{"id": "T1", "resolved": True, "path": "src/a.py", "comments": [said(4, bot, "PENDING", "V1")]}],
             "checks": [
@@ -172,7 +172,7 @@ class Reading(unittest.TestCase):
         self.assertEqual((merged["state"], merged["merge_commit"], merged["merged_at"]), ("MERGED", "abc", CHANGED))
         self.assertEqual([merged[k] for k in ("checks", "comments", "reviews", "threads")], [None] * 4)
         self.assertEqual(file["issues"][1], {
-            "number": 12, "url": "https://issue/12", "title": "Issue 12", "body": "", "state": "OPEN", "state_reason": None, "author": bot,
+            "id": "I12", "number": 12, "url": "https://issue/12", "title": "Issue 12", "body": "", "state": "OPEN", "state_reason": None, "author": bot,
             "created_at": CREATED, "updated_at": CHANGED, "closed_at": None, "reopened_at": CHANGED, "assignees": [owner], "labels": ["bug"],
             "closed_by": [{"repository": "OWNER/my-app", "number": 41, "url": "https://pull/41", "state": "OPEN", "author": owner,
                            "fork": False, "body": ""}],
@@ -192,9 +192,16 @@ class Reading(unittest.TestCase):
             1: [check_run(f"c{n}", 1) for n in range(130)]}
 
     def test_what_has_more_than_a_page_is_read_to_its_end(self):
+        self.check_many(10000)
+
+    def test_a_page_that_is_too_much_for_github_is_asked_for_in_smaller_ones(self):
+        self.check_many(520)
+        self.assertTrue(any("first: 5)" in c for c in self.calls()))
+
+    def check_many(self, most_given):
         pulls, issues, checks = self.many()
         pulls[0]["reviewThreads"][140]["comments"] = [remark(n) for n in range(120)]
-        self.write_world(pulls, issues, checks)
+        self.write_world(pulls, issues, checks, most_given=most_given)
         file = self.read_once()
         self.assertEqual([(p["number"], p["complete"]) for p in file["pulls"]], [(n, True) for n in range(1, 46)])
         long = file["pulls"][0]
@@ -227,7 +234,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), before)
         said = self.run_it("status")
         self.assertRegex(said, r"- my-app: the pull requests and issues on GitHub could not be read \d+ s ago, and what was read \d+ s ago stays: "
-                               r"gh: gh: Something went wrong while executing your query\.\n  Fix: check the network")
+                               r"gh: gh: API rate limit exceeded\.\n  Fix: check the network")
         self.write_world([pull(1), pull(2)], [])
         self.assertEqual(len(self.read_once()["pulls"]), 2)
         self.assertFalse(self.failed.exists())
@@ -238,10 +245,10 @@ class Reading(unittest.TestCase):
         with self.serving():
             self.wait_for(self.file.exists)
             first = self.file.stat().st_mtime_ns
-            self.assertEqual(len([c for c in self.calls() if "pullRequests(states: [CLOSED, MERGED]" in c]), 2)
+            self.assertEqual(len([c for c in self.calls() if "pullRequests(states: [CLOSED, MERGED]" in c]), 3)
             self.write_world([pull(1, "MERGED", updatedAt=ago(seconds=1)), *(pull(n, "MERGED", updatedAt=ago(days=1, minutes=n)) for n in range(2, 70))],
                              [issue(100, "CLOSED", updatedAt=ago(seconds=1))])
-            self.wait_for(lambda: self.file.stat().st_mtime_ns > first, 90)
+            self.wait_for(lambda: self.file.stat().st_mtime_ns > first, 120)
         file = json.loads(self.file.read_text())
         self.assertEqual([p["state"] for p in file["pulls"]], ["MERGED"] * 69)
         self.assertEqual(file["issues"][0]["state"], "CLOSED")

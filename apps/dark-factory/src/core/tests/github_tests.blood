@@ -9,7 +9,7 @@ priv fn pull_in(number: i64, state: str, changed: i64) -> GithubPull {
     GithubPull {
         number, url: "", title: "", body: "", state: state.clone(), author: .None, head: Tip { ref: "a", sha: .Some("1e85") }, base: Tip { ref: "main", sha: .None }
         draft: false, fork: false, created_at: "", updated_at: at.clone(), closed_at: if state == "OPEN" { .None } else { .Some(at) }, merged_at: .None
-        merge_commit: .None, mergeable: "UNKNOWN", merge_state: "UNKNOWN", review: .None, auto_merge: false, reopened_at: .None, labels: [], files: []
+        merge_commit: .None, mergeable: "UNKNOWN", merge_state: "UNKNOWN", review: .None, auto_merge: false, reopened_at: .None, assignees: [], labels: [], files: []
         files_total: 0, closes: [], drafts: [], checks: .None, comments: .None, reviews: .None, threads: .None, complete: true
     }
 }
@@ -53,6 +53,12 @@ test "the next read goes on from the last change, and all are read once an hour 
     assert closed.is_usable(my_app(), READ_AT - 120 + 3599)
     assert !closed.is_usable(my_app(), READ_AT - 120 + 3600)
     assert !closed.is_usable(Repository { owner: "OWNER", name: "other" }, READ_AT)
+}
+
+test "a change that came during the read does not hide one from before it" {
+    let found = FoundOnGithub { open_pulls: [], open_issues: [], closed_pulls: [pull_in(1, "MERGED", 130)], closed_issues: [] }
+    let (_, _, closed) = found.with(.Some(kept_before([], READ_AT - 120)), my_app(), READ_AT)
+    assert closed.changes_from() == github_time(READ_AT - 120)
 }
 
 test "the reads take at most half of the points of an hour" {
