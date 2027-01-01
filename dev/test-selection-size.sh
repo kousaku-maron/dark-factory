@@ -63,7 +63,7 @@ picks apps/bot-network/README.md
 FACTORY="apps/dark-factory/tests/test-dark-factory.sh apps/dark-factory/tests/test-install.sh apps/dark-factory/tests/test-server.sh apps/dark-factory/tests/test-stuck.sh"
 # shellcheck disable=SC2086 # entry points hold no spaces
 {
-  picks apps/dark-factory/src/main.blood $FACTORY
+  picks apps/dark-factory/src/commands/main.blood $FACTORY
   picks apps/dark-factory/VERSION $FACTORY dev/test-release-dark-factory.sh
 }
 picks apps/dark-factory/README.md dev/test-release-dark-factory.sh

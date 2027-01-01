@@ -123,7 +123,7 @@ for path in AGENTS.md CLAUDE.md docs/guide.md .agents/capture/page.mjs .agents/s
   .agents/skills/bot-a-model/check.sh .agents/skills/bot-ab-model/SKILL.md .claude/skills/bot-a-model .claude-plugin/marketplace.json \
   .github/dependabot.yml apps/bot-network/src/index.ts apps/pstack-out-of-tree/playbooks/wrapper-pr.md apps/pstack-out-of-tree/scripts/install.sh \
   apps/pstack-out-of-tree/scripts/lib/cleanliness.sh apps/vscode-extension-review-desk/src/extension.ts dev/flow-picture.mjs dev/flow-picture/a.mjs \
-  apps/dark-factory/VERSION apps/dark-factory/install.sh apps/dark-factory/src/main.blood \
+  apps/dark-factory/VERSION apps/dark-factory/install.sh apps/dark-factory/src/commands/main.blood \
   plugins/mstack/skills/capture/SKILL.md plugins/mstack/skills/capture/scripts/capture.mjs plugins/mstack/y; do
   file "$path" "x"
 done
@@ -367,7 +367,7 @@ changed "the relay's deploy.ts: its tests, and the one that compares its list wi
   apps/bot-network/scripts/deploy.ts
 unset UBUNTU_SHARDS
 FACTORY="dev/check-repo.sh apps/dark-factory/tests/test-install.sh"
-changed "dark-factory: its tests, ubuntu only" "$FACTORY" "" apps/dark-factory/src/main.blood
+changed "dark-factory: its tests, ubuntu only" "$FACTORY" "" apps/dark-factory/src/commands/main.blood
 changed "a shell script of dark-factory: its tests, ubuntu and Bash 3.2" "$FACTORY" "$FACTORY" apps/dark-factory/install.sh
 changed "the version of dark-factory: its tests, and the one of the script that releases it" "$FACTORY dev/test-release-dark-factory.sh" "" \
   apps/dark-factory/VERSION
