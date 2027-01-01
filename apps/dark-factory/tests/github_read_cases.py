@@ -60,6 +60,14 @@ def issue(number, state="OPEN", **more):
             "closedByPullRequestsReferences": [], "comments": [], **more}
 
 
+def kill_session(leader):
+    """What the server was reading with, as systemd does. Left alone it writes into the folder while that is removed."""
+    for pid in map(int, subprocess.run(["ps", "-A", "-o", "pid="], capture_output=True, text=True, check=True).stdout.split()):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            if os.getsid(pid) == leader:
+                os.kill(pid, signal.SIGKILL)
+
+
 class Box(unittest.TestCase):
     """The box my-app in a home of its own, whose server reads the GitHub of the world."""
     maxDiff = None
@@ -118,9 +126,9 @@ class Box(unittest.TestCase):
         try:
             yield
         finally:
-            # With the reads it runs, as systemd does: one that goes on writes into the folder while it is removed.
-            os.killpg(server.pid, signal.SIGKILL)
+            server.send_signal(signal.SIGKILL)
             server.wait()
+            kill_session(server.pid)
 
     def wait_for(self, done, seconds=60):
         until = time.monotonic() + seconds
