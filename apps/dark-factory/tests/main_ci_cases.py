@@ -289,7 +289,7 @@ class Answers(Case):
         self.assertIn("gh run view 2 ", opened)
         # The issue is about the run that failed, so nobody is asked again.
         f.after_an_hour()
-        self.hour_since_the_answer(f)
+        f.an_hour_after_the_question()
         self.assertEqual(f.next(), "")
 
     def test_an_issue_that_aerosmith_can_take(self):
