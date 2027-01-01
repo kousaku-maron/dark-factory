@@ -2,29 +2,22 @@
 namespace dark_factory
 
 /// What a scan heard of the reports. Only this may go once its answer is saved.
-pub struct Heard {
-    pub runs: Vec<str>
-    pub questions: Vec<JobQuestion>
-}
+pub struct Heard { pub runs: Vec<str> }
 
 pub fn Work.heard_by(w: Work, station: Station) -> Heard {
-    Heard {
-        runs: [r.run.clone() for r in w.runs if r.station == station && r.state is .Done { .. }]
-        questions: [q.clone() for q in w.questions if station.has_job(q.id)]
-    }
+    Heard { runs: [r.run.clone() for r in w.runs if r.station == station && r.state is .Done { .. }] }
 }
 
-/// After the answer of that scan was saved: its results go, and so does a question once its answer was dealt with, or
-/// all of its inputs while it has no answer. One that changed since stays, because the owner may have answered it. True when
-/// something changed.
+/// After the answer of that scan was saved: its results go, and so does a question once its answer was dealt with. One
+/// without an answer stays also when none of its inputs is left, because its item is still open. True when something changed.
 pub fn Work.let_go(mut w: Work, heard: Heard) -> bool {
     let changed = false
     let questions: Vec<JobQuestion> = []
     for q in w.questions {
         let dealt_with = w.dealt_with(q.id, heard)
+        if dealt_with.contains("answer:${q.item}") { changed = true; continue }
         let left = q.clone()
         left.inputs.retain { i => !dealt_with.contains(i) }
-        if dealt_with.contains("answer:${q.item}") || (left.inputs.is_empty() && q.said.is_empty() && heard.questions.contains(q)) { changed = true; continue }
         if left != q { changed = true }
         questions.push(left)
     }
@@ -84,14 +77,19 @@ priv fn StationJobs.with_record(read: StationJobs, work: Work, records: Vec<BoxR
 }
 
 /// `work` is the record of the box, and `at_work` the runs at work of this station and bot in every box.
-priv fn Job.with_record(job: Job, work: Work, at_work: Vec<JobRun>, now_seconds: i64) -> Job {
+priv fn Job.with_record(offered: Job, work: Work, at_work: Vec<JobRun>, now_seconds: i64) -> Job {
+    let ids = [i.id.clone() for i in offered.inputs]
+    let job = offered.clone()
+    let wanted = work.wanted(job.id, ids)
+    job.inputs.retain { i => wanted.contains(i.id) }
     if work.last_of(job.id) is .Some(r) && r.is_at_work(now_seconds) { return r.holding(job) }
     for r in at_work { if r.id == job.id { return r.holding(job) } }
-    match work.standing(job.id, [i.id.clone() for i in job.inputs], now_seconds) {
+    match work.standing(job.id, ids, now_seconds) {
         .Free => job.clone(),
         .Asked => Job { state: .Asking, reason: .None, ..job.clone() },
         .Rests { until_seconds } => job.held("its last run failed, and it may start again in ${duration(until_seconds - now_seconds)}"),
         .GivenUp => job.held("$GIVES_UP_AFTER runs in a row failed or were lost"),
+        .Unknown => job.held("Orca did not say yet whether its last run left a question to the owner"),
         .Taken => job.held("it is done, and its station has not heard of that yet"),
     }
 }

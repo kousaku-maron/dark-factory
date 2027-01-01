@@ -33,6 +33,8 @@ pub struct JobRun {
     pub failures: i64
     pub before: Vec<Before>
     pub state: RunState
+    /// Orca said that this run left no question to the owner, after it was lost or had failed.
+    pub left_no_question: bool = false
 }
 
 @derive(std.Json)
@@ -72,12 +74,19 @@ pub struct Before {
 pub struct JobQuestion {
     pub id: str
     pub run: str
+    /// The one that asked. Orca lets no other bot close the item.
+    pub bot: str
     pub item: i64
     pub subject: Subject
+    /// Those that are not done yet.
     pub inputs: Vec<str>
     /// Whether the item is open.
     pub is_open: bool
+    /// Whether the owner closed the item, and nobody else.
+    pub closed_by_owner: bool = false
     pub said: Vec<OwnerSaid>
+    /// When its bot last tried to close the item.
+    pub tried_at_seconds: i64 = 0
 }
 
 /// Whether a job may go out.
@@ -90,6 +99,8 @@ pub enum Standing {
     Asked
     Rests { until_seconds: i64 }
     GivenUp
+    /// Orca did not say yet whether its last run, which was lost or failed, left a question to the owner.
+    Unknown
 }
 
 pub struct Report {
@@ -127,28 +138,39 @@ pub fn Work.standing(w: Work, id: str, offered: Vec<str>, now_seconds: i64) -> S
     let last = w.last_of(id)
     if last is .Some(r) && !(r.state_at(now_seconds) is .Failed { .. } | .Lost { .. }) { return .Taken }
     let asked: Vec<str> = []
-    // One that was closed without an answer keeps nothing back, because nobody would ever answer it.
-    for q in w.questions { if q.id == id && (q.is_open || !q.said.is_empty()) { for input in q.inputs { asked.push(input.clone()) } } }
+    // One that a worker closed without an answer keeps nothing back, because nobody would ever answer it.
+    for q in w.questions { if q.id == id && (q.is_open || q.is_left_alone() || !q.said.is_empty()) { for input in q.inputs { asked.push(input.clone()) } } }
     if !asked.is_empty() && !has_new(offered, asked) { return .Asked }
     let .Some(r) = last else { return .Free }
-    if r.failures + 1 >= GIVES_UP_AFTER && !has_new(offered, r.tried) { return .GivenUp }
+    if r.failures + 1 >= GIVES_UP_AFTER && !has_new(w.wanted(id, offered), r.tried) { return .GivenUp }
     if r.state is .Failed { at_seconds, .. } && now_seconds - at_seconds < RESTS_FOR { return .Rests(at_seconds + RESTS_FOR) }
-    .Free
+    if r.left_no_question { .Free } else { .Unknown }
 }
 
-/// The new run takes the place of the one that failed or was lost. It gets every input in `offered`, also those in a
+/// The owner closed the item without a word, which means that everything stays as it is.
+priv fn JobQuestion.is_left_alone(q: JobQuestion) -> bool { !q.is_open && q.closed_by_owner && q.said.is_empty() }
+
+/// What a run may get of `offered`: all but what the owner wants left alone, so that no run asks them about it again.
+pub fn Work.wanted(w: Work, id: str, offered: Vec<str>) -> Vec<str> {
+    let wanted = offered.clone()
+    for q in w.questions { if q.id == id && q.is_left_alone() { wanted.retain { i => !q.inputs.contains(i) } } }
+    wanted
+}
+
+/// The new run takes the place of the one that failed or was lost. It gets every input that is wanted, also those in an open
 /// question: it may close that question, and then no other run would get them.
 pub fn Work.hand_out(mut w: Work, p: Planned, offered: Vec<str>, run: str, now_seconds: i64) fails { BadValue } {
     let id = p.job.id.clone()
     if w.standing(id, offered, now_seconds) != .Free { fail BadValue { why: "the job $id may not go out now" } }
     if w.has_run(run) { fail BadValue { why: "the run $run was there before" } }
     w.lose_unstarted(now_seconds)
+    let inputs = w.wanted(id, offered)
     let failures = 0
     let before: Vec<Before> = []
     let tried: Vec<str> = []
     if w.last_of(id) is .Some(old) {
         tried = old.tried.clone()
-        if !has_new(offered, tried) { failures = old.failures + 1 }
+        if !has_new(inputs, tried) { failures = old.failures + 1 }
         before = old.before.clone()
         if old.as_before() is .Some(b) { before.push(b.clone()) }
     }
@@ -165,8 +187,8 @@ pub fn Work.hand_out(mut w: Work, p: Planned, offered: Vec<str>, run: str, now_s
         started_at_seconds: .None
         chat: .None
         dispatch: .None
-        inputs: offered.clone()
-        tried: with_all(tried, offered)
+        inputs: inputs.clone()
+        tried: with_all(tried, inputs)
         failures
         before
         state: .Handed
@@ -194,19 +216,13 @@ pub fn Work.report(mut w: Work, r: Report, chat: Option<str>, boxes: Vec<Work>, 
             }
         }
     }
+    // It was alive after all, and may have asked since Orca was looked at.
+    w.runs[i].left_no_question = false
     match r.said {
         .Started(dispatch) => w.runs[i].goes_on(chat, dispatch, [], now_seconds),
         .Working(inputs) => w.runs[i].goes_on(.None, .None, inputs, now_seconds),
         .Asking { item, inputs } => {
-            w.questions.push(JobQuestion {
-                id: r.id.clone()
-                run: r.run.clone()
-                item
-                subject: w.runs[i].subject.clone()
-                inputs: inputs.clone()
-                is_open: true
-                said: []
-            })
+            w.questions.push(w.runs[i].question(item, inputs))
             w.runs.retain { run => run.id != r.id }
         }
         .Done(inputs) => {
@@ -225,6 +241,10 @@ priv fn Work.report_without_run(w: Work, r: Report) -> bool fails { NotCurrent }
     }
     if w.last_of(r.id) is .Some(now) { fail NotCurrent { why: "the job is now in the run ${now.run}" } }
     fail NotCurrent { why: "no job is in this run" }
+}
+
+fn JobRun.question(r: JobRun, item: i64, inputs: Vec<str>) -> JobQuestion {
+    JobQuestion { id: r.id.clone(), run: r.run.clone(), bot: r.bot.clone(), item, subject: r.subject.clone(), inputs: inputs.clone(), is_open: true, said: [] }
 }
 
 /// Also one that is over, as far as the file still says so.

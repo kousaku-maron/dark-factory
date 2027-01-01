@@ -22,10 +22,8 @@ pub fn life_of_worker(dispatch: str) -> Life needs { std.sys.Process } fails { N
 
 /// Also the closed ones.
 pub fn chats_of(bot: str) -> Vec<Chat> needs { std.sys.Process } fails { NoOrca } {
-    // Orca knows the ID without the "bot:".
-    let id = if bot.starts_with("bot:") { bot[4..bot.len()].clone() } else { bot.clone() }
     let what = "orca bot chats"
-    let text = orca_says(what, ["bot", "chats", "--bot", id, "--all"])?
+    let text = orca_says(what, ["bot", "chats", "--bot", orca_id(bot), "--all"])?
     let shown = std.json.decode<ChatsShown>(text) catch { bad => fail NoOrca { why: "$what: ${bad.format()}" } }
     shown.result.chats
 }

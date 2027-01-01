@@ -40,3 +40,13 @@ test "a job that has not started or is over gets no new inputs" {
         assert more_in(w, AT_NOON, false, "bot:abc", .None) == []
     }
 }
+
+test "a job at work does not get what the owner wants left alone" {
+    let w = at_work_on_41(.None, .Some("ctx_1"))?
+    reports(mut w, ID_41, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON)?
+    assert w.learn(News { items: [ItemNews { item: 88, is_open: false, closed_by_owner: true, said: [] }] }, AT_NOON)
+    hand_out(mut w, 41, ["comment"], "r2", AT_NOON)?
+    assert more_in(w, AT_NOON, false, "bot:abc", .None) == []
+    reports(mut w, ID_41, "r2", .Started(.Some("ctx_2")), AT_NOON)?
+    assert more_in(w, AT_NOON, false, "bot:abc", .None) == []
+}

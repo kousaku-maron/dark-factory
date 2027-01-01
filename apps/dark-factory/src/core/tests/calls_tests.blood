@@ -105,17 +105,40 @@ priv fn asked_and_then_done(inputs: str) -> Work fails { BadValue, NotCurrent } 
     w
 }
 
-test "a question goes with its answer, or when nothing of it is left to do" {
+/// What Orca shows of the item 88.
+priv fn item_88(is_open: bool, said: Vec<OwnerSaid>) -> News { News { items: [ItemNews { item: 88, is_open, said: said.clone() }] } }
+
+test "a question goes with its answer, and one whose inputs are all done once its item is closed without one" {
     for (inputs, left) in [("new", "ci lint"), ("ci new", "lint")] {
         let w = asked_and_then_done(inputs)?
         assert w.let_go(w.heard_by(CRAZY_DIAMOND))
         assert w.questions.len() == 1 && std.text.join(w.questions[0].inputs, " ") == left
         assert !w.let_go(w.heard_by(CRAZY_DIAMOND))
     }
-    for inputs in ["ci lint", "new answer:88"] {
-        let w = asked_and_then_done(inputs)?
-        assert w.let_go(w.heard_by(CRAZY_DIAMOND)) && w.is_empty()
-    }
+    let w = asked_and_then_done("new answer:88")?
+    assert w.let_go(w.heard_by(CRAZY_DIAMOND)) && w.is_empty()
+
+    let done = asked_and_then_done("ci lint")?
+    assert done.to_close("bot:abc", AT_NOON).is_empty()
+    assert done.let_go(done.heard_by(CRAZY_DIAMOND)) && done.questions.len() == 1
+    assert done.to_close("bot:other", AT_NOON).is_empty() && done.to_close("bot:abc", AT_NOON).len() == 1
+    done.try_to_close(88, AT_NOON)
+    assert done.to_close("bot:abc", AT_NOON + 10 * 60 - 1).is_empty() && done.to_close("bot:abc", AT_NOON + 10 * 60).len() == 1
+    let answered = done.clone()
+    assert !done.learn(item_88(true, []), AT_NOON)
+    assert done.learn(item_88(false, []), AT_NOON) && done.is_empty()
+    assert answered.learn(item_88(false, [OwnerSaid { event: "e2", text: "yes", answers: .None }]), AT_NOON)
+    assert answered.questions.len() == 1 && answered.to_close("bot:abc", AT_NOON + 3600).is_empty()
+}
+
+test "the inputs that the owner wants left alone are not in the job that goes out" {
+    let w = Work {}
+    hand_out(mut w, 41, ["ci"], "r1", AT_NOON)?
+    reports(mut w, ID_41, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON)?
+    assert w.learn(News { items: [ItemNews { item: 88, is_open: false, closed_by_owner: true, said: [] }] }, AT_NOON)
+    let seen = seen_with([offered(41, ["ci", "new"])], [record_of("my-app", w)], AT_NOON).jobs[0].clone()
+    assert seen.state == .Ready && [i.id.clone() for i in seen.inputs] == ["new"]
+    assert states([offered(41, ["ci"])], w, AT_NOON) == ["PR #41 \"asking\" -"]
 }
 
 test "a question with an answer stays until the answer was dealt with, also when nothing else of it is left to do" {
@@ -132,8 +155,7 @@ test "a question that came or changed while the scan ran stays" {
     hand_out(mut w, 40, ["ci"], "r3", AT_NOON)?
     let heard = w.heard_by(CRAZY_DIAMOND)
     reports(mut w, ID_40, "r3", .Asking { item: 89, inputs: ["ci"] }, AT_NOON + 1)?
-    // Whatever writes the answer of the owner into the record changes the question.
-    w.questions[0].subject.sha = .Some("changed")
+    assert w.learn(item_88(true, [OwnerSaid { event: "e2", text: "yes", answers: .None }]), AT_NOON + 1)
     assert w.let_go(heard)
     assert [q.item for q in w.questions] == [88, 89] && w.runs.is_empty()
 }
@@ -158,7 +180,10 @@ test "the record says which of the jobs are taken, and keeps those that the stat
     let jobs: Vec<Job> = [offered(41, ["ci"]), offered(42, ["ci"])]
     assert states(jobs, w, AT_NOON) == ["PR #41 \"running\" handed to bot:abc, not started yet", "PR #42 \"ready\" -"]
     assert states([], w, AT_NOON) == ["PR #41 \"running\" handed to bot:abc, not started yet"]
-    assert states(jobs, w, AT_NOON + 15 * 60)[0] == "PR #41 \"ready\" -" && states([], w, AT_NOON + 15 * 60).is_empty()
+    let lost = w.clone()
+    assert states(jobs, lost, AT_NOON + 15 * 60)[0] == "PR #41 \"blocked\" Orca did not say yet whether its last run left a question to the owner"
+    nothing_left(mut lost, AT_NOON + 15 * 60)
+    assert states(jobs, lost, AT_NOON + 15 * 60)[0] == "PR #41 \"ready\" -" && states([], lost, AT_NOON + 15 * 60).is_empty()
     reports(mut w, ID_41, "r1", .Started(.None), AT_NOON)?
     assert states(jobs, w, AT_NOON + 3600)[0] == "PR #41 \"running\" -"
 
@@ -168,6 +193,7 @@ test "the record says which of the jobs are taken, and keeps those that the stat
     assert states([offered(41, ["ci", "new"])], asked, AT_NOON) == ["PR #41 \"ready\" -"]
     reports(mut failed, ID_41, "r1", .Failed("x"), AT_NOON)?
     assert states(jobs, failed, AT_NOON + 240)[0] == "PR #41 \"blocked\" its last run failed, and it may start again in 6 min"
+    nothing_left(mut failed, AT_NOON)
     assert states(jobs, failed, AT_NOON + 600)[0] == "PR #41 \"ready\" -"
     reports(mut done, ID_41, "r1", .Done(["ci"]), AT_NOON)?
     assert states(jobs, done, AT_NOON)[0] == "PR #41 \"blocked\" it is done, and its station has not heard of that yet"
@@ -266,7 +292,7 @@ test "a job at work in one box is at work in the other box of its repository too
     reports(mut failed, ID_41, "r1", .Failed("x"), AT_NOON)?
     let lost = Work {}
     hand_out(mut lost, 41, ["ci"], "r1", AT_NOON - 15 * 60)?
-    lost.lose_unstarted(AT_NOON)
+    nothing_left(mut lost, AT_NOON)
     for w in [done, failed] {
         assert starts_in(twins(w, none)) == ["two"]
         assert starts_in(twins(none, w)) == ["one"]

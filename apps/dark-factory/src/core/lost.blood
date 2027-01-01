@@ -126,15 +126,59 @@ pub fn said_below_question(events: Vec<ItemEvent>) -> Vec<OwnerSaid> {
     said
 }
 
+/// Who did it is in the event that closed it. When there is none, or Orca did it by itself, nobody knows that the owner wants
+/// it left alone, and then the job goes out again: a question that comes twice is seen, and work that never comes back is not.
+pub fn closed_by_owner(events: [ItemEvent]) -> bool {
+    let by_owner = false
+    for e in events {
+        if e.moves_to("done") || e.moves_to("canceled") { by_owner = e.actor.kind == "owner" }
+    }
+    by_owner
+}
+
+/// Whether the item was ever a question to the owner, with buttons to press or without.
+pub fn asks_owner(events: [ItemEvent]) -> bool {
+    events.any { e => e.moves_to("needs_you") || (e.actor.kind == "bot" && e.data is .Some(data) && data.ask.is_some()) }
+}
+
+priv fn ItemEvent.moves_to(e: ItemEvent, status: str) -> bool {
+    e.kind == "status" && e.data is .Some(data) && data.to is .Some(to) && to.as_str() is .Some(text) && text == status
+}
+
+@derive(Eq)
 pub struct ItemNews {
     pub item: i64
     pub is_open: bool
+    pub closed_by_owner: bool = false
     pub said: Vec<OwnerSaid>
+}
+
+/// The questions that Orca has of a run that was lost or failed.
+pub struct Left {
+    pub run: str
+    pub items: Vec<ItemNews>
 }
 
 pub struct News {
     pub signs: Vec<Sign> = []
     pub items: Vec<ItemNews> = []
+    pub left: Vec<Left> = []
+}
+
+/// The runs that are lost or failed by now, and of which nobody knows yet whether they left a question.
+pub fn Work.unknown_runs(w: Work) -> Vec<JobRun> { [r.clone() for r in w.runs if r.is_unknown()] }
+
+priv fn JobRun.is_unknown(r: JobRun) -> bool { r.state is .Lost { .. } | .Failed { .. } && !r.left_no_question }
+
+/// The questions whose inputs are all done before the owner answered, and whose items this bot has to close now.
+pub fn Work.to_close(w: Work, bot: str, now_seconds: i64) -> Vec<JobQuestion> {
+    [q.clone() for q in w.questions if q.bot == bot && q.is_over() && q.is_open && now_seconds - q.tried_at_seconds >= TRY_AGAIN_AFTER]
+}
+
+priv fn JobQuestion.is_over(q: JobQuestion) -> bool { q.inputs.is_empty() && q.said.is_empty() }
+
+pub fn Work.try_to_close(mut w: Work, item: i64, now_seconds: i64) {
+    for q in mut w.questions { if q.item == item { q.tried_at_seconds = now_seconds } }
 }
 
 /// True when something changed. The news may be older than the record: a run that reported since is not lost.
@@ -144,12 +188,33 @@ pub fn Work.learn(mut w: Work, news: News, now_seconds: i64) -> bool {
     for i in 0..w.runs.len() {
         if w.runs[i].lost_by(news.signs, now_seconds) is .Some(why) { w.runs[i].state = .Lost { at_seconds: now_seconds, why } }
     }
-    for i in 0..w.questions.len() {
-        for n in news.items {
-            if n.item != w.questions[i].item { continue }
-            w.questions[i].is_open = n.is_open
-            for s in n.said { if !(w.questions[i].said.any { known => known.event == s.event }) { w.questions[i].said.push(s.clone()) } }
-        }
-    }
+    for left in news.left { w.take_over(left) }
+    for n in news.items { w.learn_of_item(n) }
     std.json.encode(w) != was
+}
+
+/// The record that `asking` makes, for a run that ended between its item and that report.
+priv fn Work.take_over(mut w: Work, left: Left) {
+    let .Some(i) = w.runs.find_index { r => r.run == left.run && r.is_unknown() } else { return }
+    if left.items.is_empty() {
+        w.runs[i].left_no_question = true
+        return
+    }
+    let run = w.runs[i].clone()
+    w.runs.retain { r => r.run != run.run }
+    for n in left.items {
+        w.questions.push(run.question(n.item, run.inputs))
+        w.learn_of_item(n)
+    }
+}
+
+/// The record of a question that is over goes only here, once its item was seen closed without an answer.
+priv fn Work.learn_of_item(mut w: Work, n: ItemNews) {
+    for i in 0..w.questions.len() {
+        if w.questions[i].item != n.item { continue }
+        w.questions[i].is_open = n.is_open
+        w.questions[i].closed_by_owner = n.closed_by_owner
+        for s in n.said { if !(w.questions[i].said.any { known => known.event == s.event }) { w.questions[i].said.push(s.clone()) } }
+    }
+    w.questions.retain { q => q.item != n.item || q.is_open || !q.is_over() }
 }

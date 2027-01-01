@@ -126,6 +126,8 @@ pub struct Written {
     pub ask: Option<AskedWith>
     /// The id of the event with the question, when the owner pressed one of its buttons.
     pub answers: Option<str>
+    /// In an event of the kind `status` the text of the new one. Other kinds have other things here.
+    pub to: Option<std.json.Value> = .None
 }
 
 @derive(std.Json)

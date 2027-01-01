@@ -132,14 +132,14 @@ class Visits(StationBox):
         self.assertEqual([i["id"] for i in self.station()["jobs"][0]["inputs"]], ["ci:sha41:test"])
 
     def test_a_result_is_given_to_one_scan_and_goes(self):
-        question = {"id": f"{JOB}41", "run": "r0", "item": 88, "subject": {"pr": 41}, "inputs": ["ci:sha41:test"],
+        question = {"id": f"{JOB}41", "run": "r0", "bot": "bot:abc", "item": 88, "subject": {"pr": 41}, "inputs": ["ci:sha41:test"],
                     "is_open": True, "said": []}
         self.record(run_of(41, "r1", "ci:sha41:test", state=done("ci:sha41:test")), run_of(42, "r2", "ci:sha42:test"),
                     questions=[question, dict(question, id=f"{JOB}42", item=89)])
         with fake_world.changing(self.world_path) as world:
-            world["items"] = {str(n): {"item": {"number": n, "title": "?", "closedAt": None}, "events": [
+            world["items"] = {str(n): {"item": {"number": n, "title": "?", "status": "needs_you", "closedAt": None}, "events": [
                 {"id": "e1", "kind": "made", "actor": {"kind": "bot"}, "data": None}]} for n in (88, 89)}
-        self.serve_until(lambda: self.recorded() == (["r2"], [89]) and self.visits("publish"))
+        self.serve_until(lambda: self.recorded()[0] == ["r2"] and self.visits("publish"))
         first = self.visits("scan")[0]
         self.assertEqual(first["finished"], [{"id": f"{JOB}41", "run": "r1", "state": "done", "inputs": ["ci:sha41:test"], "result": {"n": 1}}])
         self.assertEqual(first["work"], [{"id": f"{JOB}42", "run": "r2", "state": "working", "inputs": ["ci:sha42:test"]}])
@@ -147,6 +147,10 @@ class Visits(StationBox):
         rows = self.rows()
         self.assertEqual(list(rows), [43, 42])
         self.assertIn("running", rows[42])
+        # Nobody has to answer item 88 any more, and it is open until a bot comes.
+        self.assertEqual([(q["item"], q["inputs"]) for q in json.loads(self.work.read_text())["questions"]], [(88, []), (89, ["ci:sha41:test"])])
+        self.assertIn("- Closed item 88, ", self.run_it("job", "next", "--bot", "bot:abc"))
+        self.assertEqual(self.recorded(), (["r2"], [89]))
 
     def test_a_result_that_comes_while_it_scans_is_given_to_the_next_scan(self):
         self.record(run_of(41, "r1", "ci:sha41:test", state=done("ci:sha41:test")), run_of(42, "r2", "ci:sha42:test"))

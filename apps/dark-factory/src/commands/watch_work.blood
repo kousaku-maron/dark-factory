@@ -18,6 +18,9 @@ pub fn watch_work(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process
             // Only a new answer of Orca may say that a run is lost, because by now it can have found the worker again.
             let news = News { signs: if has_asked { signs.clone() } else { [] }, items: items_of(box.work) }
             let seen = box.work.clone()
+            let _ = seen.learn(news, now)
+            news.left = left_by(home, box.name, seen.unknown_runs())
+            seen = box.work.clone()
             if !seen.learn(news, now) { continue }
             try { record_news(home, box.name, news, now)? } catch {
                 CouldNot { why } => say_of_work(box.name, why),
@@ -39,7 +42,7 @@ pub fn record_news(home: Home, box_name: str, news: News, now_seconds: i64) need
     if work.learn(news, now_seconds) { home.write_work(box_name, work)? }
 }
 
-priv fn say_of_work(box_name: str, why: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("dark-factory: the work of $box_name: $why") }
+fn say_of_work(box_name: str, why: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("dark-factory: the work of $box_name: $why") }
 
 priv fn boxes_with_work(home: Home) -> Vec<BoxWork> needs { std.sys.Stdio, std.sys.Fs } {
     let boxes: Vec<BoxWork> = []
@@ -103,10 +106,18 @@ priv fn chats_if_known(bot: str) -> Option<Vec<Chat>> needs { std.sys.Stdio, std
 priv fn items_of(work: Work) -> Vec<ItemNews> needs { std.sys.Stdio, std.sys.Process } {
     let items: Vec<ItemNews> = []
     for q in work.questions {
-        try {
-            let item = show_item(q.item)?
-            items.push(ItemNews { item: q.item, is_open: item.is_open, said: said_below_question(item.events) })
-        } catch { NoOrca { why, .. } => std.sys.Stdio.eprintln("dark-factory: the item ${q.item}: $why") }
+        try { items.push(news_of_item(q.item)?) } catch { NoOrca { why, .. } => std.sys.Stdio.eprintln("dark-factory: the item ${q.item}: $why") }
     }
     items
+}
+
+/// Leaves out a run when Orca gives no answer, so that it is asked again the next time and the job waits.
+priv fn left_by(home: Home, box_name: str, runs: Vec<JobRun>) -> Vec<Left> needs { std.sys.Stdio, std.sys.Process } {
+    let left: Vec<Left> = []
+    for r in runs {
+        try { left.push(Left { run: r.run.clone(), items: questions_with(r.bot, home.question_link(box_name, r.run))? }) } catch {
+            NoOrca { why, .. } => std.sys.Stdio.eprintln("dark-factory: the questions of the run ${r.run}: $why"),
+        }
+    }
+    left
 }

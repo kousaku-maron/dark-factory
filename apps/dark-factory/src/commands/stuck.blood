@@ -9,7 +9,7 @@ const STEPS_WITHIN: i64 = 40
 pub fn has_steps(home: Home, bot: Bot) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
     let now = seconds_of(std.sys.Clock.wall())
     let boxes = home.boxes(home.config_files()?, home.read_state()?)?
-    for box in boxes { if !notices_now(home, box, bot, now).is_empty() || !home.steps_now(box, boxes, bot, now).is_empty() { return true } }
+    for box in boxes { if !notices_now(home, box, bot, now).is_empty() || !to_close_now(home, box, bot, now).is_empty() || !home.steps_now(box, boxes, bot, now).is_empty() { return true } }
     false
 }
 
@@ -42,7 +42,7 @@ pub fn tend(home: Home, bot: Bot) -> Vec<str> needs { std.sys.Stdio, std.sys.Env
     let timer = std.time.Timer.start()
     let boxes = home.boxes(home.config_files()?, home.read_state()?)?
     // First, because what is stuck waits for these stations.
-    if !tell_outages(home, bot, boxes, timer, mut said) { return said }
+    if !tell_outages(home, bot, boxes, timer, mut said) || !close_questions(home, bot, boxes, timer, mut said) { return said }
     for box in boxes {
         let .Some(repository) = box.repository.clone() else { continue }
         for step in home.steps_now(box, boxes, bot, seconds_of(std.sys.Clock.wall())) {

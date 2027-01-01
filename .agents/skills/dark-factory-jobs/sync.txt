@@ -9,9 +9,11 @@ apps/dark-factory/src/core/plan.blood
 apps/dark-factory/src/core/record.blood
 apps/dark-factory/src/core/report.blood
 apps/dark-factory/src/core/work.blood
+apps/dark-factory/src/commands/end_question.blood
 apps/dark-factory/src/commands/job.blood
 apps/dark-factory/src/commands/report.blood
 apps/dark-factory/src/commands/visit.blood
 apps/dark-factory/src/commands/watch_work.blood
 apps/dark-factory/src/outside/calls.blood
+apps/dark-factory/src/outside/orca.blood
 apps/dark-factory/src/outside/work_files.blood

@@ -54,6 +54,9 @@ class Handouts(StationBox):
                 for name in state.keys() & {"at_seconds", "heard_at_seconds"}:
                     state[name] -= seconds
         self.work.write_text(json.dumps(work))
+        ended = {r["run"] for r in work["runs"] if "failed" in r["state"] or (r["state"] == "handed" and r["handed_at_seconds"] <= time.time() - QUARTER)}
+        # None of these jobs goes out before the server looked in Orca for a question of its last run.
+        self.serve_until(lambda: {r["run"] for r in self.runs() if r["left_no_question"]} >= ended)
 
     def assert_nothing(self):
         self.assertEqual(self.next(code=1), "No job may start now.\n")
@@ -122,6 +125,9 @@ class Handouts(StationBox):
         self.scanned()
         first, second = self.given()["jobs"]
         self.report(first, "failed", "--why", "no disk")
+        with fake_world.changing(self.world_path) as world:
+            world["items"]["88"] = {"item": {"number": 88, "title": "?", "status": "needs_you", "closedAt": None, "links": [second["link"]]}, "events": [
+                {"id": "e1", "kind": "made", "actor": {"kind": "bot"}, "data": None}]}
         self.report(second, "asking", "--item", "88", "--inputs", "ci:sha41:test")
         self.assert_nothing()
         self.later(600)
