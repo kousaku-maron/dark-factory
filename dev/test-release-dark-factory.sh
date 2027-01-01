@@ -19,6 +19,7 @@ touch "$SANDBOX/files/archive" "$SANDBOX/files/install.sh"
 cat >"$SANDBOX/bin/gh" <<'GH'
 #!/bin/sh
 echo "$*" >>"$SANDBOX/calls"
+[ -z "${GH_FAILS:-}" ] || { echo "$GH_FAILS" >&2; exit 1; }
 GH
 chmod +x "$SANDBOX/bin/gh"
 export PATH="$SANDBOX/bin:$PATH"
@@ -72,6 +73,12 @@ merge 6 "0.0.10 を出す" "$VERSION" 0.0.10
 run 0 check
 run 0 publish "$SANDBOX/files"
 equal "the changes since 0.0.9" "$(grep '^- ' "$RUNNER_TEMP/notes.md")" "- 0.0.10 を出す (#6)"
+section="Release a version when the workflow fails with 403 or 404"
+GH_FAILS="HTTP 403: Resource not accessible by integration" run 1 publish "$SANDBOX/files"
+says "HTTP 403: Resource not accessible by integration"
+says "::error file=$VERSION::gh could not release dark-factory 0.0.10."
+says "\"$section\" in apps/dark-factory/README.md"
+grep -qxF "### $section" "$ROOT/apps/dark-factory/README.md" || fail "apps/dark-factory/README.md has no section \"$section\", which the error names"
 git tag -d v0.0.9 >/dev/null
 run 0 publish "$SANDBOX/files"
 equal "the changes since 0.0.1" "$(grep '^- ' "$RUNNER_TEMP/notes.md")" "- 0.0.10 を出す (#6)
