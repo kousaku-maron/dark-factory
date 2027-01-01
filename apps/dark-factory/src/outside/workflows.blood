@@ -1,0 +1,122 @@
+/// What GitHub says of the workflow runs on the default branch, and the issue that the owner can have opened about one.
+namespace dark_factory
+
+const RUNS_PER_PAGE: u64 = 100
+const ISSUES_PER_PAGE: u64 = 100
+/// A repository can have thousands of them, and each page takes a second.
+const MOST_ISSUE_PAGES: u64 = 10
+
+pub fn default_branch(repository: Repository) -> Branch needs { std.sys.Process } fails { NoAnswer } {
+    let text = read_gh(["repos/${repository.full_name()}", "--jq", "{name: .default_branch, has_issues}"])?
+    std.json.decode<Branch>(text) catch { bad => fail unreadable("the repository", bad) }
+}
+
+/// Those that are not disabled. GitHub does not list one whose file is gone.
+pub fn workflows(repository: Repository) -> Vec<WorkflowFile> needs { std.sys.Process } fails { NoAnswer } {
+    let jq = ".workflows[] | select(.state == \"active\") | {id, path}"
+    let text = read_gh(["--paginate", "repos/${repository.full_name()}/actions/workflows?per_page=100", "--jq", jq])?
+    lines_of<WorkflowFile>("the workflows", text)?
+}
+
+@derive(std.Json)
+priv struct RunPage {
+    /// Before those of pull requests are left out.
+    count: u64
+    runs: Vec<BranchRun>
+}
+
+/// What the newest runs of the workflow on the branch say. When these are many and none passed, it takes two more calls for the
+/// last ones that failed and that passed, and not one for each page of the runs between.
+pub fn streak_of(repository: Repository, workflow: i64, branch: str) -> Streak needs { std.sys.Process } fails { NoAnswer } {
+    let newest = newest_runs(repository, workflow, branch, "")?
+    let streak = Streak.of(newest.runs)
+    if streak.passed.is_some() || newest.count < RUNS_PER_PAGE { return streak }
+    let failed = newest_runs(repository, workflow, branch, "failure")?
+    let passed = newest_runs(repository, workflow, branch, "success")?
+    Streak.of(with_older(with_older(newest.runs, failed.runs), passed.runs))
+}
+
+priv fn newest_runs(repository: Repository, workflow: i64, branch: str, status: str) -> RunPage needs { std.sys.Process } fails { NoAnswer } {
+    let fields = "{id, sha: .head_sha, status, conclusion, created_at, created_at_seconds: (.created_at | fromdate)}"
+    // A fork can have a branch of the same name, and its pull request then shows here too.
+    let jq = "{count: (.workflow_runs | length), runs: [.workflow_runs[] | select(.event | startswith(\"pull_request\") | not) | $fields]}"
+    let args: Vec<str> = ["repos/${repository.full_name()}/actions/workflows/$workflow/runs", "-f", "branch=$branch", "-F", "per_page=$RUNS_PER_PAGE", "--jq", jq]
+    if !status.is_empty() {
+        args.push("-f")
+        args.push("status=$status")
+    }
+    let text = read_gh(args)?
+    std.json.decode<RunPage>(text) catch { bad => fail unreadable("the runs of the workflow $workflow", bad) }
+}
+
+/// The jobs of the last attempt of the run.
+pub fn jobs_of(repository: Repository, run: i64) -> Vec<RunJob> needs { std.sys.Process } fails { NoAnswer } {
+    let jq = ".jobs[] | {name, conclusion, runner: (.runner_id // 0)}"
+    let text = read_gh(["--paginate", "repos/${repository.full_name()}/actions/runs/$run/jobs?per_page=100", "--jq", jq])?
+    lines_of<RunJob>("the jobs of the run $run", text)?
+}
+
+/// None when GitHub has the run no more.
+pub fn linked_run(repository: Repository, run: i64) -> Vec<LinkedRun> needs { std.sys.Process } fails { NoAnswer } {
+    let jq = "{workflow: .workflow_id, branch: .head_branch, of_pull: (.event | startswith(\"pull_request\")), conclusion}"
+    let output = gh(["api", "--method", "GET", "repos/${repository.full_name()}/actions/runs/$run", "--jq", jq])?
+    if output.status is .Code(0) {
+        let found = std.json.decode<LinkedRun>(output.stdout) catch { bad => fail unreadable("the run $run", bad) }
+        return [found]
+    }
+    if output.stderr.contains("HTTP 404") { return [] }
+    fail NoAnswer { why: "gh: ${first_line(output.stderr)}" }
+}
+
+@derive(std.Json)
+priv struct IssuePage {
+    /// With the pull requests, which GitHub lists here too.
+    count: u64
+    issues: Vec<OpenIssue>
+}
+
+/// Those that changed since then. One that nobody touched tells of nothing that began later. Leaves out what others wrote, because anybody can open an issue in a public repository.
+pub fn open_issues(repository: Repository, since: str) -> Vec<OpenIssue> needs { std.sys.Process } fails { NoAnswer } {
+    let name = repository.full_name()
+    let link = "github\\\\.com/${name.replace(".", "\\\\.")}/actions/runs/([0-9]+)"
+    let runs = "[(.body // \"\") | scan(\"$link\"; \"i\") | .[0] | tonumber] | unique"
+    let writes = "(.author_association == \"OWNER\" or .author_association == \"MEMBER\" or .author_association == \"COLLABORATOR\")"
+    let one = "select(.pull_request == null and (.user.type == \"Bot\" or $writes)) | {is_bot: (.user.type == \"Bot\"), runs: ($runs)}"
+    let issues: Vec<OpenIssue> = []
+    for page in 1..MOST_ISSUE_PAGES + 1 {
+        let path = "repos/$name/issues?state=open&since=$since&sort=updated&per_page=$ISSUES_PER_PAGE&page=$page"
+        let text = read_gh([path, "--jq", "{count: length, issues: [.[] | $one]}"])?
+        let found = std.json.decode<IssuePage>(text) catch { bad => fail unreadable("the open issues", bad) }
+        for i in found.issues { issues.push(i.clone()) }
+        if found.count < ISSUES_PER_PAGE { break }
+    }
+    issues
+}
+
+/// Opens it as the user of `gh` and assigns it to them, because aerosmith takes the issues of `@me` unless it is told otherwise.
+pub fn open_issue(repository: Repository, title: str, body: str) needs { std.sys.Process } fails { NoAnswer, Refused } {
+    let login = read_gh(["user", "--jq", ".login"])?
+    let path = "repos/${repository.full_name()}/issues"
+    change(["api", "--method", "POST", path, "-f", "title=$title", "-f", "body=$body", "-f", "assignees[]=${login.trim()}"])?
+}
+
+priv fn read_gh(args: Vec<str>) -> str needs { std.sys.Process } fails { NoAnswer } {
+    let all: Vec<str> = ["api", "--method", "GET"]
+    for a in args { all.push(a.clone()) }
+    let output = gh(all)?
+    if output.status is .Code(0) { return output.stdout.clone() }
+    fail NoAnswer { why: "gh: ${first_line(output.stderr)}" }
+}
+
+priv fn unreadable(what: str, bad: std.json.Bad) -> NoAnswer { NoAnswer { why: "GitHub's answer about $what: ${bad.format()}" } }
+
+/// `gh --jq` prints one value on each line.
+priv fn lines_of<T: std.Json>(what: str, text: str) -> Vec<T> fails { NoAnswer } {
+    let all: Vec<T> = []
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        let one = std.json.decode<T>(line) catch { bad => fail unreadable(what, bad) }
+        all.push(move one)
+    }
+    all
+}
