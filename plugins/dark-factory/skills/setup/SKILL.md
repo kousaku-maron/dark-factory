@@ -119,7 +119,7 @@ Ask whether to start. Offer to register the server with the service manager, to 
 
 When a step fails and you cannot put it right, run `dark-factory pause <name>`, let [the other boxes](#the-boxes-that-you-paused) run again, wait as long as the README says for going back under "Switch a box over", and only then turn the old Automations you turned off on again. Say what failed.
 
-**On a no**, end the server you started in step 3, let [the other boxes](#the-boxes-that-you-paused) run again, and change nothing else.
+**On a no**, let [the other boxes](#the-boxes-that-you-paused) run again, end the server you started in step 3 if it still runs, and change nothing else.
 
 ### The boxes that you paused
 
