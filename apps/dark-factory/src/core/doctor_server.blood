@@ -16,8 +16,8 @@ pub struct ServerRead {
 
 pub fn ServerRead.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> ServerRead {
     let reading = Reading.of(file, last, known)
-    let repository = if reading.in_force is .Some(right) { right.config.repository.full_name() } else { "" }
-    ServerRead { box_name: file.name.clone(), repository, access: if is_read_as_now(file, last, known) { reading.access } else { .None } }
+    let .Some(right) = reading.in_force else { return ServerRead { box_name: file.name.clone(), repository: "", access: .None } }
+    ServerRead { box_name: file.name.clone(), repository: right.config.repository.full_name(), access: reading.access }
 }
 
 /// What a server that stopped left behind is too old to say anything.

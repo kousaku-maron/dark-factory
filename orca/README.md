@@ -143,7 +143,7 @@ To set up `notion`:
 
    It makes one database for all of them, and none when a config names one already. When it cannot tell whether Notion made the database, it makes no second one, and says what to look for in Notion. When it stops before the config is written, run it again without `--not-in-notion`: it goes on with the database it made. When you deleted that database in Notion, run it with `--not-in-notion`: it makes another one.
 
-To use a database that you have, run `use` with `--database <URL of the database>` in place of `make` and `--page`. It changes nothing in the database. It writes the config when the columns are right, and lists the differences when they are not.
+To use a database that you have, first look at Share on it in Notion: everybody who can see the database can read the reports. Then run `use` with `--database <URL of the database>` in place of `make` and `--page`. It changes nothing in the database. It writes the config when the columns are right, and lists the differences when they are not.
 
 The database has these columns. Their names are Japanese, and [`report_page_text.py`](./lib/report_page_text.py) has each one and the options of the two selects:
 

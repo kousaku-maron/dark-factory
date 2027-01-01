@@ -63,16 +63,16 @@ class Config:
     path: pathlib.Path
     sha: str
     to: str
-    link_name: str
+    link_name: str  # "" when it names no connector
     data_source: str | None  # None when it names no database
 
     @property
     def done(self):
-        return self.to == NOTION and self.data_source is not None
+        return self.to == NOTION and self.data_source is not None and self.link_name != ""
 
     def edited(self, target):
         """The text of the file when it names the target. The automation's own parser has checked it."""
-        link_name = self.link_name if self.data_source else target.link_name
+        link_name = (self.data_source and self.link_name) or target.link_name
         return prepare_edit(str(self.path.parents[3]), {
             "target": {"kind": "automation_settings", "botDir": self.path.parents[2].name, "automation": self.path.stem},
             "expectedSha256": self.sha,
@@ -122,8 +122,8 @@ def _read_config(given, path):
     found = parse({**data, "report_to": NONE if to == NOTION else to}, problems)
     if problems:
         raise Failure("config", f"{given}: {'; '.join(problems)}")
-    named = found.link_name and found.data_source_id not in ("", EXAMPLE_ID)
-    return Config(given, path, sha256_bytes(raw), to, found.link_name, found.data_source_id if named else None)
+    data_source = None if found.data_source_id in ("", EXAMPLE_ID) else found.data_source_id
+    return Config(given, path, sha256_bytes(raw), to, found.link_name, data_source)
 
 
 def _read(path):
@@ -135,7 +135,8 @@ def _read(path):
 
 
 def check_configs(configs, link_name):
-    """Fails when one of them cannot be saved. Returns the database that they name, or None."""
+    """Fails when one of them cannot be saved. Returns the database that they name, or None. Its connector is link_name when
+    none of them names one for it."""
     for config in configs:
         if config.to == GITHUB:
             raise Failure("config", f"{config.given}: report_to is {GITHUB}, and a setting that is there stays. Change it "
@@ -147,7 +148,9 @@ def check_configs(configs, link_name):
     for config in configs:
         if not config.done:
             config.edited(Target(link_name, EXAMPLE_ID))
-    return Target(named[0].link_name, named[0].data_source) if named else None
+    if not named:
+        return None
+    return Target(next((config.link_name for config in named if config.link_name), link_name), named[0].data_source)
 
 
 def show(args):

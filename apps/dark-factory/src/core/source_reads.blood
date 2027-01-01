@@ -4,6 +4,8 @@ namespace dark_factory
 const NS_PER_SECOND: i64 = 1_000_000_000
 /// GitHub gives a login 5,000 points an hour. The other half is for the stations and for what the bots do.
 const MOST_POINTS_PER_HOUR: f64 = 2500.0
+/// The longest wait after a read that failed, when the points allow it.
+const RETRY_SECONDS: i64 = 60
 
 pub enum ReadSubject {
     Repository(Repository)
@@ -75,14 +77,23 @@ pub fn reads_of(kind: SourceKind, boxes: Vec<(str, Config)>) -> Vec<SourceRead> 
     reads
 }
 
-/// The last time that a read was done, also when it failed.
+/// The last time that a read was done.
 pub struct DoneRead {
     pub read: SourceRead
     /// On a clock that nobody sets.
     pub started_ns: i64
     pub points: i64
+    /// Then the next one does not wait for a long interval. Only a read of a repository sets it, because no points slow down
+    /// the reads of Notion.
+    pub failed: bool
     /// What the next one of a repository starts from.
     pub closed: Option<Closed>
+}
+
+/// From its start to that of the next one. `pause` is the fewest that the points allow.
+priv fn DoneRead.seconds_to_next(last: DoneRead, pause: i64) -> i64 {
+    let every = last.read.source.pace.every_seconds
+    std.num.max(if last.failed { std.num.min(every, RETRY_SECONDS) } else { every }, pause)
 }
 
 /// Forgets the reads and the boxes that are gone. A box that comes back counts as new.
@@ -117,7 +128,7 @@ priv fn SourceRead.due_at_ns(read: SourceRead, done: Vec<DoneRead>, pause: i64) 
     for last in done {
         if !last.read.is_same(read) { continue }
         let has_new_box = read.boxes.any { box => !last.read.boxes.contains(box) }
-        let seconds = if has_new_box { pause } else { std.num.max(read.source.pace.every_seconds, pause) }
+        let seconds = if has_new_box { pause } else { last.seconds_to_next(pause) }
         return last.started_ns + seconds * NS_PER_SECOND
     }
     // The start of the clock, so that one that was never done goes before all others.
@@ -133,6 +144,6 @@ priv fn shortest_pause(done: Vec<DoneRead>) -> i64 {
 
 priv fn points_per_hour(done: Vec<DoneRead>, pause: i64) -> f64 {
     let sum = 0.0f64
-    for last in done { sum += last.points.to_f64() * 3600.0 / std.num.max(last.read.source.pace.every_seconds, pause).to_f64() }
+    for last in done { sum += last.points.to_f64() * 3600.0 / last.seconds_to_next(pause).to_f64() }
     sum
 }

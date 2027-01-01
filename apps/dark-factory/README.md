@@ -123,7 +123,7 @@ With systemd:
 | `pause <name>` | Stops that. Jobs that a bot already has go on |
 | `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). It also asks you about [what is stuck](#what-no-station-goes-on-with) and about [CI that stays red](#ci-that-stays-red-on-the-default-branch), and does what you answer. With `--peek` it only looks and changes nothing |
 | `job report <job> <state> --run <run>` | For the bot, not for you: records how a job goes. The state is `started`, `working`, `asking`, `done`, or `failed`. `<run>` stands for the one time that the job was handed out, so a late report about an earlier time is refused. `asking` also needs `--item` and `--inputs`, `done` needs `--inputs`, and `failed` needs `--why`. `job next` gives no bot a run yet, so for now every report is refused |
-| `job show <job>` | For you: prints as JSON what is recorded about a job in all boxes: how it went, and what the bot asked you about it. It changes nothing |
+| `job show <job>` | For you: prints as JSON what is recorded about a job in all boxes: how it went, and what the bot asked you about it. It changes nothing. `job next` does not write this record yet, so for now no job is found. To see the jobs that are going on, use `status` |
 | `serve` | Runs the server in this terminal. Ctrl+C stops it. It does not start when another one runs already |
 | `serve --supervise` | The same for systemd and the like: starts the server again when it dies, and changes to the new version after an update |
 | `update [version]` | Changes to the newest version, or to the one you name |
@@ -211,7 +211,8 @@ A mistake in this file stops no box either: each goes on with the last right sou
 The server reads GitHub through the sources of the kind `github`, to see whether it can read the repository and for [`outside/github.json`](#what-is-on-the-pc) of each box:
 
 - Boxes with the same source and the same repository share one read.
-- All reads together take at most 2,500 points an hour, half of what GitHub gives a login. When your `every` would take more, the server waits longer.
+- After a read that failed, the server reads again after about a minute, or after `every` when that is shorter, until one works.
+- All reads together take at most 2,500 points an hour, half of what GitHub gives a login. When your `every` or the reads after a failure would take more, the server waits longer.
 - When a read takes longer than `timeout`, what was read before stays, and `status` tells you to write a longer one. A large repository can need more than `3m`.
 - The server asks `gh` for the token of the account at each read, and writes it nowhere.
 
@@ -426,7 +427,7 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
 ./apps/dark-factory/tests/test-doctor.sh         # doctor, with one thing after the other wrong
-./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes two minutes
+./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes three minutes
 ./apps/dark-factory/tests/test-notion-read.sh    # what the server reads of Notion for the stations. Takes five minutes
 ```
 

@@ -30,8 +30,10 @@ priv fn reads_of_tickets(boxes: Vec<(str, str)>) -> Vec<SourceRead> fails { Mist
 priv const ROWS: str = "{source: team, database: d1, mapping: {title: Name, status: Status}}"
 
 priv fn done_at(read: SourceRead, seconds: i64, points: i64) -> DoneRead {
-    DoneRead { read: read.clone(), started_ns: seconds * SECOND, points, closed: .None }
+    DoneRead { read: read.clone(), started_ns: seconds * SECOND, points, failed: false, closed: .None }
 }
+
+priv fn failed_at(read: SourceRead, seconds: i64, points: i64) -> DoneRead { DoneRead { failed: true, ..done_at(read, seconds, points) } }
 
 /// The first box of the read that is due first, and in how many seconds.
 priv fn next_of(reads: Vec<SourceRead>, done: Vec<DoneRead>, at_seconds: i64) -> (str, i64) {
@@ -55,6 +57,16 @@ test "each is read at its own interval, and one that was never read before all o
     let (name, wait) = next_of([often, seldom, new], done, 5000)
     assert name == "new" && wait <= 0
     assert next_of([], done, 5000) == ("none", 0)
+}
+
+test "one that failed is read again after a minute, or after its interval when that is shorter, until it works" {
+    let (daily, often) = (read_every("daily", 24 * 3600), read_every("often", 20))
+    assert next_of([daily.clone()], [failed_at(daily, 1000, 5)], 1010) == ("daily", 50)
+    assert next_of([daily.clone()], [failed_at(daily, 1060, 5)], 1060) == ("daily", 60)
+    assert next_of([daily.clone()], [done_at(daily, 1120, 5)], 1120) == ("daily", 24 * 3600)
+    assert next_of([often.clone()], [failed_at(often, 1000, 5)], 1010) == ("often", 10)
+    // 500 points each minute would be too much, and five times an hour is what stays within it.
+    assert next_of([daily.clone()], [failed_at(daily, 1000, 500)], 1000) == ("daily", 720)
 }
 
 test "a box that is added later or comes back does not wait for a long interval" {
@@ -109,7 +121,8 @@ test "the pages of a database outlive a longer timeout, and not the last box tha
 }
 
 /// The points of an hour of reads that each take a second for 10 points: those of the first read of each, and those of all others.
-priv fn points_in_an_hour(reads: Vec<(SourceRead, i64)>) -> (i64, i64) {
+/// Either all of them fail or none does.
+priv fn points_in_an_hour(reads: Vec<(SourceRead, i64)>, failed: bool) -> (i64, i64) {
     let all = [read.clone() for (read, _) in reads]
     let done: Vec<DoneRead> = []
     let (first, others) = (0i64, 0i64)
@@ -122,7 +135,7 @@ priv fn points_in_an_hour(reads: Vec<(SourceRead, i64)>) -> (i64, i64) {
         for (read, costs) in reads { if read.is_same(next.read) { points = costs } }
         if [d.points for d in done if d.read.is_same(next.read)].is_empty() { first += points } else { others += points }
         done.retain { d => !d.read.is_same(next.read) }
-        done.push(DoneRead { started_ns: now_ns, ..done_at(next.read, 0, points) })
+        done.push(DoneRead { started_ns: now_ns, failed, ..done_at(next.read, 0, points) })
         now_ns += points * SECOND / 10
     }
     (first, others)
@@ -136,14 +149,19 @@ test "the reads of an hour take at most half of its points, besides the first of
         [(read_every("a", 60), 2400), (read_every("b", 60), 1)],
     ]
     for reads in cases {
-        let (first, others) = points_in_an_hour(reads)
-        std.test.assert_msg(others <= 2500, "$others points")
         let once = 0i64
         for (_, costs) in reads { once += costs }
-        assert first == once
+        for failed in [false, true] {
+            let (first, others) = points_in_an_hour(reads, failed)
+            std.test.assert_msg(others <= 2500, "$others points, failed: $failed")
+            assert first == once
+        }
     }
     // A short interval uses nearly all of them, and a cheap read is not slowed down.
-    let (_, used) = points_in_an_hour([(read_every("a", 1), 5)])
+    let (_, used) = points_in_an_hour([(read_every("a", 1), 5)], false)
     std.test.assert_msg(used > 2200, "$used points")
-    assert points_in_an_hour([(read_every("a", 60), 5)]) == (5, 59 * 5)
+    assert points_in_an_hour([(read_every("a", 60), 5)], false) == (5, 59 * 5)
+    // One that fails for the whole hour is tried each minute, or as often as the points allow.
+    assert points_in_an_hour([(read_every("a", 24 * 3600), 5)], true) == (5, 59 * 5)
+    assert points_in_an_hour([(read_every("a", 24 * 3600), 500)], true) == (500, 4 * 500)
 }

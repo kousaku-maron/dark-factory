@@ -47,16 +47,17 @@ priv fn read_one(home: Home, read: SourceRead, environment: Vec<str>, mut done: 
     let (started_ns, points) = (std.sys.Clock.now().to_i64(), 0i64)
     let closed: Option<Closed> = .None
     for last in done { if last.read.is_same(read) { closed = last.closed.clone() } }
+    let failed = false
     match read.subject {
-        .Repository(repository) => points = read_github(home, read, repository, environment, mut closed),
+        .Repository(repository) => points = read_github(home, read, repository, environment, mut closed, mut failed),
         .Rows(of) => read_tickets(home, read, of, mut kept),
     }
     done.retain { last => !last.read.is_same(read) }
-    done.push(DoneRead { read: read.clone(), started_ns, points, closed })
+    done.push(DoneRead { read: read.clone(), started_ns, points, failed, closed })
 }
 
 /// Gives the points that it cost. `closed` is what it starts from, and then what the next one does.
-priv fn read_github(home: Home, read: SourceRead, repository: Repository, environment: Vec<str>, mut closed: Option<Closed>) -> i64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn read_github(home: Home, read: SourceRead, repository: Repository, environment: Vec<str>, mut closed: Option<Closed>, mut failed: bool) -> i64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let reader = Reader.start(read.source, repository, environment)
     try {
         let (file, found) = reader.read(closed)?
@@ -64,6 +65,7 @@ priv fn read_github(home: Home, read: SourceRead, repository: Repository, enviro
         for name in read.box_names() { home.write_github(name, file) catch { std.sys.IoError { kind, path } => not_written(.Github, name, path, kind) } }
     } catch {
         NotRead { why, fix } => {
+            failed = true
             let failure = NotRead { why, fix }
             not_read(.Github, read.box_names(), failure)
             let now = seconds_of(std.sys.Clock.wall())
