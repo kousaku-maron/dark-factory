@@ -109,7 +109,7 @@ The table shows which functions in `apps/dark-factory/src/` stand for which acti
 | `HandOut` | `Work.standing` and `Work.hand_out` in `core/work.blood`, and `new_run` in `outside/work_files.blood`. Only tests call them. `job_next` in `commands/job.blood` still works with `handed.json` (`settle` in `core/handed.blood`) and not with `work.json`. `Work.hand_out` does not look for another job on the pull request. For the jobs of today, `Pass.pr_obstacle` in `core/plan.blood` does |
 | `LostDead`, `LostAlive` | `JobRun.state_at` in `core/work.blood`, and only for a run that did not start in 15 minutes |
 | `Close` | None. A question in `work.json` cannot say that its item is closed, so `Work.standing` keeps the inputs of a closed question back, as the config `ClosedStaysAsked` does. This has to change before `job next` uses `Work.hand_out` |
-| `ScanWrites`, `ScanSaved`, `ScanDies`, `More`, `TellOwner`, and the answer of the owner | None |
+| `ScanWrites`, `ScanSaved`, `ScanDies`, `CloseItem`, `DropRecord`, `More`, `TellOwner`, and the answer of the owner | None |
 
 The other lines of `sync.txt` are the files that hold this code. When one of them changes, the weekly check ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)) opens an issue. A change to any other file opens none, so `sync.txt` names no folder: most files in those folders have nothing to do with the jobs, such as the watch over CI.
 

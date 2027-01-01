@@ -1,4 +1,4 @@
-c5df2f143a4d4866baf5e2423ff78f2105ba39d0
+7e630c3f26766cd508287c37f1de5246a075651d
 apps/dark-factory/src/core/handed.blood
 apps/dark-factory/src/core/plan.blood
 apps/dark-factory/src/core/report.blood
