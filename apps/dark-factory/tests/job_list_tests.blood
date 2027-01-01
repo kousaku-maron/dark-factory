@@ -4,9 +4,9 @@ const EACH: str = "repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: ,
 
 priv fn list_text(box: BoxView, handed: Vec<Handed>) -> str {
     let file = ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(EACH) }
-    let state = State { ran_at_seconds: AT_NOON, factories: [] }
+    let state = State { version: "12", ran_at_seconds: AT_NOON, factories: [] }
     let seen = Seen { boxes: [box.clone()], handed: handed.clone(), turn: Turn.empty(), machine: roomy(7.0) }
-    let text = status_text([file], .Some(state), seen, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory", "dark-factory")
+    let text = status_text([file], Server { runs: true, last: .Some(state), gave_up: .None, installed: .None }, seen, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory")
     let blocks = text.split("  moody-blues    bot:abc\n")
     blocks[1].clone()
 }

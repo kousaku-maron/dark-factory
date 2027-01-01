@@ -12,7 +12,7 @@ pub fn scan(bots: str, ask: Ask) -> Answer needs { std.sys.Fs, std.sys.Process, 
     let args: Vec<str> = if ask.look { ["scan", "--look"] } else { ["scan"] }
     let found: Result<Scan, Failure> = try {
         let output = run_station(bots, assignment.station, assignment.bot.id, args, assignment.pace.timeout_seconds)?
-        .Ok(Scan.parse(output) catch { BadValue { why } => fail Failure { why, fix: "run setup.sh of a newer clone, and update the bot ${assignment.bot.id}" } })
+        .Ok(Scan.parse(output) catch { BadValue { why } => fail Failure { why, fix: "run `dark-factory update`, and update the bot ${assignment.bot.id}" } })
     } catch {
         failure => .Err(with_longer_timeout(failure, assignment.station))
     }

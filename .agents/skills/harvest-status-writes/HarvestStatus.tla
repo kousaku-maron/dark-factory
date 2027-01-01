@@ -42,7 +42,8 @@
 (*   CommitObserved detection.save: then observed.json (next_statuses; a   *)
 (*                  write's record is at the time apply_fixes saw it end)  *)
 (*   Crash          the run dies before a step in CrashAt (300 s timeout), *)
-(*                  or gives up there because it cannot get state.lock     *)
+(*                  or gives up there because it cannot get state.lock, or *)
+(*                  because a read fails (reading.Stop)                    *)
 (*   PersonSetsStatus, PersonEditsProperty   a person edits the ticket;    *)
 (*                  a person in Ignored is one ignored_setters names. A    *)
 (*                  hook's skill edits the ticket as the owner through an  *)
@@ -216,8 +217,8 @@ GitHubMoves ==
                    ver, setter, ackVer, ackStatus, harvestVer, askVer, ansVer, toldKey, ansLatest,
                    overwroteFresh, staleAnswer, doubleWrite, selfAsPerson, wrongPerson, silencedOther, setBy, notices>>
 
-\* ledger.answer_fix refuses a key that seen.json does not mark asked (precheck
-\* marks a drift's fix context asked when its ask event goes out; a drift
+\* ledger.answer_fix refuses a key that seen.json does not mark asked
+\* (detection.detect marks a drift's fix asked when its ask event goes out; a drift
 \* recorded under action ignore has no such mark) or no longer holds, and
 \* records the occurrence of that drift
 OwnerAnswers(k, a) ==
@@ -497,7 +498,10 @@ DropGone(i) ==
                    crashes, statusEdits, propEdits, setBy, ghosts>>
 
 \* pending.json also tells after_write about the run's own write, and only when
-\* set_status said it landed: a write a dead run left is never told (settle)
+\* set_status said it landed: a write a dead run left is never told (settle).
+\* In `jobs.py scan`, untold.json loses the events of a drift the run found
+\* gone (jobs.still_true): the drift is out of seen.json by then, so it is new when
+\* it comes back.
 CommitPending(i) ==
     /\ pc[i] = "commitPending"
     /\ pc' = [pc EXCEPT ![i] = "commitSeen"]

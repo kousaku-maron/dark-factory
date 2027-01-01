@@ -6,38 +6,46 @@
 
 **新しい箱は、止まった状態で始まります。** その間は、今ある仕事と、自分ならどの順に始めるかを見せるだけです。[切り替える](#箱を切り替える)までは、[Automation](../../orca/README.ja.md) がこれまでどおり動きます。[sticky-fingers](../../orca/automations/sticky-fingers/README.ja.md) は自分では動かないので、止まっていない箱の中でだけ働きます。
 
-## 入れ方
+## インストール
 
 次の物が要ります。
 
-- systemd が動く Linux か WSL2。WSL2 では、`/etc/wsl.conf` の `[boot]` に `systemd=true` を書きます。macOS ではまだ動きません。
-- `gh auth login` でログインした [`gh`](https://cli.github.com/)。シェルの `GH_TOKEN` だけのログインは、サーバーに届きません。
-- [`package.blood`](./package.blood) に書いた版の [Blood](https://github.com/anomalyco/blood) が `~/.blood/toolchains/v<版>/` にあることと、Clang 16 以上。
+- x86-64 の Linux か WSL2 で、glibc 2.34 以上の物。Ubuntu 22.04 や Debian 12 以降が当てはまります。macOS ではまだ動きません。
+- `gh auth login` でログインした [`gh`](https://cli.github.com/)。
+- `python3`、`git`、`orca`。[Automation](../../orca/README.ja.md) にも要る物です。
 
-1. このリポジトリのクローンで、コマンドを組み立ててサーバーを起動します。
+1. コマンドを入れます。
 
    ```bash
-   ./apps/dark-factory/setup.sh
+   curl -fsSL https://github.com/kousaku-maron/dark-factory/releases/latest/download/install.sh | sh
    ```
 
-   最初の組み立てでは、Blood の `yaml` の部品を GitHub から取ります。版は `package.lock` で固定しています。
+   コマンドを置くだけです。サーバーは動かさず、自動起動も登録しません。何度実行してもかまいません。`~/.local/bin` が `PATH` に入っていなければ、足す1行を表示します。版を選ぶときは、行の最後を `| sh -s 0.0.1` にします。
 
 2. リポジトリを、担当の Bot と一緒に登録します。ID は、`bot:` の後ろに `~/.orca/bots/<名前>/bot.json` の `id` を続けた物です。
 
    ```bash
-   ~/.dark-factory/bin/dark-factory factory add OWNER/my-app --bot bot:abc
+   dark-factory factory add OWNER/my-app --bot bot:abc
    ```
 
-3. 1分たったら様子を見ます。
+3. サーバーを動かします。Ctrl+C を押すまで、この端末で動き続けます。
 
    ```bash
-   ~/.dark-factory/bin/dark-factory status
+   dark-factory serve
    ```
+
+4. 別の端末で様子を見ます。
+
+   ```bash
+   dark-factory status
+   ```
+
+PC と一緒に起動したいときは、[systemd に登録します](#pc-と一緒にサーバーを起動する)。
 
 持ち場を足すときに名前を書き間違えると、次のように出ます。ここではパスを短くしています。
 
 ```text
-Server: last ran at 2026-12-31 19:37:32, 3 s ago
+Server: version 0.0.1, last ran at 2026-12-31 19:37:32, 3 s ago
 
 my-app
   repository     OWNER/my-app (can be read)
@@ -51,7 +59,58 @@ Problems:
   Fix: write it right and save the file. Until then the server goes on with the last right config.
 ```
 
-更新を取り込んだ後や、何かが欠けたときは、`setup.sh` をもう一度実行します。全部を元の形にそろえて、サーバーを起動し直します。先に箱を止める必要はありません。箱は動いていたか止まっていたかのまま残り、Bot がもう受け取った仕事も続きます。その後、新しいサーバーが動いていることを確かめます。`setup.sh` がエラーなしで終わったら、その時刻を `date` などで秒まで控えます。2分待ってから `status` を見て、サーバーが最後に動いた時刻が、控えた時刻より後になっていることを確かめます。後になっていなければ、新しいサーバーは動いていません。理由は `journalctl --user -u dark-factory` で分かります。
+## 更新
+
+```bash
+dark-factory update
+```
+
+[GitHub Releases](https://github.com/kousaku-maron/dark-factory/releases) の最新版に入れ替えます。新しい版で困ったら、`dark-factory update 0.0.1` のように前の版の番号を付けて戻します。古い版は PC に残さないので、そのつど取得します。**0.0.x の間は、どの版でも、箱の設定を含めて、前の版と互換のない変更が入ることがあります。**
+
+先に箱を止める必要はありません。箱は動いていたか止まっていたかのまま残り、Bot がもう受け取った仕事も続きます。`serve --supervise` のサーバーは、自分で新しい版に替わり、`status` にその版が出ます。手で動かしているサーバーは古い版のまま動き続けるので、起動し直すように `update` が案内します。
+
+**うまくいかないときは、今の版のまま動き続け**、`update` が理由を出します。取得の失敗、チェックサムの違い、新しい版がこの PC で動かない、新しい版で箱の設定を読めない、の4つです。最後の1つは、`config.yaml` に間違いがある間も起きます。先にそれを直してください。
+
+## PC と一緒にサーバーを起動する
+
+`serve --supervise` は、systemd などから動かすときに使います。サーバーが落ちたら起動し直し、続けて落ちるときは、待つ時間を延ばします。15分の間に6回落ちたら、あきらめて終わります。理由は `status` に出ます。
+
+systemd では、次のようにします。
+
+1. WSL2 では、`/etc/wsl.conf` の `[boot]` に `systemd=true` を書き、Windows で `wsl --shutdown` を実行します。
+
+2. サービスの設定を書きます。`gh`、`git`、`python3`、`orca` が動く端末で実行してください。サーバーは、その端末の `PATH` からこの4つを探します。
+
+   ```bash
+   mkdir -p ~/.config/systemd/user
+   cat > ~/.config/systemd/user/dark-factory.service <<UNIT
+   [Unit]
+   Description=dark-factory
+
+   [Service]
+   ExecStart=%h/.dark-factory/bin/dark-factory serve --supervise
+   Environment="PATH=$PATH"
+   Restart=on-failure
+
+   [Install]
+   WantedBy=default.target
+   UNIT
+   ```
+
+3. 起動して、次からも自動で起動するようにします。最後の行は、ログインする前に起動するための物です。
+
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user enable --now dark-factory
+   loginctl enable-linger
+   ```
+
+- 後でこの4つのどれかを別の場所に入れ直したら、2 と 3 をもう一度行い、`systemctl --user restart dark-factory` を実行します。
+- `loginctl` が断られたら、`sudo loginctl enable-linger "$USER"` を実行します。
+- シェルの `GH_TOKEN` だけの `gh` のログインは、このサーバーに届きません。
+- 記録は `journalctl --user -u dark-factory` で見られます。
+- サーバーがあきらめた後は、`systemctl --user restart dark-factory` で起動します。
+- WSL2 では Linux と一緒に起動します。ただし Windows は、何かが使うまで Linux を起動しません。
 
 ## コマンド
 
@@ -59,14 +118,17 @@ Problems:
 |---|---|
 | `factory add <OWNER/REPO> --bot <ID>` | リポジトリの名前で箱を作り、5つの持ち場を全部入れる。今ある箱は上書きしない |
 | `factory remove <名前>` | 箱のフォルダを、設定ごと消す |
-| `status [名前]` | サーバーが最後に動いた時刻、箱ごとの担当の Bot、リポジトリを読めたか、箱の仕事、問題と直し方を出す |
+| `status [名前]` | サーバーの版と最後に動いた時刻、箱ごとの担当の Bot、リポジトリを読めたか、箱の仕事、問題と直し方を出す |
 | `resume <名前>` | 箱が仕事を渡すようにする |
 | `pause <名前>` | 仕事を渡すのをやめる。Bot がもう受け取った仕事は続く |
 | `job next --bot <ID>` | 人ではなく Bot が使う。その Bot の箱で今始めてよい仕事を1回ずつ渡し、実行するスキルを出す。持ち場が[時間内に答えなかった](#聞く間隔と待つ長さ)ことも、Bot に1回だけ伝える。[止まっている物](#どの持ち場も進めていない物)と[落ちたままの CI](#デフォルトブランチで落ちたままの-ci)のことをあなたに聞き、答えのとおりに動かす。`--peek` を付けると、見るだけで何も変えない |
-| `setup` | 動いているプログラム自身を入れ、サービスを登録して起動する。`setup.sh` は、組み立ててからこれを呼ぶ |
-| `serve` | サーバー。systemd が動かすので、人は打たない |
+| `serve` | サーバーをこの端末で動かす。Ctrl+C で止まる。もう動いているときは、2つ目を始めない |
+| `serve --supervise` | systemd などから動かすときに使う。落ちたら起動し直し、更新の後は新しい版に替わる |
+| `update [版]` | 最新版か、番号を付けた版に入れ替える |
+| `version` | 入っている版を出す |
+| `check` | 読めない箱の設定を出す。`update` は、入れ替える前に新しい版でこれを確かめる |
 
-終了コードは、できたら 0、できなかったら 1、使い方が違えば 2 です。`job next` は、今 Bot がすることがないときも 1 で終わります。そのため、`job next --peek` を Automation の事前チェックに使えます。
+終了コードは、できたら 0、できなかったら 1、使い方が違えば 2 です。`job next` は、今 Bot がすることがないときも 1 で終わります。そのため、`job next --peek` を Automation の事前チェックに使えます。`serve` は、もうサーバーが動いているときは 3 で終わります。
 
 ## 箱の設定
 
@@ -138,7 +200,7 @@ Problems:
 
 ### 聞く間隔と待つ長さ
 
-サーバーは持ち場に並行して聞き、答えをすぐに保存します。遅い持ち場があっても、ほかの持ち場は待たされません。同じ Bot の同じ持ち場には、前に聞いた分が終わるまで、次を聞きません。同じ Bot の同じ持ち場を使う箱が複数あるときは、その中で一番短い `every` と一番長い `timeout` を使います。起動した直後は、全部の持ち場に聞きます。`timeout` を延ばした持ち場にも、`every` を待たずに数秒以内に聞きます。前に聞いた分が残っていれば、それが終わってから聞きます。
+サーバーは持ち場に並行して聞き、答えをすぐに保存します。遅い持ち場があっても、ほかの持ち場は待たされません。同じ Bot の同じ持ち場には、前に聞いた分が終わるまで、次を聞きません。ただし、その間にサーバー自身が起動し直したときは別です。前に聞いた分がまだ動いている間は、次の答えが遅れることがあります。同じ Bot の同じ持ち場を使う箱が複数あるときは、その中で一番短い `every` と一番長い `timeout` を使います。起動した直後は、全部の持ち場に聞きます。`timeout` を延ばした持ち場にも、`every` を待たずに数秒以内に聞きます。前に聞いた分が残っていれば、それが終わってから聞きます。
 
 **持ち場が `timeout` までに答えないと、Orca のアイテムが Needs you になり、すすめる長めの `timeout` が出ます。** アイテムを書くのは担当の Bot です。`job next` が、始めてよい仕事がないときも、Bot にこの知らせを渡します。同じ `timeout` での時間切れは、1回だけ知らせます。もう一度知らせるのは、変えた後の `timeout` でも足りないときと、時間切れのない日が1日続いた後にまた起きたときです。止まっている箱は知らせません。`status` には、どの場合も問題として出ます。Bot が知らせを受け取る前に `timeout` を延ばせば、延ばす前の時間切れは知らせません。
 
@@ -211,7 +273,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 1. しばらく `status` を見ます。箱は止まっているので、出てくる順番は「自分ならこうする」という予定だけです。
 2. 同じ仕事が二重に始まらないように、持ち場の Automation を無効にします。
 3. 箱の Bot ごとに、仕事を取りに行く Automation を1つ作ります。事前チェックは `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek` です。起きた agent は、`--peek` なしの同じコマンドを実行し、出てきた内容に従います。
-4. `~/.dark-factory/bin/dark-factory resume <名前>` を実行します。
+4. `dark-factory resume <名前>` を実行します。
 
 元に戻すときは、`pause <名前>` を実行し、持ち場の一番長い `timeout` だけ待ってから（設定していなければ5分）、Automation を有効に戻します。止める前に始まった持ち場の読み取りが、終わるまで記録を書くことがあるからです。
 
@@ -219,9 +281,11 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 
 | パス | 書く人 |
 |---|---|
-| `~/.dark-factory/bin/dark-factory` | `setup` |
+| `~/.dark-factory/versions/<版>/` | `install.sh` と `update`。入れた版の物が全部入る。前の版は消す |
+| `~/.dark-factory/bin/dark-factory` | `install.sh` と `update`。その版のコマンドへのリンク |
+| `~/.local/bin/dark-factory` | `install.sh` と `update`。1つ上のリンクへのリンク |
 | `~/.dark-factory/factories/<名前>/config.yaml` | あなた |
-| `~/.dark-factory/state.json` | サーバー。最後に動いた時刻、箱ごとの直前の正しい設定、リポジトリを読めたかを、1つ答えが来るたびに書く |
+| `~/.dark-factory/state.json` | サーバー。版、最後に動いた時刻、箱ごとの直前の正しい設定、リポジトリを読めたかを、1つ答えが来るたびに書く |
 | `~/.dark-factory/factories/<名前>/jobs.json` | サーバー。持ち場が答えるか、答えずに終わるたびに、その内容を書く。`job next` は、遅い持ち場を Bot に伝えたことを書く |
 | `~/.dark-factory/factories/<名前>/stuck.json` | サーバー。[どの持ち場も進めていない物](#どの持ち場も進めていない物)と、その長さ、あなたが答えたアイテム |
 | `~/.dark-factory/factories/<名前>/main_ci.json` | サーバー。[落ちたままの CI](#デフォルトブランチで落ちたままの-ci) について、同じ内容 |
@@ -230,25 +294,36 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 | `~/.dark-factory/factories/<名前>/log.jsonl` | `job next` とサーバー。渡した仕事と理由 |
 | `~/.dark-factory/handed.json` | `job next` とサーバー。渡した仕事のうち、持ち場の答えにまだ表れていない物 |
 | `/tmp/dark-factory-gate-<ユーザー ID>/worker-turn` | worker の列。`machine_gate.py` も使う |
-| `~/.config/systemd/user/dark-factory.service` | `setup` |
+| `~/.dark-factory/server.json`、`gave-up.json`、ロックのファイル | サーバー。どのサーバーが動いているかと、`serve --supervise` があきらめた理由 |
+| `~/.config/systemd/user/dark-factory.service` | あなた。自動で起動したいときだけ |
 
-- サーバーがメモリに置くのは、どの持ち場にいつ聞いたかだけで、起動したら全部に聞き直します。いつ止めてもかまいません。落ちたら systemd が起動し直します。
+- サーバーがメモリに置くのは、どの持ち場にいつ聞いたかだけで、起動したら全部に聞き直します。いつ止めてもかまいません。
 - 通信のポートは開きません。サーバーは、GitHub を `gh` で、アイテムを `orca` で読むだけです。PR や issue を閉じる、issue を立てる、CI を流し直すのは `job next` で、あなたが[止まっている物](#どの持ち場も進めていない物)か[落ちたままの CI](#デフォルトブランチで落ちたままの-ci) の質問でそう選んだときだけです。Bot のホームに書くのは、持ち場の `jobs.py` だけです。
-- `python3`、`gh`、`git`、`orca` は、`setup` を実行したときの `PATH` から探します。
-- `setup` は、あなたのユーザーの [linger](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) を有効にします。サーバーは、ログインを待たずに PC と一緒に起動します。WSL2 では Linux と一緒に起動しますが、Windows は、何かが使うまで Linux を起動しません。
-- 記録は `journalctl --user -u dark-factory` で見られます。
 
-全部を消すときは、`systemctl --user disable --now dark-factory` を実行してから、`~/.config/systemd/user/dark-factory.service` と `~/.dark-factory` を消します。全部の箱の設定も消えます。
+全部を消すときは、サーバーを止めます。systemd に登録していたら、`systemctl --user disable --now dark-factory` を実行して `~/.config/systemd/user/dark-factory.service` を消します。最後に `~/.local/bin/dark-factory` と `~/.dark-factory` を消します。全部の箱の設定も消えます。
 
 ## 開発
 
-コードは [Blood](https://github.com/anomalyco/blood) で書いています。`src/core/` は判断だけで、ファイル、コマンド、時計に触りません。`src/outside/` はファイル、Bot のホーム、`gh`、`orca`、systemd とやりとりし、`src/commands/` にコマンドがあります。
+コードは [Blood](https://github.com/anomalyco/blood) で書いています。`src/core/` は判断だけで、ファイル、コマンド、時計に触りません。`src/outside/` はファイル、Bot のホーム、`gh`、`orca` とやりとりし、`src/commands/` にコマンドがあります。
+
+[`package.blood`](./package.blood) に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、Clang 16 以上が要ります。最初の組み立てでは、Blood の `yaml` の部品を GitHub から取ります。版は `package.lock` で固定しています。
 
 ```bash
-./apps/dark-factory/tests/test-dark-factory.sh
-./apps/dark-factory/tests/test-stuck.sh   # 止まった物と落ちたままの CI を見つけ、聞き、答えのとおりに動かす
+./apps/dark-factory/setup.sh                     # このクローンを組み立て、1つの版として入れる
+./apps/dark-factory/tests/test-install.sh        # install.sh を、プログラムの代役で確かめる
+./apps/dark-factory/tests/test-server.sh         # serve、serve --supervise、update
+./apps/dark-factory/tests/test-dark-factory.sh   # 箱、持ち場、仕事
+./apps/dark-factory/tests/test-stuck.sh          # 止まった物と落ちたままの CI を見つけ、聞き、答えのとおりに動かす
 ```
 
-テストは一時的なホームと、`gh`、`orca`、systemd、持ち場の代役を使います。`test-stuck.sh` には `jq` も要ります。CI のように Blood がない所では、できる分だけ確かめ、`SKIPPED` と出して通ります。
+`setup.sh` は、開発中に手元で試すためだけの物です。`install.sh` と同じ場所にコマンドを置き、版は `0.0.1-dev+1a2b3c4` のようにコミットを示します。`dark-factory update` で、公開されている最新版に戻ります。
 
-`DARK_FACTORY_HOME` で `~/.dark-factory` の代わりのフォルダを、`DARK_FACTORY_SERVICE` で `dark-factory` の代わりのサービス名を指定できます。本物のサーバーが動いている PC で変更を試すときは、両方を指定します。`setup` は2つ目のサービスを登録するので、終わったら消してください。
+テストは一時的なホームと、`gh`、`orca`、持ち場の代役を使います。`test-stuck.sh` には `jq` も要ります。どの PR でも流れるテストのように Blood がない所では、できる分だけ確かめ、`SKIPPED` と出して通ります。PR がこのフォルダを変えるときは、[`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) が Blood を入れて同じテストを流します。
+
+`DARK_FACTORY_HOME` で、`~/.dark-factory` の代わりのフォルダを指定できます。本物のサーバーが動いている PC で変更を試すときに使います。このとき `install.sh` は `~/.local/bin` にリンクを作りません。`DARK_FACTORY_RELEASES` で、`install.sh` と `update` が GitHub Releases の代わりに見る場所を指定できます。`file:///tmp/releases` のように書き、中は同じ `latest/download/` と `download/v<版>/` にします。
+
+### リリース
+
+版を書く場所は、ファイル [`VERSION`](./VERSION) だけです。当面は、リリースのたびに最後の数字だけを1つ上げます。
+
+`main` にある物をリリースするときは、`VERSION` の番号を上げる PR をマージします。workflow が [`build.sh`](./build.sh) で組み立て、`v0.0.2` のようなタグと Release を作り、前の版から入った PR の一覧を載せます。ほかの変更ではリリースしません。番号を下げる PR は CI で落ちます。もうリリースした番号は上書きせず、workflow が失敗します。
