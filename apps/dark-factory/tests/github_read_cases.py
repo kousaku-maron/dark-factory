@@ -77,11 +77,11 @@ class Reading(unittest.TestCase):
         self.write_world([], [])
         self.run_it("factory", "add", "OWNER/my-app", "--bot", "bot:abc")
 
-    def write_world(self, pulls, issues, checks=None, fails=(), most_given=10000):
+    def write_world(self, pulls, issues, checks=None, fails=(), most_given=10000, hooks=()):
         heads = {p["headRefOid"]: {"__typename": "Commit", "oid": p["headRefOid"], "statusCheckRollup":
                                    {"contexts": checks[p["number"]]} if p["number"] in (checks or {}) else None} for p in pulls}
         things = [*pulls, *issues, *(t for p in pulls for t in p["reviewThreads"])]
-        world = {"calls": [], "hooks": [], "gh_fails": list(fails), "most_given": most_given, "by_id": {**heads, **{t["id"]: t for t in things}}, "github": {
+        world = {"calls": [], "hooks": list(hooks), "gh_fails": list(fails), "most_given": most_given, "by_id": {**heads, **{t["id"]: t for t in things}}, "github": {
             "rateLimit": {"cost": 1}, "viewer": {"login": "owner"}, "repository": {
                 "defaultBranchRef": {"name": "main"}, "visibility": "PRIVATE", "pullRequests": pulls, "issues": issues}}}
         if not os.path.exists(self.world_path):
@@ -253,3 +253,27 @@ class Reading(unittest.TestCase):
         self.assertEqual([p["state"] for p in file["pulls"]], ["MERGED"] * 69)
         self.assertEqual(file["issues"][0]["state"], "CLOSED")
         self.assertEqual(len([c for c in self.calls() if "pullRequests(states: [CLOSED, MERGED]" in c]), 1)
+
+    def read_while_38_changes(self, after, **changes):
+        """Number 38 of 40 closed pull requests and of 40 closed issues, both changed right after the answer to the question for
+        the `after` ones. It is on the second page of the closed ones until then."""
+        closed = [(n, ago(days=1, minutes=n)) for n in range(1, 41)]
+        states = {"pullRequests": {"closed": "[CLOSED, MERGED]", "open": "OPEN"}, "issues": {"closed": "CLOSED", "open": "OPEN"}}
+        self.write_world([pull(n, "MERGED" if n % 2 else "CLOSED", updatedAt=at) for n, at in closed],
+                         [issue(n, "CLOSED", updatedAt=at) for n, at in closed],
+                         hooks=[{"at": [f"found: {kind}(states: {states[kind][after]}"], "changes": [kind, 38, {"updatedAt": ago(), **changes}]}
+                                for kind in states])
+        file = self.read_once()
+        self.assertEqual(json.loads(pathlib.Path(self.world_path).read_text())["hooks"], [])
+        there = {kind: {x["number"]: x for x in file[kind]} for kind in ("pulls", "issues")}
+        self.assertEqual({kind: [n for n, _ in closed if n not in there[kind]] for kind in there}, {"pulls": [], "issues": []}, "missing")
+        return [there[kind][38] for kind in there]
+
+    def test_a_closed_one_that_changes_before_its_page_is_read_is_there(self):
+        self.assertEqual([(x["state"], x["title"]) for x in self.read_while_38_changes("closed", title="changed")], [("CLOSED", "changed")] * 2)
+
+    def test_one_that_is_opened_again_before_its_page_is_read_is_there_and_open(self):
+        self.assertEqual([x["state"] for x in self.read_while_38_changes("closed", state="OPEN", closedAt=None)], ["OPEN"] * 2)
+
+    def test_one_that_is_opened_again_after_the_open_ones_were_read_is_there(self):
+        self.read_while_38_changes("open", state="OPEN", closedAt=None)
