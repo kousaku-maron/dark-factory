@@ -124,9 +124,28 @@ With systemd:
 | `serve --supervise` | The same for systemd and the like: starts the server again when it dies, and changes to the new version after an update |
 | `update [version]` | Changes to the newest version, or to the one you name |
 | `version` | Shows the installed version |
+| `doctor [--json]` | Checks that [all is connected right](#check-that-all-is-connected), and shows each problem with its fix. It changes nothing and asks nothing. With `--json` it prints the same for a program |
 | `check` | Says which settings of a box cannot be read. `update` asks the new version this before it replaces the old one |
 
-The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `serve` exits with 3 when another server runs already.
+The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `doctor` exits with 1 when it found a problem. `serve` exits with 3 when another server runs already.
+
+### Check that all is connected
+
+`status` shows how things go, and `doctor` whether they are connected right. Run it after you set up a box or moved something. It also looks at a paused box.
+
+| It looks at | Names of the problems |
+|---|---|
+| The commands, and the login of `gh` | `gh_missing`, `git_missing`, `python_missing`, `orca_missing`, `gh_not_logged_in`, `github_timed_out`, `github_failed` |
+| The server | `server_never_ran`, `server_gave_up`, `server_not_running`, `server_old_version` |
+| The settings of each box, and whether `gh` can read its repository | `config_wrong`, `repository_not_found` |
+| The bots of each box, and the script and the skill of each station in their homes | `bot_missing`, `script_missing`, `script_link_broken`, `skill_missing`, `skill_link_broken` |
+| The Automation of each bot that [asks for work](#switch-a-box-over), and in a box that is not paused the old ones of its stations | `automation_missing`, `automation_off`, `old_automation_on`, `orca_failed` |
+
+`--json` prints one object. `boxes` lists the boxes that it looked at, and `problems` is empty when all is well. The names stay the same. `boxes`, `stations`, and `bot` of a problem say whom it is about, and are empty or `null` when it is about the whole PC:
+
+```json
+{"boxes":["my-app"],"problems":[{"name":"automation_off","boxes":["my-app"],"stations":["aerosmith","harvest"],"bot":"bot:abc","what":"The Automation \"Get jobs\", which gets the jobs of bot:abc, is turned off.","fix":"orca automations edit 1a2b --enabled"}]}
+```
 
 ## The settings of a box
 
@@ -272,6 +291,7 @@ Everything until the next run that passes is the same failure, also when more co
 2. Turn off the Automations of the stations, so that no job starts twice.
 3. Give each bot of the box one Automation that asks for work: its precheck is `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek`, and its agent runs the same command without `--peek` and does what it prints.
 4. Run `dark-factory resume <name>`.
+5. Run `dark-factory doctor`. It finds an Automation that is missing or still on.
 
 To go back, run `pause <name>`, wait as long as the longest `timeout` of its stations, which is 5 minutes when you set none, and then turn the Automations of the stations on again. A look at the stations that began before the pause can still write their records until it ends.
 
@@ -321,6 +341,7 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-server.sh         # serve, serve --supervise, and update
 ./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
+./apps/dark-factory/tests/test-doctor.sh         # doctor, with one thing after the other wrong
 ```
 
 `setup.sh` is only for this. It puts the command in the same place as `install.sh` does, with a version such as `0.0.1-dev+1a2b3c4` that names the commit. `dark-factory update` changes back to the newest release.

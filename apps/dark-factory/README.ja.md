@@ -126,9 +126,28 @@ systemd では、次のようにします。
 | `serve --supervise` | systemd などから動かすときに使う。落ちたら起動し直し、更新の後は新しい版に替わる |
 | `update [版]` | 最新版か、番号を付けた版に入れ替える |
 | `version` | 入っている版を出す |
+| `doctor [--json]` | [正しくつながっているか](#正しくつながっているかを調べる)を調べ、問題ごとに直し方を出す。何も変えず、何も聞かない。`--json` を付けると、同じ結果をプログラム向けに出す |
 | `check` | 読めない箱の設定を出す。`update` は、入れ替える前に新しい版でこれを確かめる |
 
-終了コードは、できたら 0、できなかったら 1、使い方が違えば 2 です。`job next` は、今 Bot がすることがないときも 1 で終わります。そのため、`job next --peek` を Automation の事前チェックに使えます。`serve` は、もうサーバーが動いているときは 3 で終わります。
+終了コードは、できたら 0、できなかったら 1、使い方が違えば 2 です。`job next` は、今 Bot がすることがないときも 1 で終わります。そのため、`job next --peek` を Automation の事前チェックに使えます。`doctor` は、問題を見つけたら 1 で終わります。`serve` は、もうサーバーが動いているときは 3 で終わります。
+
+### 正しくつながっているかを調べる
+
+`status` は今どうなっているかを、`doctor` は正しくつながっているかを出します。箱を用意した後や、何かを動かした後に実行してください。止まっている箱も調べます。
+
+| 調べる物 | 問題の名前 |
+|---|---|
+| コマンドと、`gh` のログイン | `gh_missing`、`git_missing`、`python_missing`、`orca_missing`、`gh_not_logged_in`、`github_timed_out`、`github_failed` |
+| サーバー | `server_never_ran`、`server_gave_up`、`server_not_running`、`server_old_version` |
+| 箱ごとの設定と、`gh` がそのリポジトリを読めるか | `config_wrong`、`repository_not_found` |
+| 箱の Bot と、そのホームにある持ち場ごとのスクリプトとスキル | `bot_missing`、`script_missing`、`script_link_broken`、`skill_missing`、`skill_link_broken` |
+| Bot ごとの[仕事を取りに行く Automation](#箱を切り替える) と、動いている箱では持ち場の前の Automation | `automation_missing`、`automation_off`、`old_automation_on`、`orca_failed` |
+
+`--json` はオブジェクトを1つ出します。`boxes` は調べた箱で、`problems` は問題がなければ空です。問題の名前は変わりません。問題の中の `boxes`、`stations`、`bot` は、どの箱、持ち場、Bot の話かを示します。PC 全体の話なら、空か `null` です。
+
+```json
+{"boxes":["my-app"],"problems":[{"name":"automation_off","boxes":["my-app"],"stations":["aerosmith","harvest"],"bot":"bot:abc","what":"The Automation \"Get jobs\", which gets the jobs of bot:abc, is turned off.","fix":"orca automations edit 1a2b --enabled"}]}
+```
 
 ## 箱の設定
 
@@ -274,6 +293,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 2. 同じ仕事が二重に始まらないように、持ち場の Automation を無効にします。
 3. 箱の Bot ごとに、仕事を取りに行く Automation を1つ作ります。事前チェックは `~/.dark-factory/bin/dark-factory job next --bot <ID> --peek` です。起きた agent は、`--peek` なしの同じコマンドを実行し、出てきた内容に従います。
 4. `dark-factory resume <名前>` を実行します。
+5. `dark-factory doctor` を実行します。足りない Automation と、有効のままの前の Automation が分かります。
 
 元に戻すときは、`pause <名前>` を実行し、持ち場の一番長い `timeout` だけ待ってから（設定していなければ5分）、Automation を有効に戻します。止める前に始まった持ち場の読み取りが、終わるまで記録を書くことがあるからです。
 
@@ -323,6 +343,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 ./apps/dark-factory/tests/test-server.sh         # serve、serve --supervise、update
 ./apps/dark-factory/tests/test-dark-factory.sh   # 箱、持ち場、仕事
 ./apps/dark-factory/tests/test-stuck.sh          # 止まった物と落ちたままの CI を見つけ、聞き、答えのとおりに動かす
+./apps/dark-factory/tests/test-doctor.sh         # doctor。1つずつ悪くして確かめる
 ```
 
 `setup.sh` は、開発中に手元で試すためだけの物です。`install.sh` と同じ場所にコマンドを置き、版は `0.0.1-dev+1a2b3c4` のようにコミットを示します。`dark-factory update` で、公開されている最新版に戻ります。
