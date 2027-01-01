@@ -382,3 +382,11 @@ class Reading(Box):
             self.wait_for(self.file.exists)
             first = self.file.stat().st_mtime_ns
             self.wait_for(lambda: self.file.stat().st_mtime_ns > first, 30)
+
+    def test_a_read_that_fails_is_done_again_soon_also_with_a_long_interval(self):
+        self.write_sources(github={"every": "24h"})
+        self.write_world([pull(1)], [], fails=["viewer {"])
+        with self.serving():
+            self.wait_for(self.failed.exists)
+            self.write_world([pull(1)], [])
+            self.wait_for(lambda: self.file.exists() and not self.failed.exists(), 90)
