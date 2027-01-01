@@ -293,9 +293,7 @@ class Unfinished(SetupCase):
         self.assert_all_name(answer["data_source"])
 
     def test_not_in_notion_makes_it_again(self):
-        self.notion.trouble(CREATE, "refuse")
-        self.make(kind="unknown")
-        self.notion.no_trouble()
+        self.lose_the_answer()
         self.assertTrue(self.make("--not-in-notion")["made"])
         self.assert_all_name(self.made())
 
@@ -307,11 +305,39 @@ class Unfinished(SetupCase):
         self.assertFalse(self.run_it(self.command("make"))["made"])  # without the page, which it does not need any more
         self.assert_all_name(self.made())
 
-    def stop_right_after_it_was_made_again(self):
-        """Ends a make --not-in-notion between the database and the configs, and gives its message."""
+    def lose_the_answer(self):
+        """Ends a make that Notion did nothing for, so that only a person can say that no database is there."""
         self.notion.trouble(CREATE, "refuse")
         self.make(kind="unknown")
         self.notion.no_trouble()
+
+    def make_as_the_message_says(self, message):
+        """The same make --not-in-notion again, but for what the message says to leave out."""
+        return self.make(*(() if "without --not-in-notion" in message else ("--not-in-notion",)))
+
+    def test_one_that_stops_before_it_is_made_again_asks_nobody_to_look_again(self):
+        self.lose_the_answer()
+        self.notion.trouble("notion.fetch", "refuse")
+        message = self.make("--not-in-notion", kind="connector")
+        self.notion.no_trouble()
+        self.assertEqual(self.notion.databases, [])
+        self.assertTrue(self.make_as_the_message_says(message)["made"])
+        self.assert_all_name(self.made())
+
+    def test_the_next_run_uses_the_one_that_another_setup_made_meanwhile(self):
+        """The error does not say that it is there, so its kind has to: a run with --not-in-notion would make a second one."""
+        self.lose_the_answer()
+        self.notion.trouble("notion.fetch", "refuse", text="collection://")
+        command = self.command("make", "--page", self.page, "--not-in-notion")
+        other = self.pause(command, self.record, lambda: self.make("--not-in-notion", kind="busy"))
+        self.answer(other, "connector")
+        self.notion.no_trouble()
+        self.assertFalse(self.make()["made"])
+        self.assert_all_name(self.made())
+
+    def stop_right_after_it_was_made_again(self):
+        """Ends a make --not-in-notion between the database and the configs, and gives its message."""
+        self.lose_the_answer()
         self.notion.trouble("notion.fetch", "refuse", text="collection://")
         message = self.make("--not-in-notion", kind="connector")
         self.notion.no_trouble()
@@ -319,10 +345,9 @@ class Unfinished(SetupCase):
         return message
 
     def test_the_next_run_uses_the_one_that_was_made_again(self):
-        """The next run is the same command, but for what the message says to leave out."""
         message = self.stop_right_after_it_was_made_again()
         made = self.made()
-        answer = self.make(*(() if "without --not-in-notion" in message else ("--not-in-notion",)))
+        answer = self.make_as_the_message_says(message)
         self.assertEqual(([database["sources"] for database in self.notion.databases], answer["made"]), ([[made]], False))
         self.assertIn(f"collection://{made}", message)
         self.assert_all_name(made)
