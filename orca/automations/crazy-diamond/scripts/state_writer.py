@@ -14,7 +14,7 @@ import os
 import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
 from locked_files import LOCK_SECONDS, LockBusy, Writer, holding  # noqa: F401  (callers catch LockBusy)
 
-# The holder of replies.lock talks to GitHub, and one call may take a minute (reply_github.TIMEOUT_SECONDS). So this
+# The holder of replies.lock talks to GitHub, and one call may take a minute (github.REST_TIMEOUT_SECONDS). So this
 # leaves room for a few slow ones, and stays under the 10 minutes an agent may give a command.
 REPLIES_LOCK_SECONDS = 5 * 60
 
