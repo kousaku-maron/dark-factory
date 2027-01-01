@@ -111,6 +111,28 @@ test "the calls of a station that is called for each box begin and end its outag
     }
 }
 
+test "a scan of a paused box ends the outage, unless the newest failure is one of publish" {
+    let config = config_of("repository: OWNER/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond:\n")?
+    config.assignments[0].per_box = true
+    let assignment = config.assignments[0].clone()
+    let works: Result<Scan, Failure> = .Ok(Scan { max_workers: 1, jobs: [] })
+    let fails: Result<Scan, Failure> = .Err(because("x"))
+    for look in [true, false] {
+        let box = BoxJobs.with(.None, config, Answer { assignment: assignment.clone(), read_at_seconds: AT_NOON, scan: fails.clone(), look })
+        box = BoxJobs.with(.Some(box), config, Answer { assignment: assignment.clone(), read_at_seconds: AT_NOON + 60, scan: works.clone(), look })
+        assert box.stations[0].outage.is_none() == look
+
+        box = box.after_publish(assignment, .Some(because("x")), AT_NOON + 120)
+        box = BoxJobs.with(.Some(box), config, Answer { assignment: assignment.clone(), read_at_seconds: AT_NOON + 180, scan: works.clone(), look })
+        assert box.stations[0].outage.is_some()
+
+        // The scan now fails for the reason that `publish` had.
+        box = BoxJobs.with(.Some(box), config, Answer { assignment: assignment.clone(), read_at_seconds: AT_NOON + 240, scan: fails.clone(), look })
+        box = BoxJobs.with(.Some(box), config, Answer { assignment: assignment.clone(), read_at_seconds: AT_NOON + 300, scan: works.clone(), look })
+        assert box.stations[0].outage.is_none() == look
+    }
+}
+
 test "the bot of a station that is called for each box does not hear that it is late" {
     let box = box_of("my-app", [read_of(HARVEST, [])])
     box.stations[0].timed_out = .Some(TimedOut { at_seconds: AT_NOON, waited_seconds: 300, told: false })

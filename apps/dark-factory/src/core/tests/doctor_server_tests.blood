@@ -95,6 +95,35 @@ test "boxes whose station fails for another reason or needs another fix are prob
     assert findings_of([], [failing_box("a", wrong), failing_box("b", Failure { fix: "ask", ..wrong })], []).len() == 2
 }
 
+priv fn failing_every(name: str, every_seconds: i64, failure: Failure) -> BoxView {
+    let box = failing_box(name, failure)
+    box.assignments[0].pace.every_seconds = every_seconds
+    box
+}
+
+test "a station that fails says when the server asks it again" {
+    let broken = Failure { why: "it broke", fix: "look" }
+    assert findings_of([], [failing_every("a", 15 * 60, broken)], [])[0].what.contains("usually within 15m, or at once when the server starts again")
+    assert findings_of([], [failing_box("a", broken)], [])[0].what.contains("usually within 1m,")
+    let shared = findings_of([], [failing_every("a", 15 * 60, broken), failing_every("b", 4 * 60, broken)], [])
+    assert shared.len() == 1 && shared[0].what.contains("usually within 4m,")
+}
+
+test "a station that is called for each box is asked again after the next read of GitHub, whatever its interval is" {
+    let box = failing_every("a", 15 * 60, Failure { why: "it broke", fix: "look" })
+    box.assignments[0].per_box = true
+    assert findings_of([], [box], [])[0].what.contains("again by itself after the next read of GitHub, or at once when the server starts again")
+}
+
+test "python3 that the server lacks stays a problem until the station with the longest interval is asked again" {
+    let lacking = Failure { why: "x", fix: "y", no_python: true }
+    let slow = failing_every("b", 15 * 60, lacking)
+    slow.assignments[0].bot = Bot { id: "bot:def" }
+    slow.stations[0].bot = "bot:def"
+    let one = findings_of([], [failing_box("a", lacking), slow], [])
+    assert one.len() == 1 && one[0].what.contains("usually within 15m,")
+}
+
 test "python3 that only the server lacks is one problem" {
     let boxes: Vec<BoxView> = [failing_box("a", Failure { why: "x", fix: "y", no_python: true }), failing_box("b", Failure { why: "x", fix: "y", no_python: true })]
     let one = findings_of([], boxes, [])

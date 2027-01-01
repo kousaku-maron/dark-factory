@@ -140,7 +140,7 @@ The exit code is 0 when the command did it, 1 when it could not, and 2 when you 
 
 `status` shows how things go, and `doctor` whether they are connected right. Run it after you set up a box or moved something. It also looks at a paused box.
 
-It looks from your terminal, and also at what the server last read, as long as the server runs. The server can have another `PATH` and another login of `gh`, so `gh` may work for you and not for the server. Such a problem says that the server could not read something, and its fix is about the environment of the server. The server tries again about once a minute, so right after you fixed it, `doctor` can still show the old problem. When your terminal and the server have the same problem, it is shown once.
+It looks from your terminal, and also at what the server last read, as long as the server runs. The server can have another `PATH` and another login of `gh`, so `gh` may work for you and not for the server. Such a problem says that the server could not read something, and its fix is about the environment of the server. The server tries GitHub again about once a minute, and asks each station again after [its `every`](#how-often-and-how-long), so after you fixed it, `doctor` can still show the old problem for that long. When the server starts again, it asks every station at once. When your terminal and the server have the same problem, it is shown once.
 
 | It looks at | Names of the problems |
 |---|---|
