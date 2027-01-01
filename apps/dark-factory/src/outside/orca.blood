@@ -72,6 +72,8 @@ pub fn ask_on(item: i64, stuck: Stuck, note: str) needs { std.sys.Process } fail
     change_item(args)?
 }
 
+pub fn comment_on(item: i64, text: str) needs { std.sys.Process } fails { NoOrca } { change_item(["comment", "$item", "--text", text.clone()])? }
+
 pub fn close_item(item: i64, reason: str) needs { std.sys.Process } fails { NoOrca } {
     change_item(["done", "$item", "--force", "--reason", reason.clone()])?
 }

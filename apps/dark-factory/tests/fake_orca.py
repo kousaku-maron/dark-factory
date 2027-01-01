@@ -35,6 +35,9 @@ def act(world, command, args):
         entry["item"].update(status="done", closedAt=1)
         entry["reason"] = given["--reason"][0]
         return {}
+    if command == "comment":
+        fake_world.add_event(world, args[0], "bot", given["--text"][0])
+        return {}
     assert command == "set", command
     entry["item"]["status"] = given["--status"][0]
     fake_world.add_event(world, args[0], "bot", given["--comment"][0], ask={"context": given["--comment"][0], "questions": [
