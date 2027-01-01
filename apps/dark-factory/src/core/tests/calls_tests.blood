@@ -105,26 +105,61 @@ priv fn asked_and_then_done(inputs: str) -> Work fails { BadValue, NotCurrent } 
     w
 }
 
-test "a question goes with its answer, or when nothing of it is left to do" {
+/// What the owner wrote on the item of a question.
+priv fn wrote(event: str) -> OwnerSaid { OwnerSaid { event: event.clone(), text: "text of $event", answers: .None } }
+
+test "a question without an answer goes when nothing of it is left to do" {
     for (inputs, left) in [("new", "ci lint"), ("ci new", "lint")] {
         let w = asked_and_then_done(inputs)?
         assert w.let_go(w.heard_by(CRAZY_DIAMOND))
         assert w.questions.len() == 1 && std.text.join(w.questions[0].inputs, " ") == left
         assert !w.let_go(w.heard_by(CRAZY_DIAMOND))
     }
-    for inputs in ["ci lint", "new answer:88"] {
+    let w = asked_and_then_done("ci lint")?
+    assert w.let_go(w.heard_by(CRAZY_DIAMOND)) && w.is_empty()
+}
+
+test "a question with an answer stays until the answer was dealt with, also when nothing else of it is left to do" {
+    for (inputs, stays) in [("ci lint", true), ("ci lint answer:88:e2", false), ("new answer:88:e2", false)] {
         let w = asked_and_then_done(inputs)?
+        w.questions[0].said = [wrote("e2")]
+        assert w.let_go(w.heard_by(CRAZY_DIAMOND))
+        assert w.questions.len() == (if stays { 1 } else { 0 })
+    }
+}
+
+test "what the owner adds while a worker has their answer keeps the question, and the next run gets it" {
+    for while_scanning in [false, true] {
+        let w = Work {}
+        hand_out(mut w, 41, ["ci"], "r1", AT_NOON)?
+        reports(mut w, ID_41, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON)?
+        assert w.learn(News { items: [ItemNews { item: 88, is_open: true, said: [wrote("e2")] }] }, AT_NOON)
+        hand_out(mut w, 41, ["ci", "answer:88:e2"], "r2", AT_NOON)?
+        let more = News { items: [ItemNews { item: 88, is_open: true, said: [wrote("e2"), wrote("e3")] }] }
+        if !while_scanning { assert w.learn(more, AT_NOON) }
+        reports(mut w, ID_41, "r2", .Done(["ci", "answer:88:e2"]), AT_NOON)?
+        let heard = w.heard_by(CRAZY_DIAMOND)
+        if while_scanning { assert w.learn(more, AT_NOON) }
+        assert w.let_go(heard) && w.runs.is_empty()
+        assert [q.item for q in w.questions] == [88] && [s.event.clone() for s in w.questions[0].said] == ["e2", "e3"]
+
+        hand_out(mut w, 41, ["answer:88:e3"], "r3", AT_NOON)?
+        reports(mut w, ID_41, "r3", .Done(["answer:88:e3"]), AT_NOON)?
         assert w.let_go(w.heard_by(CRAZY_DIAMOND)) && w.is_empty()
     }
 }
 
-test "a question with an answer stays until the answer was dealt with, also when nothing else of it is left to do" {
-    for (inputs, stays) in [("ci lint", true), ("ci lint answer:88", false)] {
-        let w = asked_and_then_done(inputs)?
-        w.questions[0].said = [OwnerSaid { event: "e2", text: "yes", answers: .Some("e1") }]
-        assert w.let_go(w.heard_by(CRAZY_DIAMOND))
-        assert w.questions.len() == (if stays { 1 } else { 0 })
-    }
+test "the newest answer also settles what the owner wrote before it, in a later question too" {
+    let w = Work {}
+    hand_out(mut w, 41, ["ci"], "r1", AT_NOON)?
+    reports(mut w, ID_41, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON)?
+    w.questions[0].said = [wrote("e2")]
+    hand_out(mut w, 41, ["ci", "answer:88:e2"], "r2", AT_NOON)?
+    reports(mut w, ID_41, "r2", .Asking { item: 89, inputs: ["ci", "answer:88:e2"] }, AT_NOON)?
+    w.questions[0].said.push(wrote("e3"))
+    hand_out(mut w, 41, ["ci", "answer:88:e3"], "r3", AT_NOON)?
+    reports(mut w, ID_41, "r3", .Done(["ci", "answer:88:e3"]), AT_NOON)?
+    assert w.let_go(w.heard_by(CRAZY_DIAMOND)) && w.is_empty()
 }
 
 test "a question that came or changed while the scan ran stays" {

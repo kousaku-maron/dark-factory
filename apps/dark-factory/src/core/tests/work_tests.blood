@@ -46,10 +46,10 @@ test "the chat that asked died: its run is over, the question stays, and the ans
     assert answer_to(mut w, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON + MINUTE) == "had it"
     assert answer_to(mut w, "r1", .Working([]), AT_NOON + MINUTE) == "stop"
     assert w.standing(ID, ["ci"], AT_NOON + 24 * 60 * MINUTE) == .Asked
-    assert w.standing(ID, ["ci", "answer:88"], AT_NOON + 2 * MINUTE) == .Free
-    w.hand_out(given_to("bot:xyz"), ["ci", "answer:88"], "r2", AT_NOON + 2 * MINUTE)?
+    assert w.standing(ID, ["ci", "answer:88:e2"], AT_NOON + 2 * MINUTE) == .Free
+    w.hand_out(given_to("bot:xyz"), ["ci", "answer:88:e2"], "r2", AT_NOON + 2 * MINUTE)?
     assert w.runs[0].bot == "bot:xyz" && w.runs[0].failures == 0 && w.questions.len() == 1
-    assert answer_to(mut w, "r2", .Asking { item: 89, inputs: ["ci", "answer:88"] }, AT_NOON + 3 * MINUTE) == "taken"
+    assert answer_to(mut w, "r2", .Asking { item: 89, inputs: ["ci", "answer:88:e2"] }, AT_NOON + 3 * MINUTE) == "taken"
     assert [q.item for q in w.questions] == [88, 89]
 }
 
@@ -60,7 +60,7 @@ test "a job whose inputs are all in its questions waits, and with a new one all 
     assert w.runs[0].inputs == ["ci", "comment"]
     assert answer_to(mut w, "r2", .Asking { item: 89, inputs: ["comment"] }, AT_NOON + 3 * MINUTE) == "taken"
     assert w.standing(ID, ["ci", "comment"], AT_NOON + 4 * MINUTE) == .Asked
-    assert w.standing(ID, ["ci", "comment", "answer:88"], AT_NOON + 4 * MINUTE) == .Free
+    assert w.standing(ID, ["ci", "comment", "answer:88:e2"], AT_NOON + 4 * MINUTE) == .Free
 }
 
 test "done twice: the first one stays" {
