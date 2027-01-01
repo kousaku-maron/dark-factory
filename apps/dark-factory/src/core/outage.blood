@@ -2,7 +2,8 @@
 /// owner once for each reason, on an item that it closes when the station works again.
 namespace dark_factory
 
-/// What began with a call that failed, and goes on until one gets through to the end of `publish`.
+/// What began with a call that failed, and goes on until one gets through to the end of `publish`. In a paused box, which has
+/// no `publish`, a `scan` that gets through ends it too, unless the newest failure is one of `publish`.
 @derive(Eq, std.Json)
 pub struct Outage {
     pub began_at_seconds: i64
