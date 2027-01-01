@@ -45,12 +45,14 @@ pub struct BoxRecord {
 }
 
 /// The boxes with what their records say by now about the jobs of the stations that are called for each box. Without its
-/// record nobody knows which jobs of a box are taken, so those stations count as if they had failed.
+/// record nobody knows which jobs of a box are taken, so those stations count as if they had failed, and plan() starts no
+/// job of any station that changes a pull request of the repository of the box.
 pub fn with_records(boxes: Vec<BoxView>, records: Vec<BoxRecord>, now_seconds: i64) -> Vec<BoxView> {
     let changed = [b.clone() for b in boxes]
     for record in records {
         for box in mut changed {
             if box.name != record.box_name { continue }
+            box.record_unreadable = record.work.is_err()
             for i in 0..box.stations.len() {
                 if !box.assignments[i].per_box { continue }
                 match record.work {

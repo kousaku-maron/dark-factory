@@ -41,6 +41,13 @@ pub struct Source {
 /// For a source of the kind notion, which always has one.
 pub fn Source.connection_name(s: Source) -> str { s.connection.clone() ?? s.name.clone() }
 
+/// The sources that a box may name.
+pub struct Sources {
+    /// The file they are registered in, for a mistake that sends the owner there.
+    pub path: str
+    pub registered: Vec<Source>
+}
+
 const SOURCES_SHAPE: str = "Write one item, sources, and indented below it a name for each connection"
 const SOURCE_SHAPE: str = "Write below the name, indented, kind, and when you need them connection, every, and timeout, as in `github: {kind: github}`"
 
@@ -95,7 +102,7 @@ priv fn SettingsText.source(s: SettingsText, pair: Pair) -> Source fails { Mista
 }
 
 /// How to write the item `source` of a box.
-fn how_to_name(sources: Vec<Source>) -> str {
-    if sources.is_empty() { return "Write `source: github`, and register it in ~/.dark-factory/config.yaml: `sources: {github: {kind: github}}`" }
-    "Write one of: ${std.text.join([s.name.clone() for s in sources], ", ")}, or register another below `sources:` in ~/.dark-factory/config.yaml"
+fn how_to_name(sources: Sources) -> str {
+    if sources.registered.is_empty() { return "Write `source: github`, and register it in ${sources.path}: `sources: {github: {kind: github}}`" }
+    "Write one of: ${std.text.join([s.name.clone() for s in sources.registered], ", ")}, or register another below `sources:` in ${sources.path}"
 }

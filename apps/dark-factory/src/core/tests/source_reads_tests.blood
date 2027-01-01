@@ -3,8 +3,9 @@ namespace dark_factory
 priv const SECOND: i64 = 1_000_000_000
 
 priv fn through(source: str, repository: str) -> Config fails { Mistake } {
-    let sources = "sources:\n  often: {kind: github, every: 1s}\n  daily: {kind: github, every: 24h}\n  other-login: {kind: github, connection: my-login, every: 1s}\n"
-    Config.parse("repository: $repository\nsource: $source\nbot: bot:abc\nstations: {harvest: }\n", SAMPLES, sources_of(sources)?)?
+    let text = "sources:\n  often: {kind: github, every: 1s}\n  daily: {kind: github, every: 24h}\n  other-login: {kind: github, connection: my-login, every: 1s}\n"
+    let sources = Sources { path: "/f/config.yaml", registered: sources_of(text)? }
+    Config.parse("repository: $repository\nsource: $source\nbot: bot:abc\nstations: {harvest: }\n", SAMPLES, sources)?
 }
 
 priv fn read_every(name: str, every_seconds: i64) -> SourceRead {
@@ -16,7 +17,8 @@ priv fn github_box(name: str) -> ReadBox { ReadBox { name: name.clone(), mapping
 
 /// The reads of Notion for boxes that each have this below `tickets:`.
 priv fn reads_of_tickets(boxes: Vec<(str, str)>) -> Vec<SourceRead> fails { Mistake } {
-    let sources = sources_of("sources:\n  github: {kind: github}\n  team: {kind: notion, connection: Team, every: 24h}\n  slow: {kind: notion, connection: Team, every: 24h, timeout: 1h}\n")?
+    let registered = sources_of("sources:\n  github: {kind: github}\n  team: {kind: notion, connection: Team, every: 24h}\n  slow: {kind: notion, connection: Team, every: 24h, timeout: 1h}\n")?
+    let sources = Sources { path: "/f/config.yaml", registered }
     let configs: Vec<(str, Config)> = []
     for (name, tickets) in boxes {
         let text = "repository: OWNER/$name\nsource: github\nbot: bot:abc\ntickets: $tickets\nstations: {harvest: }\n"

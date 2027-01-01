@@ -32,13 +32,13 @@ pub struct Reports {
 }
 
 /// The registered source that `pair` names.
-priv fn SettingsText.registered(s: SettingsText, pair: Pair, sources: Vec<Source>) -> Source fails { Mistake } {
+priv fn SettingsText.registered(s: SettingsText, pair: Pair, sources: Sources) -> Source fails { Mistake } {
     let name = s.value(pair)?
-    for source in sources { if source.name == name { return source.clone() } }
+    for source in sources.registered { if source.name == name { return source.clone() } }
     fail s.mistake(pair.value, "there is no source \"$name\". ${how_to_name(sources)}")
 }
 
-fn SettingsText.repository_source(s: SettingsText, pair: Pair, sources: Vec<Source>) -> Source fails { Mistake } {
+fn SettingsText.repository_source(s: SettingsText, pair: Pair, sources: Sources) -> Source fails { Mistake } {
     let source = s.registered(pair, sources)?
     if source.kind != .Github {
         fail s.mistake(pair.value, "${source.name} is of the kind ${source.kind.text()}, and a repository is on GitHub. Write a source of the kind github")
@@ -47,7 +47,7 @@ fn SettingsText.repository_source(s: SettingsText, pair: Pair, sources: Vec<Sour
 }
 
 /// The source that the items of tickets or reports name, which says what the other items may be.
-priv fn SettingsText.source_in(s: SettingsText, pair: Pair, items: Vec<Pair>, sources: Vec<Source>) -> Source fails { Mistake } {
+priv fn SettingsText.source_in(s: SettingsText, pair: Pair, items: Vec<Pair>, sources: Sources) -> Source fails { Mistake } {
     for item in items { if item.name == "source" { return s.registered(item, sources)? } }
     fail s.mistake(pair.key, "${pair.name} has no source below it. ${how_to_name(sources)}")
 }
@@ -64,7 +64,7 @@ const TICKETS_SHAPE: str = "Write below `tickets:`, indented, source, and for No
 const REPORTS_SHAPE: str = "Write below `reports:`, indented, source, and for Notion also database"
 const MAPPING_SHAPE: str = "Write which column is which, as in `mapping: {title: Name, status: Status, assignee: Assignee, urls: [PR URL]}`. assignee and urls may be left out"
 
-fn SettingsText.tickets(s: SettingsText, pair: Pair, sources: Vec<Source>) -> Tickets fails { Mistake } {
+fn SettingsText.tickets(s: SettingsText, pair: Pair, sources: Sources) -> Tickets fails { Mistake } {
     let items = s.pairs(pair, TICKETS_SHAPE)?
     let source = s.source_in(pair, items, sources)?
     if source.kind == .Github {
@@ -107,7 +107,7 @@ priv fn SettingsText.mapping(s: SettingsText, pair: Pair) -> Mapping fails { Mis
     Mapping { title, status, assignee, urls }
 }
 
-fn SettingsText.reports(s: SettingsText, pair: Pair, sources: Vec<Source>) -> Reports fails { Mistake } {
+fn SettingsText.reports(s: SettingsText, pair: Pair, sources: Sources) -> Reports fails { Mistake } {
     let items = s.pairs(pair, REPORTS_SHAPE)?
     let source = s.source_in(pair, items, sources)?
     if source.kind == .Github {
