@@ -361,6 +361,8 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 
 `package.blood` に書いていないパッケージを使うと、`blood check` が落ちます。`package.blood` にこの表より多く書いたとき、`core` や持ち場が呼び出し側からファイル、コマンド、時計を受け取ったとき、`core` や `outside` に持ち場の名前を書いたときは、`src/commands/tests/packages_tests.blood` が落ちます。
 
+テストは、`src/core/tests/` のように、そのパッケージの `tests/` に置きます。パッケージの外に置いた `.blood` ファイルを、Blood は何も言わずに読み飛ばします。そのため、そういうファイルがあると `test-dark-factory.sh` が落ちます。この検査に Blood は要りません。
+
 [`workspace.blood`](./workspace.blood) に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、Clang 16 以上が要ります。最初の組み立てでは、Blood の `yaml` の部品を GitHub から取ります。版は `package.lock` で固定しています。
 
 ```bash
