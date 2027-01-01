@@ -93,11 +93,19 @@ test('the two sources of aerosmith say what choosing them does', (t) => {
   assert.deepEqual([row.isDefault, row.valueText], [true, 'Notion (notion)'])
 })
 
+test('the two places of the tickets of harvest say what choosing them does', (t) => {
+  const card = automationCards(t).supported.find((auto) => auto.name === 'harvest')
+  const row = card.settingRows.find((r) => r.fieldKey === 'tracker.adapter')
+  assert.deepEqual(row.options.map((opt) => opt.label), ['Notion (notion-codex)', 'GitHub issue (github-issues)'])
+  assert.ok(row.options.every((opt) => opt.description))
+})
+
 test('choices of every other setting have no description', (t) => {
   const described = automationCards(t).supported.flatMap((auto) =>
     auto.settingRows
       .filter((row) => auto.name !== 'crazy-diamond' || !['actions', 'replies'].includes(row.group))
       .filter((row) => auto.name !== 'aerosmith' || row.fieldKey !== 'source')
+      .filter((row) => auto.name !== 'harvest' || row.fieldKey !== 'tracker.adapter')
       .flatMap((row) => row.options.filter((opt) => opt.description).map((opt) => `${auto.name}: ${row.fieldKey}=${opt.value}`)),
   )
   assert.deepEqual(described, [])

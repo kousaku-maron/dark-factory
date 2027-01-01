@@ -13,8 +13,7 @@ With tracker.append_links, a live run writes each owner link whose URL a listed 
 body, once (append_plan).
 The first run after a hook run is done reads again the bodies of the tickets in its drift or writes (hook_rechecks),
 and the first run after an append the bodies of the tickets it appended to.
-With no tracker section in the config, a run reads only GitHub, never calls the tracker adapter, and finds only
-issue_left_open (findings.plan_without_tracker).
+Where the tickets are, Notion or GitHub issues, is tracker.adapter in the config; everything above is the same for both.
 --dry-run computes everything, prints one line per drift, per event, per answered hook run, and per write it would
 make, and writes nothing. --config FILE dry-runs another config (such as the production one) in this home.
 --shadow runs beside another bot: it keeps its own state, writes <state>/snapshot.jsonl (normalized.py),

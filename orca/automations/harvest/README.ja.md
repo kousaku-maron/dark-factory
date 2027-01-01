@@ -6,9 +6,9 @@
 
 Orca Bot の Automation で、トラッカーのチケット（まずは Notion）と GitHub の issue・PR を結びつけ、食い違っているところ（ずれ）を見つけて、Orca の item でオーナーに聞く。名前は、あちこちから物を集めてくる群れから取った。
 
-- precheck（LLM なし）を定期的に動かす。範囲内の issue と PR を GitHub GraphQL の検索で最後のページまで読み、スコープのビューにあるチケットをトラッカーの adapter で読み、issue・PR をそれぞれ高々 1 つのチケットに結びつけ、`existence`・`status`・`link` の 3 つのフィールドでずれを計算する。チケットはなくてもよい（[チケットを使わないリポジトリ](#チケットを使わないリポジトリ)）。
+- precheck（LLM なし）を定期的に動かす。範囲内の issue と PR を GitHub GraphQL の検索で最後のページまで読み、スコープのビューにあるチケットをトラッカーの adapter で読み、issue・PR をそれぞれ高々 1 つのチケットに結びつけ、`existence`・`status`・`link` の 3 つのフィールドでずれを計算する。チケットの置き場所は `tracker.adapter` で選ぶ。Notion のビューの行か、GitHub の issue（[GitHub の issue をチケットにする](#github-の-issue-をチケットにする)）。ほかはどちらでも同じに動く。
 - Automation のエージェントは新しいずれがあるときだけ起きる。`skills/harvest/SKILL.md` に従い、チケットのない item を AI で結びつけてみてから、残りを Orca の item でオーナーに聞く。
-- harvest 自身が書き込むのは 2 つ。ステータスのずれの原因ごとに `fix_status` がそう決めているとき、チケットのステータスを `status_map[<チケットの状態>].set_to` に直す（[チケットのステータスを直す](#チケットのステータスを直す)）。`tracker.append_links: "true"` のときは、オーナーの結びつきの URL をチケットの本文の末尾に足す（[結びつきをチケットに書く](#結びつきをチケットに書く)）。issue・PR や、チケットのほかの部分は変えない。ずれの種類ごとの action は `notify` か `ignore` だけ。
+- harvest 自身が書き込むのは 2 つ。ステータスのずれの原因ごとに `fix_status` がそう決めているとき、チケットのステータスを `status_map[<チケットの状態>].set_to` に直す（[チケットのステータスを直す](#チケットのステータスを直す)）。`tracker.append_links: "true"` のときは、オーナーの結びつきの URL をチケットの本文の末尾に足す（[結びつきをチケットに書く](#結びつきをチケットに書く)）。PR や、チケットのほかの部分は変えない。issue を変えるのは、issue をチケットにしたときだけ。ずれの種類ごとの action は `notify` か `ignore`。`ticket_missing` と `merged_without_ticket` には `ai_only` もある。
 - ずれに答えた後のほかの作業（チケットを作るなど）、harvest がステータスを書いた後の作業（直したことを知らせるなど）、ずれを見つけたときにひとりでに行う作業（チケットに足りない PR のリンクを足すなど）は、bot の home にあるスキルをフックとして名前で指定し、そのスキルが行う（[フック](#フック)）。`ignored_setters` に書いた人のステータスの編集には、harvest は何も言わない（[黙る相手](#黙る相手)）。
 
 ## 詳しい流れ
@@ -57,49 +57,51 @@ harvest が追うのは、保存した Notion のビュー 1 つ（`tracker.scop
 - 一覧に入らないチケットは、オーナーの item が結びついていても `status_mismatch`、`all_prs_closed`、`pr_link_missing` を確かめない。確かめるのは `ticket_gone` だけ。
 - `issue_missing`（`masters.existence: tracker`）は、ビューにあるチケットだけが対象になる。
 
-## チケットを使わないリポジトリ
+## GitHub の issue をチケットにする
 
-GitHub の issue だけで作業を管理するリポジトリでは、`tracker` の節をまるごと書かない。harvest は GitHub だけを読み、Codex も Notion も呼ばず、`issue_left_open` のずれだけを見つける。landed の PR が閉じると書いた issue が、まだ開いているというずれ。GitHub Actions が PR をマージしたときに、GitHub が issue を閉じないことがある。
+`tracker.adapter: "github-issues"` にすると、issue がチケットになる。harvest は Notion のときと同じに、PR と結びつけ、ずれを見つけ、ステータスを直し、オーナーに聞く。Codex も Notion も呼ばない。
 
 ```yaml
 repositories:
   example-org/example-app:
-    issues: ""
+    issues: "is:issue"
     prs: "is:pr"
 landed_bases:
   - "^main$"
-hooks:
-  close-issue:
-    when: "detect"
-    kinds:
-      - "issue_left_open"
-    skill: "example-close-issue"
+tracker:
+  adapter: "github-issues"
+fix_status:
+  github_moved: "auto"
 ```
 
-- どの issue を見るかは PR で決まる。範囲内の PR が閉じると書いた issue は番号で読むので、担当者が付いていなくてもよく、`issues` は `""` でよい。issue は `repositories` に書いたリポジトリのものに限る。
-- `prs: "is:pr"` は、すべての作成者の PR を読む。既定の `author:@me` では、ほかの人や別のアカウントが作った PR の issue を見つけられない。マージされた PR を読むのは `window_days` の間。
-- harvest 自身は issue を閉じない。上の例は、新しいずれを bot の home にあるスキルに渡す（[見つけたとき](#見つけたとき)）。この種類のフックがなければ、エージェントが案件の Orca item に書く。
-- PR を読んでいる間に誰かが issue を開き直すと、新しいずれになる。issue を閉じるスキルは、先にそれを確かめる。
-- `masters`、`status_map`、`untracked_statuses`、`fix_status`、`ignored_setters` と、ほかの種類の `actions` とフックは要らない。書いてあっても何もしない。
-- こう動くのは、`tracker` のキーがない設定だけ。`tracker` の節が空か、必須のキーが足りないと、precheck は 10 で止まる。
-- このような bot に後から `tracker` を足すときは、`state_dir` を新しくして、最初の実行に baseline を記録させる。前のままだと、チケットのずれがすべて新しいものになり、エージェントが起きる。
+- **どの issue か。** `issues` が、Notion のビューの代わりに、チケットにする issue を決める。開いているものと、`window_days` 以内に閉じたものを読む。`is:issue` はすべての issue で、bot が立てたものも入る。既定の `assignee:@me` だと、担当者のない issue が抜ける。`prs: "is:pr"` は、すべての作成者の PR を読む。
+- **ステータス。** issue のステータスは `open`、`completed`、`not_planned`、`duplicate`。`completed` を書くと、issue が閉じる。
+- **結びつき。** PR は、`Closes #12` のように閉じると書いた issue か、GitHub の画面で結びつけた issue のものになる。1 つの PR が複数の issue を閉じてもよい。`Follow-up of #12` のように名前を出しただけの issue とは、結びつけない。
+- **そういう番号のない PR。** エージェントが AI で issue を探す。探すのは本文ごとに 1 回で、見つからなければ何も知らせない（`ticket_missing` と `merged_without_ticket` の既定が `ai_only`）。範囲内のこのような PR ごとに、エージェントが 1 回起きる。探させないなら `ignore`、すべて知らせてほしいなら `notify` にする。
+- **聞かずに閉じる。** `github_moved: "auto"` なら、閉じると書いた PR が landed になり、その issue のほかの PR が開いていなければ、harvest が issue を閉じる。landed の PR と issue を結びつけたのが AI かオーナーだけなら、`fix_status` がどうでも先に聞く。
+- **`auto` でも聞くとき。** 誰かが issue を開き直したとき（その原因も `auto` にしていれば聞かない）と、PR が landed になった後に初めてその issue を見たとき（[チケットのステータスを直す](#チケットのステータスを直す)）。GitHub は手での変更に印を付けないので、閉じたことを記録する前に実行が落ちたときも、確かでないものとして扱う。
+- **`status_map` の既定。** `landed` は閉じた 3 つのステータスを許し、`completed` を書く。`draft` と `open_pr` は `open` だけを許し、何も書かない。そのため、PR が開いているのに閉じた issue は、知らせるだけになる。`no_pr` と `all_closed` には決まりがない。`status_map` に書いた状態だけが、この既定に代わる。
+- **ほかの設定の意味。** `masters.existence: tracker` と `issue_missing` で、PR のない issue が見つかる。`append_links` は、オーナーが結びつけた PR の URL を issue のコメントに足し、issue の本文は変えない。`pr_link_missing` はそのような PR だけが対象になる。ほかの PR は GitHub が issue に表示する。`issue_left_open` は出ない。`tracker` の Notion 用のキーは、何もしない。
+- **動かしたことのある bot で置き場所を変えるとき。** `state_dir` を新しくして、最初の実行に baseline を記録させる。そのとき閉じ残っている issue は知らせ済みになり、harvest は閉じない。baseline の前に `--dry-run` で一覧が出る。前の `state_dir` のままだと、ずれがすべて新しいものになり、エージェントが起きる。
 
 ## ずれの種類
 
 | 種類 | フィールド | 既定 | いつ |
 |---|---|---|---|
-| `ticket_missing` | existence | `notify` | 範囲内の開いた issue・PR にチケットがない（`masters.existence: github`） |
-| `merged_without_ticket` | existence | `notify` | 範囲内の PR がチケットなしで landed になった（`ask_from` 以降） |
+| `ticket_missing` | existence | `notify`（GitHub の issue なら `ai_only`） | 範囲内の開いた issue・PR にチケットがない（`masters.existence: github`） |
+| `merged_without_ticket` | existence | `notify`（GitHub の issue なら `ai_only`） | 範囲内の PR がチケットなしで landed になった（`ask_from` 以降） |
 | `issue_missing` | existence | `ignore` | 範囲内のチケットに issue も PR もない（`masters.existence: tracker`） |
 | `ticket_gone` | existence | `notify` | 結びついたチケットが消えた、または data source から出た |
 | `status_mismatch` | status | `notify` | チケットのステータスが `status_map[<チケットの状態>].allowed` にない |
 | `all_prs_closed` | status | `notify` | チケットの PR が全部マージされずに閉じ、ステータスが landed のものでない |
-| `issue_left_open` | status | `notify` | landed の PR が閉じると書いた issue がまだ開いていて、ほかに閉じる予定の開いた PR もない |
+| `issue_left_open` | status | `notify` | landed の PR が閉じると書いた issue がまだ開いていて、ほかに閉じる予定の開いた PR もない。issue をチケットにしたときは、`status_mismatch` になる |
 | `pr_link_missing` | link | `notify` | チケットに結びついた（AI 以外で）開いた PR か landed の PR が、チケットの URL プロパティにも本文にもない |
 | `link_ai_unconfirmed` | link | `notify` | エージェントが AI で結びつけた。違えば bot に伝える |
 | `link_conflict` | link | `notify` | [結びつき](#結びつき) を参照 |
 
-ずれ 1 つにつきエージェントを 1 回起こす。消えたずれがまた出たとき、`ignore` だった種類を `notify` に変えたときも、もう一度起こす。エージェントが途中で止まったら、60 分後の実行でそのイベントをもう一度出す。
+`ai_only` では、新しいずれがチケットを探すためにエージェントを 1 回起こす。見つからなければ何も知らせない。見つかれば、`link_ai_unconfirmed` として知らせる。
+
+ずれ 1 つにつきエージェントを 1 回起こす。消えたずれがまた出たとき、`ignore` か `ai_only` だった種類を `notify` に変えたときも、もう一度起こす。エージェントが途中で止まったら、60 分後の実行でそのイベントをもう一度出す。
 
 ### PR とチケットの状態
 
@@ -121,7 +123,7 @@ harvest は `status_mismatch` と `all_prs_closed` を、チケットのステ�
 
 `fix_status` で、原因ごとに次のどちらかを選ぶ。書かなかった原因は `ask` になる。
 
-- `auto`: harvest が `set_to` を書き、誰にも知らせない。知らせるのは `after_write` のフックがあるときだけ（[書いた後](#書いた後)）。AI が結びつけただけの PR や issue からも書く。オーナーがその結びつきを確かめる前でも待たない。
+- `auto`: harvest が `set_to` を書き、誰にも知らせない。知らせるのは `after_write` のフックがあるときだけ（[書いた後](#書いた後)）。AI が結びつけただけの PR や issue からも書く。オーナーがその結びつきを確かめる前でも待たない。issue をチケットにしたときは例外で、先に聞く。
 - `ask`: エージェントが、そのずれの Orca item でステータスを直すかオーナーに聞く。オーナーが「直す」と答えたら、次の実行が `set_to` を書く。`ledger.py fix` と `keep` が答えを受け付けるのは、オーナーに聞いたずれだけ。
 
 決め方:
@@ -153,7 +155,7 @@ harvest は `status_mismatch` と `all_prs_closed` を、チケットのステ�
 
 ## フック
 
-フックは、オーナーが選んだ後、harvest がチケットのステータスを書いた後、または harvest がずれを見つけたときに、エージェントがずれについて動かす、bot の home のスキル。harvest は汎用の部分だけを持つ。選んだことを記録し、ずれがまだあるかを確かめ、エージェントに 1 度だけ伝える。チケットを作る、チケットに PR のリンクを足す、issue を閉じる、お知らせを投稿する、といった作業はスキルが行う。
+フックは、オーナーが選んだ後、harvest がチケットのステータスを書いた後、または harvest がずれを見つけたときに、エージェントがずれについて動かす、bot の home のスキル。harvest は汎用の部分だけを持つ。選んだことを記録し、ずれがまだあるかを確かめ、エージェントに 1 度だけ伝える。チケットを作る、チケットに PR のリンクを足す、お知らせを投稿する、といった作業はスキルが行う。
 
 ```yaml
 hooks:
@@ -259,7 +261,7 @@ ignored_setters:
 
 | キー | 意味 |
 |---|---|
-| `user` | Notion のユーザー。`user://`、ダッシュ、大文字小文字を除いて比べる。手での編集も連携からの編集も、このユーザーの編集はすべて含む |
+| `user` | Notion のユーザー。`user://`、ダッシュ、大文字小文字を除いて比べる。issue をチケットにしたときは GitHub のログイン名で、大文字小文字を除いて比べる。手での編集も連携からの編集も、このユーザーの編集はすべて含む |
 | `kinds` | `status_mismatch`、`all_prs_closed`、またはその両方（既定） |
 | `ticket_states` | チケットがこの状態のどれかのときだけ。なければどの状態でも |
 | `statuses` | チケットのステータスがこのどれかのときだけ。なければどのステータスでも。data source にないステータスがあると precheck は exit code 14 で止まる |
@@ -270,7 +272,7 @@ ignored_setters:
 
 - Python 3（標準ライブラリだけ）
 - GitHub CLI（`gh`）。自分のアカウントで `gh auth login` 済み
-- 同梱の adapter を使うなら、Notion 連携のある Codex（`orca/lib/codex_connector` を参照）。`tracker` の節がない bot には要らない
+- `tracker.adapter: notion-codex` なら、Notion 連携のある Codex（`orca/lib/codex_connector` を参照）。`github-issues` は `gh` だけでよい
 - Orca CLI（`orca`）
 
 ## インストール
@@ -297,11 +299,11 @@ orca/automations/harvest/install.sh ~/.orca/bots/<bot> --bot "<ボットの名�
 | `repositories.<OWNER/REPO>` | なし（必須） | `issues` と `prs` は範囲を決める検索修飾子（既定は `assignee:@me` と `author:@me`。`""` は読まない）。`exclude_prs` は見ない PR 番号。`window_days`（14）はその日数以内に閉じた issue、閉じた・マージされた PR を読む |
 | `landed_bases` | `^main$` | マージされた PR が landed になるブランチの正規表現 |
 | `follow_parent_pr` | `"true"` | ほかの PR のブランチにマージされた PR は、その PR の状態に従う |
-| `tracker` | なし | チケットを使わないリポジトリでは書かない（[チケットを使わないリポジトリ](#チケットを使わないリポジトリ)）。adapter、Codex の連携、プロパティ名。`url_properties` から GitHub のリンクを読む。`scope.view_url` は、行がそのままチケットになる Notion のビュー（[読むチケット](#読むチケット) を参照）。`append_links`（`"false"`）はオーナーの結びつきをチケットの本文に書く（[結びつきをチケットに書く](#結びつきをチケットに書く)） |
+| `tracker` | なし（必須） | `adapter` はチケットの置き場所。`notion-codex`（既定）、`github-issues`（[GitHub の issue をチケットにする](#github-の-issue-をチケットにする)）、または実行ファイルのパス（`/` を含むもの）。Notion では Codex の連携とプロパティ名も書く。`url_properties` から GitHub のリンクを読む。`scope.view_url` は、行がそのままチケットになる Notion のビュー（[読むチケット](#読むチケット) を参照）。`append_links`（`"false"`）はオーナーの結びつきをチケットの本文に書く（[結びつきをチケットに書く](#結びつきをチケットに書く)） |
 | `masters` | `github`、`github_pr`、`github` | `existence`（`github` か `tracker`）、`status`、`link` のそれぞれで、どちらが正しいか |
-| `status_map` | なし | チケットの状態（`no_pr`、`draft`、`open_pr`、`landed`、`all_closed`）ごとに許すステータス。`set_to` はステータスのずれを直すときに書くステータス。ないときは知らせるだけ |
+| `status_map` | なし。GitHub の issue なら [GitHub の issue をチケットにする](#github-の-issue-をチケットにする) のとおり | チケットの状態（`no_pr`、`draft`、`open_pr`、`landed`、`all_closed`）ごとに許すステータス。`set_to` はステータスのずれを直すときに書くステータス。ないときは知らせるだけ |
 | `untracked_statuses` | なし | このステータスのチケットはステータスを見ない |
-| `actions` | [ずれの種類](#ずれの種類) のとおり | 種類ごとに `notify` か `ignore`。`ask` と `auto` は `fix_status` に書く。`actions` に書いたそれら以外の値は exit code 10 で止まる |
+| `actions` | [ずれの種類](#ずれの種類) のとおり | 種類ごとに `notify` か `ignore`。`ticket_missing` と `merged_without_ticket` は `ai_only` も選べる。`ask` と `auto` は `fix_status` に書く。`actions` に書いたそれら以外の値は exit code 10 で止まる |
 | `fix_status` | どの原因も `ask` | ステータスのずれの原因（`github_moved`、`owner_changed`、`other_changed`）ごとに `auto` か `ask`（[チケットのステータスを直す](#チケットのステータスを直す)） |
 | `hooks` | なし | ずれで出すか、harvest がステータスを書いた後か、ずれを見つけたときに動かす bot の home のスキル（[フック](#フック)） |
 | `ignored_setters` | なし | ステータスを変えても harvest が何も言わない人（[黙る相手](#黙る相手)） |
@@ -327,7 +329,7 @@ python3 scripts/harvest/precheck.py --home .             # baseline
 | 0 | `state/harvest/pending.json` を書いた |
 | 1 | 何もない、処理中、ほかのコマンドが 10 秒を超えて `state.lock` を持っている、または baseline を記録した |
 | 2 | 使い方の誤り |
-| 10 | 設定の誤り、または設定したリポジトリがない・読めない |
+| 10 | 設定の誤り、設定したリポジトリがない・読めない、または `issues` に合う GitHub の issue が 1 回の検索で返る数より多い |
 | 11 | `gh` が未ログイン |
 | 12 | `gh` がない・失敗した、または GitHub がエラーを返した |
 | 13 | トラッカーのアカウント: Codex に Notion 連携がない、名前かワークスペースが違う |
@@ -348,7 +350,7 @@ python3 scripts/harvest/precheck.py --home .             # baseline
 | トラッカー: `get`（`list` に出ない結びつき先と、`after_write` のフックの後の `then` のフックが待つ書いたチケット）、`find_by_url`（結びつきのない新しい item。見つからなければ翌日にもう一度）、`body`（PR のリンクを確かめるチケットと、結びつきを追記するかもしれないチケット。最終更新日時が変わったとき、フックが終わった後、追記した後に読み直す） | 0〜3 |
 | トラッカー: `self`（ステータスが変わり、最終編集者で原因を決める実行）、`set_status`（書くチケットごとに 1 回。先に変更履歴を読み、ページを読み直す）、`append`（追記するチケットごとに 1 回） | ふつうは 0 |
 
-`tracker` の節がなければ、トラッカーの呼び出しはない。範囲内の PR が閉じる issue のうち検索に出なかったものは、毎回読み直す。
+`github-issues` では、トラッカーの呼び出しは GitHub GraphQL の呼び出しになり、Codex は起動しない。範囲内に issue が 87 件、PR が 246 件あるリポジトリ 1 つで測ると、トラッカーの呼び出しが 4 回、ほかの GraphQL が 4 回で、9 秒だった。
 
 範囲内の issue・PR が 54〜80 件のリポジトリ 1 つで測ると、GraphQL 1 回で 4 ポイントだった。15 分ごとに動かしても 1 日 400 ポイント未満で、上限は 1 時間 5000。トラッカーの呼び出しは毎回 Codex を起動するので、Automation は precheck に 300 秒を与える。初回は遅く、ある bot で 107 秒かかった。ほとんどはトラッカーの呼び出しで Codex が起動する時間。`last-run.json` に直近の実行の回数が残る。
 
@@ -523,7 +525,7 @@ precheck は、GitHub とトラッカーを読んでいる間に動き始めた�
 
 ## トラッカーの adapter
 
-`tracker.adapter: notion-codex` は `scripts/notion_adapter.py` を使い、Codex 経由で Notion の読み取りツールと `notion-get-self`、`notion-get-version-changes`、`notion-update-page` だけを呼ぶ。`notion-update-page` で変えるのは、data source の行のステータスのプロパティ（値はその選択肢のどれか）と、その行の本文の末尾に足す GitHub の URL の 1 節だけ。ほかのトラッカーには、`--home DIR <op>` を受け取り、stdin で JSON を読み、stdout に JSON を書く実行ファイルを用意する。失敗したら exit 1 と `{"error": {"kind", "message"}}` を返す。`kind` が `account` なら precheck は 13、`schema` なら 14、それ以外なら 15 で止まる。op と形は `scripts/notion_adapter.py` の docstring にある。`schema` は、プロパティごとの型（`last_edited_time` が 1 つ要る）、GitHub の本文からチケット ID を見つける `id` グループ付きの正規表現 `url_pattern`、ステータスのプロパティの選択肢を返す。`list` は、設定に書いたとおりのビューと時間の上限 `{"view_url", "seconds"}` を受け取り、`{"tickets", "complete"}` を返す。スコープのチケットをすべて返すか、上限までに読めた分だけを `complete` を false にして返す。チケットの `updated_at` は最後の編集の時刻で、ミリ秒まである。キャッシュした本文は、これが変わったら読み直す。`self` はオーナーのトラッカーのユーザー `{"user_id"}` を返す。`history` は `{"since"}` を受け取り `{"since", "tickets"}` を返す。`since` は変更がどこから始まるか。`tickets` には、それ以降にプロパティを編集されたチケットごとに `{"status", "editors", "by_hand"}` がある。`status` は終わりのステータスで、始めと同じなら `null`。`editors` は編集したユーザー。`by_hand` はそのうち、トラッカーの画面など、`set_status` が書くのとは別の経路で編集したユーザー。変更履歴が読めないときは `{"since": "", "reason"}` を返す。`set_status` は `{"id", "status", "from", "since"}` を受け取る。`since` からの変更履歴を読み、次にチケットを読み直して、ステータスが今も `from` で、`since` からずっと `from` だったときだけ書く。書いたら `{"ok": true}` を返す。書かないときの答えは 2 つある。今のステータスが `from` でなければ、見つけたステータス付きの `{"ok": false, "status"}` を返す。今は `from` でも、`since` からずっとそうだったとは限らなければ、`{"ok": false, "status", "changed"}` を返す。`changed` はその理由の文で、誰かがステータスを変えて戻した、または変更履歴では確かめられない、のどちらか。harvest はこれを受けてオーナーに聞く。harvest 自身は確かめないので、`since` を見ない adapter は、人が付けたステータスを上書きする。失敗したとき、種類 `refused`（何も送っていない）か `write`（トラッカーが書き込みを断った）は、トラッカーに何も書いていないことを伝える。それ以外の種類なら、harvest は書き込みが届いているかもしれないと見なす。`append` は `{"id", "urls"}` を受け取り、見出しと GitHub の URL をチケットの本文の末尾に足して `{"ok": true}` を返す。チケット ID は大文字小文字とハイフンを無視して比べる。
+`tracker.adapter: github-issues` は `scripts/github_adapter.py` を使い、`gh api graphql` だけを呼ぶ。書き込むのは、設定したリポジトリの issue を閉じるか開き直すことと、GitHub の URL のコメントを 1 つ足すことだけ。`tracker.adapter: notion-codex` は `scripts/notion_adapter.py` を使い、Codex 経由で Notion の読み取りツールと `notion-get-self`、`notion-get-version-changes`、`notion-update-page` だけを呼ぶ。`notion-update-page` で変えるのは、data source の行のステータスのプロパティ（値はその選択肢のどれか）と、その行の本文の末尾に足す GitHub の URL の 1 節だけ。ほかのトラッカーには、`--home DIR <op>` を受け取り、stdin で JSON を読み、stdout に JSON を書く実行ファイルを用意する。失敗したら exit 1 と `{"error": {"kind", "message"}}` を返す。`kind` が `account` なら precheck は 13、`schema` なら 14、`config` なら 10、`auth` なら 11、`api` なら 12、それ以外なら 15 で止まる。op と形は `scripts/notion_adapter.py` の docstring にある。`schema` は、プロパティごとの型（`last_edited_time` が 1 つ要る）、GitHub の本文からチケット ID を見つける `id` グループ付きの正規表現 `url_pattern`、ステータスのプロパティの選択肢を返す。`list` は、設定に書いたとおりのビューと時間の上限 `{"view_url", "seconds"}` を受け取り、`{"tickets", "complete"}` を返す。スコープのチケットをすべて返すか、上限までに読めた分だけを `complete` を false にして返す。チケットの `updated_at` は最後の編集の時刻で、ミリ秒まである。キャッシュした本文は、これが変わったら読み直す。`self` はオーナーのトラッカーのユーザー `{"user_id"}` を返す。`history` は `{"since"}` を受け取り `{"since", "tickets"}` を返す。`since` は変更がどこから始まるか。`tickets` には、それ以降にプロパティを編集されたチケットごとに `{"status", "editors", "by_hand"}` がある。`status` は終わりのステータスで、始めと同じなら `null`。`editors` は編集したユーザー。`by_hand` はそのうち、トラッカーの画面など、`set_status` が書くのとは別の経路で編集したユーザー。変更履歴が読めないときは `{"since": "", "reason"}` を返す。`set_status` は `{"id", "status", "from", "since"}` を受け取る。`since` からの変更履歴を読み、次にチケットを読み直して、ステータスが今も `from` で、`since` からずっと `from` だったときだけ書く。書いたら `{"ok": true}` を返す。書かないときの答えは 2 つある。今のステータスが `from` でなければ、見つけたステータス付きの `{"ok": false, "status"}` を返す。今は `from` でも、`since` からずっとそうだったとは限らなければ、`{"ok": false, "status", "changed"}` を返す。`changed` はその理由の文で、誰かがステータスを変えて戻した、または変更履歴では確かめられない、のどちらか。harvest はこれを受けてオーナーに聞く。harvest 自身は確かめないので、`since` を見ない adapter は、人が付けたステータスを上書きする。失敗したとき、種類 `refused`（何も送っていない）か `write`（トラッカーが書き込みを断った）は、トラッカーに何も書いていないことを伝える。それ以外の種類なら、harvest は書き込みが届いているかもしれないと見なす。`append` は `{"id", "urls"}` を受け取り、見出しと GitHub の URL をチケットの本文の末尾に足して `{"ok": true}` を返す。チケット ID は大文字小文字とハイフンを無視して比べる。ただし `OWNER/REPO#N` の形の ID は、ハイフンも区別する。
 
 ## テスト
 

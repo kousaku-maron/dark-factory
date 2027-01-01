@@ -7,6 +7,7 @@ import harvest
 import model
 
 STOP_CODES = {"config": 10, "auth": 11, "api": 12, "account": 13, "schema": 14, "adapter": 15, "internal": 16}
+ADAPTER_STOPS = ("account", "schema", "config", "auth", "api")  # an adapter's error kinds that stop a run as themselves
 
 
 class Stop(Exception):
@@ -45,11 +46,11 @@ class Reader:
         try:
             return harvest.run_adapter(self.home, self.cfg, op, payload)
         except harvest.AdapterError as e:
-            kind = e.kind if e.kind in ("account", "schema") else "adapter"
+            kind = e.kind if e.kind in ADAPTER_STOPS else "adapter"
             raise Stop(kind, f"{op}: {e.message}", e.kind) from None
 
     def ticket_ids(self, body):
         return [harvest.normalize_ticket_id(m.group("id")) for m in self.id_pattern.finditer(body or "")]
 
     def item(self, node, in_scope):
-        return model.parse_item(node, self.ticket_ids(node.get("body")), in_scope)
+        return model.parse_item(node, self.ticket_ids(node.get("body")), in_scope, self.cfg.issue_tickets)
