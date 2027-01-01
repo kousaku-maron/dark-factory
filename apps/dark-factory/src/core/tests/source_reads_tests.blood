@@ -3,8 +3,9 @@ namespace dark_factory
 priv const SECOND: i64 = 1_000_000_000
 
 priv fn through(source: str, repository: str) -> Config fails { Mistake } {
-    let sources = "sources:\n  often: {kind: github, every: 1s}\n  daily: {kind: github, every: 24h}\n  other-login: {kind: github, connection: my-login, every: 1s}\n"
-    Config.parse("repository: $repository\nsource: $source\nbot: bot:abc\nstations: {harvest: }\n", SAMPLES, sources_of(sources)?)?
+    let text = "sources:\n  often: {kind: github, every: 1s}\n  daily: {kind: github, every: 24h}\n  other-login: {kind: github, connection: my-login, every: 1s}\n"
+    let sources = Sources { path: "/f/config.yaml", registered: sources_of(text)? }
+    Config.parse("repository: $repository\nsource: $source\nbot: bot:abc\nstations: {harvest: }\n", SAMPLES, sources)?
 }
 
 priv fn read_every(name: str, every_seconds: i64) -> SourceRead {

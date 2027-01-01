@@ -69,6 +69,7 @@ class Box:
 class Context(Box):
     """What `dark-factory context` prints. The connections are for a write, and the base reads what is outside."""
     bot: str
+    memory: str             # the folder of the station's own files
     source: dict            # {"kind", "connection"}
     tickets: dict | None    # {"kind", "connection", "table"}
     reports: dict | None    # {"kind", "connection", "database"}
@@ -90,13 +91,14 @@ class Work:
 
 @dataclasses.dataclass(frozen=True)
 class Question:
-    """A job that ended with a question to the owner."""
+    """A job that ended with a question to the owner. Show its answer as the input `answer:<item>`, also when the item is closed:
+    only a new input starts the job again, and the base deletes the question once a result has that one."""
     id: str
     run: str
     item: int
     inputs: tuple
     open: bool
-    events: list
+    events: list  # what the owner wrote below the question, and empty without an answer
 
 
 @dataclasses.dataclass(frozen=True)
@@ -251,6 +253,7 @@ _CONNECTION = {"kind": str, "connection": (str, None)}
 _CONTEXT = {
     **_BOX,
     "bot": str,
+    "memory": str,
     "source": _CONNECTION,
     "tickets": ({**_CONNECTION, "table": (dict, None)}, None),
     "reports": ({**_CONNECTION, "database": (str, None)}, None),
