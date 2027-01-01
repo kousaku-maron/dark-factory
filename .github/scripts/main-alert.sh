@@ -3,10 +3,11 @@ set -euo pipefail
 
 # Opens an issue when the tests fail on main, and another when GitHub has had no
 # macOS runner for them, for the main-alert job in .github/workflows/check.yml.
-# Their titles tell the two apart, because only the first asks for a fix. It
-# never closes an issue.
+# Their titles tell the two apart, because only the first asks for a fix. Opens
+# one for each other workflow that fails on main, for
+# .github/workflows/main-alert.yml. It never closes an issue.
 #
-# RESULTS holds one "<job>=<result>" word per job main-alert needs.
+# For the tests, RESULTS holds one "<job>=<result>" word per job main-alert needs.
 # - Every result is success: does nothing.
 # - Any other result: opens the issue FAILED_TITLE, or comments on the one
 #   already open.
@@ -18,10 +19,17 @@ set -euo pipefail
 # Only a run of main's current head counts: pushes run side by side, and a
 # failure of an older run that finishes later may be fixed on main by now.
 #
+# For another workflow, WORKFLOW is its name, and the run at RUN_URL did not
+# pass. It opens the issue "The <WORKFLOW> workflow fails on main", or comments on
+# the one already open, with only the names and results of the jobs that did not
+# pass, because one of them looks for secrets. Every failed run counts, also when
+# main has moved on: no run may follow for main's head, and a secret scan that
+# passes says nothing about the commits of an earlier push.
+#
 # github-actions[bot] opens at most ISSUES_PER_HOUR issues in an hour and
 # ISSUES_PER_DAY in 24 hours. Every issue it opened counts, whatever its title,
 # closed ones included. At a limit, the script comments on the newest of them
-# instead of opening one, once for each limit and title. check.yml fills both
+# instead of opening one, once for each limit and title. The workflows fill both
 # from the repository variables CI_ISSUES_PER_HOUR and CI_ISSUES_PER_DAY, empty
 # when not set.
 #
@@ -29,8 +37,11 @@ set -euo pipefail
 # read that fails fails the script.
 #
 #   REPO=o/r RESULTS="test-ubuntu=failure test-macos=success" RUN_URL=<url>/<run id> SHA=<sha> .github/scripts/main-alert.sh
+#   REPO=o/r WORKFLOW=security RUN_URL=<url>/actions/runs/<run id>/attempts/<n> SHA=<sha> .github/scripts/main-alert.sh
 
-: "${REPO:?}" "${RESULTS:?}" "${RUN_URL:?}" "${SHA:?}"
+WORKFLOW="${WORKFLOW:-}"
+: "${REPO:?}" "${RUN_URL:?}" "${SHA:?}"
+[[ -n "$WORKFLOW" ]] || : "${RESULTS:?}"
 FAILED_TITLE="Tests fail on main"
 NO_RUNNER_TITLE="No macOS runner for the tests on main"
 MACOS_DAYS=3
@@ -116,23 +127,43 @@ last_macos_run() {
   done <<<"$runs"
 }
 
-unpassed="" macos_only=yes
-for result in $RESULTS; do
-  [[ "$result" != *=success ]] || continue
-  unpassed="${unpassed:+$unpassed, }${result%%=*} (${result#*=})"
-  [[ "$result" == test-macos=* ]] || macos_only=no
-done
+unpassed=""
+add_unpassed() {
+  local job="$1" result="$2"
+  unpassed="${unpassed:+$unpassed, }$job ($result)"
+}
 
-[[ -n "$unpassed" ]] || exit 0
+hint="CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\` in its description, where N is the number of this issue."
+if [[ -n "$WORKFLOW" ]]; then
+  macos_only=no
+  title="The $WORKFLOW workflow fails on main"
+  hint="$hint Close it by hand when the fix needs no pull request."
+  jobs="$(gh api "repos/$REPO/actions/runs/${RUN_URL#*/actions/runs/}/jobs?per_page=100" \
+    --jq '.jobs[] | [.conclusion // "none", .name] | @tsv')"
+  while IFS=$'\t' read -r conclusion job; do
+    case "$conclusion" in "" | success | skipped) continue ;; esac
+    add_unpassed "$job" "$conclusion"
+  done <<<"$jobs"
+  # A run canceled while it waited has no job.
+  unpassed="${unpassed:-none started}"
+else
+  macos_only=yes
+  title="$FAILED_TITLE"
+  hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. $hint"
+  for result in $RESULTS; do
+    [[ "$result" != *=success ]] || continue
+    add_unpassed "${result%%=*}" "${result#*=}"
+    [[ "$result" == test-macos=* ]] || macos_only=no
+  done
+  [[ -n "$unpassed" ]] || exit 0
 
-head="$(gh api "repos/$REPO/commits/main" --jq .sha)"
-if [[ "$head" != "$SHA" ]]; then
-  echo "main has moved on from $SHA to $head; its own run reports."
-  exit 0
+  head="$(gh api "repos/$REPO/commits/main" --jq .sha)"
+  if [[ "$head" != "$SHA" ]]; then
+    echo "main has moved on from $SHA to $head; its own run reports."
+    exit 0
+  fi
 fi
 
-title="$FAILED_TITLE"
-hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\` in its description, where N is the number of this issue."
 what="These jobs did not pass on main at $SHA: $unpassed. Run: $RUN_URL."
 if [[ "$macos_only" == yes ]]; then
   read_macos "${RUN_URL##*/}"

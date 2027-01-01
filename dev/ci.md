@@ -78,16 +78,24 @@ CI never closes an issue. The pull request that fixes the failure closes it, wit
 
 A macOS shard that never got a runner did not fail: GitHub often has no macOS runner free. When that is all that is wrong with a run, `main-alert` does not open the issue "Tests fail on main". It opens another one, "No macOS runner for the tests on main", only when every macOS shard last ran, passed or failed, more than 3 days ago, or when none of the newest 100 runs on `main` ran them all. That issue says when they last ran and links that run, and there is nothing to fix for it. Close it by hand once the macOS tests have run again. When a test fails while it is open, "Tests fail on main" opens beside it. `main-alert` reads this from the jobs of the runs, where such a shard has the `runner_id` 0. Its own job fails when it cannot read them.
 
-### Limits on new issues
+## When another workflow fails on main
 
-`main-alert` opens an issue only while `github-actions[bot]` has opened fewer than these numbers of issues in this repository. Every issue it opened counts, whatever its title, closed ones included.
+When `security.yml`, `deploy-bot-network.yml`, or `review-desk.yml` does not pass on `main`, `.github/workflows/main-alert.yml` opens an issue whose title names the workflow, such as "The security workflow fails on main". The issue has only the names of the jobs that did not pass and a link to the run. While it is open, each further failure is a comment on it. Close it with `Closes #N` in the pull request that fixes the failure, or by hand when the fix needs none, such as a new deploy token.
+
+Unlike for the tests, a run of an older commit counts too. These workflows do not run after an Auto-merge, so no run may follow for the head of `main`. And the secret scan reads only the commits of its own push, so a later pass does not mean that the secret is gone.
+
+The alerts of all workflows, the tests included, run one at a time. Up to 100 wait their turn, and GitHub cancels those beyond that.
+
+## Limits on new issues
+
+An alert, of the tests or of another workflow, opens an issue only while `github-actions[bot]` has opened fewer than these numbers of issues in this repository. Every issue it opened counts, whatever its title, closed ones included.
 
 | Repository variable | Counts the issues of the last | Default |
 |------|------|------|
 | `CI_ISSUES_PER_HOUR` | hour | 1 |
 | `CI_ISSUES_PER_DAY` | 24 hours | 3 |
 
-When one of the limits is reached, `main-alert` comments on the newest of those issues instead, open or closed. The comment says which limit it is, which issue was held back, and what failed. It is written once for each limit and title, and later runs say it only in their log. The next run on `main` that fails after the count is below the limit opens the issue. Comments on an issue that is already open have no limit.
+When one of the limits is reached, the alert comments on the newest of those issues instead, open or closed. The comment says which limit it is, which issue was held back, and what failed. It is written once for each limit and title, and later runs say it only in their log. The next run on `main` that fails after the count is below the limit opens the issue. Comments on an issue that is already open have no limit.
 
 To change a limit, set its variable. To return to the default, delete it.
 
