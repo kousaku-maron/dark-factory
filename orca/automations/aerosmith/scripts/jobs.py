@@ -153,7 +153,10 @@ def stuck_issues(cfg, ledger):
         if work_ledger.is_stuck(ledger, tid):
             subject, name = goal_subject(cfg, tid)
             # Only work_ledger.retry ends a stop, with a new asked_until, and a merge is the end of a bundle of its own.
-            version = "/".join((task["state"], task["bundle"] or "", task.get("asked_until") or ""))
+            # The time of the last reopening is a part only when there is one, so that the version of any other issue stays as
+            # the owner was asked about it.
+            version = "/".join([task["state"], task["bundle"] or "", task.get("asked_until") or ""]
+                               + [at for at in [task.get("reopened_at")] if at])
             out[tid] = station_jobs.Stuck(f"{STATION}.stuck/{cfg.repository}/{name}", subject, version,
                                           issues.stuck_text(ledger, tid))
     return out
