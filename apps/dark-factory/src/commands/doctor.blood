@@ -25,9 +25,8 @@ pub fn doctor(json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, 
     if login.is_none() {
         for file in files {
             let .Some(right) = Reading.of(file, last, home.known).in_force else { continue }
-            let repository = right.config.repository.clone()
-            let access = ask_gh(repository, right.config.source.connection, environment)
-            diagnosis.add(repository_finding(file.name, repository.full_name(), access, home.program()))
+            let access = ask_gh(right.config.repository, right.config.source.connection, environment)
+            diagnosis.add(repository_finding(file, right.config, access, home.program()))
         }
     }
     for p in bot_findings(home, duties_of(boxes))? { diagnosis.problems.push(p.clone()) }

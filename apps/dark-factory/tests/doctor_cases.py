@@ -208,7 +208,7 @@ class Doctor(unittest.TestCase):
         problem = self.finds("gh_not_logged_in")[0]
         self.assertEqual(problem["boxes"], ["my-app"])
         self.assertEqual(problem["what"], "my-app: OWNER/private: gh is not logged in as no-login.")
-        self.assertIn("compare `connection` in ~/.dark-factory/config.yaml with the accounts that `gh auth status` lists", problem["fix"])
+        self.assertIn(f"compare `connection` in {self.home}/config.yaml with the accounts that `gh auth status` lists", problem["fix"])
         self.assertIn("log in as no-login: gh auth login", problem["fix"])
 
     def test_the_server_does_not_find_gh(self):

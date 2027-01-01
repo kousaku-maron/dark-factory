@@ -106,7 +106,7 @@ pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Rea
     }
     match now {
         .Ok(right) => {
-            let asked = before is .Some(b) && b.config.repository == right.config.repository
+            let asked = before is .Some(b) && b.config.repository == right.config.repository && b.config.source.connection == right.config.source.connection
             Reading { in_force: .Some(right), access: if asked { access } else { .None }, mistake: .None }
         }
         .Err(mistake) => Reading { in_force: before, access, mistake: .Some(mistake) },
