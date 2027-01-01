@@ -134,7 +134,7 @@ gh workflow run model-drift.yml
 
 ## 重いテストと TLA+ を GitHub で流す
 
-手元のマシンが混んでいるときや、TLA+ の設定に時間がかかるときは、GitHub のマシンで流します。コマンドは終わるまで待ち、成否を終了コードで返し、失敗したもののログを出します。ログはすべて `.cache/remote-run/<run id>/` に残ります。
+PR を出す前の、ブランチに要るテストの確認は、GitHub のマシンで流します。時間のかかる TLA+ の設定も同じです。コンパイラの Blood を使うテストがあれば、Blood も入れて全部流します。コマンドは終わるまで待ち、成否を終了コードで返し、失敗したもののログを出します。ログはすべて `.cache/remote-run/<run id>/` に残ります。
 
 ```bash
 ./dev/remote-run.sh tests --changed                      # ブランチに要るテスト
