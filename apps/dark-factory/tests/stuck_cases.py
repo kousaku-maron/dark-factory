@@ -410,7 +410,7 @@ class NothingIsDone(Case):
                 f.look()
                 self.assertEqual(f.next(), "")
                 # Also when the file of the server says that there is an answer.
-                f.rewrite("stuck", lambda watch: watch.update(answered=[1]))
+                f.rewrite("stuck", lambda watch: watch.update(answered=[{"item": 1, "choice": "close"}]))
                 f.next()
                 self.assert_left(f)
 
@@ -420,7 +420,7 @@ class NothingIsDone(Case):
         f.say(CLOSE_PR, actor="bot", ask={"context": "about something else", "questions": [
             {"prompt": "?", "options": [{"label": CLOSE_PR}]}]})
         f.say(CLOSE_PR)
-        f.rewrite("stuck", lambda watch: watch.update(answered=[1]))
+        f.rewrite("stuck", lambda watch: watch.update(answered=[{"item": 1, "choice": "close"}]))
         f.next()
         self.assert_left(f)
 
@@ -487,10 +487,7 @@ class NothingIsDone(Case):
                 f.next()
                 self.assert_withdrawn(f)
 
-    def test_while_a_station_or_github_or_orca_cannot_say(self):
-        def station(world, is_bad):
-            world["stations"]["moody-blues"]["broken"] = is_bad
-
+    def test_while_github_or_orca_cannot_say(self):
         def github(world, is_bad):
             world["gh_fails"] = [{"at": ["pullRequest(number:"], "says": "error connecting to api.github.com"}] if is_bad else []
 
@@ -500,7 +497,7 @@ class NothingIsDone(Case):
         def orca(world, is_bad):
             world["orca_is_down"] = is_bad
 
-        for breaks in (station, github, checks, orca):
+        for breaks in (github, checks, orca):
             with self.subTest(breaks.__name__):
                 f = self.asked_about(pull(7, CANCELLED))
                 f.say(CLOSE_PR)

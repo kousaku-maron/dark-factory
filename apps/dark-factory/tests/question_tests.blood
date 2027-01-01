@@ -5,7 +5,7 @@ priv fn a_stuck() -> Stuck {
 }
 
 priv fn a_question(version: str, state: Asking) -> Question {
-    Question { number: 7, is_issue: false, version: version.clone(), state, tried_at_seconds: AT_NOON - 3600 }
+    Question { number: 7, is_issue: false, version: version.clone(), state, tried_at_seconds: AT_NOON - 3600, told_at_seconds: .None }
 }
 
 priv fn steps(box: BoxView, watch: Watch, questions: Vec<Question>) -> Vec<str> {
@@ -41,10 +41,19 @@ test "nothing is asked when the look is old, a station took it, or the box is pa
 
 test "an item is read when the owner answered, and ends when its state is over" {
     let open: Vec<Question> = [a_question("v1", .Open(3))]
-    assert steps(box_with([]), Watch { answered: [3], ..quiet_for(0) }, open) == ["read 3"]
-    assert steps(box_with([]), Watch { answered: [3], over: [3], ..quiet_for(0) }, open) == ["withdraw 3"]
-    assert steps(box_with([]), Watch { answered: [4], ..quiet_for(0) }, open).is_empty()
+    assert steps(box_with([]), Watch { answered: [Answered { item: 3, choice: .Close }], ..quiet_for(0) }, open) == ["read 3"]
+    assert steps(box_with([]), Watch { answered: [Answered { item: 3, choice: .Close }], over: [3], ..quiet_for(0) }, open) == ["withdraw 3"]
+    assert steps(box_with([]), Watch { answered: [Answered { item: 4, choice: .Close }], ..quiet_for(0) }, open).is_empty()
     assert over_of(open, [(7, "v1")]).is_empty() && over_of(open, [(7, "v2"), (8, "v1")]) == [3] && over_of(open, []) == [3]
+}
+
+test "an answer that waits for a station is read once, and then only when it leaves things as they are" {
+    let silent = box_with([tell()])
+    let told: Vec<Question> = [Question { told_at_seconds: .Some(AT_NOON - 3600), ..a_question("v1", .Open(3)) }]
+    let closes = Watch { answered: [Answered { item: 3, choice: .Close }], ..quiet_for(0) }
+    assert steps(silent, closes, [a_question("v1", .Open(3))]) == ["read 3"]
+    assert steps(silent, closes, told).is_empty() && steps(box_with([]), closes, told) == ["read 3"]
+    assert steps(silent, Watch { answered: [Answered { item: 3, choice: .Leave }], ..quiet_for(0) }, told) == ["read 3"]
 }
 
 priv fn owner_says(text: str) -> ItemEvent {

@@ -83,6 +83,24 @@ pub fn done_text(choice: Choice, is_issue: bool) -> str {
     }
 }
 
+/// Nothing else that is written on an item has the same line, so it shows that the owner was told.
+pub const WAITS: str = "まだ動かしていません。次の持ち場の今の仕事が分からないためです。"
+
+pub fn waits_text(choice: Choice, is_issue: bool, silent: Vec<Silent>) -> str {
+    let text = "$WAITS\n\n"
+    for s in silent { text.push("- ${s.station.name()}: ${s.why.text()}\n") }
+    text.push("\n箱の持ち場が全部答えるようになったら、選んだ「${choice.label(is_issue)}」のとおりに動かします。それまで、この件ではもう知らせません。持ち場の様子は `dark-factory status` に出ます。待つのをやめるときは、「${Choice.Leave.label(is_issue)}」と答えてください。\n")
+    text
+}
+
+priv fn NoWord.text(w: NoWord) -> str {
+    match w {
+        .CannotBeRead => "仕事の一覧を読めない",
+        .Old => "最後の答えが古い",
+        .TellsFirst => "先に Bot に伝えることがあり、止まっているかもしれない",
+    }
+}
+
 pub fn refused_text(choice: Choice, is_issue: bool, why: str) -> str {
     "「${choice.label(is_issue)}」はできませんでした（${one_line(why)}）。もう一度選んでください。"
 }
