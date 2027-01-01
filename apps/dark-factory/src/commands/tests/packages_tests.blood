@@ -1,0 +1,92 @@
+/// The order of the packages, as far as the compiler does not see to it: `blood check` only stops a package that uses one
+/// that its package.blood does not list. These tests read the source, so they run in the folder of workspace.blood.
+namespace dark_factory
+
+priv fn files_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<str> = []
+    for e in std.sys.Fs.list(folder)? {
+        let path = "$folder/${e.name}"
+        if e.kind is .Dir { for file in files_in(path)? { files.push(file.clone()) } } else { files.push(path) }
+    }
+    files.sort()
+    files
+}
+
+/// The packages that the one in this folder may use, or .None when it may use all.
+priv fn may_use(folder: str) -> Option<Vec<str>> {
+    if folder == "src/commands" { return .None }
+    if folder == "src/core" { return .Some(["yaml"]) }
+    if folder == "src/outside" || folder.starts_with("src/stations/") { return .Some(["dark_factory.core"]) }
+    .Some([])
+}
+
+/// Each name in a package.blood: its own and those in `deps` and `test_deps`.
+priv fn names_in(manifest: str) -> Vec<str> {
+    let parts = manifest.split("name:")
+    [parts[i].split("\"")[1].clone() for i in 1..parts.len()]
+}
+
+priv fn name_of(folder: str) -> str { folder.replace("src/", "dark_factory.").replace("/", ".").replace("-", "_") }
+
+priv struct Code {
+    at: str
+    text: str
+}
+
+/// The lines of the source in this folder that are no comment. The tests of a package may do what the package may not.
+priv fn code_in(folder: str) -> Vec<Code> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let code: Vec<Code> = []
+    for file in files_in(folder)? {
+        if !file.ends_with(".blood") || file.contains("/tests/") || file.ends_with("/package.blood") { continue }
+        let lines = std.sys.Fs.read_text(file)?.lines()
+        for i in 0..lines.len() { if !lines[i].trim().starts_with("//") { code.push(Code { at: "$file:${i + 1}", text: lines[i].clone() }) } }
+    }
+    code
+}
+
+/// Fails with a line for each. `assert` would not show them.
+priv fn says_nothing_of(wrong: Vec<str>) needs { std.test.Asserts } { if !wrong.is_empty() { std.test.fail_msg("\n${std.text.join(wrong, "\n")}") } }
+
+test "core and the stations use no package of the outside, outside uses only core, and none of them reaches outside by itself" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        for file in files_in("src")? {
+            if !file.ends_with("/package.blood") { continue }
+            let folder = file.replace("/package.blood", "")
+            let .Some(allowed) = may_use(folder) else { continue }
+            let manifest = std.sys.Fs.read_text(file)?
+            for name in names_in(manifest) {
+                if name != name_of(folder) && !allowed.contains(name) { wrong.push("$file may not use $name") }
+            }
+            if !(manifest.lines().any { l => l.trim() == "caps: []" }) { wrong.push("$file needs the line `caps: []`") }
+        }
+        says_nothing_of(wrong)
+    }
+}
+
+test "core and the stations touch nothing outside, also not with what a caller gives them" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        for folder in ["src/core", "src/stations"] {
+            for c in code_in(folder)? { if c.text.replace("needs_", "").contains("needs") { wrong.push("${c.at} has `needs`. Do this in src/outside/ and give core the result") } }
+        }
+        says_nothing_of(wrong)
+    }
+}
+
+test "core and outside name no station" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        for folder in ["src/core", "src/outside"] {
+            for c in code_in(folder)? {
+                let text = std.text.ascii_lower_str(c.text.replace("-", "").replace("_", ""))
+                for t in STATIONS {
+                    if text.contains(t.station.name.replace("-", "")) {
+                        wrong.push("${c.at} names ${t.station.name}. Say how it differs in a field of Traits, which src/stations/${t.station.name}/ sets")
+                    }
+                }
+            }
+        }
+        says_nothing_of(wrong)
+    }
+}

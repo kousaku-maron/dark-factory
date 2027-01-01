@@ -304,9 +304,18 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 
 ## 開発
 
-コードは [Blood](https://github.com/anomalyco/blood) で書いています。`src/core/` は判断だけで、ファイル、コマンド、時計に触りません。`src/outside/` はファイル、Bot のホーム、`gh`、`orca` とやりとりし、`src/commands/` にコマンドがあります。
+コードは [Blood](https://github.com/anomalyco/blood) で書いています。次のフォルダごとに、1つのパッケージです。
 
-[`package.blood`](./package.blood) に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、Clang 16 以上が要ります。最初の組み立てでは、Blood の `yaml` の部品を GitHub から取ります。版は `package.lock` で固定しています。
+| パッケージ | すること | 使ってよいもの |
+|---|---|---|
+| `src/core/` | 判断だけをする。ファイル、コマンド、時計に触らず、持ち場の名前も書かない | Blood の `yaml` だけ |
+| `src/outside/` | ファイル、Bot のホーム、`gh`、`orca` とやりとりする。持ち場の名前は書かない | `core` |
+| `src/stations/<名前>/` | 答えを待つ長さのような、その持ち場だけの違いを書く | `core` |
+| `src/commands/` | コマンド。持ち場の一覧は、ここの `stations.blood` だけにある | 全部 |
+
+`package.blood` に書いていないパッケージを使うと、`blood check` が落ちます。`package.blood` にこの表より多く書いたとき、`core` や持ち場が呼び出し側からファイル、コマンド、時計を受け取ったとき、`core` や `outside` に持ち場の名前を書いたときは、`src/commands/tests/packages_tests.blood` が落ちます。
+
+[`workspace.blood`](./workspace.blood) に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、Clang 16 以上が要ります。最初の組み立てでは、Blood の `yaml` の部品を GitHub から取ります。版は `package.lock` で固定しています。
 
 ```bash
 ./apps/dark-factory/setup.sh                     # このクローンを組み立て、1つの版として入れる
