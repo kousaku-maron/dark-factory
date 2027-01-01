@@ -1,4 +1,5 @@
-/// The stations that did not answer in time, which a bot has to tell the owner once.
+/// The stations that did not answer in time, which a bot has to tell the owner once. outage.blood has those that are called
+/// for each box.
 namespace dark_factory
 
 pub struct Late {
@@ -13,8 +14,9 @@ pub fn late_of(boxes: Vec<BoxView>, bot: str) -> Vec<Late> {
     let late: Vec<Late> = []
     for box in boxes {
         if box.paused { continue }
-        for read in box.stations {
-            if read.bot != bot { continue }
+        for i in 0..box.stations.len() {
+            let read = box.stations[i]
+            if read.bot != bot || box.assignments[i].per_box { continue }
             let .Some(t) = read.timed_out else { continue }
             if pace_of(boxes, read.station, read.bot).timeout_seconds > t.waited_seconds { continue }
             if is_told(boxes, read, t.waited_seconds) { continue }

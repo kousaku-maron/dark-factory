@@ -1,0 +1,134 @@
+namespace dark_factory
+
+const A_MINUTE: Pace = Pace { every_seconds: 60, timeout_seconds: 60 }
+
+priv fn because(why: str) -> Failure { Failure { why: why.clone(), fix: "y" } }
+
+/// The box after these calls of crazy-diamond, one each minute. "" is one that got through.
+priv fn box_after(whys: Vec<str>) -> BoxView {
+    let box = box_of("my-app", [read_of(CRAZY_DIAMOND, []), read_of(AEROSMITH, [])])
+    box.assignments[0].per_box = true
+    for i in 0..whys.len() { box.stations[0] = box.stations[0].after_call(whys[i], AT_NOON + 60 * i.to_i64()) }
+    box
+}
+
+priv fn StationJobs.after_call(before: StationJobs, why: str, at_seconds: i64) -> StationJobs {
+    let now = before.clone()
+    let failure: Option<Failure> = if why.is_empty() { .None } else { .Some(because(why)) }
+    now.failure = failure.clone()
+    now.outage = if failure is .Some(f) { .Some(Outage.after(before.outage, f, at_seconds, A_MINUTE)) } else { .None }
+    now
+}
+
+priv fn times(why: str, count: u64) -> Vec<str> { Vec.filled(count, why.clone()) }
+
+priv fn joined(parts: Vec<Vec<str>>) -> Vec<str> {
+    let all: Vec<str> = []
+    for part in parts { for why in part { all.push(why.clone()) } }
+    all
+}
+
+/// What the owner has heard of the outage that began at noon.
+priv fn heard(whys: Vec<str>) -> Vec<OutageTold> {
+    [OutageTold { station: CRAZY_DIAMOND, began_at_seconds: AT_NOON, whys: [w.clone() for w in whys], tried_at_seconds: 0 }]
+}
+
+priv fn said(box: BoxView, told: Vec<OutageTold>) -> Vec<str> {
+    let lines: Vec<str> = []
+    for notice in notices_of(box, told, AT_NOON + 3600) {
+        match notice {
+            .Tell { station, outage, stops_jobs } => lines.push("${station.name} ${outage.failure.why}${if stops_jobs { "" } else { ", jobs go on" }}"),
+            .Over(t) => lines.push("${t.station.name} is over"),
+        }
+    }
+    lines
+}
+
+test "the owner hears of a failure once it lasted as long as an answer counts" {
+    assert said(box_after(times("x", 5)), []).is_empty()
+    assert said(box_after(times("x", 6)), []) == ["crazy-diamond x"]
+    assert said(box_after(joined([times("x", 5), [""], times("x", 5)])), []).is_empty()
+    assert said(box_after(times("x", 50)), heard(["x"])).is_empty()
+    let paused = box_after(times("x", 6))
+    paused.paused = true
+    assert said(paused, []).is_empty()
+}
+
+test "the time while the server was off does not make one failure a long one" {
+    let box = box_after(["x"])
+    box.stations[0] = box.stations[0].after_call("x", AT_NOON + 24 * 3600)
+    assert said(box, []).is_empty()
+}
+
+test "a new reason is told once it lasted too, and one that the owner knows is not told again" {
+    assert said(box_after(joined([times("x", 6), times("z", 5)])), heard(["x"])).is_empty()
+    assert said(box_after(joined([times("x", 6), times("z", 6)])), heard(["x"])) == ["crazy-diamond z"]
+    assert said(box_after(joined([times("x", 6), times("z", 6), times("x", 6)])), heard(["x", "z"])).is_empty()
+    // A reason with another number in it each time is still told once.
+    assert said(box_after(["1", "2", "3", "4", "5", "6"]), []) == ["crazy-diamond 6"]
+    assert said(box_after(["1", "2", "3", "4", "5", "6", "7", "8"]), heard(["6"])).is_empty()
+}
+
+test "what was told ends when the station gets through a call, and the next outage is told anew" {
+    assert said(box_after(joined([times("x", 6), [""]])), heard(["x"])) == ["crazy-diamond is over"]
+    let again = joined([times("x", 6), [""], times("x", 6)])
+    assert said(box_after(again), heard(["x"])) == ["crazy-diamond is over", "crazy-diamond x"]
+    assert said(box_of("my-app", [read_of(AEROSMITH, [])]), heard(["x"])) == ["crazy-diamond is over"]
+    // Its bot changed, and it has not answered since.
+    let unread = box_after([])
+    unread.stations[0] = StationJobs.unread(unread.assignments[0])
+    assert said(unread, heard(["x"])).is_empty()
+}
+
+test "a failure that is gone is not told while the rest of the call still runs" {
+    let box = box_after(times("x", 6))
+    box.stations[0].failure = .None
+    assert said(box, []).is_empty()
+    box.stations[0].publish_failure = .Some(because("x"))
+    assert said(box, []) == ["crazy-diamond x, jobs go on"]
+}
+
+test "nothing is tried again within ten minutes" {
+    let tried = heard([])
+    tried[0].tried_at_seconds = AT_NOON + 3600 - TRY_AGAIN_AFTER + 1
+    assert said(box_after(times("x", 6)), tried).is_empty() && said(box_after([""]), tried).is_empty()
+    tried[0].tried_at_seconds -= 1
+    assert said(box_after(times("x", 6)), tried) == ["crazy-diamond x"]
+}
+
+test "the calls of a station that is called for each box begin and end its outage" {
+    let config = config_of("repository: OWNER/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond:\n")?
+    for per_box in [true, false] {
+        config.assignments[0].per_box = per_box
+        let assignment = config.assignments[0].clone()
+        let box = BoxJobs.with(.None, config, Answer { assignment: assignment.clone(), read_at_seconds: AT_NOON, scan: .Err(because("x")) })
+        assert box.stations[0].outage.is_some() == per_box
+        if !per_box { continue }
+        box = BoxJobs.with(.Some(box), config, Answer { assignment: assignment.clone(), read_at_seconds: AT_NOON + 60, scan: .Ok(Scan { max_workers: 1, jobs: [] }) })
+        box = box.after_publish(assignment, .Some(because("z")), AT_NOON + 61)
+        assert box.stations[0].outage is .Some(o) && o.began_at_seconds == AT_NOON && o.lasted_seconds == 61 && o.same_seconds == 0
+        assert box.after_publish(assignment, .None, AT_NOON + 120).stations[0].outage.is_none()
+    }
+}
+
+test "the bot of a station that is called for each box does not hear that it is late" {
+    let box = box_of("my-app", [read_of(HARVEST, [])])
+    box.stations[0].timed_out = .Some(TimedOut { at_seconds: AT_NOON, waited_seconds: 300, told: false })
+    assert late_of([box.clone()], "bot:abc").len() == 1
+    box.assignments[0].per_box = true
+    assert late_of([box], "bot:abc").is_empty()
+}
+
+test "the owner reads what is wrong and how to put it right" {
+    let box = box_after([])
+    assert outage_text(box, CRAZY_DIAMOND, Failure { why: "gh is not\nlogged in", fix: "run `gh auth login`" }, true) == """
+箱 my-app の crazy-diamond が動けません。直るまで、この持ち場の仕事は始まりません。ほかの持ち場はそのまま動きます。
+
+**理由**: gh is not logged in
+
+**直し方**: run 'gh auth login'
+
+直ると dark-factory がこのアイテムを閉じます。答えは要りません。Bot は、このアイテムについて何も操作しないでください。
+
+"""
+}

@@ -90,13 +90,14 @@ class Work:
 
 @dataclasses.dataclass(frozen=True)
 class Question:
-    """A job that ended with a question to the owner."""
+    """A job that ended with a question to the owner. Show its answer as the input `answer:<item>`, also when the item is closed:
+    only a new input starts the job again, and the base deletes the question once a result has that one."""
     id: str
     run: str
     item: int
     inputs: tuple
     open: bool
-    events: list
+    events: list  # what the owner wrote below the question, and empty without an answer
 
 
 @dataclasses.dataclass(frozen=True)

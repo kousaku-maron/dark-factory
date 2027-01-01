@@ -63,7 +63,7 @@ priv fn publish_once(home: Home, bots: str, ask: Ask) -> bool needs { std.sys.Fs
     let lock = home.lock()?
     defer lock.release()
     if home.read_jobs(name) is .Some(jobs) {
-        let changed = jobs.with_publish_failure(ask.assignment, failed)
+        let changed = jobs.after_publish(ask.assignment, failed, seconds_of(std.sys.Clock.wall()))
         if changed != jobs { home.write_jobs(name, changed)? }
     }
     again
