@@ -122,6 +122,8 @@ With systemd:
 | `resume <name>` | Lets the box hand out jobs |
 | `pause <name>` | Stops that. Jobs that a bot already has go on |
 | `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). It also asks you about [what is stuck](#what-no-station-goes-on-with) and about [CI that stays red](#ci-that-stays-red-on-the-default-branch), and does what you answer. With `--peek` it only looks and changes nothing |
+| `job report <job> <state> --run <run>` | For the bot, not for you: records how a job goes. The state is `started`, `working`, `asking`, `done`, or `failed`. `<run>` stands for the one time that the job was handed out, so a late report about an earlier time is refused. `asking` also needs `--item` and `--inputs`, `done` needs `--inputs`, and `failed` needs `--why`. `job next` gives no bot a run yet, so for now every report is refused |
+| `job show <job>` | For you: prints as JSON what is recorded about a job in all boxes: how it went, and what the bot asked you about it. It changes nothing |
 | `serve` | Runs the server in this terminal. Ctrl+C stops it. It does not start when another one runs already |
 | `serve --supervise` | The same for systemd and the like: starts the server again when it dies, and changes to the new version after an update |
 | `update [version]` | Changes to the newest version, or to the one you name |
@@ -130,7 +132,7 @@ With systemd:
 | `doctor [--json]` | Checks that [all is connected right](#check-that-all-is-connected), and shows each problem with its fix. It changes nothing and asks nothing. With `--json` it prints the same for a program |
 | `check` | Says which settings of a box or of the sources cannot be read. `update` asks the new version this before it replaces the old one |
 
-The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `doctor` exits with 1 when it found a problem. `serve` exits with 3 when another server runs already.
+The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `job report` exits with 3 when it refuses a report because the run is not the current one: the bot then stops, and writes, pushes, and answers nothing more. An exit code of 1 or 2 is no reason for the bot to stop its job. `doctor` exits with 1 when it found a problem. `serve` exits with 3 when another server runs already.
 
 ### Check that all is connected
 
