@@ -24,8 +24,8 @@ priv fn scan_once(home: Home, bots: str, ask: Ask) -> bool needs { std.sys.Fs, s
         save_scan(home, ask, Answer { assignment: ask.assignment.clone(), read_at_seconds: told.read_at_seconds, scan: .Ok(scan) }, .Some(told.heard))?
         true
     } catch {
-        Failure { why, fix, waited_seconds } => {
-            let failure = Failure { why, fix, waited_seconds }
+        Failure { why, fix, waited_seconds, no_python } => {
+            let failure = Failure { why, fix, waited_seconds, no_python }
             save_scan(home, ask, Answer { assignment: ask.assignment.clone(), read_at_seconds: now, scan: .Err(failure) }, .None)?
             false
         }

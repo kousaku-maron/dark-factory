@@ -211,7 +211,7 @@ class Doctor(unittest.TestCase):
         server = self.serve(without="gh")
         problem = self.finds("gh_missing")[0]
         self.assertEqual(problem["boxes"], ["my-app"])
-        self.assertIn("The server could not read GitHub", problem["what"])
+        self.assertIn("the server could not read GitHub", problem["what"])
         self.assertIn("PATH of the server", problem["fix"])
         os.rename(f"{self.folder}/bin/gh", f"{self.folder}/gh")
         self.assertEqual(self.finds("gh_missing")[0]["boxes"], [])

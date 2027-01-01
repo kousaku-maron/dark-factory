@@ -74,17 +74,24 @@ pub struct Reading {
     pub mistake: Option<Mistake>
 }
 
-pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Reading {
-    let before: Option<InForce> = .None
-    let access: Option<Access> = .None
-    if last is .Some(state) {
-        for factory in state.factories {
-            if factory.name == file.name && factory.last_right is .Some(texts) {
-                before = (try in_force(texts, known)).ok()
-                access = factory.access.clone()
-            }
-        }
+/// What the server had in force for the box when it last saved, and what GitHub said.
+priv fn before_of(file: ConfigFile, last: Option<State>, known: [Traits]) -> (Option<InForce>, Option<Access>) {
+    let .Some(state) = last else { return (.None, .None) }
+    for factory in state.factories {
+        if factory.name == file.name && factory.last_right is .Some(texts) { return ((try in_force(texts, known)).ok(), factory.access.clone()) }
     }
+    (.None, .None)
+}
+
+/// Whether the server last read GitHub for the repository and through the connection that the box has now.
+pub fn is_read_as_now(file: ConfigFile, last: Option<State>, known: [Traits]) -> bool {
+    let (.Some(before), _) = before_of(file, last, known) else { return false }
+    let .Some(now) = Reading.of(file, last, known).in_force else { return false }
+    before.config.repository == now.config.repository && before.config.source.connection == now.config.source.connection
+}
+
+pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Reading {
+    let (before, access) = before_of(file, last, known)
     // While the sources are wrong, the box goes on with the last right ones, and its own file can still change.
     let sources = if file.sources.mistake().is_none() && file.sources.text is .Ok(text) {
         text.clone()
