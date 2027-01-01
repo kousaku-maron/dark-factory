@@ -73,7 +73,7 @@ When the box names another bot, show that and ask who is to be in charge.
 2. Run `page --link <connector> --page <URL>`. Show the user the title of the page, and say that **everybody who can see this page will be able to read the reports**, which say what is wrong in the code. `audience` is who Notion says that is. When it is `null`, ask the user to look at Share on the page. Ask whether to make the database there, and wait for a yes.
 3. Run `make --home <home of this bot> --link <connector> --page <URL> CONFIG...`.
 4. When it ends with the error `unknown`, **do not run it again and do not make a database yourself**. Its message says what to look for in Notion. Ask the user to look. When the database is there, run `use --home <home of this bot> --link <connector> --database <its URL> CONFIG...`. Only when the user says that it is not there, run `make` with `--not-in-notion`.
-5. For any other error, put right what the message says and run the same command again. When the database was made already, it goes on with that one.
+5. For any other error, put right what the message says and run the same command again, but **without `--not-in-notion`**. When the database was made already, it goes on with that one. With `--not-in-notion` it would make a second one. Use that again only when the user says that they deleted the database in Notion, and name the page with `--page` then.
 
 When the user wants a database that they have already, run `use` instead of 2 and 3. It looks at the columns. When they differ, it lists the differences and writes nothing. Show them to the user, and change nothing in that database. The user changes it, or you make a new one.
 
