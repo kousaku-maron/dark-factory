@@ -52,6 +52,7 @@ const SWITCHED_ON: i64 = 1_800_000_000
 const NIGHT: i64 = 8 * 3600
 /// How long Orca needs in these tests to find its workers again. The server waits 10 minutes.
 const FINDS_AGAIN: i64 = 8 * 60
+const NEVER: i64 = -1
 
 /// All times are in seconds that the PC was awake.
 @derive(Copy)
@@ -110,8 +111,8 @@ priv fn passed(awake: std.sync.Shared<std.sync.Mutex<i64>>, more: i64) -> i64 {
     })
 }
 
-/// How many seconds the PC was awake when the server wrote down that the first run is lost, or .None within `turns`.
-priv fn lost_at(day: Day, turns: u64) -> Option<i64> fails { std.sys.IoError, CouldNot } {
+/// How many seconds the PC was awake when the server wrote down that the first run is lost, or NEVER within `turns`.
+priv fn lost_at(day: Day, turns: u64) -> i64 fails { std.sys.IoError, CouldNot } {
     provide { std.sys.MemFs, std.sys.Stdio.Null, Pc(day) } {
         let home = Home { path: "/home", known: [] }
         std.sys.Fs.make_dir_all(home.box_folder("my-app"))?
@@ -120,9 +121,9 @@ priv fn lost_at(day: Day, turns: u64) -> Option<i64> fails { std.sys.IoError, Co
         let watch = WorkWatch {}
         for _ in 0..turns {
             watch.take_turn(home)
-            if home.read_work("my-app")?.runs[0].state is .Lost { .. } { return .Some((std.sys.Clock.now().to_i64() - WATCH_PAUSE.ns) / SECOND_OF_PC) }
+            if home.read_work("my-app")?.runs[0].state is .Lost { .. } { return (std.sys.Clock.now().to_i64() - WATCH_PAUSE.ns) / SECOND_OF_PC }
         }
-        .None
+        NEVER
     }
 }
 
@@ -131,7 +132,8 @@ priv fn waits(day: Day, from: i64, until: i64, every: i64, at_least: i64, turns:
     let wrong: Vec<str> = []
     let at = from
     while at <= until {
-        if lost_at(Day { sleeps_at: .Some(at), ..day }, turns)? is .Some(lost) && lost - at < at_least { wrong.push("asleep at $at s: lost ${lost - at} s after it woke up") }
+        let lost = lost_at(Day { sleeps_at: .Some(at), ..day }, turns)?
+        if lost != NEVER && lost - at < at_least { wrong.push("asleep at $at s: lost ${lost - at} s after it woke up") }
         at = at + every
     }
     if !wrong.is_empty() { std.test.fail_msg("${wrong.len()} times too early. The first: ${wrong[0]}") }
@@ -147,19 +149,19 @@ test "the same while the server reads the items of the questions" {
 
 test "a worker that ended gets its 10 minutes again after a night, whenever the PC fell asleep" {
     waits(Day { ends_at: .Some(0), questions: 1 }, 0, 600, 1, 10 * 60, 30)?
-    assert lost_at(Day { ends_at: .Some(0), sleeps_at: .Some(3) }, 30)?.is_some()
+    assert lost_at(Day { ends_at: .Some(0), sleeps_at: .Some(3) }, 30)? != NEVER
 }
 
 test "the 6 hours without an answer of Orca start again after a night, whenever the PC fell asleep" {
     waits(Day { silent_from: .Some(0) }, 3600, 3960, 5, 6 * 3600, 430)?
-    assert lost_at(Day { silent_from: .Some(0), sleeps_at: .Some(3603) }, 430)?.is_some()
+    assert lost_at(Day { silent_from: .Some(0), sleeps_at: .Some(3603) }, 430)? != NEVER
 }
 
 test "on a PC that stays awake, a worker that ended is lost after 10 minutes, also when each turn takes longer than a short sleep" {
     // 10 pauses, and 3 answers about the worker.
-    assert lost_at(Day { ends_at: .Some(0) }, 30)? == .Some(10 * 60 + 3 * 5)
+    assert lost_at(Day { ends_at: .Some(0) }, 30)? == 10 * 60 + 3 * 5
     // 5 pauses, 2 answers about the worker, and 20 questions in each of 6 turns.
-    assert lost_at(Day { ends_at: .Some(0), answer_takes: 20, questions: 20 }, 30)? == .Some(5 * 60 + 2 * 20 + 6 * 20 * 20)
+    assert lost_at(Day { ends_at: .Some(0), answer_takes: 20, questions: 20 }, 30)? == 5 * 60 + 2 * 20 + 6 * 20 * 20
     // 5 pauses, and 2 answers about each of 20 workers.
-    assert lost_at(Day { ends_at: .Some(0), answer_takes: 20, workers: 20 }, 30)? == .Some(5 * 60 + 2 * 20 * 20)
+    assert lost_at(Day { ends_at: .Some(0), answer_takes: 20, workers: 20 }, 30)? == 5 * 60 + 2 * 20 * 20
 }
