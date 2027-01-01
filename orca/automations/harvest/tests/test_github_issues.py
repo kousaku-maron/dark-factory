@@ -28,6 +28,11 @@ def hours_ago(hours):
     return at.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def in_a_minute():
+    """A time after every answer of the owner so far."""
+    return hours_ago(-1 / 60)
+
+
 class IssuesHome(HookSteps, BotHome):
     """A bot whose tickets are the issues of REPO, which closes one without asking when a landed PR says so."""
 
@@ -218,6 +223,128 @@ class PersonTest(IssuesHome):
     def test_a_reopened_issue_is_closed_without_asking_when_a_stacked_pr_lands(self):
         self.merge_a_stacked_pr_after_a_reopen()
         self.gh["items"][3] = pr(11, state="MERGED", merged_at=stamp(), body="Closes #8")
+        self.assertEqual(self.events(), {})
+        self.assert_closes(8, 9)
+
+
+class LeftOpenTest(IssuesHome):
+    """Nobody touches #9, which is open although #10, that closes it, landed before harvest first saw the two."""
+
+    def first_seen(self):
+        self.begin()
+        self.gh["items"] = [issue(9), landed(10, "Closes #9")]
+        self.assert_asks()
+
+    def assert_asks(self):
+        """One run asks the owner about #9, the next one is silent, and neither closes it."""
+        events = self.events()
+        self.assertEqual(self.mutations(), [])
+        [(key, ev)] = events.items()
+        self.assertEqual((key, ev["action"], ev["cause"]), (LANDED_OPEN, "ask", "unknown"))
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.mutations(), [])
+        return ev["cause_detail"]
+
+    def keep(self):
+        self.assertEqual(self.ledger("keep", LANDED_OPEN).returncode, 0)
+
+    def put(self, *prs):
+        """These PRs as they are now, each of which closes #9, in a run that finds nothing to tell."""
+        self.change(*prs)
+        self.assertEqual(self.events(), {})
+
+    def change(self, *prs):
+        new = {p["number"] for p in prs}
+        self.gh["items"] = [i for i in self.gh["items"] if i["number"] not in new] + list(prs)
+
+    def assert_a_pr_closed_without_merging_asks(self):
+        self.put(pr(11, body="Closes #9"))
+        self.change(pr(11, state="CLOSED", body="Closes #9"))
+        self.assertIn("no PR that closes the issue has merged since", self.assert_asks())
+
+    def test_an_issue_that_the_owner_kept_open_is_asked_about_after_a_pr_is_closed_without_merging(self):
+        self.first_seen()
+        self.keep()
+        self.assert_a_pr_closed_without_merging_asks()
+        self.assertEqual(self.ledger("fix", LANDED_OPEN).returncode, 0)
+        self.assertEqual(self.events(), {})
+        self.assert_closes(9)
+
+    def test_it_is_asked_about_each_time_a_pr_is_closed_without_merging(self):
+        self.first_seen()
+        self.keep()
+        self.assert_a_pr_closed_without_merging_asks()
+        self.keep()
+        self.assert_a_pr_closed_without_merging_asks()
+
+    def test_an_issue_that_the_owner_has_not_answered_about_is_asked_about_again(self):
+        self.first_seen()
+        self.assert_a_pr_closed_without_merging_asks()
+
+    def test_an_issue_left_open_since_before_the_baseline_is_asked_about(self):
+        self.begin(issue(9), landed(10, "Closes #9"))
+        self.assert_a_pr_closed_without_merging_asks()
+
+    def test_an_issue_left_open_while_another_pr_was_open_at_the_baseline_is_asked_about(self):
+        self.begin(issue(9), landed(10, "Closes #9"), pr(11, body="Closes #9"))
+        self.assert_a_pr_closed_without_merging_asks()
+
+    def test_a_run_that_dies_after_it_asked_keeps_what_it_asked_about(self):
+        del self.config["fix_status"]
+        self.write_config()
+        self.begin(issue(9), pr(10, body="Closes #9"))
+        self.gh["items"][1] = landed(10, "Closes #9")
+        self.precheck_dying_after("seen.json:2")  # it asked, and observed.json does not say so
+        self.assertEqual(list(self.claim()), [LANDED_OPEN])
+        self.release()
+        self.assertEqual(self.events(), {})
+        self.config["fix_status"] = {"github_moved": "auto"}
+        self.write_config()
+        self.assert_a_pr_closed_without_merging_asks()
+
+    def test_a_merge_that_the_owner_kept_it_open_after_is_no_new_one(self):
+        self.first_seen()
+        self.change(pr(12, state="MERGED", merged_at=hours_ago(1), body="Closes #9"))
+        self.keep()
+        self.assert_a_pr_closed_without_merging_asks()
+
+    def test_an_issue_kept_open_is_closed_without_asking_when_a_later_pr_lands(self):
+        self.first_seen()
+        self.keep()
+        self.put(pr(11, body="Closes #9"))
+        self.put(pr(11, state="MERGED", merged_at=in_a_minute(), body="Closes #9"))
+        self.assert_closes(9)
+
+    def test_an_issue_kept_open_is_closed_without_asking_when_the_last_open_pr_is_closed_after_a_later_one_landed(self):
+        self.first_seen()
+        self.keep()
+        self.put(pr(11, body="Closes #9"), pr(12, body="Closes #9"))
+        self.put(pr(11, state="MERGED", merged_at=in_a_minute(), body="Closes #9"))
+        self.assertEqual(self.mutations(), [])
+        self.put(pr(12, state="CLOSED", body="Closes #9"))
+        self.assert_closes(9)
+
+    def test_an_issue_not_answered_about_is_closed_without_asking_when_a_later_pr_lands(self):
+        self.first_seen()
+        self.put(pr(11, body="Closes #9"))
+        self.put(pr(11, state="MERGED", merged_at=hours_ago(1), body="Closes #9"))
+        self.assert_closes(9)
+
+    def test_an_issue_kept_open_is_asked_about_when_a_stacked_pr_never_lands(self):
+        self.first_seen()
+        self.keep()
+        self.gh["items"].append(issue(8))
+        self.put(pr(11, body="Closes #8"), pr(12, base="feature/11", body="Closes #9"))
+        self.put(pr(12, state="MERGED", base="feature/11", merged_at=in_a_minute(), body="Closes #9"))
+        self.change(pr(11, state="CLOSED", body="Closes #8"))
+        events = self.events()
+        self.assertEqual(self.mutations(), [])
+        self.assertEqual((events[LANDED_OPEN]["action"], events[LANDED_OPEN]["cause"]), ("ask", "unknown"))
+
+    def test_an_issue_first_seen_before_its_stacked_pr_lands_is_closed_without_asking(self):
+        stacked = pr(12, state="MERGED", base="feature/11", merged_at=hours_ago(1), body="Closes #9")
+        self.begin(issue(8), issue(9), pr(11, body="Closes #8"), stacked)
+        self.change(pr(11, state="MERGED", merged_at=stamp(), body="Closes #8"))
         self.assertEqual(self.events(), {})
         self.assert_closes(8, 9)
 
