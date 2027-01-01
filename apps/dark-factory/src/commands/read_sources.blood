@@ -40,6 +40,7 @@ priv fn read_one(home: Home, read: SourceRead, environment: Vec<str>, mut done: 
     let started_ns = std.sys.Clock.now().to_i64()
     let closed: Option<Closed> = .None
     for last in done { if last.read.is_same(read) { closed = last.closed.clone() } }
+    let failed = false
     let reader = Reader.start(read.source, read.repository, environment)
     try {
         let (file, found) = reader.read(closed)?
@@ -47,6 +48,7 @@ priv fn read_one(home: Home, read: SourceRead, environment: Vec<str>, mut done: 
         for name in read.boxes { home.write_github(name, file) catch { std.sys.IoError { kind, path } => not_written(name, path, kind) } }
     } catch {
         NotRead { why, fix } => {
+            failed = true
             std.sys.Stdio.eprintln("dark-factory: what is on GitHub for ${std.text.join(read.boxes, ", ")}: $why")
             let now = seconds_of(std.sys.Clock.wall())
             for name in read.boxes {
@@ -57,7 +59,7 @@ priv fn read_one(home: Home, read: SourceRead, environment: Vec<str>, mut done: 
         }
     }
     done.retain { last => !last.read.is_same(read) }
-    done.push(DoneRead { read: read.clone(), started_ns, points: reader.points, closed })
+    done.push(DoneRead { read: read.clone(), started_ns, points: reader.points, failed, closed })
 }
 
 priv fn not_written(name: str, path: str, kind: std.sys.IoKind) needs { std.sys.Stdio } {

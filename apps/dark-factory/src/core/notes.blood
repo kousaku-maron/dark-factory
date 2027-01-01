@@ -1,0 +1,95 @@
+/// What a job leaves about a commit for the stations that are called for each box. A note is in its run in work.json until
+/// that goes, and in notes.json from before then on, so a station is always told what the two have together.
+namespace dark_factory
+
+@derive(std.Json)
+pub struct KeptNote {
+    pub repository: str
+    pub pr: i64
+    pub sha: str
+    pub kind: str
+    pub at_seconds: i64
+    pub data: std.json.Value
+}
+
+/// At most one for each pull request, commit, and kind.
+@derive(std.Json)
+@std.Json(transparent: true)
+pub struct Notes { pub kept: Vec<KeptNote> }
+
+/// Its repository is in lower case, because GitHub takes both as the same.
+@derive(Eq)
+pub struct NotedPull {
+    pub repository: str
+    pub pr: i64
+}
+
+/// The pull requests that outside/github.json has.
+@derive(std.Json)
+pub struct Listed {
+    pub repository: str
+    pub pulls: Vec<ListedPull>
+}
+
+@derive(Copy, std.Json)
+pub struct ListedPull { pub number: i64 }
+
+/// As lib/station.py reads it.
+@derive(std.Json)
+priv struct NoteTold {
+    kind: str
+    pr: i64
+    sha: str
+    at: str
+    data: std.json.Value
+}
+
+pub fn Notes.parse(text: str) -> Notes fails { BadValue } {
+    std.json.decode<Notes>(text) catch { bad => fail BadValue { why: bad.format() } }
+}
+
+/// The repository, the pull request, and the commit that a note is about. .None: no station could get it.
+pub fn Subject.commit(s: Subject) -> Option<(str, i64, str)> {
+    let (.Some(repository), .Some(pr), .Some(sha)) = (s.repository.clone(), s.pr, s.sha.clone()) else { return .None }
+    .Some((repository, pr, sha))
+}
+
+pub fn Notes.take_in(mut n: Notes, work: Work) -> bool {
+    let changed = false
+    for r in work.runs {
+        let .Done { at_seconds, notes, .. } = r.state else { continue }
+        let .Some((repository, pr, sha)) = r.subject.commit() else { continue }
+        for note in notes {
+            let taken = n.take(KeptNote { repository: repository.clone(), pr, sha: sha.clone(), kind: note.kind.clone(), at_seconds, data: note.data.clone() })
+            changed = changed || taken
+        }
+    }
+    changed
+}
+
+priv fn Notes.take(mut n: Notes, note: KeptNote) -> bool {
+    let same = n.kept.find_index { k => k.pull() == note.pull() && k.sha == note.sha && k.kind == note.kind }
+    if same is .Some(i) {
+        if n.kept[i].at_seconds >= note.at_seconds { return false }
+        n.kept[i] = note.clone()
+    } else {
+        n.kept.push(note.clone())
+    }
+    true
+}
+
+fn Notes.told(n: Notes, repository: str) -> Vec<NoteTold> {
+    [NoteTold { kind: k.kind.clone(), pr: k.pr, sha: k.sha.clone(), at: github_time(k.at_seconds), data: k.data.clone() }
+        for k in n.kept if repository_key(k.repository) == repository_key(repository)]
+}
+
+priv fn KeptNote.pull(k: KeptNote) -> NotedPull { NotedPull { repository: repository_key(k.repository), pr: k.pr } }
+
+pub fn Notes.not_in(n: Notes, listed: Listed) -> Vec<NotedPull> {
+    let there = [NotedPull { repository: repository_key(listed.repository), pr: p.number } for p in listed.pulls]
+    let missing: Vec<NotedPull> = []
+    for k in n.kept { if !there.contains(k.pull()) && !missing.contains(k.pull()) { missing.push(k.pull()) } }
+    missing
+}
+
+pub fn Notes.drop_of(mut n: Notes, pulls: Vec<NotedPull>) { n.kept.retain { k => !pulls.contains(k.pull()) } }
