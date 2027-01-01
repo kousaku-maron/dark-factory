@@ -67,6 +67,13 @@ class SetupCase(unittest.TestCase):
             text = text.replace(old, new)
         write(path, text)
 
+    def take_out_the_connector(self, path, source=fake_codex.DATA_SOURCE_ID):
+        """Leaves the config with the place of a database and without the name of a connector."""
+        text, gone = re.subn(r"(?m)^  link_name:.*\n", "", read(path))
+        self.assertEqual(gone, 1)
+        write(path, text)
+        self.edit(path, ("00000000-0000-0000-0000-000000000000", source))
+
     def command(self, name, *args, link="Work", configs=None):
         return [SCRIPT, name, "--home", self.home, *(("--link", link) if name != "show" else ()), *args,
                 *(configs or self.configs)]
@@ -161,6 +168,40 @@ class Make(SetupCase):
         answer = self.make(link="Other")
         self.assertEqual((answer["made"], self.asked_to_make()), (False, 0))
         self.assert_all_name(fake_codex.DATA_SOURCE_ID)
+
+    def test_a_database_without_a_connector_stays_and_gets_the_connector(self):
+        """Whether the reports go there already or not, and only the lines that have to change do."""
+        for report_to, added in (("notion", ["link_name"]), ("none", ["report_to", "link_name"])):
+            with self.subTest(report_to):
+                self.setUp()
+                for path in self.configs:
+                    self.take_out_the_connector(path)
+                    self.edit(path, ("report_to: none", f"report_to: {report_to}"))
+                before = self.texts()
+                answer = self.make()
+                self.assertEqual((answer["made"], answer["written"], self.asked_to_make()), (False, self.configs, 0))
+                self.assert_all_name(fake_codex.DATA_SOURCE_ID)
+                for old, new in zip(before, self.texts()):
+                    lines = [line for line in new.splitlines() if line not in old.splitlines()]
+                    self.assertEqual([line.split(":")[0].strip() for line in lines], added)
+
+    def test_a_database_without_a_connector_in_one_config(self):
+        """The other config gets it too. A connector that a config names for that database goes before the one of --link."""
+        for named, link in ((False, "Work"), (True, "Other")):
+            with self.subTest(named=named):
+                self.setUp()
+                self.take_out_the_connector(self.verifier)
+                if named:
+                    self.edit(self.fixer, ("00000000-0000-0000-0000-000000000000", fake_codex.DATA_SOURCE_ID),
+                              ('"Example"', '"Work"'))
+                answer = self.make(link=link)
+                self.assertEqual((answer["made"], answer["link_name"], self.asked_to_make()), (False, "Work", 0))
+                self.assert_all_name(fake_codex.DATA_SOURCE_ID)
+
+    def test_the_example_without_a_connector_names_no_database(self):
+        self.take_out_the_connector(self.verifier, "00000000-0000-0000-0000-000000000000")
+        self.assertTrue(self.make()["made"])
+        self.assert_all_name(self.made())
 
     def test_configs_that_name_different_databases(self):
         for path, source in ((self.verifier, OTHER_ID), (self.fixer, fake_codex.DATA_SOURCE_ID)):
@@ -324,6 +365,17 @@ class Use(SetupCase):
         self.assertIn(OTHER_ID, self.use(f"collection://{fake_codex.DATA_SOURCE_ID}", kind="config"))
         self.assert_nothing_written()
 
+    def test_a_config_that_names_another_one_without_a_connector(self):
+        self.take_out_the_connector(self.fixer, OTHER_ID)
+        self.before = self.texts()
+        self.assertIn(OTHER_ID, self.use(f"collection://{fake_codex.DATA_SOURCE_ID}", kind="config"))
+        self.assert_nothing_written()
+
+    def test_a_config_that_names_this_one_without_a_connector_gets_the_connector(self):
+        self.take_out_the_connector(self.fixer)
+        self.assertEqual(self.use(f"collection://{fake_codex.DATA_SOURCE_ID}")["written"], self.configs)
+        self.assert_all_name(fake_codex.DATA_SOURCE_ID)
+
 
 class Look(SetupCase):
     def test_show(self):
@@ -335,6 +387,12 @@ class Look(SetupCase):
                         {"path": self.fixer, "report_to": "github", "link_name": "Example", "data_source": OTHER_ID}],
             "attempt": None, "connectors": [{"name": "Work", "workspace": "Example"}], "connectors_error": None})
         self.assert_nothing_written()
+
+    def test_show_a_database_without_a_connector(self):
+        self.take_out_the_connector(self.fixer)
+        shown = self.run_it(self.command("show", configs=[self.fixer]))
+        self.assertEqual(shown["configs"], [{"path": self.fixer, "report_to": "none", "link_name": None,
+                                             "data_source": fake_codex.DATA_SOURCE_ID}])
 
     def test_show_without_codex_and_with_an_unfinished_attempt(self):
         self.notion.trouble(CREATE, "refuse")
