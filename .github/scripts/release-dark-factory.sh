@@ -8,7 +8,8 @@ set -euo pipefail
 #   release-dark-factory.sh publish FOLDER   releases the files in FOLDER as v<version>, from this commit
 #
 # publish fails, and releases nothing, when the version is not higher than every released one. It needs the whole history
-# with its tags, and GH_TOKEN and GH_REPO for gh.
+# with its tags, GH_REPO, and a login for gh, such as GH_TOKEN. When gh fails, the error names the section of the README that
+# says how the owner releases the same files by hand.
 
 cd "$(dirname -- "$0")/../.."
 FILE=apps/dark-factory/VERSION
@@ -49,7 +50,8 @@ case "$*" in
       stop "dark-factory $newest is released already, so $version is not. Nothing was changed. Raise the version above $newest."
     fi
     notes "${newest:+v$newest}" >"${RUNNER_TEMP:?}/notes.md"
-    gh release create "v$version" "$2"/* --target "$(git rev-parse HEAD)" --latest --title "dark-factory $version" --notes-file "$RUNNER_TEMP/notes.md"
+    gh release create "v$version" "$2"/* --target "$(git rev-parse HEAD)" --latest --title "dark-factory $version" --notes-file "$RUNNER_TEMP/notes.md" ||
+      stop "gh could not release dark-factory $version. Its message is above. With 403, 404, or \"workflow scope may be required\", the likely cause is that .github/workflows/ on main changed after this commit, and then the same run fails again. Do not raise the version. Follow \"Release a version when the workflow fails with 403 or 404\" in apps/dark-factory/README.md."
     ;;
   *)
     echo "usage: release-dark-factory.sh check | publish FOLDER" >&2

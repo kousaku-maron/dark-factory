@@ -9,7 +9,7 @@ set -euo pipefail
 # shard last ran more than 3 days ago. At the limit of issues per hour or per 24
 # hours, the alert comments on the bot's newest issue, once, instead of opening
 # one. Another workflow that fails on main opens an issue of its own, under the
-# same limits. Also checks that check.yml runs the alert on main only, with the
+# same limits, and at a limit each of its failed runs gets a comment. Also checks that check.yml runs the alert on main only, with the
 # result of every test job main runs and the limits, that main-alert.yml runs it
 # for the other workflows, and that all of them run one at a time and wait.
 #
@@ -209,6 +209,8 @@ check "the issue names the failed job, and only that one" yes "$(text_has "abc12
 check "the issue links the run" yes "$(text_has "$RUN_URL")"
 check "the issue says that CI does not close it, and how the fix does" yes \
   "$(text_has "CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\`")"
+check "and that a person closes it when no pull request fixes it, and why" yes \
+  "$(text_has "If the work ends with no pull request that fixes it, close this issue by hand. While it stays open, the next failure only adds a comment here, and nobody starts to fix it.")"
 check "a macOS failure opens an issue" "create 7;| open: 7 " "$(run "$MACOS")"
 check "a failure on both opens one issue" "create 7;| open: 7 " "$(run "$(results success failure failure)")"
 check "the issue names both" yes "$(text_has "abc123: test-ubuntu (failure), test-macos (failure). Run: ")"
@@ -359,16 +361,24 @@ for gone in jobs-1 runs jobs-6; do
   check "a failed read of $gone fails the alert" "1 " "$rc $(tr '\n' ';' < "$FAKE/calls")"
 done
 
-# The other workflows. workflow <name> <job>=<conclusion>...: a run of it ended
-# on main, in its second attempt.
+# The other workflows. workflow <name> <job>=<conclusion>...: run RUN_ID of it
+# ended on main, in its second attempt.
+RUN_ID=9
 workflow() {
-  local job url=https://example.invalid/o/r/actions/runs/9/attempts/2
-  for job in "${@:2}"; do printf '%s\t%s\n' "${job#*=}" "${job%%=*}"; done > "$FAKE/jobs-9-2"
+  local job url="https://example.invalid/o/r/actions/runs/$RUN_ID/attempts/2"
+  for job in "${@:2}"; do printf '%s\t%s\n' "${job#*=}" "${job%%=*}"; done > "$FAKE/jobs-$RUN_ID-2"
   RESULTS="" WORKFLOW="$1" RUN_URL="$url" "$ALERT" > "$FAKE/out" 2>&1 || echo "exit $?" >> "$FAKE/calls"
 }
 secrets() { workflow security "Workflow audit (zizmor)=success" "Secret scan (gitleaks)=failure"; }
 deploy() { workflow "Deploy bot-network" "Test bot-network=failure" "Deploy bot-network=skipped"; }
 desk() { workflow review-desk "Extension (review-desk)=cancelled"; }
+# push <run id> <sha>: another push to main, whose runs the next steps report.
+push() {
+  RUN_ID="$1" RUN_URL="https://example.invalid/run/$1" SHA="$2"
+  set_head "$SHA"
+}
+# reported <number>: the commit and the run that each comment on the issue names.
+reported() { sed -n 's/^.* on main at \([^:]*\): .* Run: \([^ ]*\)\. .*$/\1 \2/p' "$FAKE/comments/$1"-*; }
 
 check "a failed secret scan on main opens an issue" "create 7;| open: 7 " "$(run secrets)"
 check "its title names the workflow" "The security workflow fails on main;" "$(titles)"
@@ -389,6 +399,15 @@ check "a failure counts after main has moved on" "create 7;| open: 7 " "$(run "s
 check "the limits count the issues of every workflow" "create 7;comment 7;comment 7;comment 7;| open: 7 " \
   "$(run "$LINUX" secrets deploy desk secrets)"
 check "the comment names the issue held back" yes "$(text_has "CI did not open the issue \"The review-desk workflow fails on main\".")"
+check "at a limit, the failed secret scan of each push gets a comment, and a repeat of one run does not" \
+  "create 7;comment 7;comment 7;| open: 7 " \
+  "$(run "$LINUX" "push 10 def456" secrets "push 11 fed789" secrets secrets)"
+check "and each comment has the commit and the run of its own push" \
+  "def456 https://example.invalid/o/r/actions/runs/10/attempts/2
+fed789 https://example.invalid/o/r/actions/runs/11/attempts/2" "$(reported 7)"
+check "but the failed tests of several pushes get one comment" "comment 4;| open: " \
+  "$(run "add 4 closed 3000 issue Another title" "push 10 def456" "$LINUX" "push 11 fed789" "$LINUX")"
+check "which has the commit and the run of the first" "def456 https://example.invalid/run/10" "$(reported 4)"
 check "an issue of another workflow holds back the one about the tests" "create 7;comment 7;| open: 7 " "$(run secrets "$LINUX")"
 check "after the hour each opens its own" "create 7;create 8;| open: 7 8 " "$(run "$LINUX" "age 7 $HOUR_AGO" secrets)"
 echo "/attempts/" > "$SANDBOX/down"

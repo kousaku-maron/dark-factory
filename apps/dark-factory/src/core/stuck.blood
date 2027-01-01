@@ -59,7 +59,10 @@ pub struct Stuck {
     /// What is known of the reason, for the owner.
     pub why: Vec<str>
     pub choices: Vec<Choice>
+    /// Those that are started again.
     pub runs: Vec<i64>
+    /// The run of a workflow that shows the failure, when it is not the one that is started again.
+    pub failed_run: Option<i64> = .None
     /// A newer run of the workflow is not over yet, and until then the owner is not asked and nothing is done.
     pub waits_for_run: bool = false
 }

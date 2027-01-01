@@ -16,7 +16,7 @@ priv fn a_job(conclusion: str, runner: i64) -> RunJob { RunJob { name: "test", c
 priv fn red() -> Stuck {
     let workflow = WorkflowFile { id: 900, path: ".github/workflows/check.yml" }
     let streak = Streak.of([a_run(2, "failure"), a_run(1, "success")])
-    stuck_workflow(Repository { owner: "OWNER", name: "my-app" }, Branch { name: "main", has_issues: true }, workflow, streak, [a_job("failure", 5)], AT_NOON)
+    stuck_workflow(Repository { owner: "OWNER", name: "my-app" }, Branch { name: "main", has_issues: true }, workflow, streak, RedRun { run: a_run(2, "failure"), jobs: [a_job("failure", 5)] }, AT_NOON)
 }
 
 priv fn red_for(seconds: i64, stuck: Stuck) -> Watch {
@@ -29,10 +29,10 @@ priv fn main_steps(box: BoxView, watch: Watch, questions: Vec<Question>) -> Vec<
 
 test "the same failure goes on until a run passes, whatever was skipped or cancelled since" {
     let streak = Streak.of([a_run(6, "cancelled"), a_run(5, "failure"), a_run(4, "skipped"), a_run(3, "timed_out"), a_run(2, "success"), a_run(1, "failure")])
-    assert [r.id for r in streak.failed] == [5, 3] && !streak.runs_now && streak.version() == "after 2"
+    assert [r.id for r in streak.failed] == [5, 3] && streak.running.is_empty() && streak.version() == "after 2"
     assert Streak.of([a_run(7, "failure"), a_run(2, "success")]).version() == streak.version()
     assert Streak.of([a_run(3, "success"), a_run(2, "failure")]).failed.is_empty()
-    assert Streak.of([a_run(3, ""), a_run(2, "failure")]).runs_now && !Streak.of([a_run(3, "failure"), a_run(2, "")]).runs_now
+    assert Streak.of([a_run(4, ""), a_run(3, "failure"), a_run(2, ""), a_run(1, "success"), a_run(0, "")]).running == [4, 2]
 }
 
 test "the last runs that failed and passed fill in what is behind the newest ones" {
@@ -46,6 +46,12 @@ test "a run whose every bad job never got a runner did not fail" {
     assert only_lacked_runners([a_job("success", 4), a_job("cancelled", 0), a_job("skipped", 0)])
     assert !only_lacked_runners([a_job("cancelled", 0), a_job("failure", 5)]) && !only_lacked_runners([a_job("cancelled", 5)])
     assert !only_lacked_runners([])
+}
+
+test "a job passed only when every job of its name did, and it is no failure of an older run then" {
+    let other = RunJob { name: "lint", ..a_job("success", 4) }
+    assert passed_jobs([a_job("success", 4), a_job("cancelled", 0), other.clone()]) == ["lint"] && passed_jobs([a_job("success", 4), a_job("success", 5)]).contains("test")
+    assert failed_jobs([a_job("failure", 5), other.clone()], ["test"]).is_empty() && failed_jobs([a_job("failure", 5)], ["lint"]).len() == 1
 }
 
 test "red CI is asked about without the stations, and a pull request of the same number is another thing" {

@@ -31,12 +31,15 @@ pub fn why_of_pull(p: Pull, ci: Ci, jobs: Vec<Job>) -> Vec<str> {
     why
 }
 
-/// Of the run that failed last. `passed` is the last one that did not fail.
-pub fn why_of_workflow(repository: Repository, last: BranchRun, passed: Option<i64>, jobs: Vec<RunJob>) -> Vec<str> {
+/// `last` is the newest run that failed, and `passed` the last one that did not. When `last` is another run than the red one,
+/// the jobs of the red one got no runner since, or did not start.
+pub fn why_of_workflow(repository: Repository, red: RedRun, last: i64, passed: Option<i64>) -> Vec<str> {
     let runs = "https://github.com/${repository.full_name()}/actions/runs"
     let why: Vec<str> = []
-    why.push("一番新しい終わった実行が失敗した: $runs/${last.id}（コミット ${one_line(last.sha)}）")
-    why.push(if jobs.is_empty() { "ジョブが1つも始まっていない。ワークフローのファイルに間違いがあるかもしれない" } else { "成功しなかったジョブ: ${names([j.name.clone() for j in jobs])}" })
+    let run = "$runs/${red.run.id}（コミット ${one_line(red.run.sha)}）"
+    why.push(if red.run.id == last { "一番新しい終わった実行が失敗した: $run" } else { "失敗した実行: $run" })
+    why.push(if red.jobs.is_empty() { "ジョブが1つも始まっていない。ワークフローのファイルに間違いがあるかもしれない" } else { "成功しなかったジョブ: ${names([j.name.clone() for j in red.jobs])}" })
+    if red.run.id != last { why.push("その後の実行では、runner をもらえなかったなどで、まだ成功していない。失敗した一番新しい実行: $runs/$last") }
     why.push(if passed is .Some(id) { "最後に成功した実行: $runs/$id" } else { "成功した実行は見つからない" })
     why
 }
@@ -55,7 +58,7 @@ pub fn Choice.label(c: Choice, kind: Kind) -> str {
 
 priv fn Choice.effect(c: Choice, kind: Kind, known: [Traits]) -> str {
     match c {
-        .Rerun => if kind == .Workflow { "失敗した実行を、同じコミットで流し直す。1時間たっても落ちたままなら、もう一度聞く" } else { "失敗したかキャンセルされたワークフローを、同じコミットで流し直す" },
+        .Rerun => if kind == .Workflow { "失敗した一番新しい実行を、同じコミットで流し直す。1時間たっても落ちたままなら、もう一度聞く" } else { "失敗したかキャンセルされたワークフローを、同じコミットで流し直す" },
         .Retry => "止めた持ち場に戻し、もう一度 worker に直させる",
         .Report => "`gh` のユーザーの名前で、そのユーザーを担当にして立てる${who_starts(known)}",
         .Close => if kind == .Issue { "直さずに閉じる" } else { "マージせずに閉じる。ブランチは残る" },
@@ -83,7 +86,7 @@ pub fn Stuck.context(s: Stuck, note: str, known: [Traits]) -> str {
     let text = if note.is_empty() { "" } else { "$note\n\n" }
     let place = "https://github.com/${s.repository}"
     if s.kind == .Workflow {
-        text.push("[${s.repository} ${one_line(s.title)}]($place/actions/runs/${s.runs[0]})\n\n")
+        text.push("[${s.repository} ${one_line(s.title)}]($place/actions/runs/${s.failed_run ?? s.runs[0]})\n\n")
         text.push("この CI は1時間以上落ちたままで、それを知らせる issue が開いていません。\n\n**分かっていること**\n\n")
     } else {
         text.push("[${s.repository}#${s.number} ${one_line(s.title)}]($place/${if s.kind == .Issue { "issues" } else { "pull" }}/${s.number})\n\n")
@@ -103,7 +106,7 @@ pub fn Stuck.issue_title(s: Stuck) -> str { "CI が落ちたまま: ${one_line(s
 pub fn Stuck.issue_text(s: Stuck) -> str {
     let text = "${one_line(s.title)} の CI が1時間以上落ちたままで、それを知らせる issue が開いていませんでした。失敗の原因を調べて直してください。\n\n"
     for why in s.why { text.push("- $why\n") }
-    text.push("\n失敗したジョブのログは、上の実行のページか `gh run view ${s.runs[0]} --repo ${s.repository} --log-failed` で読めます。\n\n直す PR の説明に `Closes #N`（N はこの issue の番号）を書くと、マージしたときにこの issue が閉じます。\n")
+    text.push("\n失敗したジョブのログは、上の実行のページか `gh run view ${s.failed_run ?? s.runs[0]} --repo ${s.repository} --log-failed` で読めます。\n\n直す PR の説明に `Closes #N`（N はこの issue の番号）を書くと、マージしたときにこの issue が閉じます。\n")
     text
 }
 
