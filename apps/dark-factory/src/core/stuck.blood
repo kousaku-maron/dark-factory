@@ -69,7 +69,8 @@ pub struct Stuck {
 
 pub fn Stuck.is_same(s: Stuck, other: Stuck) -> bool { s.kind == other.kind && s.number == other.number && s.version == other.version }
 
-/// A pull request that a station asked the owner about last. When that job ends and no other one comes, they have decided.
+/// A pull request that a station asked the owner about last. When that job ends, they have decided, until a job comes that
+/// does not wait for the owner. One on hold does wait for them.
 @derive(Eq, std.Json)
 pub struct Decided {
     pub number: i64
@@ -200,7 +201,8 @@ pub fn decided_after(before: Vec<Decided>, pulls: Vec<Pull>, box: BoxView) -> Ve
         let jobs = jobs_on(box, p.number)
         let now = Decided { number: p.number, head: p.head() }
         let asks = !([j.id.clone() for j in jobs if j.state == .Asking && !j.needs_worker].is_empty())
-        if asks || (jobs.is_empty() && before.contains(now)) { decided.push(now) }
+        let others = [j.id.clone() for j in jobs if j.state != .Blocked || !j.waits_for_owner]
+        if asks || (others.is_empty() && before.contains(now)) { decided.push(now) }
     }
     decided
 }
