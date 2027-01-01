@@ -53,7 +53,8 @@ class Stuck:
 
 
 class Refused(Exception):
-    """A job of `take` cannot start any more, or what `retry` names is not stuck any more. Nothing was written."""
+    """A job of `take` cannot start any more, or what `retry` names is not stuck any more. Nothing was written, unless a
+    station forgets a stale read so the next `scan` reads it again."""
 
 
 def pr_job_id(station, action, pr):

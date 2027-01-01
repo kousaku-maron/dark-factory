@@ -1,13 +1,18 @@
 """Which issues `jobs.py scan` reads in full, and that what it goes by is never older than it may be. The real scripts run
 against the fake gh."""
+import copy
 import datetime
 import json
+import os
 import unittest
 
 from github_home import ONE, branch, github_config
 from test_aerosmith import REPO, key, pr
 from test_issue_source import CI, OWNER, Repository
 from test_jobs import Factory, label, repair
+
+import jobs
+import survey
 
 TOOL = "example-org/tool"
 ELSEWHERE = pr(7).replace(REPO, TOOL)
@@ -216,19 +221,68 @@ class WhatIsKept(Reads):
 class HandedOver(Reads):
     """A PR of another repository names the issue, which no scan sees at once."""
 
-    def hold_up(self):
-        self.edit_pr(ELSEWHERE, state="OPEN", body=f"Part of {REPO}#1\n", **TEAMMATE)
+    def hold_up(self, number=1, pr_url=ELSEWHERE):
+        self.edit_pr(pr_url, state="OPEN", body=f"Part of {REPO}#{number}\n", **TEAMMATE)
+
+    def assert_issue_refused(self, why, refused_ids, *ids):
+        before = self.files()
+        before_ledger = self.ledger()
+        r = self.run_script("jobs.py", "take", *ids)
+        self.assertEqual((r.returncode, r.stdout), (3, ""), r.stderr)
+        self.assertIn(why, r.stderr)
+        self.assertIsNone(self.state_file("pending.json"))
+        after = self.files()
+        self.assertEqual(set(after), set(before))
+        state_path = os.path.join(self.state, "state.json")
+        for path in before:
+            if path != state_path:
+                self.assertEqual(after[path], before[path])
+        expected = dict(before_ledger, issue_reads={
+            tid: read for tid, read in before_ledger["issue_reads"].items() if tid not in refused_ids})
+        self.assertEqual(self.ledger(), expected)
 
     def test_a_job_is_refused_when_its_issue_is_no_longer_one_to_work_on(self):
+        self.open_issue(2)
+        self.assertEqual(self.states(), {LABEL: "ready", label("issue-2"): "ready"})
         self.hold_up()
-        self.assertEqual(self.states(), {LABEL: "ready"})
-        self.assert_refused("issue 1 is no longer one to work on", LABEL)
+        self.assert_issue_refused("issue 1 is no longer one to work on", {ONE}, LABEL, label("issue-2"))
+        self.assertEqual(self.states(), {label("issue-2"): "ready"})
+        self.take(label("issue-2"))
+        self.agent_run()
+        self.assertEqual(self.states(), {repair("issue-2"): "ready"})
         self.edit_pr(ELSEWHERE, state="CLOSED")
+        self.assertEqual(self.states(), {LABEL: "ready", repair("issue-2"): "ready"})
         self.take(LABEL)
         self.agent_run()
-        self.hold_up()
-        self.assertEqual(self.states(), {repair("issue-1"): "ready"})
-        self.assert_refused("issue 1 is no longer one to work on", repair("issue-1"))
+        self.hold_up(1, pr(9).replace(REPO, TOOL))
+        self.assertEqual(self.states(), {repair("issue-1"): "ready", repair("issue-2"): "ready"})
+        self.assert_issue_refused("issue 1 is no longer one to work on", {ONE}, repair("issue-1"), repair("issue-2"))
+        self.assertEqual(self.states(), {repair("issue-2"): "ready"})
+
+    def test_multiple_refused_issues_are_all_forgotten_at_once(self):
+        self.open_issue(2)
+        self.assertEqual(self.states(), {LABEL: "ready", label("issue-2"): "ready"})
+        self.hold_up(1, ELSEWHERE)
+        self.hold_up(2, pr(8).replace(REPO, TOOL))
+        self.assert_issue_refused("is no longer one to work on", {ONE, key(2)}, LABEL, label("issue-2"))
+        self.assertEqual(self.states(), {})
+
+    def test_a_concurrent_issue_read_change_is_kept(self):
+        self.open_issue(2)
+        self.assertEqual(self.states(), {LABEL: "ready", label("issue-2"): "ready"})
+        before = self.ledger()
+        latest = copy.deepcopy(before)
+        latest["issue_reads"][ONE]["read_at"] = "2027-01-01T00:00:00+00:00"
+        latest["issue_reads"][key(2)]["read_at"] = "2027-01-01T00:00:00+00:00"
+        self.save("state", latest)
+        cfg, state = survey.settings(self.home)
+        jobs.forget_issue_reads(cfg, state, before, [1])
+        self.assertEqual(self.ledger()["issue_reads"], latest["issue_reads"])
+        before = copy.deepcopy(latest)
+        latest["issue_reads"][key(2)]["read_at"] = "2027-01-01T00:01:00+00:00"
+        self.save("state", latest)
+        jobs.forget_issue_reads(cfg, state, before, [1])
+        self.assertEqual(self.ledger()["issue_reads"], {key(2): latest["issue_reads"][key(2)]})
 
     def test_a_job_is_refused_when_github_gives_no_answer(self):
         self.write_gh(dict(self.gh, fail=["closedByPullRequestsReferences"]))
