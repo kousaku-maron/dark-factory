@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Installs the Blood that apps/dark-factory/workspace.blood names into ~/.blood/toolchains/, where build.sh looks for it,
-# for .github/workflows/release-dark-factory.yml. The checksum is pinned, because what this compiler builds is what
-# people install. After a change of the version, take the new one from SHA256SUMS.txt of that release of Blood.
+# on a machine of GitHub Actions. The checksum is pinned, because what this compiler builds is what people install. After
+# a change of the version, take the new one from SHA256SUMS.txt of that release of Blood.
 
 VERSION=0.0.26
 SHA256=48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6

@@ -125,7 +125,8 @@ bot_tests_of_skill() {
 #
 # check.yml has a "Fetch" step for each, and main-macos.yml for each that macOS
 # needs. A new component gets Node, and a new test that needs something else gets
-# a line here.
+# a line here. Blood has none: the shards depend on whether it is there, so
+# check.yml installs it in every shard or in none, before it asks for this list.
 needs_of() {
   case "$1" in
     dev/check-repo.sh | dev/test-check-repo.sh | orca/automations/tests/test-new-automation.sh) echo shellcheck ;;
