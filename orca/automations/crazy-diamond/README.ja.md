@@ -580,6 +580,7 @@ python3 scripts/crazy-diamond/jobs.py --home . take <id>...  # この仕事の p
 - `chosen.json` は、`state.py next` が始めてよい PR を並べる。`next` は、worker を始めるときにその PR を外す。その worker が失われるか、ほかの人の push で止まると、PR はまた `ready` になり、次の `take` を待つ。次に動いた precheck が消すので、Automation を有効に戻せば、基盤が止まったところから続く。
 - precheck の停止と、Notion の列の間違いも仕事になる。それだけを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` と `columns.json` を見る。ほかの仕事と一緒に渡したときは、後の実行まで残る。
 - 停止か列の間違いだけの `take` は GitHub を読まないので、precheck が GitHub のせいで止まっている間も使える。前の実行が残したイベントは、次の `take` まで `processing.json` で待つ。
+- オーナーの返事を待っていて、ほかに仕事のない PR は、`asking` の `fix` の仕事になる。そのため、基盤が同じ PR について重ねて聞くことはない。スクリプトが書く質問（verifier の指摘と返信について）も、エージェントが自分で書く質問（失敗した CI を再実行するかなど）も同じ。自分で書いた質問は、エージェントが `state.py asked` で記録する。この仕事は、オーナーが答えるか PR が閉じると終わる。エージェントが自分で書いた質問は、PR に新しいコミットが来たときも終わる。
 - `automation-precheck.sh` が残すクラッシュの記録は、仕事にならない。`jobs.py` 自体がクラッシュすると、終了コード 1 で終わり、stderr に traceback が出る。
 
 ## pending.json
@@ -628,6 +629,7 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 | `chosen.json` | `jobs.py`。`state.py next` が、始めた PR を外す。precheck が消す | [基盤が決める](#仕事を始める時を基盤に任せる)間、`state.py next` が1回ずつ始めてよい PR。このファイルがなければ、始められる PR はどれも始めてよい |
 | `pending.json` | precheck | 1回分のイベント。エージェントを待つ |
 | `processing.json` | `state.py claim`。残っているものは上書きしない。停止か列の間違いだけを渡す `jobs.py take` も、落ちた実行が残したイベントを、だれも作業していない古さのファイルとして書く。消すのは `state.py finish <generated_at>` で、受け取ったエージェントのものだけを消す。まだ終わっていないイベントがあれば消さない | エージェントが扱っているイベント。PR の待ち行列に入ったもの、または `state.py ack-event` でオーナーか実行中の worker に伝え終えたと記録したものに、`routed` が付く。worker が起動の途中でまだ伝えられないイベントは、伝えられるまで残る。落ちた実行の残りは、precheck が次の実行に渡す。そのため、伝えた直後に実行が落ちると、同じ知らせが2回届くことがある |
+| `asked.json` | `state.py asked` と `answered` | エージェントが自分で書いた質問に、まだ返事のない open な PR ごとに、Orca の item、質問が指す head コミット、聞いた時刻。`jobs.py` が読む |
 | `stop.json` | precheck。伝えた印は `state.py ack-stop <since>` が、その `since` の停止だけに付ける | 止まった理由と、エージェントが伝えたかどうか |
 | `verifier-questions.jsonl` | `state.py` の `record-round`・`record-merged`・`answer-question` | オーナーへの質問と答え（追記専用） |
 | `verifier-triage.jsonl` | `state.py` の `record-round`・`record-merged`・`answer-question`・`record-triage`。`not_triaged` の行は precheck | verifier 指摘の判断結果（追記専用）。`precheck.py` では、オーナー承認済みの `wontfix`、`false_positive`、`follow_up` が該当する `blocking` 指摘を抑制し、`not_triaged` 以外のどの行も該当する `suggestion` 指摘を止める（`fixed` の指摘と、worker が質問を閉じた指摘は、また見つかるまで） |
