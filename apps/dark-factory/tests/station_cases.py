@@ -57,6 +57,10 @@ def done(run, *inputs, job=JOB_41):
     return {"id": job, "run": run, "state": "done", "inputs": list(inputs), "result": None}
 
 
+def question(item, *events, job=JOB_41, is_open=True):
+    return {"id": job, "run": f"run-{item}", "item": item, "inputs": ["ci:1e85841:test"], "open": is_open, "events": list(events)}
+
+
 def ids(answer):
     return {j["subject"]["pr"]: [i["id"] for i in j["inputs"]] for j in answer["jobs"]}
 
@@ -168,6 +172,24 @@ class Scan(Case):
                 self.pulls(pull(41, "fix-a", "main", SHA_41, *checks, **changes))
                 answer = self.answer("scan", notes=notes, settings={**self.input["settings"], **settings})
                 self.assertEqual(ids(answer), want)
+
+    def test_the_answer_of_the_owner_is_an_input_until_a_result_has_it(self):
+        said = {"event": "e2", "text": "Use the new API", "answers": None}
+        ci, both = {41: ["ci:1e85841:test"]}, {41: ["ci:1e85841:test", "answer:88"]}
+        for what, questions, want in (
+                ("answered", [question(88, said)], both),
+                ("answered and closed", [question(88, said, is_open=False)], both),
+                ("waits for its answer", [question(88)], ci),
+                ("closed without an answer", [question(88, is_open=False)], ci),
+                ("about another pull request", [question(88, said, job="crazy-diamond.fix/OWNER/my-app/pr-40")],
+                 {40: ["answer:88"], **ci}),
+                ("only the second one answered", [question(87), question(88, said)], both)):
+            with self.subTest(what):
+                self.assertEqual(ids(self.answer("scan", finished=[], questions=questions)), want)
+        job, = self.answer("scan", finished=[], questions=[question(88, said)])["jobs"]
+        self.assertEqual(job["inputs"][1], {"id": "answer:88", "kind": "answer", "data": {"item": 88, "events": [said]}})
+        for finished in ([done("a", "answer:88")], []):
+            self.assertEqual(ids(self.answer("scan", finished=finished, questions=[question(88, said)])), ci)
 
     def test_the_base_leaves_out_authors_that_nobody_wrote(self):
         self.assertEqual(ids(self.answer("scan", settings={})), {41: ["ci:1e85841:test"]})
