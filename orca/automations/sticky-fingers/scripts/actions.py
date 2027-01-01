@@ -100,14 +100,14 @@ def _item_of(state, name, pr, number):
     """(the number, the events) of the PR's open item, which is added when there is none. It links the ledger, not the PR:
     the other stations ask on the item that links the PR, and read_answer() looks only at the newest question."""
     if number:
-        is_open, events = orca_items.show(number)
-        if is_open:
-            return number, events
+        item = orca_items.show(number)
+        if item.is_open:
+            return number, item.events
     title = merge_question.title(pr)
     number = orca_items.find(state.ledger, title) or orca_items.add(state.ledger, title, merge_question.DONE_MEANS)
     with ledger.editing(state, name) as entry:
         entry["item"] = number
-    return number, orca_items.show(number)[1]
+    return number, orca_items.show(number).events
 
 
 # ---------------------------------------------------------------- merge
@@ -152,10 +152,10 @@ def _moved_on(pr, sha, reopened):
 def _allowed_target(item, name, number, sha, reopened):
     """The target that the item showed when the owner said yes to this commit. Raises NotAllowed when their newest word is
     not a yes."""
-    is_open, events = orca_items.show(item)
-    answer = merge_question.read_answer(events, name, number, sha, reopened)
-    if not is_open or answer.choice != MERGE:
-        raise NotAllowed(f"item {item} does not say that {sha} shall be merged ({answer.choice if is_open else 'closed'})")
+    now = orca_items.show(item)
+    answer = merge_question.read_answer(now.events, name, number, sha, reopened)
+    if not now.is_open or answer.choice != MERGE:
+        raise NotAllowed(f"item {item} does not say that {sha} shall be merged ({answer.choice if now.is_open else 'closed'})")
     return answer.target
 
 
@@ -168,7 +168,7 @@ def _refuse(state, name, item, comment):
 
 
 def _finish(state, name, item, reason):
-    if orca_items.show(item)[0]:
+    if orca_items.show(item).is_open:
         orca_items.close(item, reason)
     with ledger.editing(state, name) as entry:
         entry.update(item=None, taken=None)
@@ -193,7 +193,7 @@ def answered(cfg, state, item):
         return f"item {item} has no question of sticky-fingers"
     name, sha, reopened = found[0], list(found[1]["asked"])[-1], found[1]["reopened"]
     repository, number = split(cfg, name)
-    choice = merge_question.read_answer(orca_items.show(item)[1], name, number, sha, reopened).choice
+    choice = merge_question.read_answer(orca_items.show(item).events, name, number, sha, reopened).choice
     if choice == merge_question.LATER:
         orca_items.rest(item, merge_question.postponed())
         return "the owner wants to wait. Nothing is left to do"
