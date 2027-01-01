@@ -6,11 +6,17 @@
     notion.trouble("notion.notion-create-pages", "die")
     notion.pages, notion.calls, notion.starts
 
-It answers the fetch of the data source and the three tools that write a report. Any other call, and an unknown argument,
-column, or option, or a value of a wrong type is a tool error, as Notion would answer. Its columns are {name: type} in
+It answers the fetch of a data source, a page, and a database, the three tools that write a report, and the one that makes a
+database. Any other call, and an unknown argument, column, or option, or a value of a wrong type is a tool error, as Notion
+would answer. Its columns are {name: type} in
 notion.change(columns={...}), and the options of its selects {name: [option]} in notion.change(options={...}). A query
 gives only the rows that its filter lets through, and none of the pages whose ids are in notion.change(unlisted=[...]), as
 for a page that is very new or in the trash.
+
+notion.add_page(title) makes a page that a database can be made on, and notion.add_database(title, *ids of data sources) a
+database. notion.databases has the ones that are there. The data source of a new one has the columns and options that its
+CREATE TABLE text asked for. The text that answers notion-create-database follows the description of that tool and was not
+seen from the real one.
 
 trouble(on, how, text="") makes what is on, a tool or a JSON-RPC method, go wrong. With text, only a call that has that
 text in its arguments. how is one of
@@ -20,6 +26,7 @@ text in its arguments. how is one of
   async   it is done, and the answer is a task that still runs
   vague   it is done, and the answer names no page
   empty   it is done, and the answer is {}
+  twice   it is done, and the answer names a second data source
   freeze  it is done and answered, and then nothing is read any more, also not after SIGTERM
   hang    nothing is done, and no answer ever comes
 
@@ -28,6 +35,7 @@ with notion.held(): nothing is done or answered until the block ends.
 import contextlib
 import json
 import os
+import re
 import signal
 import sys
 import time
@@ -35,13 +43,16 @@ import uuid
 
 FETCH, QUERY = "notion.fetch", "notion.query-data-sources"
 CREATE, UPDATE = "notion.notion-create-pages", "notion.notion-update-page"
-TOOLS = (FETCH, QUERY, CREATE, UPDATE)
+CREATE_DATABASE = "notion.notion-create-database"
+TOOLS = (FETCH, QUERY, CREATE, UPDATE, CREATE_DATABASE)
 LINK = {"link_id": "link-1", "link_name": "Work", "profile_workspace_name": "Example"}
 DATA_SOURCE_ID = "1234abcd-0000-4000-8000-00000000000f"
 COLUMNS = {"タイトル": "title", "リポジトリ": "text", "PR の URL": "url", "コミット": "text", "種類": "select", "結果": "select",
            "マージを止める指摘": "number"}
 OPTIONS = {"種類": ["検証", "判断"], "結果": ["合格", "不合格", "判断待ち", "未対応あり", "対応ずみ"]}
 PAGE_SIZE = 2
+SQL_TYPES = {"TITLE": "title", "RICH_TEXT": "text", "URL": "url", "NUMBER": "number", "SELECT": "select"}
+SQL_COLUMN = re.compile(r'''"([^"]+)" ([A-Z_]+)(?:\(('[^']+'(?:, ?'[^']+')*)\))?''')
 
 
 class FakeNotion:
@@ -51,7 +62,8 @@ class FakeNotion:
         self.path = os.path.join(directory, "notion.json")
         self.env = {"CODEX_BIN": os.path.abspath(__file__), "FAKE_NOTION": self.path}
         if not os.path.exists(self.path):
-            self._save({"links": [LINK], "columns": COLUMNS, "options": OPTIONS, "pages": [], "unlisted": [], "troubles": []})
+            self._save({"links": [LINK], "columns": COLUMNS, "options": OPTIONS, "pages": [], "unlisted": [], "troubles": [],
+                        "places": [], "databases": [], "sources": {}})
 
     def _load(self):
         with open(self.path, encoding="utf-8") as f:
@@ -83,6 +95,23 @@ class FakeNotion:
     def pages(self):
         """[{"id", "properties", "content"}] in the order they were made."""
         return self._load()["pages"]
+
+    @property
+    def databases(self):
+        """[{"id", "title", "page", "sources": [id]}] in the order they were made. page is the id of the page it is on."""
+        return self._load()["databases"]
+
+    def add_page(self, title, **fields):
+        """The URL of a new page."""
+        place = {"id": str(uuid.uuid4()), "title": title, **fields}
+        self.change(places=[*self._load()["places"], place])
+        return page_url(place)
+
+    def add_database(self, title, *sources):
+        """The URL of a new database."""
+        database = {"id": str(uuid.uuid4()), "title": title, "page": None, "sources": list(sources)}
+        self.change(databases=[*self.databases, database])
+        return page_url(database)
 
     def _log(self):
         if not os.path.exists(self.path + ".log"):
@@ -137,16 +166,75 @@ def lets_through(state, item, page):
 
 
 def page_url(page):
-    return f"https://app.notion.com/p/{page['id']}"
+    return f"https://app.notion.com/p/{page['id'].replace('-', '')}"
+
+
+def source_text(source_id, source):
+    schema = {name: {"name": name, "type": kind, **({"options": [{"name": option, "color": "blue"} for option in
+                                                                 source["options"][name]]} if kind == "select" else {})}
+              for name, kind in source["columns"].items()}
+    return (f'<data-source url="collection://{source_id}">\n<data-source-state>'
+            f"{json.dumps({'schema': schema}, ensure_ascii=False)}</data-source-state>\n</data-source>")
 
 
 def fetch(state, args):
     check_keys(args, ("id",))
-    check(args["id"] == f"collection://{DATA_SOURCE_ID}", "no such data source")
-    schema = {name: {"name": name, "type": kind, **({"options": [{"name": option, "color": "blue"} for option in
-                                                                 state["options"][name]]} if kind == "select" else {})}
-              for name, kind in state["columns"].items()}
-    return {"text": f"<data-source-state>{json.dumps({'schema': schema}, ensure_ascii=False)}</data-source-state>"}
+    kind, _, source_id = args["id"].rpartition("collection://")
+    if "collection://" in args["id"]:
+        source = state if source_id == DATA_SOURCE_ID else state["sources"].get(source_id)
+        check(not kind and source, "no such data source")
+        return {"metadata": {"type": "data_source"}, "text": source_text(source_id, source)}
+    for kind, found in [("page", place) for place in state["places"]] + [("database", d) for d in state["databases"]]:
+        if args["id"] in (found["id"], page_url(found)):
+            listed = "".join(f'<data-source url="collection://{source}"></data-source>\n' for source in found.get("sources", ()))
+            return {"id": f"{page_url(found)}?src=1", "title": found["title"], "url": page_url(found), "metadata": {"type": kind},
+                    "text": f"<{kind}>\n{listed}</{kind}>",
+                    **({"visibility": found["visibility"]} if "visibility" in found else {})}
+    raise ToolError("object_not_found: Could not find it")
+
+
+def parse_create_table(text):
+    """{"columns", "options"} of the statement."""
+    found = re.fullmatch(r"CREATE TABLE \((.*)\)", text, re.S)
+    check(found, "not a CREATE TABLE statement")
+    columns, options, at, body = {}, {}, 0, found[1]
+    while True:
+        column = SQL_COLUMN.match(body, at)
+        check(column, f"not a column: {body[at:]}")
+        name, kind, listed = column.groups()
+        check(kind in SQL_TYPES and name not in columns, f"column {name} {kind}")
+        check(bool(listed) == (kind == "SELECT"), f"options of {name}")
+        columns[name] = SQL_TYPES[kind]
+        if listed:
+            options[name] = re.findall(r"'([^']+)'", listed)
+            check(not any("," in option for option in options[name]), f"an option of {name} has a comma")
+            check(len(set(options[name])) == len(options[name]), f"{name} has an option twice")
+        at = column.end()
+        if at == len(body):
+            break
+        check(body[at:at + 2] == ", ", f"no comma after {name}")
+        at += 2
+    if "title" not in columns.values():
+        columns["Name"] = "title"
+    check(list(columns.values()).count("title") == 1, "more than one title column")
+    return {"columns": columns, "options": options}
+
+
+def create_database(state, args):
+    check_keys(args, ("schema", "parent"), ("title", "description", "is_inline", "workspace"))
+    for name, value in args.items():
+        wanted = {"parent": dict, "is_inline": bool}.get(name, str)
+        check(type(value) is wanted, f"{name} is no {wanted.__name__}")
+    parent = args["parent"]
+    check_keys(parent, ("page_id",), ("type",))
+    check(parent.get("type", "page_id") == "page_id", "type of the parent")
+    check(isinstance(parent["page_id"], str), "page_id is no str")
+    check(parent["page_id"].replace("-", "") in [place["id"].replace("-", "") for place in state["places"]], "no such page")
+    source_id, source = str(uuid.uuid4()), parse_create_table(args["schema"])
+    database = {"id": str(uuid.uuid4()), "title": args.get("title", ""), "page": parent["page_id"], "sources": [source_id]}
+    state["sources"][source_id] = source
+    state["databases"].append(database)
+    return f'Created database: <database url="{page_url(database)}">\n{source_text(source_id, source)}\n</database>'
 
 
 def query(state, args):
@@ -198,8 +286,11 @@ def answer_call(notion, state, tool, args, how):
     check(tool in TOOLS, f"{tool} is not for reports")
     args = dict(args)
     check(args.pop("link_id", None) in [link["link_id"] for link in state["links"]], "unknown link_id")
-    answer = {FETCH: fetch, QUERY: query, CREATE: create, UPDATE: update}[tool](state, args)
-    notion.change(pages=state["pages"])
+    answer = {FETCH: fetch, QUERY: query, CREATE: create, UPDATE: update,
+              CREATE_DATABASE: create_database}[tool](state, args)
+    notion.change(pages=state["pages"], databases=state["databases"], sources=state["sources"])
+    if how == "twice":
+        return f'{answer}\n<data-source url="collection://{uuid.uuid4()}"></data-source>'
     return {"async": {"async_task": {"id": "task-1", "status": "running"}}, "vague": {"pages": []}, "empty": {}}.get(how, answer)
 
 
@@ -225,7 +316,8 @@ def handle(notion, method, params):
     if method != "mcpServer/tool/call":
         return {}, False
     try:
-        text, error = json.dumps(answer_call(notion, state, on, params["arguments"], how), ensure_ascii=False), False
+        answer, error = answer_call(notion, state, on, params["arguments"], how), False
+        text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
     except ToolError as e:
         text, error = str(e), True
     if how == "die":

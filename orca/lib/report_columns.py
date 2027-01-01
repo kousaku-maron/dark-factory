@@ -18,14 +18,32 @@ from notion_codex import option_names
 from report_to import NOTION
 
 WAIT = datetime.timedelta(minutes=10)  # between two looks at columns that are wrong
+_SQL_TYPES = {"text": "RICH_TEXT"}  # every other type has its own name there
 
 
-def problems(schema, kind):
-    """One sentence for each thing the owner has to change before reports of that kind can be written, or None when the
+def create_table():
+    """The statement that makes a database with these columns, for reports of every kind, in the syntax of Notion's
+    notion-create-database."""
+    options = _options(text.RESULTS)
+    return "CREATE TABLE ({})".format(", ".join(
+        f'"{name}" {_SQL_TYPES.get(kind, kind.upper())}' + _option_list(options.get(name)) for name, kind in text.COLUMNS.items()))
+
+
+def _options(kinds):
+    """{column: the options that reports of these kinds need in it}"""
+    return {text.KIND: tuple(kinds), text.RESULT: tuple(result for kind in kinds for result in text.RESULTS[kind])}
+
+
+def _option_list(options):
+    return "({})".format(", ".join(f"'{option}'" for option in options)) if options else ""
+
+
+def problems(schema, *kinds):
+    """One sentence for each thing the owner has to change before reports of these kinds can be written, or None when the
     schema (NotionSession.raw_schema) is empty: such an answer says nothing about the columns."""
     if not schema:
         return None
-    needed = {text.KIND: (kind,), text.RESULT: text.RESULTS[kind]}
+    needed = _options(kinds)
     types = {name: "text" if entry.get("type") == "rich_text" else entry.get("type") for name, entry in schema.items()}
     title = next((name for name, found in types.items() if found == "title"), text.TITLE)
     sentences = []
