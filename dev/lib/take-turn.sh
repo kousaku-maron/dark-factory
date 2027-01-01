@@ -16,13 +16,12 @@
 # more than the default: shards are balanced by these numbers, and a costly test
 # that is missing here does not wait for a turn.
 cost_of() {
-  # Without Blood, as on the machines of check.yml, these skip all that takes
-  # time. test-server.sh waits for its servers, so its cost is the time it takes.
+  # Without Blood, as on the machines of check.yml, these skip what costs much.
   if has_blood; then
     case "$1" in
-      apps/dark-factory/tests/test-stuck.sh) echo 280 1; return ;;
-      apps/dark-factory/tests/test-dark-factory.sh) echo 65 1; return ;;
-      apps/dark-factory/tests/test-server.sh) echo 60 1; return ;;
+      apps/dark-factory/tests/test-stuck.sh) echo 300 1; return ;;
+      apps/dark-factory/tests/test-dark-factory.sh) echo 80 1; return ;;
+      apps/dark-factory/tests/test-server.sh) echo 65 1; return ;;
     esac
   fi
   case "$1" in
