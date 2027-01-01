@@ -99,6 +99,22 @@ gh variable delete CI_ISSUES_PER_DAY
 
 A value must be a whole number from 1 to 9999. With any other value, 0 included, the `main-alert` job fails on every run on `main` and names the variable.
 
+## When a TLA+ model falls behind its code
+
+A TLA+ model in `.agents/skills/` proves nothing about code that changed after it. Each Monday at 05:30 JST, `.github/workflows/model-drift.yml` compares every model with its code (`.github/scripts/model-drift.sh`). It uses git only, and no AI. You can also start it by hand:
+
+```bash
+gh workflow run model-drift.yml
+```
+
+Each skill with a `.tla` file has a `sync.txt` beside it. The first line is the full SHA of the commit at which somebody last confirmed the model. Each other line is a file or a folder that the model covers. A new model needs one too.
+
+- When the covered code differs between that commit and `main`, the run opens the issue `TLA+ model <skill> is behind its code`. The issue lists the commits and says what to do. The run opens none while that issue is open.
+- CI never closes the issue. The pull request that brings the model up to date closes it. That pull request moves the commit in `sync.txt` forward, also when the model itself needed no change. Otherwise the next run opens the issue again.
+- When the run cannot compare a model, it fails and names the model. Examples are a missing `sync.txt`, a covered file that is gone, and a commit that is not in the history of `main`. The other models still get their issues. A failed run opens no issue about itself.
+
+The [limits on new issues](#limits-on-new-issues) do not hold these issues back, but `main-alert` counts them. With the default limits, a test that fails on `main` within an hour after one of them gets a comment on it instead of an issue of its own. After three of them, that lasts 24 hours.
+
 ## Shards
 
 `dev/select-tests.sh` gives each kind of job one shard per budget of cost, up to 10 shards on Ubuntu, 2 on macOS, and 3 for Bash 3.2. All 10 Ubuntu jobs start at once, each asks `dev/select-tests.sh --ubuntu-shard <k>` for its own shard, and a job past the shards the pull request needs runs nothing; only the macOS and Bash 3.2 jobs wait for the Select tests job.
