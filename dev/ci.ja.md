@@ -8,6 +8,8 @@ CI がどのテストを動かすか、どの PR が自動でマージされる�
 
 `.github/workflows/check.yml` は、テストをシャードに分けて実行します。シャードごとのジョブが `./dev/run-all.sh --shard <k>/<n>` を実行します。`main` では、すべてのテストを Ubuntu で実行します。起動するのは `.github/workflows/main-hourly.yml` で、1 時間に 1 回、`main` の先頭のコミットにまだ実行がないときだけ起動します。そのため、1 時間の間に重なったマージは 1 回の実行にまとまります。取り消された実行は数えません。macOS では、`.github/workflows/main-macos.yml` が毎日 03:30（日本時間）に実行します。`orca/` の下のテストは Ubuntu でだけ実行します。Bot は Linux でしか動かないためです。
 
+Ubuntu では、`check.yml` が先にコンパイラの Blood を入れるので、Blood の要るテストも全部流れます。macOS では、その部分を飛ばします。
+
 GitHub は、定期実行を遅らせたり飛ばしたりすることがあります。飛ばされた分は、次の回が補います。手で起動するときは、次のコマンドを使います。
 
 ```bash
@@ -17,7 +19,11 @@ gh workflow run main-macos.yml         # macOS
 
 ## PR で動くテスト
 
-PR では macOS を実行しません。Ubuntu で `dev/check-repo.sh` と `dev/test-selection-size.sh`、そして変えたファイルに要るテストだけを実行します。変更によっては、同じテストを `bash:3.2` のコンテナでも実行します（`.github/scripts/run-bash32.sh`）。macOS に入っている Bash が 3.2 だからです。このコンテナでは、`orca/` と `apps/bot-network/` の下のテストを飛ばします。中継のテストが起動する workerd が、そこでは動きません。何を実行するかは、CI でも `./dev/run-all.sh --changed` でも `dev/select-tests.sh` が決めます。
+PR では macOS を実行しません。Ubuntu で `dev/check-repo.sh` と `dev/test-selection-size.sh`、そして変えたファイルに要るテストだけを実行します。変更によっては、同じテストを `bash:3.2` のコンテナでも実行します（`.github/scripts/run-bash32.sh`）。macOS に入っている Bash が 3.2 だからです。このコンテナでは、`orca/` と `apps/bot-network/` の下のテストを飛ばします。中継のテストが起動する workerd が、そこでは動きません。
+
+PR の `check.yml` には Blood がないので、Blood の要るテストはその部分を飛ばして通ります。PR が `apps/dark-factory/` の `.md` 以外のファイルを変えるときは、`.github/workflows/release-dark-factory.yml` がそのテストを Blood ありで流します。
+
+何を実行するかは、CI でも `./dev/run-all.sh --changed` でも `dev/select-tests.sh` が決めます。
 
 | PR が変えるもの | 実行するもの（ほかに、そのファイルを使うもののテスト） | Bash 3.2 |
 |---|---|---|
@@ -133,7 +139,7 @@ gh workflow run model-drift.yml
 
 `dev/select-tests.sh` は、コストの予算ごとに 1 つのシャードを割り当てます。上限は Ubuntu で 10、macOS で 2、Bash 3.2 で 3 です。Ubuntu の 10 個のジョブはすべて同時に始まり、それぞれが `dev/select-tests.sh --ubuntu-shard <k>` で自分のシャードを求めます。PR に必要なシャードの数を超えたジョブは何も実行しません。Select tests のジョブを待つのは macOS と Bash 3.2 のジョブだけです。
 
-ジョブは、外から取ってくる物を、テストの前に `Fetch ...` という名前の手順で取ります。取るのは、そのシャードに要る物だけです。そのため、失敗した手順の名前で、取得の失敗かテストの失敗かが分かります。各テストに要る物は `dev/select-tests.sh` の `needs_of` にあります。新しいテストが外からほかの物を取るときは、そこに足し、`check.yml` に手順を足します。macOS でも動くテストなら、`main-macos.yml` にも足します。手元では、足りない物はこれまでどおりテストが自分で取ります。
+ジョブは、外から取ってくる物を、テストの前に `Fetch ...` という名前の手順で取ります。取るのは、そのシャードに要る物だけです。そのため、失敗した手順の名前で、取得の失敗かテストの失敗かが分かります。Blood だけは 2 つの点で違います。PR 以外では、要るかどうかに関係なく Ubuntu の全シャードに入れます。シャードの分け方が、Blood があるかどうかで変わるためです。また、そのとき `apps/dark-factory/` のテストは、Blood の `yaml` パッケージを自分で取ります。各テストに要る物は `dev/select-tests.sh` の `needs_of` にあります。新しいテストが外からほかの物を取るときは、そこに足し、`check.yml` に手順を足します。macOS でも動くテストなら、`main-macos.yml` にも足します。手元では、足りない物はこれまでどおりテストが自分で取ります。
 
 各テストのコストと分割数は `dev/lib/take-turn.sh` の `cost_of` にあります。`dev/test-check-repo.sh`、`apps/pstack-out-of-tree/tests/test-pre-tool-use.sh`、`apps/pstack-out-of-tree/tests/test-guardrail-runner.sh`、`orca/` の下のテストは `TEST_PART=<k>/<n>` を読み、その部分のケースだけを実行します。`--shard` は、コストの大きい部分から順に、その時点でコストの合計がいちばん小さいシャードへ割り当てます。
 

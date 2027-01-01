@@ -8,6 +8,8 @@ Read this to find out which tests CI runs, which pull requests merge on their ow
 
 `.github/workflows/check.yml` splits the entry points into shards. One job per shard runs `./dev/run-all.sh --shard <k>/<n>`. On `main` it runs every entry point on Ubuntu. `.github/workflows/main-hourly.yml` starts it once an hour when the head of `main` has no run yet, so the merges of an hour share one run. A canceled run does not count. `.github/workflows/main-macos.yml` runs the entry points on macOS once a day, at 03:30 JST. The tests under `orca/` run only on Ubuntu, because the bots run only on Linux.
 
+On Ubuntu, `check.yml` installs the compiler Blood first, so the tests that need it run in full. On macOS they skip that part.
+
 GitHub sometimes delays or drops a scheduled run. The next one makes up for it. To start one by hand:
 
 ```bash
@@ -17,7 +19,11 @@ gh workflow run main-macos.yml         # macOS
 
 ## Tests in a pull request
 
-A pull request never runs macOS. On Ubuntu it runs `dev/check-repo.sh`, `dev/test-selection-size.sh`, and only the tests that its files need. Some changes also run the same tests in a `bash:3.2` container (`.github/scripts/run-bash32.sh`), because macOS ships Bash 3.2. That container skips the tests under `orca/` and `apps/bot-network/`: the relay's tests start workerd, which does not run there. `dev/select-tests.sh` decides, for CI and for `./dev/run-all.sh --changed`:
+A pull request never runs macOS. On Ubuntu it runs `dev/check-repo.sh`, `dev/test-selection-size.sh`, and only the tests that its files need. Some changes also run the same tests in a `bash:3.2` container (`.github/scripts/run-bash32.sh`), because macOS ships Bash 3.2. That container skips the tests under `orca/` and `apps/bot-network/`: the relay's tests start workerd, which does not run there.
+
+`check.yml` has no Blood in a pull request, so the tests that need it skip that part and pass. `.github/workflows/release-dark-factory.yml` runs those of `apps/dark-factory/` with Blood when a pull request changes more there than `.md` files.
+
+`dev/select-tests.sh` decides, for CI and for `./dev/run-all.sh --changed`:
 
 | A pull request that changes | Runs, with the tests of what uses the file | Bash 3.2 |
 |---|---|---|
@@ -133,7 +139,7 @@ Each skill with a `.tla` file has a `sync.txt` beside it. The first line is the 
 
 `dev/select-tests.sh` gives each kind of job one shard per budget of cost, up to 10 shards on Ubuntu, 2 on macOS, and 3 for Bash 3.2. All 10 Ubuntu jobs start at once, each asks `dev/select-tests.sh --ubuntu-shard <k>` for its own shard, and a job past the shards the pull request needs runs nothing; only the macOS and Bash 3.2 jobs wait for the Select tests job.
 
-What a job downloads, it downloads before the tests, in steps named `Fetch ...`, and only what its shard needs. So the name of the failed step tells a failed download from a failed test. `needs_of` in `dev/select-tests.sh` says what each entry point needs. When a new test needs something else from outside, add it there and give it a step in `check.yml`, and in `main-macos.yml` when macOS runs the test. On your machine the tests still download what is missing themselves.
+What a job downloads, it downloads before the tests, in steps named `Fetch ...`, and only what its shard needs. So the name of the failed step tells a failed download from a failed test. Blood differs in two ways. Outside a pull request, every Ubuntu shard gets it, needed or not, because the split into shards depends on whether it is there. And the tests of `apps/dark-factory/` then download Blood's `yaml` package themselves. `needs_of` in `dev/select-tests.sh` says what each entry point needs. When a new test needs something else from outside, add it there and give it a step in `check.yml`, and in `main-macos.yml` when macOS runs the test. On your machine the tests still download what is missing themselves.
 
 `cost_of` in `dev/lib/take-turn.sh` holds what each entry point costs and how many parts it splits into: `dev/test-check-repo.sh`, `apps/pstack-out-of-tree/tests/test-pre-tool-use.sh`, `apps/pstack-out-of-tree/tests/test-guardrail-runner.sh`, and the tests under `orca/` read `TEST_PART=<k>/<n>` and run only that part of their cases. `--shard` gives each part, costliest first, to the shard with the least cost so far.
 

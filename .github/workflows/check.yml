@@ -18,7 +18,9 @@ concurrency:
 
 # A step named "Fetch ..." downloads what the job needs, and no other step
 # downloads anything, so the name of the failed step tells a failed download from
-# a failed test. What reruns failed jobs goes by these names, so keep them.
+# a failed test. What reruns failed jobs goes by these names, so keep them. One
+# exception: with Blood, the tests of apps/dark-factory/ download its yaml package
+# themselves.
 jobs:
   # dev/select-tests.sh decides the entry points and the shards of each kind of
   # test job; its header says what each event runs. The Bash 3.2 jobs wait for
@@ -67,6 +69,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      # In every shard or in none, and before the tests are chosen: run-all.sh
+      # splits the tests by their cost, which depends on whether Blood is there, so
+      # the plan and the run of every shard must see the same. For a pull request,
+      # release-dark-factory.yml runs the tests of apps/dark-factory/ with Blood.
+      - name: Fetch Blood
+        if: github.event_name != 'pull_request'
+        run: .github/scripts/install-blood.sh
       - name: Choose the tests
         id: plan
         env:

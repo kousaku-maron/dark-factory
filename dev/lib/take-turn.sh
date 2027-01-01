@@ -17,7 +17,7 @@
 # more than the default: shards are balanced by these numbers, and a costly test
 # that is missing here takes no turn.
 cost_of() {
-  # Without Blood, as on the machines of check.yml, these skip what costs much.
+  # Without Blood, as in check.yml for a pull request, these skip what costs much.
   if has_blood; then
     case "$1" in
       apps/dark-factory/tests/test-stuck.sh) echo 300 1; return ;;
