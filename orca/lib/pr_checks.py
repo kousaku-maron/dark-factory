@@ -15,7 +15,7 @@ RUNNING_STATES = {"PENDING", "EXPECTED"}
 GOOD_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 CONTEXTS = """pageInfo { hasNextPage endCursor } nodes { __typename
           ... on CheckRun { name conclusion status startedAt detailsUrl
-            checkSuite { status app { slug } workflowRun { event workflow { name } } } }
+            checkSuite { status conclusion app { slug } workflowRun { event workflow { name } } } }
           ... on StatusContext { context state description targetUrl } }"""
 ROLLUP_FIELDS = f"statusCheckRollup {{ contexts(first: {PAGE}) {{ {CONTEXTS} }} }}"
 
@@ -53,6 +53,13 @@ def newest_runs(contexts):
 
 def is_running(c):
     return c.get("status") != "COMPLETED" if c.get("__typename") == "CheckRun" else c.get("state") in RUNNING_STATES
+
+
+def in_cancelled_run(c):
+    """Whether the check is a job of a GitHub Actions run that was cancelled as a whole. Such a job can still have failed,
+    as one that collects the results of the others does. The suite of another app is no run, so it does not count."""
+    suite = c.get("checkSuite") or {}
+    return bool(suite.get("workflowRun")) and suite.get("conclusion") == "CANCELLED"
 
 
 def unsuccessful(contexts):

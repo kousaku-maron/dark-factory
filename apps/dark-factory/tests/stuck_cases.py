@@ -410,7 +410,7 @@ class NothingIsDone(Case):
                 f.look()
                 self.assertEqual(f.next(), "")
                 # Also when the file of the server says that there is an answer.
-                f.rewrite("stuck", lambda watch: watch.update(answered=[1]))
+                f.rewrite("stuck", lambda watch: watch.update(answered=[{"item": 1, "choice": "close"}]))
                 f.next()
                 self.assert_left(f)
 
@@ -420,7 +420,7 @@ class NothingIsDone(Case):
         f.say(CLOSE_PR, actor="bot", ask={"context": "about something else", "questions": [
             {"prompt": "?", "options": [{"label": CLOSE_PR}]}]})
         f.say(CLOSE_PR)
-        f.rewrite("stuck", lambda watch: watch.update(answered=[1]))
+        f.rewrite("stuck", lambda watch: watch.update(answered=[{"item": 1, "choice": "close"}]))
         f.next()
         self.assert_left(f)
 
@@ -487,10 +487,7 @@ class NothingIsDone(Case):
                 f.next()
                 self.assert_withdrawn(f)
 
-    def test_while_a_station_or_github_or_orca_cannot_say(self):
-        def station(world, is_bad):
-            world["stations"]["moody-blues"]["broken"] = is_bad
-
+    def test_while_github_or_orca_cannot_say(self):
         def github(world, is_bad):
             world["gh_fails"] = [{"at": ["pullRequest(number:"], "says": "error connecting to api.github.com"}] if is_bad else []
 
@@ -500,7 +497,7 @@ class NothingIsDone(Case):
         def orca(world, is_bad):
             world["orca_is_down"] = is_bad
 
-        for breaks in (station, github, checks, orca):
+        for breaks in (github, checks, orca):
             with self.subTest(breaks.__name__):
                 f = self.asked_about(pull(7, CANCELLED))
                 f.say(CLOSE_PR)
@@ -581,6 +578,135 @@ class NothingIsDone(Case):
         f.turn()
         self.assertIn("Closed item 1", f.next())
         self.assert_withdrawn(f)
+
+
+class Waiting(Case):
+    """The owner answered, and then a station of the box stops or cannot be read."""
+
+    WAITS = "まだ動かしていません"
+
+    def answered(self, choice):
+        f = self.asked_about(pull(7, CANCELLED))
+        f.say(choice)
+        f.look()
+        return f
+
+    def breaks(self, f, *stations, is_bad=True):
+        with f.change() as world:
+            for name in stations:
+                world["stations"][name]["broken"] = is_bad
+        f.ask_stations()
+
+    def told(self, f):
+        """What the owner was told about the wait."""
+        texts = [(e["data"] or {}).get("text", "") for e in f.item()["events"] if e["actor"]["kind"] == "bot"]
+        return [text for text in texts if self.WAITS in text]
+
+    def assert_waits_quietly(self, f):
+        for _ in range(2):
+            f.ten_minutes_later()
+            self.assertNotIn("itself", f.next("--peek"))
+            self.assertNotIn("itself", f.next())
+        self.assertEqual(len(self.told(f)), 1)
+        self.assert_left(f)
+
+    def test_the_owner_is_told_once_and_the_answer_is_done_when_the_station_is_back(self):
+        def cannot_be_read(f, is_bad):
+            self.breaks(f, "moody-blues", is_bad=is_bad)
+
+        def has_to_tell(f, is_bad):
+            with f.change() as world:
+                world["stations"]["moody-blues"]["jobs"] = [TELL] if is_bad else []
+            f.ask_stations()
+
+        def is_old(f, is_bad):
+            if is_bad:
+                f.rewrite("jobs", lambda jobs: jobs["stations"][1].update(read_at_seconds=int(time.time()) - 3600))
+            else:
+                f.ask_stations()
+
+        for stops in (cannot_be_read, has_to_tell, is_old):
+            with self.subTest(stops.__name__):
+                f = self.answered(CLOSE_PR)
+                stops(f, True)
+                self.assertIn("itself", f.next("--peek"))
+                self.assertIn("Item 1 waits for moody-blues", f.next())
+                self.assertEqual(len(self.told(f)), 1)
+                self.assertIn("- moody-blues: ", self.told(f)[0])
+                self.assertNotIn("aerosmith", self.told(f)[0])
+                self.assert_waits_quietly(f)
+                stops(f, False)
+                self.assertIn("itself", f.next("--peek"))
+                self.assertIn("Closed item 1", f.next())
+                self.assertEqual(f.world["writes"], [CLOSED_7])
+
+    def test_every_station_that_it_waits_for_is_named(self):
+        f = self.answered(CLOSE_PR)
+        self.breaks(f, "aerosmith", "moody-blues")
+        f.next()
+        self.assertIn("- aerosmith: ", self.told(f)[0])
+        self.assertIn("- moody-blues: ", self.told(f)[0])
+        self.breaks(f, "aerosmith", is_bad=False)
+        self.assert_waits_quietly(f)
+
+    def test_leaving_it_needs_no_station(self):
+        for by_closing in (False, True):
+            for waits_already in (False, True):
+                with self.subTest(by_closing=by_closing, waits_already=waits_already):
+                    f = self.answered(CLOSE_PR) if waits_already else self.asked_about(pull(7, CANCELLED))
+                    self.breaks(f, "moody-blues")
+                    f.next()
+                    if by_closing:
+                        with f.change() as world:
+                            world["items"]["1"]["item"]["closedAt"] = 1
+                    else:
+                        f.say(LEAVE)
+                    f.look()
+                    self.assertIn("Closed item 1", f.next())
+                    self.assertIsNotNone(f.item()["item"]["closedAt"])
+                    self.assertEqual((f.world["writes"], len(self.told(f))), ([], int(waits_already)))
+
+    def test_an_answer_that_is_taken_back_while_it_waits_is_not_done(self):
+        f = self.answered(CLOSE_PR)
+        self.breaks(f, "moody-blues")
+        f.next()
+        f.say("やっぱり待って")
+        f.look()
+        self.breaks(f, "moody-blues", is_bad=False)
+        self.assertEqual(f.next(), "")
+        self.assert_left(f)
+
+    def test_telling_it_is_tried_again_later_and_done_once(self):
+        f = self.answered(CLOSE_PR)
+        self.breaks(f, "moody-blues")
+        with f.change() as world:
+            world["orca_is_down"] = True
+        f.next()
+        with f.change() as world:
+            world["orca_is_down"] = False
+            world["hooks"] = [{"at": ["orca comment"], "kill": True}]
+        self.assertEqual(f.next("--peek"), "")
+        f.ten_minutes_later()
+        self.assertEqual(f.next(), "")
+        self.assertEqual(f.world["hooks"], [])
+        f.ten_minutes_later()
+        self.assertIn("Item 1 waits for moody-blues", f.next())
+        self.assert_waits_quietly(f)
+
+    def test_the_answer_to_a_new_question_is_told_about_again(self):
+        f = self.answered(RERUN)
+        self.breaks(f, "moody-blues")
+        f.next()
+        with f.change() as world:
+            world["gh_fails"] = [{"at": ["/rerun"], "says": "This workflow run cannot be rerun (HTTP 403)"}]
+        self.breaks(f, "moody-blues", is_bad=False)
+        self.assertIn("GitHub refused it", f.next())
+        f.say(CLOSE_PR)
+        f.look()
+        self.breaks(f, "moody-blues")
+        f.ten_minutes_later()
+        self.assertIn("Item 1 waits for moody-blues", f.next())
+        self.assertEqual(len(self.told(f)), 2)
 
 
 if __name__ == "__main__":

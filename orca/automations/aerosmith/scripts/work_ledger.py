@@ -22,7 +22,6 @@ JOIN_TARGET, NEW_PR = "join_target", "new_pr"
 # came back (issue_rounds.py) or is stuck (is_stuck). retry opens a STOPPED task, or a stuck one, again.
 BASELINE, UNLABELED, OPEN, BUNDLED, IN_PR, MERGED, SKIPPED, CLOSED, STOPPED = (
     "baseline", "unlabeled", "open", "bundled", "in_pr", "merged", "skipped", "closed", "stopped")
-LIVE_TASK_STATES = (UNLABELED, OPEN, BUNDLED, IN_PR)
 # A task's `bundle` is the last one it joined, also when the task is open again, so that a corrected report of an earlier
 # bundle does not change it. None before the first, after open_again, and after its bundle left the queue.
 # Bundle states. QUEUED, RUNNING, and PR_OPEN are open; the others are final.
@@ -97,13 +96,11 @@ def is_issue_ticket(ticket_id):
     return "#" in ticket_id
 
 
-def add_issue(ledger, tid, url, title, by_bot, now):
+def add_issue(ledger, tid, url, title, now):
     """Takes in an issue from GitHub: a ticket, that ticket's one task, and the goal of that task."""
     ledger["tickets"][tid] = {"url": url, "title": title, "origin": "new", "item": None, "active": True}
     add_task(ledger, tid, tid, ISSUE, url, title, UNLABELED, now)
     ledger["tasks"][tid]["goal"] = {"key": tid, "source": TICKET_SOURCE, "evidence": "the issue is its own goal", "at": now}
-    if by_bot:
-        ledger["tasks"][tid]["opened_by_bot"] = True
 
 
 def is_from_github(tid, task):
@@ -123,28 +120,12 @@ def issue_of(ledger, bundle):
     return goal if goal in ledger["tasks"] and is_from_github(goal, ledger["tasks"][goal]) else None
 
 
-def is_bot_issue(task):
-    """Whether a bot, such as CI, opened the task's issue. That bot closes it once it sees the fix, so no PR may."""
-    return task.get("opened_by_bot", False)
-
-
-def same_bot_title(task, other):
-    """Whether both are issues that a bot opened under one title, as CI does each time the same check fails."""
-    return is_bot_issue(task) and is_bot_issue(other) and task["title"] == other["title"]
-
-
 def give_label(task, tid, lab, now):
-    """Labels an unlabeled task."""
-    if lab.action == aerosmith.REPAIR or is_bot_issue(task):
-        open_repair(task, tid, now, lab.name)
-    else:
-        task.update(label=lab.name, action=lab.action, state=SKIPPED if lab.action == aerosmith.SKIP else OPEN)
-
-
-def open_repair(task, tid, now, label=None):
-    """Opens an unlabeled task as a repair: its own goal, in place of one named before, with no deadline."""
-    task.update(label=label, action=aerosmith.REPAIR, state=OPEN, goal_question=None, before=[],
-                goal={"key": tid, "source": LABEL_SOURCE, "evidence": "a repair is its own goal", "at": now})
+    """Labels an unlabeled task. A repair becomes its own goal, in place of one named before, with no deadline."""
+    task.update(label=lab.name, action=lab.action, state=SKIPPED if lab.action == aerosmith.SKIP else OPEN)
+    if lab.action == aerosmith.REPAIR:
+        task.update(goal_question=None, before=[],
+                    goal={"key": tid, "source": LABEL_SOURCE, "evidence": "a repair is its own goal", "at": now})
 
 
 def is_repair_goal(ledger, goal):
@@ -168,17 +149,16 @@ def take_up_pr(ledger, bid, pr):
     """Gives a running bundle the PR that its worker worked on and did not report."""
     b = ledger["bundles"][bid]
     b.update(pr=pr, unreported=True)
-    if pr["state"] in ("merged", "closed"):
-        count_unreported(ledger, bid, pr["state"])
+    if pr["state"] == "closed":
+        count_unreported(ledger, bid)
 
 
-def count_unreported(ledger, bid, state):
-    """Settles the issue from GitHub of a bundle whose PR merged or closed, when its last worker did not report on that PR.
-    Nobody knows how far that worker got, so the issue counts as in the PR, and gets no second one now. After a merge this
-    leaves a person's issue alone: `Closes` closed it, or a part of it is left for another PR."""
+def count_unreported(ledger, bid):
+    """Settles the issue from GitHub of a bundle whose PR closed without merging, when its last worker did not report on
+    that PR. Nobody knows how far that worker got, so the issue counts as in the PR, and gets no second one now."""
     b = ledger["bundles"][bid]
     tid = issue_of(ledger, b)
-    if tid is None or not b.get("unreported") or state == "merged" and not is_bot_issue(ledger["tasks"][tid]):
+    if tid is None or not b.get("unreported"):
         return
     task = ledger["tasks"][tid]
     if task["state"] == OPEN or (task["state"], task["bundle"]) == (BUNDLED, bid):
@@ -268,10 +248,10 @@ def stopped_untold(task):
 
 def is_stuck(ledger, tid):
     """Whether the task is an issue from GitHub that is still one to work on, and with which nothing goes on though nobody
-    told the owner so: it stopped, or the PR that merged fixed only a part of it. The bot of an issue closes it itself."""
+    told the owner so: it stopped, or the PR that merged fixed only a part of it."""
     task = ledger["tasks"][tid]
     return is_from_github(tid, task) and ledger["tickets"][tid]["active"] and (
-        stopped_untold(task) or task["state"] == MERGED and not is_bot_issue(task))
+        stopped_untold(task) or task["state"] == MERGED)
 
 
 def leave_bundle(ledger, tid):

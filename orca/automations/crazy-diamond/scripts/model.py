@@ -8,7 +8,7 @@ import fnmatch
 
 import crazy_diamond  # noqa: F401  (puts orca/lib on sys.path)
 from commit_status import without_marks
-from pr_checks import head_contexts, is_running, newest_runs, unsuccessful
+from pr_checks import head_contexts, in_cancelled_run, is_running, unsuccessful
 
 FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"}
 FAILED_STATES = {"FAILURE", "ERROR"}
@@ -50,12 +50,12 @@ class PR:
     base_ref: str
     base_sha: str    # the base branch's tip; empty when GitHub returns no baseRef
     labels: tuple
-    failing: tuple   # Check, sorted by name, failing on head_sha
+    failing: tuple   # Check, sorted by name, failing on head_sha in a run that nobody cancelled
     comments: tuple  # Comment
     is_fork: bool    # the head branch is in another repository
-    ci_running: bool  # a check on head_sha has not ended
+    ci_running: bool  # a check on head_sha has not ended, or the workflow run it is in: that may have more to start
     unsuccessful: int = 0  # the checks that ended without success, also a canceled one, when no later run replaces them
-    ci_ended: bool = False  # there are checks, and each has ended, also the workflow it is in: that may have more to start
+    ci_ended: bool = False  # there are checks, and ci_running is False
     checks: tuple = ()  # the contexts of the head as GitHub gave them, with the marks of Automations
 
     def to_dict(self):
@@ -73,23 +73,24 @@ def _checks(node):
     return without_marks(head_contexts(node))
 
 
-def _ci_running(node):
-    return any(map(is_running, _checks(node)))
-
-
 def _ended(c):
     suite = c.get("checkSuite") or {}
     return not is_running(c) and (not suite.get("workflowRun") or suite.get("status") == "COMPLETED")
 
 
+def _ci_running(node):
+    return not all(map(_ended, _checks(node)))
+
+
 def _ci_ended(node):
-    checks = newest_runs(_checks(node))
-    return bool(checks) and all(map(_ended, checks)) and not _ci_running(node)
+    return bool(_checks(node)) and not _ci_running(node)
 
 
 def _failing(node):
     found = {}
     for c in _checks(node):
+        if in_cancelled_run(c):
+            continue
         if c.get("__typename") == "CheckRun" and c.get("conclusion") in FAILED_CONCLUSIONS:
             found.setdefault(c.get("name", ""), Check(c.get("name", ""), c.get("detailsUrl") or ""))
         elif c.get("__typename") == "StatusContext" and c.get("state") in FAILED_STATES:

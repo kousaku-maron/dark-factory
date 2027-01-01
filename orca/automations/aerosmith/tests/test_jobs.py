@@ -8,7 +8,7 @@ import unittest
 
 from github_home import ONE, branch, github_config
 from test_aerosmith import A, D, REPO, base_config, base_fixture, key, pr, row
-from test_issue_source import OWNER, Repository
+from test_issue_source import Repository
 from test_told import BUNDLE, WORKER, Agent
 
 TELL, STOP = f"aerosmith.tell/{REPO}", "aerosmith.tell/stop"
@@ -95,16 +95,24 @@ class Factory:
 
 
 class FromGitHub(Factory, Repository):
+    def labeled(self, *numbers):
+        """Opens these issues, and an agent labels them and ends before its route."""
+        for number in numbers:
+            self.open_issue(number)
+        self.scan()
+        for number in numbers:
+            self.ok("label", key(number), "maintenance")
+
     def test_an_issue_goes_from_the_scan_to_its_merged_pr(self):
         self.open_issue(1)
-        self.assertEqual(self.take_all(), [repair("issue-1")])
-        self.assertEqual(self.states(), {repair("issue-1"): "running"})
+        self.assertEqual(self.take_all(), [label("issue-1")])
+        self.assertEqual(self.states(), {label("issue-1"): "running"})
         self.assertEqual(self.agent_run()[1][0]["bundle"], f"{ONE}-b1")
         self.assertEqual(self.take_all(), [repair("issue-1")])
         self.agent_run()
         self.begin("w1")
         self.assertEqual(self.states(), {repair("issue-1"): "running"})
-        self.ready_pr(pr(101), branch(1, 1), "Part of #1\n")
+        self.ready_pr(pr(101), branch(1, 1), "Closes #1\n")
         self.assertEqual(self.done(f"{ONE}-b1", pr=pr(101), handled=[ONE]).returncode, 0)
         self.assertEqual(self.states(), {})
         self.merge(pr(101))
@@ -112,8 +120,8 @@ class FromGitHub(Factory, Repository):
         self.assertEqual(self.tasks(), {ONE: "merged"})
 
     def test_a_job_says_what_the_factory_decides_by(self):
-        self.open_issue(1)
-        self.open_issue(2, author=OWNER)
+        self.labeled(1)
+        self.open_issue(2)
         jobs = self.scan()
         self.assertEqual(self.max_workers, 1)
         since = jobs[repair("issue-1")].pop("since_seconds")
@@ -127,8 +135,8 @@ class FromGitHub(Factory, Repository):
                          ("label", 2, False, "none", {"repository": REPO, "issue": 2}))
 
     def test_only_the_chosen_jobs_are_in_the_batch(self):
-        self.open_issue(1)
-        self.open_issue(2, author=OWNER)
+        self.labeled(1)
+        self.open_issue(2)
         self.scan()
         self.take(label("issue-2"))
         batch = self.state_file("pending.json")
@@ -138,8 +146,7 @@ class FromGitHub(Factory, Repository):
         self.assert_refused("an agent of aerosmith is at work", repair("issue-1"))
 
     def test_a_chosen_repair_starts_before_an_older_one_that_is_in_no_bundle_yet_either(self):
-        self.open_issue(1)
-        self.open_issue(2)
+        self.labeled(1, 2)
         self.scan()
         self.take(repair("issue-2"))
         chosen = {repair("issue-1"): "blocked", repair("issue-2"): "running"}
@@ -152,8 +159,7 @@ class FromGitHub(Factory, Repository):
         self.ok("release", batch["generated_at"])
 
     def test_a_chosen_repair_starts_before_an_older_one_in_the_queue_which_starts_when_it_is_chosen(self):
-        self.open_issue(1)
-        self.open_issue(2)
+        self.labeled(1, 2)
         self.scan()
         self.take(repair("issue-1"))
         self.agent_run()
@@ -166,7 +172,7 @@ class FromGitHub(Factory, Repository):
         self.assertEqual(self.states(), chosen)
         self.assertEqual(self.start_all(), [f"{key(2)}-b1"])
         self.ok("release", batch["generated_at"])
-        self.ready_pr(pr(102), branch(2, 1), "Part of #2\n")
+        self.ready_pr(pr(102), branch(2, 1), "Closes #2\n")
         self.assertEqual(self.done(f"{key(2)}-b1", pr=pr(102), handled=[key(2)]).returncode, 0)
         self.assertEqual(self.states(), {repair("issue-1"): "ready"})
         self.take(repair("issue-1"))
@@ -175,8 +181,7 @@ class FromGitHub(Factory, Repository):
 
     def test_a_taken_repair_has_a_reason_until_its_worker_starts(self):
         self.at_once(2)
-        self.open_issue(1)
-        self.open_issue(2)
+        self.labeled(1, 2)
         self.scan()
         self.take(repair("issue-1"), repair("issue-2"))
         has_it = "running", "an agent of aerosmith has it"
@@ -195,8 +200,7 @@ class FromGitHub(Factory, Repository):
 
     def test_an_older_repair_starts_in_a_slot_that_the_chosen_one_leaves(self):
         self.at_once(2)
-        for n in (1, 2, 3):
-            self.open_issue(n)
+        self.labeled(1, 2, 3)
         self.scan()
         self.take(repair("issue-2"))
         self.ok("claim")
@@ -205,7 +209,7 @@ class FromGitHub(Factory, Repository):
 
     def test_what_cannot_start_any_more_is_refused_as_a_whole(self):
         self.open_issue(1)
-        self.open_issue(2, author=OWNER)
+        self.open_issue(2)
         self.scan()
         self.assert_refused("is no job any more", label("issue-2"), repair("issue-9"))
         self.take_all()
@@ -216,7 +220,7 @@ class FromGitHub(Factory, Repository):
 
     def test_look_says_the_same_and_writes_nothing(self):
         self.open_issue(1)
-        self.open_issue(2, author=OWNER)
+        self.open_issue(2)
         before = self.files()
         looked = self.states("--look")
         self.assertEqual(self.files(), before)
@@ -237,10 +241,10 @@ class FromGitHub(Factory, Repository):
         self.take_all()
         self.agent_run()
         self.begin("w1")
-        self.ready_pr(pr(101), branch(1, 1), "Part of #1\n")
+        self.ready_pr(pr(101), branch(1, 1), "Closes #1\n")
         self.assertEqual(self.done(f"{ONE}-b1", pr=pr(101), handled=[ONE]).returncode, 0)
         self.edit_pr(pr(101), state="CLOSED")
-        self.open_issue(2, author=OWNER)
+        self.open_issue(2)
         jobs = self.scan()
         self.assertEqual((jobs[TELL]["state"], jobs[TELL]["priority"], jobs[TELL]["subject"]),
                          ("ready", 0, {"repository": REPO}))
@@ -261,7 +265,7 @@ class FromGitHub(Factory, Repository):
         self.assertEqual((self.batch_of_precheck() or {"events": []})["events"], [])
 
     def test_a_stop_is_told_once_and_the_rest_waits(self):
-        self.open_issue(1)
+        self.labeled(1)
         self.scan()
         self.write_gh(dict(self.gh, fail=["graphql"]))
         jobs = self.scan()

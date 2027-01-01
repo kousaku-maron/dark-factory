@@ -27,6 +27,7 @@ import dataclasses
 import sys
 import time
 
+import asked_prs
 import cli_args
 import crazy_diamond
 import open_comments
@@ -226,6 +227,10 @@ def _questions(state, replies, prs):
         for record in pr["comments"].values():
             if reply_ledger.step(record) == reply_ledger.WAITING:
                 asked.setdefault(key, []).append(record["changed_at"])
+    for key, pr in prs.items():
+        since = asked_prs.since(state, key, pr.head_sha)
+        if since:
+            asked.setdefault(key, []).append(since)
     return {key: times for key, times in asked.items() if key in prs}
 
 

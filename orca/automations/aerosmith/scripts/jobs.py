@@ -112,8 +112,7 @@ def repair_work(cfg, ledger):
         elif bid in startable:
             put(state=READY, since=b["queued_at"], startable=1, **at)
         else:
-            put(state=BLOCKED, since=b["queued_at"], **at,
-                reason="a running worker has its pull request, or one for another issue with its title is not done")
+            put(state=BLOCKED, since=b["queued_at"], reason="a running worker has its pull request", **at)
     for plan in routing.route_plans(cfg, ledger):
         if plan["to"] not in NEEDS_WORKER and plan["to"] not in WAITS_FOR_OWNER:
             continue
@@ -155,7 +154,10 @@ def stuck_issues(cfg, ledger):
         if work_ledger.is_stuck(ledger, tid):
             subject, name = goal_subject(cfg, tid)
             # Only work_ledger.retry ends a stop, with a new asked_until, and a merge is the end of a bundle of its own.
-            version = "/".join((task["state"], task["bundle"] or "", task.get("asked_until") or ""))
+            # The time of the last reopening is a part only when there is one, so that the version of any other issue stays as
+            # the owner was asked about it.
+            version = "/".join([task["state"], task["bundle"] or "", task.get("asked_until") or ""]
+                               + [at for at in [task.get("reopened_at")] if at])
             out[tid] = station_jobs.Stuck(f"{STATION}.stuck/{cfg.repository}/{name}", subject, version,
                                           issues.stuck_text(ledger, tid))
     return out

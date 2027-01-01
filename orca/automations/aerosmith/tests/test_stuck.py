@@ -6,7 +6,7 @@ import unittest
 
 from github_home import ONE, branch
 from test_aerosmith import REPO, base_config, base_fixture, issue, key, pr
-from test_issue_source import OWNER, Repository
+from test_issue_source import CI, OWNER, Repository
 from test_jobs import TELL, Factory, label, repair
 
 STUCK = f"aerosmith.stuck/{REPO}/issue-1"
@@ -67,6 +67,10 @@ class Stuck(Factory, Repository):
         at = datetime.datetime.fromisoformat(self.ledger()["tasks"][ONE]["judged_at"])
         self.edit("tasks", ONE, judged_at=(at - datetime.timedelta(minutes=minutes)).isoformat())
 
+    def open_again(self, at):
+        """Somebody closed the issue and opens it again."""
+        self.edit_issue(1, state="OPEN", reopened=[*self.gh["issues"][issue(1)].get("reopened", []), at])
+
     def reads(self):
         """How often the issue was read from GitHub."""
         with open(self.gh_log, encoding="utf-8") as f:
@@ -97,22 +101,18 @@ class WhatIsStuck(Stuck):
         self.assertEqual((entry["id"], entry["reason"]),
                          (STUCK, "aerosmith が止めた: the PR was closed without merging"))
 
-    def test_one_that_is_open_after_the_merge_of_a_part(self):
-        self.fix_a_part()
-        [entry] = self.stuck()
-        self.assertEqual((entry["id"], entry["reason"]),
-                         (STUCK, f"一部だけ直した PR がマージされ、issue は開いたまま: {pr(101)}"))
+    def test_one_that_is_open_after_the_merge_of_a_part_whoever_opened_it(self):
+        for name, author in {"a person": OWNER, "a bot": CI}.items():
+            with self.subTest(name):
+                self.open_issue(author=author)
+                self.fix_a_part()
+                [entry] = self.stuck()
+                self.assertEqual((entry["id"], entry["reason"]),
+                                 (STUCK, f"一部だけ直した PR がマージされ、issue は開いたまま: {pr(101)}"))
+            self.setUp()
 
     def test_not_one_that_its_pr_closed(self):
         self.put_in_pr()
-        self.merge(pr(101))
-        self.edit_issue(1, state="CLOSED")
-        self.assertEqual((self.stuck(), self.tasks()), ([], {ONE: "merged"}))
-        self.assert_retry_refused()
-
-    def test_not_one_of_a_bot_which_closes_it_itself(self):
-        self.open_issue()
-        self.put_in_pr("Part of")
         self.merge(pr(101))
         self.assertEqual((self.stuck(), self.tasks()), ([], {ONE: "merged"}))
         self.assert_retry_refused()
@@ -194,6 +194,55 @@ class WhatIsStuck(Stuck):
         self.assertEqual(self.stuck(), [])
 
 
+class OpenedAgain(Stuck):
+    """The owner answered to leave or to close a stuck issue, and it was closed and opened again after that."""
+
+    def test_each_time_gives_it_another_version(self):
+        self.stop_in_triage()
+        seen = [self.version()]
+        for at in ("2026-12-10T10:00:00Z", "2026-12-10T10:00:01Z"):
+            self.edit_issue(1, state="CLOSED")
+            self.assertEqual(self.stuck(), [])
+            self.open_again(at)
+            self.minutes_pass(10)
+            seen.append(self.version())
+            self.minutes_pass(10)
+            self.assertEqual(self.version(), seen[-1], "it was only read again")
+        self.assertEqual(len(set(seen)), 3, seen)
+
+    def test_it_has_another_version_when_no_scan_saw_it_closed(self):
+        self.stop_in_triage()
+        before = self.version()
+        self.open_again("2026-12-10T10:00:00Z")
+        self.minutes_pass(10)
+        self.assertNotEqual(self.version(), before)
+
+    def test_one_whose_pr_closed_has_another_version(self):
+        self.put_in_pr()
+        self.edit_pr(pr(101), state="CLOSED")
+        self.stuck()
+        before = self.version()
+        self.open_again("2026-12-10T10:00:00Z")
+        self.minutes_pass(10)
+        self.assertNotEqual(self.version(), before)
+
+    def test_the_version_stays_without_it(self):
+        self.stop_in_triage()
+        before = self.version()
+        self.edit_issue(1, title="Another title", said=[[*OWNER, "2026-12-10T10:00:00Z", "I leave it."]])
+        self.minutes_pass(10)
+        self.assertEqual(self.version(), before)
+
+    def test_one_from_before_it_got_stuck_does_not_change_the_version_later(self):
+        self.open_again("2026-12-01T10:00:00Z")
+        self.put_in_pr()
+        self.edit_pr(pr(101), state="CLOSED")
+        before = self.version()
+        self.assertEqual(self.version(), before)
+        self.minutes_pass(10)
+        self.assertEqual(self.version(), before)
+
+
 class Retry(Stuck):
     def test_a_stopped_one_is_a_job_again(self):
         self.stop_in_triage()
@@ -222,9 +271,9 @@ class Retry(Stuck):
         self.agent_run()
         b = self.begin("w2")
         self.assertEqual((b["branch"], b["pr"]), (branch(1, 2), None))
-        self.ready_pr(pr(102), b["branch"], "Closes #1\n")
-        self.assertEqual(self.done(b["bundle"], pr=pr(102), handled=[ONE]).returncode, 0)
-        self.merge(pr(102), 11)
+        self.ready_pr(pr(102), b["branch"], "Part of #1\n")
+        self.assertEqual(self.done(b["bundle"], pr=pr(102), handled=[ONE]).returncode, 3)
+        self.merge(pr(102), "2026-12-11T10:00:00Z")
         [entry] = self.stuck()
         self.assertNotEqual(entry["version"], before)
         self.assertIn(pr(102), entry["reason"])

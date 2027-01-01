@@ -37,6 +37,16 @@
                                                                   PR again with the changes still there ("retry":
                                                                   true); the third in a row deletes the record, for
                                                                   the owner to hear of ("retry": false)
+    state.py [--home DIR] asked <pr key> --item <N> --head-sha <sha>
+                                                                  the owner was asked on this item, about this head of
+                                                                  the PR, something that neither needs-you nor
+                                                                  replies.py ask printed: until `answered`, a new
+                                                                  commit, or the end of the PR, jobs.py says that the
+                                                                  PR waits for the owner
+    state.py [--home DIR] answered <item>                         no question on the item that the agent wrote waits for
+                                                                  the owner any more, also when they answered in words
+                                                                  of their own: ends what `asked` noted, and `remind`
+                                                                  leaves those questions
     state.py [--home DIR] reset-rounds <pr key> [--bucket <bucket>]
                                                                   resets all round counts or one bucket for the PR
     state.py [--home DIR] record-triage --repo <OWNER/REPO> --pr <N> --target-sha <sha>
@@ -117,8 +127,6 @@
                                                                   stop.json, columns.json, or a question without an
                                                                   answer
     state.py [--home DIR] remind                                  then tells them again, on the same item
-    state.py [--home DIR] answered <item>                         the owner answered the questions on the item in words
-                                                                  of their own, so `remind` leaves them
     state.py [--home DIR] recheck-columns                         the owner says that the columns in Notion are right:
                                                                   the next precheck with a report to write has them
                                                                   looked at, and the owner is told again of what is
@@ -131,6 +139,7 @@ import os
 import re
 import sys
 
+import asked_prs
 import ci_wait
 import cli_args
 import crazy_diamond
@@ -608,15 +617,29 @@ def run_command(argv):
             opts = cli_args.parse_flag_values([a for a in args[1:] if a != "--moved"], ("--run", "--head-sha"), usage)
             if not all(value.strip() for value in opts.values()) or (moved and len(opts) < 2):
                 raise ValueError(usage)
-            if re.fullmatch(r"[0-9a-fA-F]{1,39}", opts.get("--head-sha", "").strip()):
-                raise ValueError("--head-sha needs all 40 digits of the commit; nothing was changed. "
-                                 "`gh api repos/<OWNER/REPO>/commits/<short sha> --jq .sha` prints them")
+            head_sha = cli_args.parse_sha_flag(opts, "--head-sha") if "--head-sha" in opts else None
         except ValueError as e:
             return cli_args.usage_exit(str(e))
         cfg = load_config(home)
         state = state_files.State(cfg.state_dir)
         with outlook.recording(home, state) as writer:
-            return done(cfg, state, writer, args[0], opts.get("--run"), opts.get("--head-sha", "").strip() or None, moved)
+            return done(cfg, state, writer, args[0], opts.get("--run"), head_sha, moved)
+    if cmd == "asked":
+        usage = "usage: state.py asked <OWNER/REPO#N> --item <N> --head-sha <sha>"
+        try:
+            if not args or not re.fullmatch(rf"{crazy_diamond.REPO_RE}#[0-9]+", args[0]):
+                raise ValueError(usage)
+            opts = cli_args.parse_required_flags(args[1:], ("--item", "--head-sha"), (), usage)
+            item, head_sha = cli_args.parse_number_flag(opts, "--item"), cli_args.parse_sha_flag(opts, "--head-sha")
+        except ValueError as e:
+            return cli_args.usage_exit(str(e))
+        with state_writer.locked(state) as writer:
+            asked_prs.ask(state, writer, args[0], item, head_sha)
+        return cli_args.emit({"key": args[0], "item": item, "head_sha": head_sha})
+    if cmd == "answered" and len(args) == 1 and re.fullmatch(r"[1-9][0-9]*", args[0]):
+        owner_questions.of(state).answered(args[0])  # takes the lock itself
+        with state_writer.locked(state) as writer:
+            return cli_args.emit({"item": int(args[0]), "answered": asked_prs.answer(state, writer, int(args[0]))})
     if cmd == "reset-rounds":
         if len(args) == 1:
             pr_key, bucket = args[0], None
@@ -651,9 +674,6 @@ def run_command(argv):
     if cmd in ("reminder-due", "remind") and not args:
         told = owner_questions.of(state)
         return told.send() if cmd == "remind" else 0 if told.due() else 1
-    if cmd == "answered" and len(args) == 1 and args[0].isdigit():
-        owner_questions.of(state).answered(args[0])
-        return 0
     if cmd == "recheck-columns" and not args:
         with state_writer.locked(state) as writer:
             writer.write_columns(None)

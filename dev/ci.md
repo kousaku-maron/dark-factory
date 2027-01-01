@@ -72,9 +72,32 @@ The Bash 3.2 jobs also run when the pull request changes a shell script outside 
 
 ## When a test fails on main
 
-When a test job on `main` fails or does not finish, on Ubuntu or macOS, the `main-alert` job opens the issue "Tests fail on main" (`.github/scripts/main-alert.sh`), which names the jobs and links the run. It comments on the issue while they keep failing, and closes it when every job passes. A run of a commit that is no longer the head of `main` reports nothing.
+When a test job on `main` fails or does not finish, on Ubuntu or macOS, the `main-alert` job opens the issue "Tests fail on main" (`.github/scripts/main-alert.sh`), which names the jobs and links the run. While that issue is open, it comments on it at each further failure. A run of a commit that is no longer the head of `main` reports nothing.
 
-A macOS shard that never got a runner did not fail: GitHub often has no macOS runner free. When that is all that is wrong with a run, `main-alert` neither opens nor closes the issue "Tests fail on main". It opens another one, "No macOS runner for the tests on main", only when every macOS shard last ran, passed or failed, more than 3 days ago, or when none of the newest 100 runs on `main` ran them all. That issue says when they last ran and links that run, and there is nothing to fix for it. When a test fails while it is open, "Tests fail on main" opens beside it. Both close when every job passes. `main-alert` reads this from the jobs of the runs, where such a shard has the `runner_id` 0. Its own job fails when it cannot read them.
+CI never closes an issue. The pull request that fixes the failure closes it, with `Closes #N` in its description.
+
+A macOS shard that never got a runner did not fail: GitHub often has no macOS runner free. When that is all that is wrong with a run, `main-alert` does not open the issue "Tests fail on main". It opens another one, "No macOS runner for the tests on main", only when every macOS shard last ran, passed or failed, more than 3 days ago, or when none of the newest 100 runs on `main` ran them all. That issue says when they last ran and links that run, and there is nothing to fix for it. Close it by hand once the macOS tests have run again. When a test fails while it is open, "Tests fail on main" opens beside it. `main-alert` reads this from the jobs of the runs, where such a shard has the `runner_id` 0. Its own job fails when it cannot read them.
+
+### Limits on new issues
+
+`main-alert` opens an issue only while `github-actions[bot]` has opened fewer than these numbers of issues in this repository. Every issue it opened counts, whatever its title, closed ones included.
+
+| Repository variable | Counts the issues of the last | Default |
+|------|------|------|
+| `CI_ISSUES_PER_HOUR` | hour | 1 |
+| `CI_ISSUES_PER_DAY` | 24 hours | 3 |
+
+When one of the limits is reached, `main-alert` comments on the newest of those issues instead, open or closed. The comment says which limit it is, which issue was held back, and what failed. It is written once for each limit and title, and later runs say it only in their log. The next run on `main` that fails after the count is below the limit opens the issue. Comments on an issue that is already open have no limit.
+
+To change a limit, set its variable. To return to the default, delete it.
+
+```bash
+gh variable set CI_ISSUES_PER_HOUR --body 2
+gh variable set CI_ISSUES_PER_DAY --body 5
+gh variable delete CI_ISSUES_PER_DAY
+```
+
+A value must be a whole number from 1 to 9999. With any other value, 0 included, the `main-alert` job fails on every run on `main` and names the variable.
 
 ## Shards
 

@@ -18,6 +18,7 @@ FILE_NAMES = {
     "chosen": "chosen.json",
     "stop": "stop.json",
     "owner_questions": "owner-questions.json",
+    "asked": "asked.json",
     "verifier_triage": "verifier-triage.jsonl",
     "verifier_questions": "verifier-questions.jsonl",
     "triage_reports": "triage-reports.json",

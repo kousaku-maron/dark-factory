@@ -413,8 +413,7 @@ def bundle_view(ledger, bid):
     lead = work_ledger.lead_ticket(b)
     ticket = ledger["tickets"][lead]
     tasks = [dict({k: ledger["tasks"][t][k] for k in ("ticket", "kind", "ref", "title", "label", "action", "goal",
-                                                      "before")}, id=t,
-                  **({"opened_by_bot": True} if work_ledger.is_bot_issue(ledger["tasks"][t]) else {}))
+                                                      "before")}, id=t)
              for t in b["tasks"] if ledger["tasks"][t]["state"] == work_ledger.BUNDLED]
     return {"bundle": bid, "goal": b["goal"], "mode": b["mode"], "base": b["base"], "before": b["before"],
             "target": ledger["targets"].get(str(work_ledger.goal_pr(b["goal"]))),
@@ -446,9 +445,7 @@ def next_bundle(home, state, agent=None):
             return fail(f"all {limit} worker slots are busy; {len(queued)} queued")
         startable = routing.startable_bundles(ledger, state_files.chosen_bundles(state))
         if not startable:
-            return fail(f"{len(queued)} queued: a running worker has the PR of each"
-                        + (", or a PR for another issue with its title is open"
-                           if any(work_ledger.issue_of(ledger, b) for _, b in queued) else ""))
+            return fail(f"{len(queued)} queued: a running worker has the PR of each")
         bid, b = startable[0]
         if work_ledger.issue_of(ledger, b) and not b["pr"] and bid != known:
             return fail("nothing was started: the queue changed meanwhile; a later run starts it")

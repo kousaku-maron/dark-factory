@@ -110,6 +110,9 @@ class _Writer(Writer):
     def write_owner_questions(self, data):
         self._put(self._state.owner_questions, data)
 
+    def write_asked(self, data):
+        self._put(self._state.asked, data)
+
     def write_triage_reports(self, data):
         self._put(self._state.triage_reports, data)
 

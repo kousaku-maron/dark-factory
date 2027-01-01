@@ -160,6 +160,78 @@ class Scan(JobCase):
         self.assertEqual(self.scan(), {})
 
 
+class Asked(JobCase):
+    """The agent asked the owner on the Orca item of a PR, in words that no script wrote."""
+
+    def ask(self, number, sha="sha1", item=7, code=0):
+        r = self.run_script("state.py", "asked", key(number), "--item", str(item), "--head-sha", sha)
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r.stderr
+
+    def owner_answers(self, item=7):
+        r = self.run_script("state.py", "answered", str(item))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def leave_the_failure(self):
+        """CI fails on PR 1, and its worker reports that the PR did not cause it."""
+        self.set_prs(pr_node(1, checks=[check("lint")]), pr_node(2))
+        self.scan()
+        self.take(fix(1))
+        self.assertEqual(self.agent_run()[0], [key(1)])
+        self.done(1)
+
+    def test_a_pr_waits_for_the_owner_until_they_answer(self):
+        self.leave_the_failure()
+        self.assertEqual(self.scan(), {}, "nobody was asked")
+        self.ask(1)
+        for flags in ((), ("--look",)):
+            job = self.scan(*flags)[fix(1)]
+            # dark-factory asks no second time after a job that needs no worker, and here it may have to.
+            self.assertEqual((job["state"], job["waits_for_owner"], job["needs_worker"], job["reason"]),
+                             ("asking", True, True, "1 question to the owner"))
+        self.assertEqual(list(self.scan()), [fix(1)])
+        self.assertIn("is asking", self.take(fix(1), code=3))
+        self.owner_answers(8)
+        self.assertEqual(self.states(), {fix(1): "asking"}, "the answer was on another item")
+        self.owner_answers()
+        self.assertEqual(self.scan(), {})
+        self.owner_answers()
+
+    def test_a_new_commit_ends_it(self):
+        self.leave_the_failure()
+        self.ask(1)
+        self.set_prs(pr_node(1, sha="sha2"), pr_node(2))
+        self.assertEqual(self.scan(), {})
+        self.ask(1, sha="sha2")
+        self.assertEqual(self.states(), {fix(1): "asking"})
+
+    def test_the_end_of_the_pr_ends_it(self):
+        self.leave_the_failure()
+        self.ask(1)
+        self.set_prs(pr_node(2), states={key(1): "CLOSED"})
+        self.assertEqual(self.scan(), {})
+        self.ask(2, item=8)
+        self.assertEqual(list(self.state_file("asked.json")["prs"]), [key(2)], "the closed one is forgotten")
+
+    def test_work_on_the_pr_goes_first(self):
+        self.leave_the_failure()
+        self.ask(1)
+        self.set_prs(pr_node(1, checks=[check("lint")], comments=[comment("C1")]), pr_node(2))
+        self.assertEqual(self.states(), {fix(1): "ready"})
+        self.take(fix(1))
+        self.agent_run()
+        self.assertEqual(self.states(), {fix(1): "running"})
+        self.done(1)
+        self.assertEqual(self.states(), {fix(1): "asking"}, "nobody answered meanwhile")
+
+    def test_the_arguments(self):
+        self.assertIn("all 40 digits", self.ask(1, sha="abc1234", code=2))
+        for args in (("asked",), ("asked", "1", "--item", "7", "--head-sha", "sha1"), ("asked", key(1), "--item", "7"),
+                     ("asked", key(1), "--item", "x", "--head-sha", "sha1"), ("answered",), ("answered", key(1))):
+            self.assertEqual(self.run_script("state.py", *args).returncode, 2, args)
+        self.assertIsNone(self.state_file("asked.json"))
+
+
 class AfterTheMerge(JobCase, MergedHome):
     def setUp(self):
         super().setUp()
