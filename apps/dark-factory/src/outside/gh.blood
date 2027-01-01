@@ -35,9 +35,16 @@ fn run_gh(args: Vec<str>, environment: Vec<str>, timeout_ns: u64) -> std.sys.Out
 }
 
 pub fn ask_gh(repository: Repository, connection: Option<str>, environment: Vec<str>) -> Access needs { std.sys.Process } {
+    ask_api("repos/${repository.full_name()}", ".full_name", connection, environment)
+}
+
+/// Whether gh is there and logged in. Any login may ask this, and it does not count against the limit of GitHub.
+pub fn ask_login(environment: Vec<str>) -> Access needs { std.sys.Process } { ask_api("rate_limit", ".rate.limit", .None, environment) }
+
+priv fn ask_api(path: str, filter: str, connection: Option<str>, environment: Vec<str>) -> Access needs { std.sys.Process } {
     let output = try {
         let login = environment_as(connection, environment, GH_TIMEOUT_NS)?
-        run_gh(["api", "--method", "GET", "repos/${repository.full_name()}", "--jq", ".full_name"], login, GH_TIMEOUT_NS)?
+        run_gh(["api", "--method", "GET", path.clone(), "--jq", filter.clone()], login, GH_TIMEOUT_NS)?
     } catch {
         NoLogin { .. } => return .NotLoggedIn,
         std.sys.IoError { kind, .. } => return match kind {

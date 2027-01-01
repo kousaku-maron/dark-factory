@@ -44,7 +44,7 @@ pub fn retry(bots: str, given_up: GivenUp) needs { std.sys.Fs, std.sys.Process }
 
 priv fn run_station(bots: str, station: Station, bot: str, args: Vec<str>, timeout_seconds: i64) -> str needs { std.sys.Fs, std.sys.Process } fails { Failure } {
     let home = home_of(bots, bot)?
-    let script = "scripts/${station.name}/jobs.py"
+    let script = station.jobs_script()
     let all: Vec<str> = [script.clone(), "--home", home.clone()]
     for a in args { all.push(a.clone()) }
     let fix = "see what this says: cd $home && python3 $script --home $home scan --look"
@@ -77,7 +77,7 @@ priv fn last_line(text: str) -> str {
 priv struct BotFile { id: str }
 
 /// Orca saves the ID without the "bot:", and there can be folders without a bot.json.
-priv fn home_of(bots: str, bot: str) -> str needs { std.sys.Fs } fails { Failure } {
+pub fn home_of(bots: str, bot: str) -> str needs { std.sys.Fs } fails { Failure } {
     let fix = "check the bot ID in config.yaml. It is bot: and then the id in the bot.json of the bot"
     let entries = std.sys.Fs.list(bots) catch {
         std.sys.IoError { kind, .. } => fail Failure { why: "$bots cannot be read (${kind.message()})", fix }

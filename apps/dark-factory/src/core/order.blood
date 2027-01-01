@@ -12,6 +12,7 @@ Usage: dark-factory COMMAND
   job next --bot ID [--peek]        give a bot the jobs that it may start now, or only show them (the bots run this)
   job report JOB STATE --run N ...  say how a job goes: started, working, asking, done, or failed (the bots run this)
   job show JOB                      show what is recorded about a job
+  doctor [--json]                   check that all is connected right, and how to fix what is not. It changes nothing
   check                             read the config.yaml of each box and show what is wrong
   update [VERSION]                  change to the newest version, or to the one you name, such as 0.0.1
   version                           show the installed version
@@ -30,6 +31,7 @@ pub enum Order {
     Context { box_name: str, station: str }
     JobReport { report: ReportOrder }
     JobShow { id: str }
+    Doctor { json: bool }
     Check
     Update { version: Option<str> }
     Version
@@ -54,6 +56,7 @@ pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
     if first == "context" && count == 3 { return .Context { box_name: args[1].clone(), station: args[2].clone() } }
     if first == "job" && count >= 2 && args[1] == "report" { return .JobReport(ReportOrder.parse(args.slice(2, count))?) }
     if first == "job" && count >= 2 && args[1] == "show" { return .JobShow(shown_job(args.slice(2, count))?) }
+    if first == "doctor" && (count == 1 || (count == 2 && args[1] == "--json")) { return .Doctor(count == 2) }
     if first == "status" && count <= 2 { return .Status(args.get_cloned(1)) }
     if first == "serve" && count == 2 && args[1] == "--supervise" { return .Supervise }
     if first == "serve" && count == 3 && args[1] == "--supervised" {

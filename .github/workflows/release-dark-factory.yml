@@ -52,6 +52,7 @@ jobs:
       - run: ./apps/dark-factory/tests/test-stuck.sh
       - run: ./apps/dark-factory/tests/test-github-read.sh
       - run: ./apps/dark-factory/tests/test-server.sh
+      - run: ./apps/dark-factory/tests/test-doctor.sh
       - name: Build what is released
         run: ./apps/dark-factory/build.sh "$RUNNER_TEMP/releases/latest/download"
       # ubuntu:22.04 has glibc 2.35 and neither Blood nor curl.
