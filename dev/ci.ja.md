@@ -107,6 +107,20 @@ gh variable delete CI_ISSUES_PER_DAY
 
 値は 1 から 9999 までの整数です。0 を含むほかの値にすると、`main-alert` のジョブが `main` の実行のたびに失敗し、その変数の名前を出します。
 
+## TLA+ のモデルがコードより古くなったとき
+
+`.agents/skills/` の TLA+ のモデルは、あとから変わったコードについては何も確かめていません。`.github/workflows/model-drift.yml` が、毎週月曜の 05:30 JST に、すべてのモデルを対象のコードと比べます（`.github/scripts/model-drift.sh`）。使うのは git だけで、AI は使いません。手でも始められます。
+
+```bash
+gh workflow run model-drift.yml
+```
+
+`.tla` のファイルを持つスキルには、同じフォルダに `sync.txt` があります。1 行目は、モデルがコードと合うことを最後に確かめたコミットの完全な SHA です。2 行目からは、モデルの対象のファイルかフォルダを 1 行に 1 つずつ書きます。新しいモデルにも必要です。
+
+- そのコミットと `main` で対象のコードが違うと、issue「`TLA+ model <スキル> is behind its code`」を開きます。issue には、コミットの一覧と、することを書きます。その issue が開いている間は、新しく開きません。
+- CI は issue を閉じません。モデルをコードに合わせる PR が閉じます。その PR は、モデルを直さなくてよかったときも、`sync.txt` のコミットを進めます。進めないと、次の実行がまた issue を開きます。
+- 比べられないモデルがあると、実行は失敗し、そのモデルの名前を出します。`sync.txt` がない、対象のファイルがなくなった、コミットが `main` の履歴にない、などのときです。ほかのモデルの issue は開きます。失敗した実行についての issue は開きません。
+
 ## シャード
 
 `dev/select-tests.sh` は、コストの予算ごとに 1 つのシャードを割り当てます。上限は Ubuntu で 10、macOS で 2、Bash 3.2 で 3 です。Ubuntu の 10 個のジョブはすべて同時に始まり、それぞれが `dev/select-tests.sh --ubuntu-shard <k>` で自分のシャードを求めます。PR に必要なシャードの数を超えたジョブは何も実行しません。Select tests のジョブを待つのは macOS と Bash 3.2 のジョブだけです。
