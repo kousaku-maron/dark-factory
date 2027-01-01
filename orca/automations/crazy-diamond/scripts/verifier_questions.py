@@ -349,7 +349,8 @@ def plan_round(raw, artifacts_dir, repo, pr_number, target_sha, lines, entries):
     recorded = {e["fingerprint"] for e in entries if e["disposition"] != NOT_TRIAGED
                 and (e["repo"], e["pr_number"], e["target_sha"]) == (repo, pr_number, target_sha)}
     to_handle = [f for found_left in verifier_findings.left_to_handle(
-        artifacts_dir, repo, pr_number, target_sha, blocking, suggestions, entries) for f in found_left]
+        artifacts_dir, repo, pr_number, target_sha, blocking, suggestions, entries, fold(lines, entries))
+        for f in found_left]
     left = [f["fingerprint"] for f in to_handle if f["fingerprint"] not in recorded]
     check_coverage(used_findings(questions, records) + not_landed, context["findings"], left,
                    "a question, in records, or, when its fix did not land, in not_landed")

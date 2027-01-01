@@ -31,8 +31,8 @@ PUBLISHED, QUEUED, WAITING, CURRENT, NOTHING, FAILED = "published", "queued", "w
 MAX_ROUNDS = 3  # a log that changes while the report is on its way is published again
 
 
-def _why_nothing(artifacts_dir, repo, pr_number, sha, entries, trust_records):
-    """Why the commit gets no report from here, or None when it does. entries are the triage records of the PR.
+def _why_nothing(artifacts_dir, repo, pr_number, sha, lines, entries, trust_records):
+    """Why the commit gets no report from here, or None when it does. lines and entries are those of _saved.
     trust_records leaves out a commit whose standing findings were all recorded there: the record commands published it."""
     if not triage_report.FULL_SHA_RE.fullmatch(sha):
         return f"target_sha is not a full commit SHA: {sha}"
@@ -47,7 +47,7 @@ def _why_nothing(artifacts_dir, repo, pr_number, sha, entries, trust_records):
         return f"the verifier artifact of {sha} is not the newest of the PR"
     _, _, blocking, suggestions = verifier_findings.read_verifier_artifact(artifacts_dir, repo, pr_number, sha)
     blocking, suggestions = verifier_findings.left_to_handle(artifacts_dir, repo, pr_number, sha, blocking, suggestions,
-                                                             entries)
+                                                             entries, verifier_questions.fold(lines, entries))
     newest = {e["fingerprint"]: e["disposition"] for e in entries}
     recorded_here = {e["fingerprint"] for e in entries
                      if e["target_sha"] == sha and e["disposition"] != verifier_triage.NOT_TRIAGED}
@@ -96,11 +96,12 @@ def queue(state, artifacts_dir, repo, pr_number, sha, by_hand=False):
     reports.json, and with by_hand not at all."""
     key = report_queue.key_of(repo, pr_number, sha)
     try:
-        _, entries, before, made_from = _saved(state, NOTION, repo, pr_number, sha)
+        lines, entries, before, made_from = _saved(state, NOTION, repo, pr_number, sha)
         remembers = not by_hand and key in state_files.read_json(state.reports, {})
         if remembers and before == made_from:
             return CURRENT, f"the page of {sha} says all the logs do, or is on its way"
-        why = _why_nothing(artifacts_dir, repo, pr_number, sha, entries, trust_records=remembers and before is None)
+        why = _why_nothing(artifacts_dir, repo, pr_number, sha, lines, entries,
+                           trust_records=remembers and before is None)
         if why:
             return NOTHING, why
         with state_writer.locked(state) as writer:
@@ -142,7 +143,7 @@ def _publish(state, artifacts_dir, repo, pr_number, sha, seconds, ask_github):
         if before == refused and not ask_github:
             return NOTHING, f"{repo} is not private, and it is asked about again tomorrow"
         # What this call may have sent over a newer text is put right, whatever else changed meanwhile.
-        why = None if result else _why_nothing(artifacts_dir, repo, pr_number, sha, entries,
+        why = None if result else _why_nothing(artifacts_dir, repo, pr_number, sha, lines, entries,
                                                trust_records=not ask_github and before is None)
         if why:
             return NOTHING, why
