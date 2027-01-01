@@ -1,0 +1,27 @@
+namespace dark_factory
+
+/// Drops the notes of the pull requests that are closed. github.json has those for 14 days, in which a station may still
+/// need them. One that is not in it may still be open, so GitHub is asked.
+priv fn forget_notes(home: Home, name: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    try {
+        let .Some(listed) = home.listed_pulls(name) else { return }
+        let closed = [p.clone() for p in home.read_notes(name)?.not_in(listed) if is_closed(p, name)]
+        if closed.is_empty() { return }
+        let lock = home.lock()?
+        defer lock.release()
+        let notes = home.read_notes(name)?
+        notes.drop_of(closed)
+        home.write_notes(name, notes)?
+    } catch {
+        CouldNot { why } => std.sys.Stdio.eprintln("dark-factory: $why"),
+        std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: the notes of $name: $path: ${kind.message()}"),
+    }
+}
+
+priv fn is_closed(p: NotedPull, box_name: str) -> bool needs { std.sys.Stdio, std.sys.Process } {
+    let why: str = try { return one_pull(Repository.parse(p.repository)?, p.pr)?.state != "OPEN" } catch {
+        NoAnswer { why } | BadValue { why } => why,
+    }
+    std.sys.Stdio.eprintln("dark-factory: whether the notes of $box_name about PR #${p.pr} of ${p.repository} can go: $why")
+    false
+}

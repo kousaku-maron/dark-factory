@@ -32,7 +32,7 @@ pub fn plan(boxes: Vec<BoxView>, handed: Vec<Handed>, bot: Option<str>, now_seco
     for c in candidates {
         let read = boxes[c.box].stations[c.station]
         let job = read.jobs[c.job]
-        let verdict = if pass.obstacle(boxes, handed, read, job) is .Some(obstacle) {
+        let verdict = if pass.obstacle(boxes, handed, boxes[c.box], read, job) is .Some(obstacle) {
             if obstacle.only_old && job.needs_worker { line.keep_place() }
             Verdict.Wait(obstacle.why)
         } else if job.needs_worker {
@@ -110,6 +110,7 @@ priv fn claims_of(boxes: Vec<BoxView>, handed: Vec<Handed>, now: i64) -> Vec<Cla
                 if job.subject.repository is .Some(repository) && job.subject.pr is .Some(pr) {
                     let running = job.state == .Running
                     let handed_out = is_outstanding(handed, read.bot, read.station, job.id)
+                    let at_work = running || handed_out
                     if read.failure.is_some() && !handed_out && job.run.is_none() && !(running && now - read.read_at_seconds < HOLDS_A_PR) { continue }
                     claims.push(Claim {
                         bot: read.bot.clone()
@@ -118,8 +119,9 @@ priv fn claims_of(boxes: Vec<BoxView>, handed: Vec<Handed>, now: i64) -> Vec<Cla
                         repository: repository_key(repository)
                         pr
                         action: job.action.clone()
-                        at_work: running || handed_out
-                        goes_first: job.state != .Asking && !job.waits_for_owner
+                        at_work
+                        // One on hold would hold the others up for as long as nobody may start it.
+                        goes_first: job.state != .Asking && !job.waits_for_owner && (at_work || box.hold_on(pr).is_none())
                         since_seconds: job.since_seconds ?? now
                     })
                 }
@@ -143,6 +145,14 @@ priv fn claims_of(boxes: Vec<BoxView>, handed: Vec<Handed>, now: i64) -> Vec<Cla
         }
     }
     claims
+}
+
+pub fn at_work_on(boxes: Vec<BoxView>, handed: Vec<Handed>, repository: Repository, pr: i64, now_seconds: i64) -> Vec<str> {
+    let found: Vec<str> = []
+    for c in claims_of(boxes, handed, now_seconds) {
+        if c.at_work && c.is_on(repository_key(repository.full_name()), pr) && !found.contains(c.text()) { found.push(c.text()) }
+    }
+    found
 }
 
 priv fn has_claim(claims: Vec<Claim>, h: Handed) -> bool {
@@ -169,9 +179,9 @@ priv struct Obstacle {
 }
 
 /// The first reason why the job may not start, other than the room on this PC.
-priv fn Pass.obstacle(p: Pass, boxes: Vec<BoxView>, handed: Vec<Handed>, read: StationJobs, job: Job) -> Option<Obstacle> {
+priv fn Pass.obstacle(p: Pass, boxes: Vec<BoxView>, handed: Vec<Handed>, box: BoxView, read: StationJobs, job: Job) -> Option<Obstacle> {
     if p.unavailable(handed, read, job) is .Some(why) { return .Some(Obstacle { why, only_old: false }) }
-    let busy = p.held_up(boxes, handed, read, job)
+    let busy = p.held_up(boxes, handed, box, read, job)
     let age = p.now - read.read_at_seconds
     if age >= pace_of(boxes, read.station, read.bot).good_for() {
         return .Some(Obstacle { why: "the jobs of ${read.station.name} were last read ${duration(age)} ago", only_old: busy.is_none() })
@@ -194,9 +204,10 @@ priv fn Pass.unavailable(p: Pass, handed: Vec<Handed>, read: StationJobs, job: J
     .None
 }
 
-/// Other jobs that are at work or go first.
-priv fn Pass.held_up(p: Pass, boxes: Vec<BoxView>, handed: Vec<Handed>, read: StationJobs, job: Job) -> Option<str> {
+/// A hold, or other jobs that are at work or go first.
+priv fn Pass.held_up(p: Pass, boxes: Vec<BoxView>, handed: Vec<Handed>, box: BoxView, read: StationJobs, job: Job) -> Option<str> {
     let station = read.station.name
+    if box.holds_back(job, p.now) is .Some(why) { return .Some(why) }
     if p.pr_obstacle(boxes, read, job) is .Some(why) { return .Some(why) }
     for h in handed {
         if h.is_outstanding() && h.bot == read.bot && h.station == read.station { return .Some("${read.bot} has not started the last jobs of $station yet") }

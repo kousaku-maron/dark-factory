@@ -4,8 +4,8 @@ import datetime
 import json
 import os
 import pathlib
+import select
 import shutil
-import signal
 import subprocess
 import tempfile
 import time
@@ -60,14 +60,6 @@ def issue(number, state="OPEN", **more):
             "closedByPullRequestsReferences": [], "comments": [], **more}
 
 
-def kill_session(leader):
-    """What the server was reading with, as systemd does. Left alone it writes into the folder while that is removed."""
-    for pid in map(int, subprocess.run(["ps", "-A", "-o", "pid="], capture_output=True, text=True, check=True).stdout.split()):
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            if os.getsid(pid) == leader:
-                os.kill(pid, signal.SIGKILL)
-
-
 class Box(unittest.TestCase):
     """The box my-app in a home of its own, whose server reads the GitHub of the world."""
     maxDiff = None
@@ -120,15 +112,18 @@ class Box(unittest.TestCase):
 
     @contextlib.contextmanager
     def serving(self):
-        with open(self.folder / "log", "w", encoding="utf-8") as log:
-            server = subprocess.Popen([os.environ["DARK_FACTORY_BUILT"], "serve"], env=self.env, stdout=log, stderr=log,
-                                      start_new_session=True)
-        try:
-            yield
-        finally:
-            server.send_signal(signal.SIGKILL)
-            server.wait()
-            kill_session(server.pid)
+        """After it, the calls of the server have ended too, because one goes on, and writes, after its server is killed."""
+        # The server and its calls inherit `held`. Once the last of them is gone, `ended` is at its end.
+        ended, held = os.pipe()
+        with open(ended, "rb") as ended, open(self.folder / "log", "w", encoding="utf-8") as log:
+            server = subprocess.Popen([os.environ["DARK_FACTORY_BUILT"], "serve"], env=self.env, stdout=log, stderr=log, pass_fds=[held])
+            os.close(held)
+            try:
+                yield
+            finally:
+                server.kill()
+                server.wait()
+                assert select.select([ended], [], [], 60)[0], "a call of the killed server still runs"
 
     def wait_for(self, done, seconds=60):
         until = time.monotonic() + seconds

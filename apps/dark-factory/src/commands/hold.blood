@@ -1,0 +1,53 @@
+namespace dark_factory
+
+const HELD: u8 = 0
+const HELD_WHILE_AT_WORK: u8 = 3
+
+pub fn hold(repository: Repository, pr: i64, for_seconds: i64) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find(STATIONS)?
+    let lock = home.lock()?
+    defer lock.release()
+    let now = clock_now()?
+    let boxes = home.boxes(home.config_files()?, home.read_state()?)?
+    check_has_box(boxes, repository)?
+    let handed = settle(home.read_handed()?, boxes, now.seconds).stays
+
+    let held = Hold { repository: repository.full_name(), pr, until_seconds: now.seconds + for_seconds }
+    let holds = without_hold(holds_at(home.read_holds()?, now.seconds), repository, pr)
+    holds.push(held.clone())
+    home.write_holds(holds)?
+    std.sys.Stdio.write_out("PR #$pr of ${held.repository} is on hold ${held.time_text(now)}. No new job that changes it is handed out.\nEnd it with: ${home.program()} release ${held.repository} $pr\n")?
+
+    let at_work = at_work_on(boxes, handed, repository, pr, now.seconds)
+    if at_work.is_empty() { return HELD }
+    std.sys.Stdio.eprintln("dark-factory: a bot already has a job that changes PR #$pr, and that one goes on: ${std.text.join(at_work, ", ")}. Wait until it is done, and hold again.")
+    HELD_WHILE_AT_WORK
+}
+
+pub fn release(repository: Repository, pr: i64) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find(STATIONS)?
+    let lock = home.lock()?
+    defer lock.release()
+    let holds = holds_at(home.read_holds()?, clock_now()?.seconds)
+    let name = "PR #$pr of ${repository.full_name()}"
+    if !(holds.any { h => h.is_on(repository, pr) }) { return "$name was not on hold." }
+    home.write_holds(without_hold(holds, repository, pr))?
+    "$name is not on hold any more: its jobs are handed out again."
+}
+
+priv fn clock_now() -> Now needs { std.sys.Clock } fails { std.sys.IoError } {
+    let now = std.sys.Clock.wall()
+    Now { seconds: seconds_of(now), zone_seconds: std.sys.Clock.zone_offset(now)? }
+}
+
+/// A repository that no box has is a typing mistake, and nobody would notice that the hold does nothing.
+priv fn check_has_box(boxes: Vec<BoxView>, repository: Repository) fails { CouldNot } {
+    let names: Vec<str> = []
+    for box in boxes {
+        let .Some(there) = box.repository.clone() else { continue }
+        if there.is_named(repository.full_name()) { return }
+        if !names.contains(there.full_name()) { names.push(there.full_name()) }
+    }
+    let there = if names.is_empty() { "There is none yet" } else { "There are: ${std.text.join(names, ", ")}" }
+    fail CouldNot { why: "no box has the repository ${repository.full_name()}, and nothing is on hold. $there" }
+}
