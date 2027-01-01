@@ -1,0 +1,104 @@
+namespace dark_factory
+
+const SECOND: u64 = 1_000_000_000
+const STOP_PATIENCE: u64 = 5 * SECOND
+const OTHER_SERVER_SECONDS: i64 = 10
+const SIGTERM: i32 = 15
+
+priv enum Ending {
+    NewProgram { path: str }
+    OtherServer
+    Failed { why: str }
+}
+
+/// Starts the server again when it fails, and changes itself and the server to a newly installed version.
+pub fn supervise() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find()?
+    let lock = home.lock_supervisor() catch {
+        std.sys.IoError { kind, .. } if kind is .TimedOut => fail CouldNot { why: "another `serve --supervise` runs already for ${home.path}" }
+        e => fail e,
+    }
+    defer lock.release()
+    let own = std.sys.Process.self_path()?
+    let known = if home.is_installed(own) { own.clone() } else { home.installed_program() }
+    let clock = std.time.Timer.start()
+    let failed_at: Vec<i64> = []
+    let said = false
+    loop {
+        match run_server(home, own, known) {
+            .NewProgram(path) => {
+                std.sys.Stdio.eprintln("dark-factory: a new version is installed, and the server changes to it.")
+                change_to(path)?
+            }
+            .OtherServer => {
+                if !said { std.sys.Stdio.eprintln("dark-factory: ${home.other_server()}. This one starts when that one ends.") }
+                said = true
+                wait_seconds(OTHER_SERVER_SECONDS)
+            }
+            .Failed(why) => {
+                said = false
+                failed_at.push((clock.elapsed_ns() / SECOND).to_i64())
+                match after_failures(failed_at) {
+                    .WaitSeconds(seconds) => {
+                        std.sys.Stdio.eprintln("dark-factory: the server failed: $why. It starts again in $seconds s.")
+                        wait_seconds(seconds)
+                    }
+                    .GiveUp => {
+                        let why = "it failed $FAILURES_TO_GIVE_UP times within ${duration(WINDOW_SECONDS)}, and the last time $why"
+                        home.write_gave_up(GaveUp { at_seconds: seconds_of(std.sys.Clock.wall()), why: why.clone() })?
+                        std.sys.Stdio.eprintln("dark-factory: the server gave up: $why.")
+                        return 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn wait_seconds(seconds: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: seconds * SECOND.to_i64() }) }
+
+/// `known` is the installed program that this supervisor belongs to.
+priv fn run_server(home: Home, own: str, known: str) -> Ending needs { std.sys.Fs, std.sys.Process } {
+    if new_program(home, known) is .Some(path) { return .NewProgram(path) }
+    let command = std.sys.command(own)
+    for a in ["serve", "--supervised", "${std.sys.Process.pid()}"] { std.sys.arg(mut command, a) }
+    let options = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: false }
+    let child = std.sys.spawn_io(command, options) catch {
+        std.sys.IoError { kind, .. } => return .Failed("it could not start (${kind.message()})"),
+    }
+    loop {
+        let ended = child.wait_within(SECOND) catch {
+            std.sys.IoError { kind, .. } => {
+                child.abort()
+                return .Failed("its end could not be seen (${kind.message()})")
+            }
+        }
+        if ended is .Some(exit) {
+            child.abort()
+            return match exit {
+                .Code(OTHER_SERVER) => .OtherServer,
+                .Code(code) => .Failed("it ended with code $code"),
+                .Signal(number) => .Failed("signal $number ended it"),
+                .Unknown => .Failed("it ended, and nobody knows how"),
+            }
+        }
+        if new_program(home, known) is .Some(path) {
+            std.sys.Process.kill(child.pid().to_u64(), SIGTERM) ?? ()
+            let _ = child.wait_within(STOP_PATIENCE) ?? .None
+            child.abort()
+            return .NewProgram(path)
+        }
+    }
+}
+
+priv fn new_program(home: Home, known: str) -> Option<str> needs { std.sys.Fs } {
+    let installed = home.installed_program()
+    if installed.is_empty() || installed == known { .None } else { .Some(installed) }
+}
+
+/// Comes back only when it failed. The locks are free for the new program, because no file stays open.
+priv fn change_to(program: str) needs { std.sys.Env, std.sys.ProcSys } fails { CouldNot } {
+    std.sys.exec_replace(program, [program.clone(), "serve", "--supervise"], std.sys.Env.snapshot()) catch {
+        e => fail CouldNot { why: "the new version $program does not start: $e" }
+    }
+}
