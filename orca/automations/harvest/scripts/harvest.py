@@ -19,7 +19,9 @@ from yaml_subset import YamlError, parse_yaml  # noqa: E402
 
 CONFIG_REL = os.path.join("config", "automations", "harvest.yaml")
 DEFAULT_STATE_DIR = os.path.join("state", "harvest")
-BUNDLED_ADAPTER = os.path.join(SCRIPTS_DIR, "notion_adapter.py")
+# Where the tickets are (tracker.adapter): a bundled adapter's name, or the path of an executable that answers the same ops.
+NOTION, GITHUB_ISSUES = "notion-codex", "github-issues"
+BUNDLED_ADAPTERS = {NOTION: "notion_adapter.py", GITHUB_ISSUES: "github_adapter.py"}
 
 TICKET_STATES = ("no_pr", "draft", "open_pr", "landed", "all_closed")
 
@@ -36,8 +38,9 @@ KINDS = {
     "link_ai_unconfirmed": ("link", "notify"),
     "link_conflict": ("link", "notify"),
 }
-NOTIFY, IGNORE = "notify", "ignore"
+NOTIFY, AI_ONLY, IGNORE = "notify", "ai_only", "ignore"
 ACTIONS = (NOTIFY, IGNORE)
+AI_KINDS = ("ticket_missing", "merged_without_ticket")  # the agent looks for the item's ticket
 # Status drift harvest can fix by writing status_map[<ticket state>].set_to to the ticket.
 FIXABLE = ("status_mismatch", "all_prs_closed")
 # Why a fixable drift is there, decided against the status the last run saw (model.fix_cause).
@@ -50,6 +53,19 @@ FIX_MODES = (AUTO, ASK)
 MASTERS = {"existence": ("github", "tracker"), "status": ("github_pr",), "link": ("github",)}
 DEFAULT_MASTERS = {"existence": "github", "status": "github_pr", "link": "github"}
 LATER_KEYS = ("create", "holds", "digest")
+
+
+def actions_of(kind):
+    """The actions a drift kind takes, the one that tells the most first. Under ai_only the agent looks for the ticket,
+    and the owner is not told when it finds none."""
+    return (NOTIFY, AI_ONLY, IGNORE) if kind in AI_KINDS else ACTIONS
+
+
+def default_action(kind, adapter):
+    """A PR with no issue is no drift to tell the owner about, unlike one with no ticket."""
+    return AI_ONLY if adapter == GITHUB_ISSUES and kind in AI_KINDS else KINDS[kind][1]
+
+
 # When a hook runs: after the owner picks its option on a drift; after the hook whose `then` names it succeeded
 # and the owner picked its option on that hook's draft; after harvest's own status writes, on its own; or when
 # a drift of its kinds is new, on its own.
@@ -65,6 +81,7 @@ AUTH_MARKS = ("gh auth login", "HTTP 401", "Bad credentials")  # read on stderr 
 GITHUB_URL = re.compile(r"https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(?:issues|pull)/(\d+)")
 NOTION_VIEW = re.compile(r"view://[0-9a-fA-F-]{32,36}|https://\S+[?&]v=[0-9a-fA-F-]{32,36}\S*")
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+ISSUE_ID = re.compile(rf"({REPO_RE.pattern})#(\d+)")
 
 
 # ---------------------------------------------------------------- config
@@ -86,6 +103,13 @@ class Repo:
 class StatusRule:
     allowed: tuple
     set_to: str
+
+
+# The statuses of a GitHub issue as a ticket, open or why it is closed, and what status_map has for the states it leaves out.
+ISSUE_OPEN, ISSUE_COMPLETED = "open", "completed"
+ISSUE_STATUSES = (ISSUE_OPEN, ISSUE_COMPLETED, "not_planned", "duplicate")
+ISSUE_STATUS_MAP = {"draft": StatusRule((ISSUE_OPEN,), ""), "open_pr": StatusRule((ISSUE_OPEN,), ""),
+                    "landed": StatusRule(ISSUE_STATUSES[1:], ISSUE_COMPLETED)}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -122,8 +146,7 @@ class Config:
     repositories: tuple       # Repo
     landed_bases: tuple       # compiled regexes
     follow_parent_pr: bool
-    has_tracker: bool
-    adapter: str              # "" = the bundled Notion adapter, else an executable's path
+    adapter: str              # one of BUNDLED_ADAPTERS, or an executable's path
     codex_home: str
     link_name: str
     workspace_name: str
@@ -141,6 +164,11 @@ class Config:
     state_dir: str
     hooks: dict               # name -> Hook
     ignored_setters: tuple    # IgnoredSetter
+
+    @property
+    def issue_tickets(self):
+        """Whether the tickets are GitHub issues. Then only PRs are items, and a PR belongs to every issue it closes."""
+        return self.adapter == GITHUB_ISSUES
 
     def repo(self, name):
         return next((r for r in self.repositories if r.name.lower() == name.lower()), None)
@@ -249,7 +277,18 @@ def parse_config(data, home):
         else:
             masters[field] = value
 
-    status_map = {}
+    if "tracker" not in data:
+        problems.append(f"tracker.adapter: missing; say where the tickets are: {', '.join(BUNDLED_ADAPTERS)}, or the path of "
+                        "an adapter")
+    adapter = text("tracker", "adapter", default=NOTION)
+    if adapter not in BUNDLED_ADAPTERS and "/" not in adapter:
+        problems.append(f"tracker.adapter: {adapter} is not one of {', '.join(BUNDLED_ADAPTERS)}, nor a path with a /")
+    issue_tickets = adapter == GITHUB_ISSUES
+    if issue_tickets and repos and not any(r.issues for r in repos):
+        problems.append('repositories: with tracker.adapter github-issues, issues says which issues are the tickets; name '
+                        'them in at least one repository ("is:issue" is every issue)')
+
+    status_map = dict(ISSUE_STATUS_MAP) if issue_tickets else {}
     for state, rule in section("status_map").items():
         where = f"status_map.{state}"
         if state not in TICKET_STATES:
@@ -267,16 +306,16 @@ def parse_config(data, home):
             problems.append(f"{where}.set_to: {set_to!r} is not in its allowed list")
         status_map[state] = StatusRule(allowed=allowed, set_to=set_to)
 
-    actions = {kind: default for kind, (_, default) in KINDS.items()}
+    actions = {kind: default_action(kind, adapter) for kind in KINDS}
     for kind, action in section("actions").items():
         if kind not in KINDS:
             problems.append(f"actions.{kind}: unknown kind (one of {', '.join(KINDS)})")
-        elif action in ACTIONS:
+        elif action in actions_of(kind):
             actions[kind] = action
         elif action in (AUTO, ASK):
             problems.append(f"actions.{kind}: {action} is not an action; fix_status chooses auto or ask for status drift")
         else:
-            problems.append(f"actions.{kind}: {action} is not one of {', '.join(ACTIONS)}")
+            problems.append(f"actions.{kind}: {action} is not one of {', '.join(actions_of(kind))}")
 
     fix_status = {cause: ASK for cause in FIX_CAUSES}
     for cause, mode in section("fix_status").items():
@@ -291,12 +330,11 @@ def parse_config(data, home):
     if ask_from and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ask_from):
         problems.append(f"ask_from: must be YYYY-MM-DD, not {ask_from}")
 
-    has_tracker = "tracker" in data
-    adapter = text("tracker", "adapter", default="notion-codex")
-    view_url = text("tracker.scope", "view_url", required=has_tracker)
-    if adapter == "notion-codex":
-        adapter = ""
-        text("tracker.codex", "link_name", required=has_tracker)
+    # an issue has its own title and state, and repositories.<repo>.issues is its scope: the other tracker keys do nothing
+    needed = "tracker" in data and not issue_tickets
+    view_url = text("tracker.scope", "view_url", required=needed)
+    if adapter == NOTION:
+        text("tracker.codex", "link_name", required=needed)
         if view_url and not NOTION_VIEW.fullmatch(view_url):
             problems.append(f"tracker.scope.view_url: not a Notion view URL (view://... or a URL with ?v=): {view_url}")
 
@@ -307,14 +345,14 @@ def parse_config(data, home):
         repositories=tuple(repos),
         landed_bases=tuple(landed),
         follow_parent_pr=boolean("follow_parent_pr", "true"),
-        has_tracker=has_tracker,
         adapter=adapter,
         codex_home=text("tracker.codex", "home"),
-        link_name=text("tracker.codex", "link_name"),
+        link_name="" if issue_tickets else text("tracker.codex", "link_name"),
         workspace_name=text("tracker.codex", "workspace_name"),
-        title_property=text("tracker", "title_property", required=has_tracker),
-        status_property=text("tracker", "status_property", required=has_tracker),
-        url_properties=strings(section("tracker").get("url_properties"), "tracker.url_properties"),
+        title_property="title" if issue_tickets else text("tracker", "title_property", required=needed),
+        status_property="state" if issue_tickets else text("tracker", "status_property", required=needed),
+        url_properties=() if issue_tickets else strings(section("tracker").get("url_properties"),
+                                                        "tracker.url_properties"),
         view_url=view_url,
         append_links=boolean("append_links", "false", "tracker"),
         masters=masters,
@@ -464,7 +502,7 @@ def parse_item_ref(text):
     m = GITHUB_URL.match(text.strip())
     if m:
         return item_key(f"{m.group(1)}/{m.group(2)}", int(m.group(3)))
-    m = re.fullmatch(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)", text.strip())
+    m = ISSUE_ID.fullmatch(text.strip())
     return item_key(m.group(1), int(m.group(2))) if m else None
 
 
@@ -474,9 +512,11 @@ def github_keys(texts):
 
 
 def user_id(value):
-    """A Notion user id without user://, dashes, or case, so get-self, a version history author, and
-    ignored_setters compare."""
-    return str(value or "").replace("user://", "").replace("-", "").lower()
+    """A tracker user's id without case, and a Notion one without user:// and dashes, so get-self, a version history
+    author, and ignored_setters compare. A GitHub login keeps its dashes: a-b and ab are two people."""
+    text = str(value or "").replace("user://", "").lower()
+    compact = text.replace("-", "")
+    return compact if re.fullmatch(r"[0-9a-f]{32}", compact) else text
 
 
 def hook_run_id(hook, *parts):
@@ -494,12 +534,17 @@ def hook_phase(run):
 
 
 def normalize_ticket_id(value):
-    """Ticket ids compare without case or dashes."""
-    return str(value).replace("-", "").lower()
+    """Ticket ids compare without case or dashes. The dashes of an issue's OWNER/REPO#N are part of a name."""
+    text = str(value).lower()
+    return text if ISSUE_ID.fullmatch(text) else text.replace("-", "")
 
 
 def ticket_ref(text):
-    """A ticket id from an id or a URL: the last 32-hex run when there is one (Notion), else the text."""
+    """A ticket id from an id or a URL: an issue's OWNER/REPO#N, the last 32-hex run when there is one (Notion), else the
+    text."""
+    issue = parse_item_ref(text)
+    if issue:
+        return normalize_ticket_id(issue)
     runs = re.findall(r"[0-9a-f]{32}", text.replace("-", "").lower())
     return runs[-1] if runs else normalize_ticket_id(text.strip())
 
@@ -595,8 +640,8 @@ class AdapterError(Exception):
 
 
 def adapter_command(home, cfg):
-    if not cfg.adapter:
-        return [sys.executable, BUNDLED_ADAPTER]
+    if cfg.adapter in BUNDLED_ADAPTERS:
+        return [sys.executable, os.path.join(SCRIPTS_DIR, BUNDLED_ADAPTERS[cfg.adapter])]
     return [os.path.join(home, os.path.expanduser(cfg.adapter))]
 
 

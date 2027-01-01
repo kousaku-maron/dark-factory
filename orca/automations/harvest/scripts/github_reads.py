@@ -1,5 +1,6 @@
 """Reads the issues and PRs of a precheck run from GitHub: the ones in scope, the ones they or a ticket name, and the
-parents of stacked PRs. Writes nothing. Python standard library only.
+parents of stacked PRs. Where the tickets are issues, github_adapter.py reads the issues in scope with the same searches,
+and a run reads only PRs as items. Writes nothing. Python standard library only.
 """
 import datetime
 import json
@@ -40,13 +41,13 @@ def search_alias(i, is_pr, is_open):
     return f"s{i}{'pr' if is_pr else 'issue'}{'open' if is_open else 'closed'}"
 
 
-def searches(cfg, today):
-    """{alias: search string} for the in-scope issues and PRs of every repository."""
+def searches(cfg, today, kinds):
+    """{alias: search string} for the in-scope items of these kinds ("issue", "pr") of every repository."""
     out = {}
     for i, r in enumerate(cfg.repositories):
         since = window_start(r, today)
         for kind, quals in (("issue", r.issues), ("pr", r.prs)):
-            if not quals:
+            if not quals or kind not in kinds:
                 continue
             base = f"repo:{r.name} is:{kind} {quals} archived:false sort:updated-desc"
             out[search_alias(i, kind == "pr", True)] = f"{base} is:open"
@@ -65,13 +66,13 @@ def search_query(qs, after, checks):
     return f"{head} {{\n  rateLimit {{ cost }}{checks}{found}\n}}", variables
 
 
-def read_scope(reader, cfg, today):
-    """({key: Item}, {key: body}, {alias: the oldest updatedAt it returned} of the searches with more than SEARCH_CAP
-    results) of every issue and PR the configured searches return, page by page."""
+def read_searches(reader, cfg, today, kinds):
+    """([node], {alias: the oldest updatedAt it returned} of the searches with more than SEARCH_CAP results) of every issue
+    or PR of these kinds that the configured searches return, page by page."""
     aliases = {f"r{i}": r.name for i, r in enumerate(cfg.repositories)}
     checks = "".join(f"\n  {a}: {repo_ref(r)} {{ nameWithOwner }}" for a, r in aliases.items())
-    pending, after = searches(cfg, today), {}
-    items, bodies, capped = {}, {}, {}
+    pending, after = searches(cfg, today, kinds), {}
+    found, capped = [], {}
     while checks or pending:  # the first call also checks that each repository exists
         query, variables = search_query(pending, after, checks)
         data = reader.graphql(query, variables, repo_aliases=aliases if checks else None)
@@ -85,17 +86,23 @@ def read_scope(reader, cfg, today):
             nodes = result.get("nodes") or []
             if alias in capped and nodes:
                 capped[alias] = nodes[-1].get("updatedAt") or ""
-            for node in nodes:
-                if not node or "number" not in node or excluded(cfg, node):
-                    continue
-                it = reader.item(node, in_scope=True)
-                items[it.key], bodies[it.key] = it, node.get("body") or ""
+            found += [node for node in nodes if node and "number" in node and not excluded(cfg, node)]
             page = result.get("pageInfo") or {}
             if page.get("hasNextPage"):
                 if not page.get("endCursor"):
                     raise reading.Stop("api", f"GitHub says {q!r} has more results but gives no endCursor to read them")
                 more[alias], after[alias] = q, page["endCursor"]
         pending = more
+    return found, capped
+
+
+def read_scope(reader, cfg, today):
+    """({key: Item}, {key: body}, the capped searches of read_searches) of every item in scope."""
+    nodes, capped = read_searches(reader, cfg, today, ("pr",) if cfg.issue_tickets else ("issue", "pr"))
+    items, bodies = {}, {}
+    for node in nodes:
+        it = reader.item(node, in_scope=True)
+        items[it.key], bodies[it.key] = it, node.get("body") or ""
     return items, bodies, capped
 
 
@@ -181,11 +188,12 @@ def read_parents(reader, cfg, items):
 
 def known_keys(cfg, decisions, observed, items, tickets):
     """Item keys to read besides the search: items linked to a ticket or named in a listed ticket, and the
-    issues and PRs that in-scope items name."""
+    issues and PRs that in-scope items name, unless the issues are the tickets."""
     keys = {k for k, d in decisions.get("links", {}).items() if d.get("ticket")} | set(observed.get("links", {}))
     keys |= harvest.github_keys(u for t in tickets.values() for u in t.urls)
-    for it in items.values():
-        keys.update(it.closes + it.closers)
+    if not cfg.issue_tickets:
+        for it in items.values():
+            keys.update(it.closes + it.closers)
     have = {k.lower() for k in items}
     return {k for k in keys if k.lower() not in have and cfg.repo(k.rsplit("#", 1)[0])}
 

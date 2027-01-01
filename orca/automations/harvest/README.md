@@ -6,9 +6,9 @@
 
 An Automation in which an Orca Bot maps tracker tickets (Notion first) to GitHub issues and PRs, finds where the two disagree, and asks you about it on Orca items. The name comes from a swarm that gathers things from many places.
 
-- A precheck (no LLM) runs on a schedule. It reads the issues and PRs in scope with GitHub GraphQL searches, page by page to the end, reads the tickets in your scope view through a tracker adapter, links each issue and PR to at most one ticket, and computes drift in three fields: `existence`, `status`, and `link`. Tickets are optional: see [Repositories without tickets](#repositories-without-tickets).
+- A precheck (no LLM) runs on a schedule. It reads the issues and PRs in scope with GitHub GraphQL searches, page by page to the end, reads the tickets in your scope view through a tracker adapter, links each issue and PR to at most one ticket, and computes drift in three fields: `existence`, `status`, and `link`. `tracker.adapter` says where the tickets are: the rows of a Notion view, or GitHub issues (see [GitHub issues as tickets](#github-issues-as-tickets)). Everything else is the same for both.
 - The Automation's agent wakes only for new drift. It follows `skills/harvest/SKILL.md`: it tries to link an item that has no ticket with AI, then asks you about the rest on Orca items.
-- harvest makes two writes itself. It sets a ticket's status to `status_map[<ticket state>].set_to` when `fix_status` says so for the cause of a status drift (see [Fixing ticket status](#fixing-ticket-status)). With `tracker.append_links: "true"`, it adds the URLs of your links to the end of the ticket's body (see [Writing your links into tickets](#writing-your-links-into-tickets)). It never changes an issue, a PR, or anything else on a ticket. Every drift kind's action is `notify` or `ignore`.
+- harvest makes two writes itself. It sets a ticket's status to `status_map[<ticket state>].set_to` when `fix_status` says so for the cause of a status drift (see [Fixing ticket status](#fixing-ticket-status)). With `tracker.append_links: "true"`, it adds the URLs of your links to the end of the ticket's body (see [Writing your links into tickets](#writing-your-links-into-tickets)). It never changes a PR or anything else on a ticket, and an issue only where the issues are the tickets. Every drift kind's action is `notify` or `ignore`; `ticket_missing` and `merged_without_ticket` also take `ai_only`.
 - Other work after you answer a drift, such as creating a ticket, after harvest writes a status, such as announcing the fix, or on its own when a drift is found, such as adding a missing PR link to a ticket, is done by skills in your bot's home that you name as hooks (see [Hooks](#hooks)). harvest stays silent about the status edits of the people you name in `ignored_setters` (see [Ignored setters](#ignored-setters)).
 
 ## The flow in detail
@@ -57,49 +57,51 @@ A ticket outside the view is not listed. The precheck still fetches one when an 
 - A ticket that is not listed is not checked for `status_mismatch`, `all_prs_closed`, or `pr_link_missing`, even when one of your items links it. Only `ticket_gone` is checked for it.
 - `issue_missing` (`masters.existence: tracker`) covers only the tickets in the view.
 
-## Repositories without tickets
+## GitHub issues as tickets
 
-For a repository that tracks its work only in GitHub issues, leave out the whole `tracker` section. harvest then reads GitHub alone, never calls Codex or Notion, and finds one kind of drift, `issue_left_open`: a landed PR says it closes an issue, and the issue is still open. GitHub can leave such an issue open when GitHub Actions merged the PR.
+With `tracker.adapter: "github-issues"`, the issues are the tickets. harvest links PRs to them, finds drift, fixes the status, and asks you, as it does with Notion. It calls neither Codex nor Notion.
 
 ```yaml
 repositories:
   example-org/example-app:
-    issues: ""
+    issues: "is:issue"
     prs: "is:pr"
 landed_bases:
   - "^main$"
-hooks:
-  close-issue:
-    when: "detect"
-    kinds:
-      - "issue_left_open"
-    skill: "example-close-issue"
+tracker:
+  adapter: "github-issues"
+fix_status:
+  github_moved: "auto"
 ```
 
-- The PRs decide which issues are checked. harvest reads each issue that a PR in scope says it closes by its number, so the issue needs no assignee and `issues` can be `""`. The issue must be in a repository under `repositories`.
-- `prs: "is:pr"` reads the PRs of every author. The default, `author:@me`, misses an issue whose PR someone else or another account opened. A merged PR is read for `window_days`.
-- harvest itself never closes an issue. The example gives each new drift to a skill in your bot's home (see [On detection](#on-detection)). With no hook for it, the agent puts it on an Orca item for you.
-- An issue that someone reopens while its PR is still read is a new drift, so a skill that closes issues must check for that first.
-- `masters`, `status_map`, `untracked_statuses`, `fix_status`, `ignored_setters`, and the `actions` and hooks of other kinds are not needed, and do nothing when they are there.
-- Only a config with no `tracker` key works this way. A `tracker` section that is empty or lacks a required key stops the precheck with 10.
-- When you add `tracker` to such a bot later, give it a new `state_dir`, so that its first run records the baseline. With the old one, every drift about a ticket is new and wakes the agent.
+- **Which issues.** `issues` says which issues are the tickets, in the place of the Notion view: the open ones, and those closed within `window_days`. `is:issue` is every issue, whoever opened it, a bot included. The default, `assignee:@me`, leaves out an issue with no assignee. `prs: "is:pr"` reads the PRs of every author.
+- **Status.** An issue's status is `open`, `completed`, `not_planned`, or `duplicate`. Writing `completed` closes it.
+- **Links.** A PR belongs to each issue it says it closes, such as `Closes #12`, or that you tied to it on GitHub. A PR may close several. An issue that a PR only mentions, such as `Follow-up of #12`, is no link.
+- **A PR with no such number.** The agent looks for its issue with AI, once for each body, and you hear nothing when it finds none: `ticket_missing` and `merged_without_ticket` are `ai_only` by default. Each such PR in scope wakes the agent once. Set them to `ignore` to look for none, or to `notify` to hear of each.
+- **Closing without asking.** With `github_moved: "auto"`, harvest closes an issue once a PR that says it closes it has landed and no other PR of the issue is open. It asks you first, whatever `fix_status` says, when only an AI link or a link of yours ties the landed PR to the issue.
+- **When harvest asks under `auto` too.** It asks when someone reopened the issue, unless you set that cause to `auto`, and when it first sees the issue after the PR landed (see [Fixing ticket status](#fixing-ticket-status)). GitHub gives no mark for a change made by hand, so a close whose run died before it was recorded counts as unsure.
+- **The default `status_map`.** `landed` allows the three closed statuses and sets `completed`. `draft` and `open_pr` allow only `open` and set nothing, so an issue closed while its PR is open is only told. `no_pr` and `all_closed` have no rule. Each state that you write in `status_map` replaces that default.
+- **What the other settings mean here.** `masters.existence: tracker` with `issue_missing` finds issues with no PR. `append_links` adds a comment to the issue with the URL of a PR that you linked, and leaves the issue's text alone. `pr_link_missing` is only about such PRs, since GitHub shows the others on the issue itself. `issue_left_open` never comes up. The Notion keys of `tracker` do nothing.
+- **Changing the place on a bot that has run.** Give it a new `state_dir`, so that its first run records the baseline. An issue that is already left open then counts as told and is never closed by harvest: `--dry-run` lists it before the baseline. With the old `state_dir`, every drift is new and wakes the agent.
 
 ## Drift kinds
 
 | Kind | Field | Default | When |
 |---|---|---|---|
-| `ticket_missing` | existence | `notify` | An open issue or PR in scope has no ticket (`masters.existence: github`) |
-| `merged_without_ticket` | existence | `notify` | A PR in scope landed with no ticket, on or after `ask_from` |
+| `ticket_missing` | existence | `notify` (`ai_only` with GitHub issues) | An open issue or PR in scope has no ticket (`masters.existence: github`) |
+| `merged_without_ticket` | existence | `notify` (`ai_only` with GitHub issues) | A PR in scope landed with no ticket, on or after `ask_from` |
 | `issue_missing` | existence | `ignore` | A ticket in scope has no issue or PR (`masters.existence: tracker`) |
 | `ticket_gone` | existence | `notify` | A linked ticket was deleted or left the data source |
 | `status_mismatch` | status | `notify` | The ticket's status is not in `status_map[<ticket state>].allowed` |
 | `all_prs_closed` | status | `notify` | Every PR on the ticket closed without merging, and its status is not a landed one |
-| `issue_left_open` | status | `notify` | A landed PR says it closes an issue that is still open, and no other open PR will close it |
+| `issue_left_open` | status | `notify` | A landed PR says it closes an issue that is still open, and no other open PR will close it. Where the issues are the tickets, this is a `status_mismatch` |
 | `pr_link_missing` | link | `notify` | An open or landed PR linked to the ticket (not by AI) is not in the ticket's URL properties or body |
 | `link_ai_unconfirmed` | link | `notify` | The agent linked an item with AI; tell the bot if it is wrong |
 | `link_conflict` | link | `notify` | See [Links](#links) |
 
-Each drift wakes the agent once. A drift that goes away and comes back wakes it again, and so does one that was `ignore` when you switch it to `notify`. If the agent stops without finishing a run, the next run after 60 minutes reports its events again.
+With `ai_only`, a new drift wakes the agent once to look for the ticket, and you hear nothing when it finds none. When it finds one, you get a `link_ai_unconfirmed`.
+
+Each drift wakes the agent once. A drift that goes away and comes back wakes it again, and so does one that was `ignore` or `ai_only` when you switch it to `notify`. If the agent stops without finishing a run, the next run after 60 minutes reports its events again.
 
 ### PR and ticket states
 
@@ -121,7 +123,7 @@ Each new status drift gets a cause. harvest compares the ticket's status with th
 
 `fix_status` sets each cause to one of these, and a cause it leaves out is `ask`:
 
-- `auto`: harvest writes `set_to` and tells no one, except through an `after_write` hook (see [After a write](#after-a-write)). It also writes from a PR or an issue that only the AI linked, before you confirm the link.
+- `auto`: harvest writes `set_to` and tells no one, except through an `after_write` hook (see [After a write](#after-a-write)). It also writes from a PR or an issue that only the AI linked, before you confirm the link, except where the tickets are GitHub issues: there it asks first.
 - `ask`: the agent asks you on the case's Orca item whether to fix the status. When you answer fix, the next run writes `set_to`. `ledger.py fix` and `keep` take an answer only for a drift you were asked about.
 
 How harvest decides:
@@ -153,7 +155,7 @@ Timing and retries:
 
 ## Hooks
 
-A hook is a skill in your bot's home that the agent runs for a drift after you choose it, after harvest writes a ticket's status, or on its own when it finds a drift. harvest stays generic: it records your choice, checks that the drift is still there, and tells the agent once. The skill does the work, such as creating a ticket, adding a PR link to a ticket, closing an issue, or posting an announcement.
+A hook is a skill in your bot's home that the agent runs for a drift after you choose it, after harvest writes a ticket's status, or on its own when it finds a drift. harvest stays generic: it records your choice, checks that the drift is still there, and tells the agent once. The skill does the work, such as creating a ticket, adding a PR link to a ticket, or posting an announcement.
 
 ```yaml
 hooks:
@@ -259,7 +261,7 @@ ignored_setters:
 
 | Key | Meaning |
 |---|---|
-| `user` | The Notion user, compared without `user://`, dashes, or case. Every edit by this user counts, by hand or through an integration |
+| `user` | The Notion user, compared without `user://`, dashes, or case, or the GitHub login, compared without case. Every edit by this user counts, by hand or through an integration |
 | `kinds` | `status_mismatch`, `all_prs_closed`, or both (the default) |
 | `ticket_states` | Only while the ticket is in one of these states. None means any |
 | `statuses` | Only when the ticket's status is one of these. None means any. The precheck stops with exit code 14 if one is not a status of the data source |
@@ -270,7 +272,7 @@ When a status drift's kind, ticket state, and status match an entry, and every e
 
 - Python 3 (standard library only)
 - The GitHub CLI (`gh`), logged in with `gh auth login` as you
-- Codex with a Notion connector, for the bundled adapter (see `orca/lib/codex_connector`). A bot with no `tracker` section needs none
+- Codex with a Notion connector, for `tracker.adapter: notion-codex` (see `orca/lib/codex_connector`). `github-issues` needs only `gh`
 - The Orca CLI (`orca`)
 
 ## Install
@@ -297,11 +299,11 @@ Edit `<bot home>/config/automations/harvest.yaml`. The comments in `config.examp
 | `repositories.<OWNER/REPO>` | none (required) | `issues` and `prs` are search qualifiers for what is in scope (default `assignee:@me` and `author:@me`, `""` reads none), `exclude_prs` lists PR numbers never checked, `window_days` (14) keeps closed issues and closed or merged PRs that recent |
 | `landed_bases` | `^main$` | Regexes for the branches where a merged PR has landed |
 | `follow_parent_pr` | `"true"` | A PR merged into another PR's branch takes that PR's state |
-| `tracker` | none | Leave it out for a repository without tickets (see [Repositories without tickets](#repositories-without-tickets)). The adapter, the Codex link, and the property names. `url_properties` are read for GitHub links. `scope.view_url` is the Notion view whose rows are the tickets (see [Which tickets are read](#which-tickets-are-read)). `append_links` (`"false"`) writes your links into ticket bodies (see [Writing your links into tickets](#writing-your-links-into-tickets)) |
+| `tracker` | none (required) | `adapter` says where the tickets are: `notion-codex` (the default), `github-issues` (see [GitHub issues as tickets](#github-issues-as-tickets)), or the path of an executable, which has a `/`. For Notion, the Codex link and the property names. `url_properties` are read for GitHub links. `scope.view_url` is the Notion view whose rows are the tickets (see [Which tickets are read](#which-tickets-are-read)). `append_links` (`"false"`) writes your links into ticket bodies (see [Writing your links into tickets](#writing-your-links-into-tickets)) |
 | `masters` | `github`, `github_pr`, `github` | Who is right for `existence` (`github` or `tracker`), `status`, and `link` |
-| `status_map` | none | For each ticket state (`no_pr`, `draft`, `open_pr`, `landed`, `all_closed`), the statuses allowed. `set_to` is the status written to fix a status drift; with none, the drift is only reported |
+| `status_map` | none; for GitHub issues, as in [GitHub issues as tickets](#github-issues-as-tickets) | For each ticket state (`no_pr`, `draft`, `open_pr`, `landed`, `all_closed`), the statuses allowed. `set_to` is the status written to fix a status drift; with none, the drift is only reported |
 | `untracked_statuses` | none | Tickets in these statuses are never checked for status |
-| `actions` | as in [Drift kinds](#drift-kinds) | `notify` or `ignore` per kind. `ask` and `auto` belong in `fix_status`; they and any other value stop the precheck with exit code 10 |
+| `actions` | as in [Drift kinds](#drift-kinds) | `notify` or `ignore` per kind, and `ai_only` for `ticket_missing` and `merged_without_ticket`. `ask` and `auto` belong in `fix_status`; they and any other value stop the precheck with exit code 10 |
 | `fix_status` | `ask` for each cause | `auto` or `ask` for each cause of a status drift: `github_moved`, `owner_changed`, `other_changed` (see [Fixing ticket status](#fixing-ticket-status)) |
 | `hooks` | none | Skills in your bot's home offered on a drift, run after harvest writes a status, or run when a drift is found (see [Hooks](#hooks)) |
 | `ignored_setters` | none | People whose status edits harvest stays silent about (see [Ignored setters](#ignored-setters)) |
@@ -327,7 +329,7 @@ The first real run records every drift there is now as already reported, prints 
 | 0 | Wrote `state/harvest/pending.json` |
 | 1 | Nothing to do, a run is in progress, another command holds `state.lock` for over 10 seconds, or the baseline was recorded |
 | 2 | Usage error |
-| 10 | Config error, or a configured repository does not exist or is not readable |
+| 10 | Config error, a configured repository does not exist or is not readable, or the `issues` qualifiers name more GitHub issues than one search returns |
 | 11 | `gh` is not logged in |
 | 12 | `gh` is missing or failed, or GitHub returned an error |
 | 13 | The tracker account: no Notion link in Codex, or the wrong name or workspace |
@@ -348,7 +350,7 @@ When it stops with 10 or above, the reason stays in `state/harvest/stop.json`.
 | Tracker: `get` (linked tickets that `list` left out, and written tickets a `then` hook after an `after_write` hook waits on), `find_by_url` (new items with no link; a miss is asked again the next day), `body` (tickets whose PR links must be checked, or that may need your links appended; read again when the ticket's last-edited time changes, after a hook is done, and after an append) | 0 to 3 |
 | Tracker: `self` (a run where a status changed and the last editor decides the cause), `set_status` (one per ticket written; each reads the version history and the page again first), `append` (one per ticket appended to) | usually 0 |
 
-With no `tracker` section there are no tracker calls, and every issue that a PR in scope closes and the searches did not return is read again each run.
+With `github-issues`, each tracker call is one or more GitHub GraphQL calls and starts no Codex. Measured on one repository with 87 issues and 246 PRs in scope: 4 tracker calls and 4 other GraphQL calls, in 9 seconds.
 
 Measured on one repository with 54 to 80 issues and PRs in scope: one GraphQL call costing 4 rate-limit points, so a run every 15 minutes uses under 400 points a day of the 5000 an hour. Each tracker call starts Codex, so the Automation gives the precheck 300 seconds. The first run is slower: 107 seconds measured on one bot, mostly Codex starting for the tracker calls. `last-run.json` keeps the counts of the last run.
 
@@ -523,7 +525,7 @@ A precheck looks once more, before it saves, for an agent that began while it re
 
 ## Tracker adapters
 
-`tracker.adapter: notion-codex` uses `scripts/notion_adapter.py`, which calls only Notion's read tools, `notion-get-self`, `notion-get-version-changes`, and `notion-update-page` through Codex. `notion-update-page` sets only the status property, to one of its options, on a row of the data source, or adds one section of GitHub URLs at the end of such a row's body. Another tracker needs an executable that takes `--home DIR <op>`, reads JSON on stdin, and writes JSON on stdout. On failure it exits 1 with `{"error": {"kind", "message"}}`; `kind` `account` stops the precheck with 13, `schema` with 14, anything else with 15. The ops and their shapes are in the docstring of `scripts/notion_adapter.py`. `schema` returns the type of each property, which must include one `last_edited_time`, a `url_pattern` regex whose `id` group finds a ticket id in a GitHub body, and the options of the status property. `list` gets `{"view_url", "seconds"}`: the view as written in the config and a time budget. It returns `{"tickets", "complete"}`, every ticket in that scope, or with `complete` false the ones read before the budget ran out. A ticket's `updated_at` is the last edit's time, to the millisecond; a cached body is read again when it changes. `self` returns `{"user_id"}`, the owner's tracker user. `history` gets `{"since"}` and returns `{"since", "tickets"}`: where its changes start, and for each ticket with a property edited after that, `{"status", "editors", "by_hand"}`: the status it ended with (`null` when the status ended as it began), the users who edited it, and those of them with an edit made another way than `set_status` makes its own, such as in the tracker's app. When it cannot read the history, it returns `{"since": "", "reason"}`. `set_status` gets `{"id", "status", "from", "since"}`. It reads the version history from `since`, then the ticket again, and sets the status only while it is still `from` and has been all the time since `since`. It returns `{"ok": true}`, or one of two answers with nothing written: `{"ok": false, "status"}` with the status it found, when that is not `from`, or `{"ok": false, "status", "changed"}` when the status is `from` but may not have been all that time. `changed` says why in words: someone changed the status and set it back, or the version history cannot tell. harvest then asks the owner. It does not check this itself, so an adapter that ignores `since` overwrites a status a person set. When it fails, kind `refused` (nothing sent) or `write` (the tracker rejected the write) says the tracker took no write; any other kind tells harvest the write may have landed. `append` gets `{"id", "urls"}`, adds a heading and the GitHub URLs at the end of the ticket's body, and returns `{"ok": true}`. Ticket ids compare without case or dashes.
+`tracker.adapter: github-issues` uses `scripts/github_adapter.py`, which calls only `gh api graphql`. It closes or reopens an issue of a configured repository, or adds one comment with GitHub URLs to it. `tracker.adapter: notion-codex` uses `scripts/notion_adapter.py`, which calls only Notion's read tools, `notion-get-self`, `notion-get-version-changes`, and `notion-update-page` through Codex. `notion-update-page` sets only the status property, to one of its options, on a row of the data source, or adds one section of GitHub URLs at the end of such a row's body. Another tracker needs an executable that takes `--home DIR <op>`, reads JSON on stdin, and writes JSON on stdout. On failure it exits 1 with `{"error": {"kind", "message"}}`; `kind` `account` stops the precheck with 13, `schema` with 14, `config` with 10, `auth` with 11, `api` with 12, anything else with 15. The ops and their shapes are in the docstring of `scripts/notion_adapter.py`. `schema` returns the type of each property, which must include one `last_edited_time`, a `url_pattern` regex whose `id` group finds a ticket id in a GitHub body, and the options of the status property. `list` gets `{"view_url", "seconds"}`: the view as written in the config and a time budget. It returns `{"tickets", "complete"}`, every ticket in that scope, or with `complete` false the ones read before the budget ran out. A ticket's `updated_at` is the last edit's time, to the millisecond; a cached body is read again when it changes. `self` returns `{"user_id"}`, the owner's tracker user. `history` gets `{"since"}` and returns `{"since", "tickets"}`: where its changes start, and for each ticket with a property edited after that, `{"status", "editors", "by_hand"}`: the status it ended with (`null` when the status ended as it began), the users who edited it, and those of them with an edit made another way than `set_status` makes its own, such as in the tracker's app. When it cannot read the history, it returns `{"since": "", "reason"}`. `set_status` gets `{"id", "status", "from", "since"}`. It reads the version history from `since`, then the ticket again, and sets the status only while it is still `from` and has been all the time since `since`. It returns `{"ok": true}`, or one of two answers with nothing written: `{"ok": false, "status"}` with the status it found, when that is not `from`, or `{"ok": false, "status", "changed"}` when the status is `from` but may not have been all that time. `changed` says why in words: someone changed the status and set it back, or the version history cannot tell. harvest then asks the owner. It does not check this itself, so an adapter that ignores `since` overwrites a status a person set. When it fails, kind `refused` (nothing sent) or `write` (the tracker rejected the write) says the tracker took no write; any other kind tells harvest the write may have landed. `append` gets `{"id", "urls"}`, adds a heading and the GitHub URLs at the end of the ticket's body, and returns `{"ok": true}`. Ticket ids compare without case or dashes, except that the dashes of an id written as `OWNER/REPO#N` count.
 
 ## Tests
 

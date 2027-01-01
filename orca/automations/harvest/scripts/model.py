@@ -2,6 +2,8 @@
 
 An item is a GitHub issue or PR, keyed OWNER/REPO#N. A link goes from an item to at most one ticket;
 a ticket has any number of items. Item keys compare without case (link_index), as do ticket ids.
+Where the tickets are GitHub issues (Config.issue_tickets), only PRs are items, the id of a ticket is the lowercased
+key of its issue, and a PR names, and belongs to, every issue that it closes (Item.ticket_ids, tickets_of).
 """
 import dataclasses
 import datetime
@@ -36,7 +38,7 @@ class Item:
     closed_at: str
     author: str
     body_hash: str
-    ticket_ids: tuple     # tracker ids named in the body
+    ticket_ids: tuple     # tracker ids named in the body; with issues as tickets, the ids of the issues a PR closes
     closes: tuple         # a PR's issue keys: closingIssuesReferences and closing keywords in the body
     open_closers: tuple   # an issue's open PRs that will close it
     closers: tuple        # an issue's PRs that close or closed it
@@ -111,8 +113,9 @@ def _ref_key(node):
     return harvest.item_key(node["repository"]["nameWithOwner"], node["number"])
 
 
-def parse_item(node, ticket_ids, in_scope):
-    """An Item from one GraphQL Issue or PullRequest node. ticket_ids are the tracker ids in its body."""
+def parse_item(node, ticket_ids, in_scope, issue_tickets=False):
+    """An Item from one GraphQL Issue or PullRequest node. ticket_ids are the tracker ids in its body, which count only
+    where the tickets are not issues."""
     repo = node["repository"]["nameWithOwner"]
     body = node.get("body") or ""
     is_pr = node.get("__typename") == "PullRequest"
@@ -124,6 +127,8 @@ def parse_item(node, ticket_ids, in_scope):
         prs = _nodes(node.get("closedByPullRequestsReferences"))
         closers = tuple(_ref_key(n) for n in prs)
         open_closers = tuple(_ref_key(n) for n in prs if n.get("state") == "OPEN")
+    if issue_tickets:
+        ticket_ids = [harvest.normalize_ticket_id(k) for k in closes]
     return Item(key=harvest.item_key(repo, node["number"]), repo=repo, number=int(node["number"]),
                 url=node.get("url", ""), title=node.get("title", ""), is_pr=is_pr, state=node.get("state", ""),
                 state_reason=node.get("stateReason") or "", draft=bool(node.get("isDraft")),
@@ -194,13 +199,14 @@ def ticket_state(items, pr_states):
 
 # ---------------------------------------------------------------- links
 
-def resolve_links(items, tickets, decisions, found):
+def resolve_links(items, tickets, decisions, found, issue_tickets=False):
     """({item key: Link}, {item key: [ticket ids]} of conflicts).
 
     items: {key: Item}; tickets: {id: Ticket} known to be rows of the data source; decisions:
     {key: {"ticket", "by"}} from decisions.json; found: {key: [ticket ids]} from find_by_url.
     An owner or AI decision wins over URLs. Among URL routes the strongest wins; a conflict is
-    URLs naming two tickets, or a decision that none of the URLs agree with."""
+    URLs naming two tickets, or a decision that none of the URLs agree with. A PR that closes two issues is no
+    conflict when they are the tickets."""
     valid = {tid for tid, t in tickets.items() if t.in_data_source and not t.missing}
     by_item = {}
     for tid, t in tickets.items():
@@ -239,6 +245,8 @@ def resolve_links(items, tickets, decisions, found):
         c = candidates.get(key, [])
         tids = sorted({t for _, t in c})
         d = decided.get(key.lower())
+        if d and issue_tickets and d.get("by") == AI and any(t in items[key].ticket_ids for t in tids):
+            d = None  # the PR says now which issue it closes, which the AI had to guess
         if d:
             links[key] = Link(d.get("ticket"), d.get("by", OWNER))
             if tids and d.get("ticket") not in tids:
@@ -246,7 +254,7 @@ def resolve_links(items, tickets, decisions, found):
         elif c:
             rank, tid = min(c)
             links[key] = Link(tid, URL, ROUTES[rank])
-            if len(tids) > 1:
+            if len(tids) > 1 and not issue_tickets:
                 conflicts[key] = tids
     return links, conflicts
 
@@ -281,14 +289,37 @@ def issues_left_open(cfg, items, pr_states, links):
     return drifts
 
 
+def tickets_of(cfg, item, link):
+    """The ids of the tickets an item counts for: the one of its link, and with issues as tickets, each one that the PR
+    closes, unless the owner said that it belongs to another or to none."""
+    linked = {link.ticket} if link and link.ticket else set()
+    if not cfg.issue_tickets or (link and link.by == OWNER and link.ticket not in item.ticket_ids):
+        return linked
+    return linked | set(item.ticket_ids)
+
+
+def shown_on_issue(cfg, tid, item):
+    """Whether the ticket is an issue that this PR closes: GitHub itself shows the PR on it."""
+    return cfg.issue_tickets and tid in item.ticket_ids
+
+
+def says_closed(cfg, tid, state, linked, pr_states):
+    """With issues as tickets, (("written", bool),) for a status drift: whether a PR that puts the ticket in this state says
+    that it closes the issue. harvest writes no status without asking when none does, since then only the AI or the
+    owner tied the PR to the issue."""
+    if not cfg.issue_tickets:
+        return ()
+    return (("written", any(tid in i.ticket_ids and ticket_state([i], pr_states) == state for i in linked)),)
+
+
 def detect(cfg, items, pr_states, tickets, links, conflicts):
     """Every drift there is now, sorted by key. tickets holds every listed ticket and every ticket
     fetched with `get`; a linked ticket absent from it was not checked this run."""
     drifts = []
     by_ticket = {}
-    for key, link in links.items():
-        if link.ticket:
-            by_ticket.setdefault(link.ticket, []).append(items[key])
+    for key, item in items.items():
+        for tid in tickets_of(cfg, item, links.get(key)):
+            by_ticket.setdefault(tid, []).append(item)
 
     for key, item in items.items():
         link = links.get(key)
@@ -331,7 +362,8 @@ def detect(cfg, items, pr_states, tickets, links, conflicts):
         if rule and t.status not in rule.allowed:
             drifts.append(Drift(f"status_mismatch:{tid}:{state}:{t.status}", "status_mismatch", tid, keys,
                                 (("ticket_state", state), ("allowed", rule.allowed), ("set_to", rule.set_to),
-                                 ("by_ai", any(links[k].by == AI for k in keys)))))
+                                 ("by_ai", any(links[k].by == AI for k in keys)),
+                                 *says_closed(cfg, tid, state, linked, pr_states))))
         landed_rule = cfg.status_map.get("landed")
         closed_at = max((i.closed_at for i in linked if i.is_pr), default="")
         if (state == "all_closed" and not (landed_rule and t.status in landed_rule.allowed)
@@ -340,12 +372,13 @@ def detect(cfg, items, pr_states, tickets, links, conflicts):
             digest = hashlib.sha1(prs.encode()).hexdigest()[:12]
             closed_rule = cfg.status_map.get("all_closed")
             drifts.append(Drift(f"all_prs_closed:{tid}:{digest}", "all_prs_closed", tid, keys,
-                                (("ticket_state", state), ("set_to", closed_rule.set_to if closed_rule else ""))))
+                                (("ticket_state", state), ("set_to", closed_rule.set_to if closed_rule else ""),
+                                 *says_closed(cfg, tid, state, linked, pr_states))))
         if cfg.masters["link"] == "github":
             present = harvest.github_keys(t.urls)
             for i in linked:
                 if (i.is_pr and links[i.key].by != AI and pr_states.get(i.key) in (OPEN, DRAFT, LANDED)
-                        and i.key.lower() not in present):
+                        and i.key.lower() not in present and not shown_on_issue(cfg, tid, i)):
                     drifts.append(Drift(f"pr_link_missing:{tid}:{i.key}", "pr_link_missing", tid, (i.key,)))
     return sorted(drifts, key=lambda d: d.key)
 
@@ -354,7 +387,8 @@ def needs_body(cfg, items, pr_states, links, ticket_id):
     """Whether pr_link_missing needs the ticket's body to decide."""
     return cfg.masters["link"] == "github" and any(
         link.ticket == ticket_id and link.by != AI and items[key].is_pr
-        and pr_states.get(key) in (OPEN, DRAFT, LANDED) for key, link in links.items())
+        and pr_states.get(key) in (OPEN, DRAFT, LANDED) and not shown_on_issue(cfg, ticket_id, items[key])
+        for key, link in links.items())
 
 
 # ---------------------------------------------------------------- fixing status
@@ -411,7 +445,7 @@ def fix_cause(ticket, previous, owner, history, ignored=frozenset()):
         return harvest.UNKNOWN_CAUSE, "an ignored setter and someone else both edited the ticket since the last run"
     me = owner()
     if not me:
-        return harvest.UNKNOWN_CAUSE, "the owner's Notion user is unknown"
+        return harvest.UNKNOWN_CAUSE, "the owner's tracker user is unknown"
     if editors == {me}:
         return harvest.OWNER_CHANGED, ""
     if me not in editors:

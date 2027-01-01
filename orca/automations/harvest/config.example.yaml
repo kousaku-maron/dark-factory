@@ -4,7 +4,7 @@
 repositories:                       # Required. One key per repository (gh's OWNER/REPO)
   example-org/example-app:
     issues: "assignee:@me"          # GitHub search qualifiers for the issues in scope ("" reads no issues)
-                                    # issue_left_open needs none: the issue a PR closes is read, assigned or not
+                                    # With tracker.adapter github-issues, these issues are the tickets
     prs: "author:@me"               # The same for PRs. "is:pr" reads the PRs of every author
     # exclude_prs:                  # PR numbers never checked
     #   - "1234"
@@ -15,11 +15,11 @@ landed_bases:                       # A PR merged into a branch that matches one
   - "^release/.+$"
 follow_parent_pr: "true"            # A PR merged into another PR's branch takes that PR's state
 
-tracker:                            # Leave the whole section out for a repository with no tickets. harvest then
-                                    # finds only issue_left_open, and needs none of masters, status_map,
-                                    # untracked_statuses, fix_status, and ignored_setters. See "Repositories
-                                    # without tickets" in the README
-  adapter: "notion-codex"           # The bundled Notion adapter. Or the path of an executable (see README)
+tracker:                            # Required. Where the tickets are
+  adapter: "notion-codex"           # notion-codex: the rows of a Notion view. github-issues: the issues that
+                                    # repositories.<repo>.issues names, for which this section needs no other key
+                                    # and status_map may be left out (see "GitHub issues as tickets" in the
+                                    # README). Or the path of an executable
   codex:
     home: ""                        # CODEX_HOME this bot uses. Empty means Codex's default
     link_name: "Example"            # Name of Codex's Notion connector
@@ -68,7 +68,9 @@ untracked_statuses:                 # A ticket in one of these statuses is never
   - "Deprioritized"
   - "Operating"
 
-actions:                            # notify: Needs you on an Orca item. ignore: record it and wake nobody
+actions:                            # notify: Needs you on an Orca item. ignore: record it and wake nobody.
+                                    # ticket_missing and merged_without_ticket also take ai_only: the agent looks
+                                    # for the ticket, and you hear nothing when it finds none
   ticket_missing: "notify"
   merged_without_ticket: "notify"
   issue_missing: "ignore"

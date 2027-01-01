@@ -62,14 +62,15 @@ def ticket_repositories(cfg, decisions, observed, seen, events):
 
 def case_of(cfg, link, drift, observed, of_ticket):
     """(the id, the subject) of the case that the drift with this key is about, whose Orca item has this link, or None for
-    a repository that the config does not name. of_ticket is what ticket_repositories returns."""
+    a repository that the config does not name. of_ticket is what ticket_repositories returns. A ticket that is an issue is
+    the case of that issue."""
     ticket = drift_events.case_ticket(drift)
-    key = None if ticket else harvest.parse_item_ref(link)
-    repo = of_ticket.get(ticket, cfg.repositories[0]) if ticket else cfg.repo(key.rpartition("#")[0])
+    key = harvest.parse_item_ref(ticket or link)
+    repo = cfg.repo(key.rpartition("#")[0]) if key else of_ticket.get(ticket, cfg.repositories[0])
     if repo is None:
         return None
     subject = {"repository": repo.name}
-    if ticket:
+    if not key:
         return f"{STATION}.{SETTLE}/{repo.name}/ticket-{ticket}", dict(subject, ticket=ticket)
     number = int(key.rpartition("#")[2])
     kind = "pr" if re.search(r"/pull/\d+", link) else "issue"

@@ -45,7 +45,7 @@ class Fix:
 
 
 class Owner:
-    """The owner's Notion user, asked of the adapter once a run and only when a cause needs it."""
+    """The owner's tracker user, asked of the adapter once a run and only when a cause needs it."""
 
     def __init__(self, reader):
         self.reader, self.value = reader, None
@@ -101,6 +101,7 @@ def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, hi
     it never writes and tells no one, on this run and later ones, and has no open ask.
     A drift written once (observed writes) is never written again. An answer whose status or set_to no longer holds
     is not acted on: the drift's event asks again, once per answer (observed outdated), with the status as it is now.
+    A status that no PR writes down (model.says_closed) is asked about whatever the cause.
     A Fix's `since` is `read_by`, a time after this run read the tickets, for a drift found now, but the time of the
     status record when GitHub moved on: that cause says no one changed the status from there on."""
     statuses = observed.get("statuses") or {}
@@ -137,6 +138,8 @@ def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, hi
         if not set_to and cause != harvest.IGNORED_SETTER:
             continue
         mode = model.fix_mode(cfg, cause) if reported else harvest.IGNORE
+        if mode == harvest.AUTO and not detail.get("written", True):
+            mode = harvest.ASK
         fix = Fix(d.ticket, status, set_to, cause, why, mode, write=False, since=since, asked=asked)
         if fix.mode == harvest.IGNORE:
             fixes[d.key] = fix
