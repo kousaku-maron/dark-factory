@@ -2,12 +2,15 @@
 
 Runs the real scripts against tests/fake_gh.py and tests/fake_orca.py, as test_crazy_diamond.py does.
 """
+import contextlib
+import io
 import json
 import os
 import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 from die_before import KILLED
 from test_crazy_diamond import HERE, OTHER_REPO, REPO, base_config, check, comment, minutes_ago, pr_node, running
@@ -17,6 +20,8 @@ from test_stack_order import CONFLICT, StackCase, key, stack
 from test_suggestion_issues import IDEAS
 from test_verifier_questions import SHA1, question
 
+import jobs
+import pr_search
 
 DATABASE = "00000000-0000-4000-8000-000000000001"
 
@@ -400,6 +405,61 @@ class Take(JobCase):
         self.take(tell("pr-1"))
         self.assertEqual(self.agent_run(), ([], ["worker_lost"], []))
         self.assertEqual(self.scan(), {})
+
+
+class ATakeWhileAScanReads(JobCase):
+    """dark-factory's server runs scan, and `job next` runs take in another process."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_prs(pr_node(1, **CONFLICT), pr_node(2))
+        self.scan()
+
+    def scan_while(self, act):
+        """The states that a scan answers in which act runs once it has read GitHub and the files, and before it saves."""
+        real, out = pr_search.confirm_missing, io.StringIO()
+
+        def slow(*args):
+            found = real(*args)
+            act()
+            return found
+        with mock.patch.object(pr_search, "confirm_missing", slow), mock.patch.dict(os.environ, self.script_env()), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(jobs.main(["--home", self.home, "scan"]), 0)
+        return {j["id"]: j["state"] for j in json.loads(out.getvalue())["jobs"]}
+
+    def test_work_that_was_handed_over_is_no_job_again(self):
+        def take():
+            self.take(fix(1))
+            self.assertEqual(self.agent_run()[0], [key(1)])
+        answer = self.scan_while(take)
+        self.assertEqual(self.states(), {fix(1): "running"})
+        self.done(1)
+        self.assertEqual(self.scan(), {})
+        self.assertNotIn("ready", answer.values())
+
+    def test_the_worker_starts_on_the_head_that_the_take_read(self):
+        def push_and_take():
+            self.set_prs(pr_node(1, sha="sha2", **CONFLICT), pr_node(2))
+            self.take(fix(1))
+        answer = self.scan_while(push_and_take)
+        self.route_all()
+        self.assertEqual([r["head_sha"] for r in self.start_all()], ["sha2"])
+        self.assertEqual(answer, {fix(1): "running"})
+
+    def test_a_worker_that_met_a_push_is_not_started_on_the_old_head_again(self):
+        self.take(fix(1))
+        path = os.path.join(self.state, "pending.json")
+        os.utime(path, (time.time() - 20 * 60,) * 2)
+
+        def start_push_stop_and_take():
+            self.agent_run()
+            self.set_prs(pr_node(1, sha="sha2", **CONFLICT), pr_node(2))
+            self.done(1, "sha1", "--moved")
+            self.take(fix(1))
+        self.scan_while(start_push_stop_and_take)
+        self.route_all()
+        self.assertEqual([r["head_sha"] for r in self.start_all()], ["sha2"])
 
 
 class BackToThePrecheck(JobCase):
