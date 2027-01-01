@@ -67,7 +67,7 @@ class Asking(Case):
         f = self.ci(run(1, "success"), run(2))
         f.turn()
         f.look(minutes=8)
-        self.assertEqual([w["quiet_seconds"] for w in f.file("main_ci")["watched"]], [481])
+        self.assert_quiet(f, "main_ci", 481)
         self.assertEqual(f.next("--peek"), "")
         f.after_an_hour()
         self.assertIn("something to ask the owner", f.next("--peek"))

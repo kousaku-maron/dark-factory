@@ -195,9 +195,15 @@ def write(path, text):
 
 
 class Case(unittest.TestCase):
+    def assert_quiet(self, f, name, seconds):
+        """The server may look a few seconds after the test set the clock back."""
+        quiet, = (w["quiet_seconds"] for w in f.file(name)["watched"])
+        self.assertIn(quiet, range(seconds, seconds + 10))
+
     def factory(self, *pulls, issue=None, jobs=()):
         folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, folder)
+        # A call of the killed server can still write here. test-stuck.sh deletes what is left.
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         f = Factory(folder)
         with f.change() as world:
             world["pulls"] = {str(p["number"]): p for p in pulls}
@@ -230,7 +236,7 @@ class Asking(Case):
         f.turn()
         self.assertEqual(f.next("--peek"), "")
         f.look(minutes=8)
-        self.assertEqual([w["quiet_seconds"] for w in f.file("stuck")["watched"]], [481])
+        self.assert_quiet(f, "stuck", 481)
         self.assertEqual(f.next(), "")
         f.after_an_hour()
         self.assertIn("something to ask the owner", f.next("--peek"))

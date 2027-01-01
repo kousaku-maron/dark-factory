@@ -1,5 +1,6 @@
 Package {
     name: "dark_factory.outside"
     caps: []
+    ffi: Ffi { symbols: ["getppid"] }
     deps: [Dep { name: "dark_factory.core" }]
 }

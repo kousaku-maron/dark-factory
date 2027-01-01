@@ -12,7 +12,8 @@ PACKAGE="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
 STYLE="$SCRIPT_DIR/../../../orca/automations/moody-blues/tests/check-blood-style.awk"
 version="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$PACKAGE/workspace.blood")"
 BLOOD="${DARK_FACTORY_BLOOD:-$HOME/.blood/toolchains/v$version/blood}"
-SANDBOX="$(mktemp -d)"
+# Without the links in the path, because macOS has its temporary folder behind one.
+SANDBOX="$(cd "$(mktemp -d)" && pwd -P)"
 server=""
 stop_server() {
   [[ -n "$server" ]] || return 0
@@ -635,5 +636,29 @@ if [[ "$(id -u)" -ne 0 ]]; then
   stop_server
   chmod 600 "$HOME_FOLDER/state.json"
   equal "the state after a turn that failed" "$(cat "$HOME_FOLDER/state.json")" "$before"
+fi
+
+# The memory of this Mac itself, which `status` gives as the reason why a job waits for room.
+if [[ "$(uname -s)" == Darwin ]]; then
+  cat >"$SANDBOX/free.py" <<'FREE'
+import re, subprocess, sys
+
+sys.path.insert(0, sys.argv[1])
+import machine_gate
+
+before = machine_gate.read_memory().free
+status = subprocess.run([sys.argv[2], "status"], capture_output=True, text=True, check=True).stdout
+after = machine_gate.read_memory().free
+shown = re.search(r"([0-9.]+) GB of memory free", status)
+if not shown or not min(before, after) / 2 ** 30 - 0.5 < float(shown[1]) < max(before, after) / 2 ** 30 + 0.5:
+    sys.exit(f"machine_gate.py reads {before} and {after} bytes, and status says: {status}")
+print(f"machine_gate.py reads {before / 2 ** 30:.2f} and {after / 2 ** 30:.2f} GB, and status says {shown[0]}")
+FREE
+  for station in aerosmith moody-blues crazy-diamond; do
+    write_jobs "$station" "$(job verify "${#station}1" ready)" "$(job verify "${#station}2" ready)" "$(job verify "${#station}3" ready)" "$(job verify "${#station}4" ready)"
+  done
+  run_one_turn
+  env -u DARK_FACTORY_GATE_PROC python3 "$SANDBOX/free.py" "$PACKAGE/../../orca/lib" "$COMMAND" || fail "the free memory of this Mac is wrong"
+  echo "test-dark-factory: the free memory of this Mac passed."
 fi
 echo "test-dark-factory: all passed."

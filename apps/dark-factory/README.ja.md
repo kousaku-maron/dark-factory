@@ -10,7 +10,9 @@
 
 次の物が要ります。
 
-- x86-64 の Linux か WSL2 で、glibc 2.34 以上の物。Ubuntu 22.04 や Debian 12 以降が当てはまります。macOS ではまだ動きません。
+- 次のどちらか。
+  - x86-64 の Linux か WSL2 で、glibc 2.34 以上の物。Ubuntu 22.04 や Debian 12 以降が当てはまります。
+  - Apple silicon の Mac で、macOS 15 以上の物。
 - `gh auth login` でログインした [`gh`](https://cli.github.com/)。
 - `python3`、`git`、`orca`。[Automation](../../orca/README.ja.md) にも要る物です。
 
@@ -40,7 +42,7 @@
    dark-factory status
    ```
 
-PC と一緒に起動したいときは、[systemd に登録します](#pc-と一緒にサーバーを起動する)。
+PC と一緒に起動したいときは、[systemd か launchd に登録します](#pc-と一緒にサーバーを起動する)。
 
 持ち場を足すときに名前を書き間違えると、次のように出ます。ここではパスを短くしています。
 
@@ -73,9 +75,9 @@ dark-factory update
 
 ## PC と一緒にサーバーを起動する
 
-`serve --supervise` は、systemd などから動かすときに使います。サーバーが落ちたら起動し直し、続けて落ちるときは、待つ時間を延ばします。15分の間に6回落ちたら、あきらめて終わります。理由は `status` に出ます。
+`serve --supervise` は、systemd や launchd などから動かすときに使います。サーバーが落ちたら起動し直し、続けて落ちるときは、待つ時間を延ばします。15分の間に6回落ちたら、あきらめて終わります。理由は `status` に出ます。
 
-systemd では、次のようにします。
+### Linux では systemd に登録する
 
 1. WSL2 では、`/etc/wsl.conf` の `[boot]` に `systemd=true` を書き、Windows で `wsl --shutdown` を実行します。
 
@@ -112,6 +114,58 @@ systemd では、次のようにします。
 - サーバーがあきらめた後は、`systemctl --user restart dark-factory` で起動します。
 - WSL2 では Linux と一緒に起動します。ただし Windows は、何かが使うまで Linux を起動しません。
 
+### macOS では launchd に登録する
+
+1. サービスの設定を書きます。`gh`、`git`、`python3`、`orca` が動く端末で実行してください。サーバーは、その端末の `PATH` からこの4つを探します。最後の行が `OK` と出せば、正しく書けています。
+
+   ```bash
+   mkdir -p ~/Library/LaunchAgents
+   cat > ~/Library/LaunchAgents/dark-factory.plist <<PLIST
+   <?xml version="1.0" encoding="UTF-8"?>
+   <plist version="1.0">
+   <dict>
+     <key>Label</key>
+     <string>dark-factory</string>
+     <key>ProgramArguments</key>
+     <array>
+       <string>$HOME/.dark-factory/bin/dark-factory</string>
+       <string>serve</string>
+       <string>--supervise</string>
+     </array>
+     <key>EnvironmentVariables</key>
+     <dict>
+       <key>PATH</key>
+       <string>$PATH</string>
+     </dict>
+     <key>RunAtLoad</key>
+     <true/>
+     <key>KeepAlive</key>
+     <dict>
+       <key>SuccessfulExit</key>
+       <false/>
+     </dict>
+     <key>StandardOutPath</key>
+     <string>$HOME/Library/Logs/dark-factory.log</string>
+     <key>StandardErrorPath</key>
+     <string>$HOME/Library/Logs/dark-factory.log</string>
+   </dict>
+   </plist>
+   PLIST
+   plutil -lint ~/Library/LaunchAgents/dark-factory.plist
+   ```
+
+2. 起動して、次からもログインしたときに起動するようにします。
+
+   ```bash
+   launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/dark-factory.plist
+   ```
+
+- ログインする前には起動しません。Mac がスリープしている間は止まります。
+- 後でこの4つのどれかを別の場所に入れ直したら、`launchctl bootout "gui/$(id -u)/dark-factory"` を実行し、1 と 2 をもう一度行います。
+- シェルの `GH_TOKEN` だけの `gh` のログインは、このサーバーに届きません。
+- 記録は `~/Library/Logs/dark-factory.log` にあります。
+- サーバーがあきらめた後は、`launchctl kickstart "gui/$(id -u)/dark-factory"` で起動します。
+
 ## コマンド
 
 | コマンド | すること |
@@ -123,7 +177,7 @@ systemd では、次のようにします。
 | `pause <名前>` | 仕事を渡すのをやめる。Bot がもう受け取った仕事は続く |
 | `job next --bot <ID>` | 人ではなく Bot が使う。その Bot の箱で今始めてよい仕事を1回ずつ渡し、実行するスキルを出す。持ち場が[時間内に答えなかった](#聞く間隔と待つ長さ)ことも、Bot に1回だけ伝える。[止まっている物](#どの持ち場も進めていない物)と[落ちたままの CI](#デフォルトブランチで落ちたままの-ci)のことをあなたに聞き、答えのとおりに動かす。`--peek` を付けると、見るだけで何も変えない |
 | `serve` | サーバーをこの端末で動かす。Ctrl+C で止まる。もう動いているときは、2つ目を始めない |
-| `serve --supervise` | systemd などから動かすときに使う。落ちたら起動し直し、更新の後は新しい版に替わる |
+| `serve --supervise` | systemd や launchd などから動かすときに使う。落ちたら起動し直し、更新の後は新しい版に替わる |
 | `update [版]` | 最新版か、番号を付けた版に入れ替える |
 | `version` | 入っている版を出す |
 | `check` | 読めない箱の設定を出す。`update` は、入れ替える前に新しい版でこれを確かめる |
@@ -219,7 +273,7 @@ Problems:
 5. 残った仕事は、優先順位の数字が小さい順、同じなら長く待っている順です。優先順位は持ち場が付けます。壊れた PR を直すか、人が許した PR をマージする、検証するか、マージしてよいかを人に聞く、マージ後に残った物を仕分ける、新しい issue を直す、の順です。
 6. worker が要る仕事は、持ち場の空きと PC の空きも待ちます。
 
-PC の空きを待つ列は1つです。全部の箱と、[`machine_gate.py`](../../orca/README.ja.md) で手で始める worker が、同じ列に並びます。空きの基準も同じです。始めたばかりの worker のメモリはすぐには表れないので、渡したばかりの仕事を1件3GB と見込みます。渡した仕事を Bot がまだ始めていない間は、残りの仕事のために `dark-factory` が列に並ぶことはありません。並ぶと、渡した仕事の worker がその後ろで待たされるためです。worker が始まったことが持ち場に出ると、また並びます。持ち場は、仕事を agent に渡しただけの間は理由を付けて `running` と答え、worker が始まると理由を付けずに `running` と答えます。
+PC の空きを待つ列は1つです。全部の箱と、[`machine_gate.py`](../../orca/README.ja.md) で手で始める worker が、同じ列に並びます。空きの基準も、Linux と macOS で何を空きメモリに数えるかも同じです。始めたばかりの worker のメモリはすぐには表れないので、渡したばかりの仕事を1件3GB と見込みます。渡した仕事を Bot がまだ始めていない間は、残りの仕事のために `dark-factory` が列に並ぶことはありません。並ぶと、渡した仕事の worker がその後ろで待たされるためです。worker が始まったことが持ち場に出ると、また並びます。持ち場は、仕事を agent に渡しただけの間は理由を付けて `running` と答え、worker が始まると理由を付けずに `running` と答えます。
 
 **同じ仕事は1回だけ渡します。** `job next` は、渡す前に仕事を記録し、終わったことが持ち場の答えで分かるまで、もう一度は渡しません。Bot に渡る前にコマンドが落ちたら、次の呼び出しがその仕事を渡します。Bot が15分たっても始めない仕事は、列に戻ります。始めていないことは、その後に聞いた答えでしか分かりません。そのため、戻るのは15分に[答えを使う長さ](#聞く間隔と待つ長さ)を足した後で、どちらも `1m` なら20分後です。ある持ち場の仕事を渡したら、Bot がそれを始めるまで、同じ持ち場の次の仕事は渡しません。
 
@@ -295,12 +349,12 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 | `~/.dark-factory/handed.json` | `job next` とサーバー。渡した仕事のうち、持ち場の答えにまだ表れていない物 |
 | `/tmp/dark-factory-gate-<ユーザー ID>/worker-turn` | worker の列。`machine_gate.py` も使う |
 | `~/.dark-factory/server.json`、`gave-up.json`、ロックのファイル | サーバー。どのサーバーが動いているかと、`serve --supervise` があきらめた理由 |
-| `~/.config/systemd/user/dark-factory.service` | あなた。自動で起動したいときだけ |
+| `~/.config/systemd/user/dark-factory.service`。macOS では `~/Library/LaunchAgents/dark-factory.plist` | あなた。自動で起動したいときだけ |
 
 - サーバーがメモリに置くのは、どの持ち場にいつ聞いたかだけで、起動したら全部に聞き直します。いつ止めてもかまいません。
 - 通信のポートは開きません。サーバーは、GitHub を `gh` で、アイテムを `orca` で読むだけです。PR や issue を閉じる、issue を立てる、CI を流し直すのは `job next` で、あなたが[止まっている物](#どの持ち場も進めていない物)か[落ちたままの CI](#デフォルトブランチで落ちたままの-ci) の質問でそう選んだときだけです。Bot のホームに書くのは、持ち場の `jobs.py` だけです。
 
-全部を消すときは、サーバーを止めます。systemd に登録していたら、`systemctl --user disable --now dark-factory` を実行して `~/.config/systemd/user/dark-factory.service` を消します。最後に `~/.local/bin/dark-factory` と `~/.dark-factory` を消します。全部の箱の設定も消えます。
+全部を消すときは、サーバーを止めます。systemd に登録していたら、`systemctl --user disable --now dark-factory` を実行して `~/.config/systemd/user/dark-factory.service` を消します。launchd に登録していたら、`launchctl bootout "gui/$(id -u)/dark-factory"` を実行して `~/Library/LaunchAgents/dark-factory.plist` と `~/Library/Logs/dark-factory.log` を消します。最後に `~/.local/bin/dark-factory` と `~/.dark-factory` を消します。全部の箱の設定も消えます。
 
 ## 開発
 
@@ -315,7 +369,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 
 `package.blood` に書いていないパッケージを使うと、`blood check` が落ちます。`package.blood` にこの表より多く書いたとき、`core` や持ち場が呼び出し側からファイル、コマンド、時計を受け取ったとき、`core` や `outside` に持ち場の名前を書いたときは、`src/commands/tests/packages_tests.blood` が落ちます。
 
-[`workspace.blood`](./workspace.blood) に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、Clang 16 以上が要ります。最初の組み立てでは、Blood の `yaml` の部品を GitHub から取ります。版は `package.lock` で固定しています。
+[`workspace.blood`](./workspace.blood) に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、Clang 16 以上が要ります。macOS では、Xcode 16.3 以上の Command Line Tools に入っています。最初の組み立てでは、Blood の `yaml` の部品を GitHub から取ります。版は `package.lock` で固定しています。
 
 ```bash
 ./apps/dark-factory/setup.sh                     # このクローンを組み立て、1つの版として入れる
@@ -335,4 +389,4 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 
 版を書く場所は、ファイル [`VERSION`](./VERSION) だけです。当面は、リリースのたびに最後の数字だけを1つ上げます。
 
-`main` にある物をリリースするときは、`VERSION` の番号を上げる PR をマージします。workflow が [`build.sh`](./build.sh) で組み立て、`v0.0.2` のようなタグと Release を作り、前の版から入った PR の一覧を載せます。ほかの変更ではリリースしません。番号を下げる PR は CI で落ちます。もうリリースした番号は上書きせず、workflow が失敗します。
+`main` にある物をリリースするときは、`VERSION` の番号を上げる PR をマージします。workflow が [`build.sh`](./build.sh) で Linux 用と macOS 用を組み立て、`v0.0.2` のようなタグと Release を作り、前の版から入った PR の一覧を載せます。ほかの変更ではリリースしません。番号を下げる PR は CI で落ちます。もうリリースした番号は上書きせず、workflow が失敗します。

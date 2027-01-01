@@ -1,8 +1,9 @@
 #!/bin/sh
 set -eu
 
-# Installs the newest dark-factory, or the version you name, for this user, on Linux with x86-64. It puts the command in
-# place and does nothing else. Everything is fetched and tried before the installed version is touched.
+# Installs the newest dark-factory, or the version you name, for this user, on Linux with x86-64 and on macOS
+# with Apple silicon. It puts the command in place and does nothing else. Everything is fetched and tried before the
+# installed version is touched.
 #
 #   install.sh [VERSION]            also says what to do next
 #   install.sh --update [VERSION]   what `dark-factory update` runs
@@ -12,7 +13,6 @@ set -eu
 # Exit 1: it could not, and the installed version stays.
 
 RELEASES=https://github.com/kousaku-maron/dark-factory/releases
-ARCHIVE=dark-factory-linux-x86_64.tar.gz
 
 say() { echo "$*" >&2; }
 stop() {
@@ -23,6 +23,13 @@ stop() {
 
 fetch() { # fetch NAME
   curl -fsSL --connect-timeout 20 --retry 2 -o "$work/$1" "$release/$1" || stop "$release/$1 could not be fetched."
+}
+
+# macOS has shasum and perl, and no flock. Its sh closes file 9 in the commands it starts, so perl gets it as its input.
+sha256() { if [ "$sum" = shasum ]; then shasum -a 256; else sha256sum; fi; }
+lock() { # lock FILE: until this script ends, because the lock belongs to the open file
+  exec 9>"$1"
+  if [ "$locker" = perl ]; then perl -e 'flock(STDIN, 2) or die "flock: $!\n"' <&9; else flock 9; fi
 }
 
 # Sets $called to what starts the command from now on.
@@ -45,7 +52,7 @@ link_command() {
   case ":$PATH:" in
     *":$folder:"*) ;;
     *)
-      say "$folder is not in your PATH. Add this line to the file that your shell reads at its start, such as ~/.bashrc, and open a new terminal:"
+      say "$folder is not in your PATH. Add this line to the file that your shell reads at its start, such as ~/.bashrc, or ~/.zshrc on macOS, and open a new terminal:"
       # shellcheck disable=SC2016
       say '  export PATH="$HOME/.local/bin:$PATH"'
       called=dark-factory
@@ -80,15 +87,18 @@ main() {
   if [ -n "$wanted" ]; then release="$release/download/v$wanted"; else release="$release/latest/download"; fi
   case "$home" in /*) ;; *) stop "DARK_FACTORY_HOME has to be a full path, and it is $home." ;; esac
   system="$(uname -s) $(uname -m)"
-  [ "$system" = "Linux x86_64" ] || stop "it runs on Linux with x86-64 only, and this is $system."
-  for needed in curl tar gzip sha256sum flock; do
+  case "$system" in
+    "Linux x86_64") ARCHIVE=dark-factory-linux-x86_64.tar.gz sum=sha256sum locker=flock ;;
+    "Darwin arm64") ARCHIVE=dark-factory-macos-arm64.tar.gz sum=shasum locker=perl ;;
+    *) stop "it runs on Linux with x86-64 and on macOS with Apple silicon only, and this is $system." ;;
+  esac
+  for needed in curl tar gzip "$sum" "$locker"; do
     command -v "$needed" >/dev/null || stop "$needed is missing. Install it and run this again."
   done
 
   versions="$home/versions"
   mkdir -p "$versions" "$home/bin"
-  exec 9>"$versions/.lock"
-  flock 9
+  lock "$versions/.lock"
   before="$(readlink "$home/bin/dark-factory" || true)"
   if [ -n "$before" ]; then installed="$(cat "${before%/*}/VERSION" 2>/dev/null || true)"; fi
   # What a run left that was killed.
@@ -100,7 +110,7 @@ main() {
   fetch "$ARCHIVE"
   fetch "$ARCHIVE.sha256"
   want="$(cut -d' ' -f1 "$work/$ARCHIVE.sha256")"
-  have="$(sha256sum <"$work/$ARCHIVE" | cut -d' ' -f1)"
+  have="$(sha256 <"$work/$ARCHIVE" | cut -d' ' -f1)"
   [ "$want" = "$have" ] || stop "the checksum of $ARCHIVE is wrong: it is $have and has to be $want. Try it again in a few minutes."
   mkdir "$work/version"
   tar -xzof "$work/$ARCHIVE" -C "$work/version" || stop "$ARCHIVE could not be unpacked."

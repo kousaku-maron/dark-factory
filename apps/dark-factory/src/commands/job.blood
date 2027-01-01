@@ -23,7 +23,7 @@ priv fn stuck_text(said: Vec<str>) -> str {
     if said.is_empty() { "" } else { "dark-factory itself did this. Do nothing about it:\n${std.text.join(said, "\n")}\n" }
 }
 
-priv fn peek_at(home: Home, bot: Bot) -> Todo needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+priv fn peek_at(home: Home, bot: Bot) -> Todo needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let now = seconds_of(std.sys.Clock.wall())
     let boxes = home.boxes(home.config_files()?, home.read_state()?)
     let stations = stations_of(starting(plan_in_line(.Look, boxes, home.read_handed()?, .Some(bot.id.clone()), now)))
