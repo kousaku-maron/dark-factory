@@ -52,7 +52,15 @@ When the box names another bot, show that and ask who is to be in charge.
    |---|---|
    | `automation_missing` | Run its `fix` with `--disabled` added |
    | `automation_off`, `old_automation_on` | Leave it for step 5 |
-   | `server_never_ran`, `server_not_running`, `server_gave_up` | Run `dark-factory serve` as a background task of this chat, until step 5 |
+   | `server_never_ran`, `server_not_running`, `server_gave_up` | When no server ran before this setup, run `dark-factory serve` as a background task of this chat, until step 5 |
+   | `server_old_version` | Have the server started again, as below |
+
+   **A server that ran before this setup has to run after it too, however it ends. So never put a server of yours in its place**, also when a `fix` says to start it again, or when it stopped in the meantime. Once the boxes are paused as the end of step 1 says:
+
+   - When a service runs it, restart that service as the README says.
+   - When somebody started it by hand, ask the user to stop it and to run `dark-factory serve` again in a terminal of their own. On a no, leave it running and stop this setup.
+
+   Then wait until `doctor --json` finds neither that problem nor another one of the server. This server is not one that you started in step 3, so step 5 does not end it.
 
    When a `fix` needs a checkout of the repository, use the one that the scripts of this bot link to. When there is none, clone it to `~/dark-factory`. Ask the user to do what only they can, such as a login, and wait for it.
 3. Write the settings of each station. In a file that was just made from an example, replace every example value or take it out. In a file that was there, add only what is missing for this repository.
@@ -111,7 +119,7 @@ These are the boxes you wrote down in step 1. The box of this repository is not 
 
 1. Unless the box of this repository runs now, end the server you started in step 3, and take this repository out of the settings that the other boxes share. A station has one settings file in the home of its bot, for every box where that bot has that station. While this repository is in there, a box that runs again can start work on it. Take out only what this setup added for this repository, and leave the files that no box you paused uses.
 2. Run `dark-factory resume <name>` for each of these boxes.
-3. Look at each with `dark-factory status <name>`. When one is still paused, tell the user its name, that it starts no work until then, and the command that starts it: `dark-factory resume <name>`. When no server runs, as before this setup, say that they start no work until one does.
+3. Look at each with `dark-factory status <name>`. When one is still paused, tell the user its name, that it starts no work until then, and the command that starts it: `dark-factory resume <name>`. When no server runs, say that they start no work until one does.
 
 ## 6. Say how it ended
 
