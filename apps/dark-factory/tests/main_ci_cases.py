@@ -66,8 +66,7 @@ class Asking(Case):
     def test_it_is_asked_after_an_hour_and_only_once(self):
         f = self.ci(run(1, "success"), run(2))
         f.turn()
-        f.look(minutes=8)
-        self.assertEqual([w["quiet_seconds"] for w in f.file("main_ci")["watched"]], [481])
+        self.assert_a_look_adds_the_time_since_the_last(f, "main_ci")
         self.assertEqual(f.next("--peek"), "")
         f.after_an_hour()
         self.assertIn("something to ask the owner", f.next("--peek"))
