@@ -61,6 +61,17 @@ test "a change that came during the read does not hide one from before it" {
     assert closed.changes_from() == github_time(READ_AT - 120)
 }
 
+test "what could not be read to its end is read again, but not when it was just read or has more files than GitHub lists" {
+    let kept = [pull_in(n, "MERGED", -600) for n in 1i64..5]
+    for n in [0u64, 2, 3] { kept[n].complete = false }
+    kept[2].files_total = 3000
+    kept[3].files_total = 3001
+    let nothing: Vec<GithubPull> = []
+    let found: Vec<GithubPull> = [kept[0].clone()]
+    assert to_read_again(kept, nothing) == [1, 3]
+    assert to_read_again(kept, found) == [3]
+}
+
 test "the reads take at most half of the points of an hour" {
     assert read_again_after(0) == 60
     assert read_again_after(41) == 60

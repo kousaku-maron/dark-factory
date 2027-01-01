@@ -54,6 +54,21 @@ pub fn read_github(repository: Repository, kept: Option<Closed>, mut points: i64
     let closed_pulls = read_pulls(repository, .Closed(since.clone()), first, mut points)?
     let open_issues = read_issues(repository, .Open, OPEN_ISSUES_PER_PAGE, mut points)?
     let closed_issues = read_issues(repository, .Closed(since), first, mut points)?
+    if usable is .Some(k) {
+        let timer = std.time.Timer.start()
+        for number in to_read_again(k.pulls, closed_pulls) {
+            if timer.elapsed_ns() > REST_NS { break }
+            if (try read_pulls(repository, .One(number), 1, mut points)) is .Ok(read) { closed_pulls.append_cloned(read) }
+        }
+        timer = std.time.Timer.start()
+        for number in to_read_again(k.issues, closed_issues) {
+            if timer.elapsed_ns() > REST_NS { break }
+            if (try read_issues(repository, .One(number), 1, mut points)) is .Ok(read) { closed_issues.append_cloned(read) }
+        }
+        // One that is open again by now was read without what only an open one has. The next read finds it among the open ones.
+        closed_pulls.retain { p => p.state != "OPEN" }
+        closed_issues.retain { i => i.state != "OPEN" }
+    }
     let (pulls, issues, closed) = FoundOnGithub { open_pulls, open_issues, closed_pulls, closed_issues }.with(usable, repository, now)
     let file = GithubFile {
         repository: repository.full_name()
@@ -174,7 +189,7 @@ priv fn read_pulls(repository: Repository, which: Which, first: i64, mut points:
         next += 1
         for p in mut pulls { if p.number == u.number { finish_pull(repository, mut p, u, timer, mut unread, mut points) } }
     }
-    // GitHub lists 3,000 files at most.
+    // GitHub lists MOST_FILES of them at most.
     for p in mut pulls { p.complete = p.complete && p.files.len().to_i64() == p.files_total }
     pulls
 }

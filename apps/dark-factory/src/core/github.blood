@@ -5,10 +5,13 @@ namespace dark_factory
 
 const CLOSED_WITHIN: i64 = 14 * 24 * 3600
 const READ_EVERY: i64 = 60
-/// How often all closed ones are read again. In between, only those that changed are.
+/// How often all closed ones are read again. In between, only those that changed are, and those that could not be read to
+/// their end.
 const CLOSED_EVERY: i64 = 3600
 /// GitHub gives a login 5,000 points an hour. The other half is for the stations and for what the bots do.
 const MOST_POINTS_PER_HOUR: i64 = 2500
+/// GitHub lists no more files of a pull request.
+const MOST_FILES: i64 = 3000
 /// Two changes can become visible in another order than they happened in.
 const OVERLAP: i64 = 120
 
@@ -183,18 +186,22 @@ pub trait Numbered {
     fn number_of(x: Self) -> i64
     fn changed_at(x: Self) -> str
     fn closed_since(x: Self, since: str) -> bool
+    /// Whether it is not complete, and another read can change that.
+    fn can_be_completed(x: Self) -> bool
 }
 
 impl Numbered for GithubPull {
     fn number_of(p: GithubPull) -> i64 { p.number }
     fn changed_at(p: GithubPull) -> str { p.updated_at.clone() }
     fn closed_since(p: GithubPull, since: str) -> bool { p.state != "OPEN" && (p.closed_at ?? "") >= since }
+    fn can_be_completed(p: GithubPull) -> bool { !p.complete && p.files_total <= MOST_FILES }
 }
 
 impl Numbered for GithubIssue {
     fn number_of(i: GithubIssue) -> i64 { i.number }
     fn changed_at(i: GithubIssue) -> str { i.updated_at.clone() }
     fn closed_since(i: GithubIssue, since: str) -> bool { i.state != "OPEN" && (i.closed_at ?? "") >= since }
+    fn can_be_completed(i: GithubIssue) -> bool { !i.complete }
 }
 
 /// Each number once, as the one that changed last has it, and of two that changed at once the later argument. Sorted.
@@ -211,6 +218,15 @@ pub fn newest_of<T: Numbered + std.Clone>(before: Vec<T>, after: Vec<T>) -> Vec<
     }
     all.sort_by { x, y => x.number_of().cmp(y.number_of()) }
     all
+}
+
+/// The numbers of the kept ones to ask for alone, because they are not complete and not among those that were just read.
+pub fn to_read_again<T: Numbered>(kept: Vec<T>, found: Vec<T>) -> Vec<i64> {
+    let numbers: Vec<i64> = []
+    for k in kept {
+        if k.can_be_completed() && !(found.any { f => f.number_of() == k.number_of() }) { numbers.push(k.number_of()) }
+    }
+    numbers
 }
 
 /// The closed ones that the server keeps of one repository between two reads.
