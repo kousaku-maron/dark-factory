@@ -10,14 +10,18 @@ import fake_world
 from github_read_cases import HERE, Box, ago, check_run, pull
 
 JOB = "crazy-diamond.fix/OWNER/my-app/pr-"
-# Writes down each call, and then does what the file <command>.hook says, once. That can change what the sample printed.
+# Writes down each call, and then does what the file <command>.always says, and <command>.hook, once. That can change what the
+# sample printed.
 WRAPPER = """
 import json, os, subprocess, sys
 folder, command, said = os.environ["VISITS"], sys.argv[1], sys.stdin.read()
 with open(f"{folder}/calls", "a") as calls:
-    print(json.dumps([command, json.loads(said)]), file=calls)
-sample = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample.py"), command], input=said, stdout=subprocess.PIPE, text=True)
+    print(json.dumps([" ".join(sys.argv[1:]), json.loads(said)]), file=calls)
+sample = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample.py"), *sys.argv[1:]], input=said, stdout=subprocess.PIPE, text=True)
 out, code, hook = sample.stdout, sample.returncode, f"{folder}/{command}.hook"
+if os.path.exists(f"{folder}/{command}.always"):
+    with open(f"{folder}/{command}.always") as f:
+        exec(f.read())
 if os.path.exists(hook):
     os.rename(hook, hook + ".done")
     with open(hook + ".done") as f:
@@ -38,12 +42,15 @@ def done(*inputs):
     return {"done": {"at_seconds": int(time.time()), "inputs": list(inputs), "result": {"n": 1}, "notes": []}}
 
 
-class Visits(Box):
+class StationBox(Box):
     def setUp(self):
         super().setUp()
         bot, scripts = self.folder / "home/.orca/bots/a", self.folder / "home/.dark-factory/current/stations/crazy-diamond/scripts"
         (bot / "scripts/moody-blues").mkdir(parents=True)
         (bot / "bot.json").write_text('{"id": "abc"}')
+        # A copy that can be run, because without one the command would find the real orca.
+        shutil.copy(HERE / "fake_orca.py", self.folder / "bin/orca")
+        (self.folder / "bin/orca").chmod(0o755)
         shutil.copy(HERE / "fake_station.py", bot / "scripts/moody-blues/jobs.py")
         shutil.copytree(os.environ["STATION_RELEASE"], self.folder / "home/.dark-factory/current")
         (scripts / "jobs.py").rename(scripts / "sample.py")
@@ -71,7 +78,7 @@ class Visits(Box):
         job = {"id": "verify-43", "action": "verify", "subject": {"repository": "OWNER/my-app", "pr": 43}, "state": "ready", "priority": 2,
                "needs_worker": True, "pr_access": "reads", "waits_for_owner": False}
         with fake_world.changing(self.world_path) as world:
-            world["stations"] = {"moody-blues": {"max_workers": 4, "jobs": [job]}}
+            world.update(stations={"moody-blues": {"max_workers": 4, "jobs": [job]}}, items={}, orca_is_down=False)
 
     def record(self, *runs, questions=()):
         self.work.write_text(json.dumps({"runs": runs, "questions": list(questions)}))
@@ -100,6 +107,8 @@ class Visits(Box):
     def station(self):
         return json.loads((self.box / "jobs.json").read_text())["stations"][0]
 
+
+class Visits(StationBox):
     def test_the_server_calls_it_and_its_jobs_are_in_the_order(self):
         self.serve_until(lambda: "publish" in self.visits() and json.loads((self.box / "jobs.json").read_text())["stations"][1]["read_at_seconds"])
         self.assertEqual(self.visits()[:3], ["settings", "scan", "publish"])

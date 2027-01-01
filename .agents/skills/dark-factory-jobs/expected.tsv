@@ -188,3 +188,15 @@ TwoJobsLonger	RunsSuffice	holds
 TwoJobsLonger	StopsAtLimit	holds
 TwoJobsLonger	TypeOK	holds
 TwoJobsLonger	WritesAlone	holds
+WorkerCloses	AnswerKept	holds
+WorkerCloses	NoWorkLost	breaks
+WorkerCloses	OneOnPr	holds
+WorkerCloses	OnlyOwnReport	holds
+WorkerCloses	OpenHasRecord	holds
+WorkerCloses	OverEnds	holds
+WorkerCloses	ResultOnce	holds
+WorkerCloses	ResultReaches	holds
+WorkerCloses	RunsSuffice	holds
+WorkerCloses	StopsAtLimit	holds
+WorkerCloses	TypeOK	holds
+WorkerCloses	WritesAlone	holds

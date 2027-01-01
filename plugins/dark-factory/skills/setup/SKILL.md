@@ -37,6 +37,7 @@ Ask only what step 1 did not answer:
 - Which repository. Offer those you find in the settings of this bot and in `gh repo list`.
 - Which stations. A box that is there keeps the ones it has. Say in one line each what it does and what it writes outside, and recommend those that work on this repository already and, of the others, the ones that write the least. Use several questions when one does not hold them all.
 - What the chosen stations cannot work without, such as where the tickets are, as their READMEs say. When a setting lets one chosen station use what another found, such as fixing what a verification found, offer that too. Use the default for everything else, and name those defaults in your summary.
+- Where the reports go, when moody-blues or crazy-diamond is chosen and the `report_to` in its settings is missing or `none`. Offer nowhere (the default), on the pull request (only when every repository in those settings is private or internal), and a database in Notion that this setup makes. Say that the answer holds for every repository in those settings. For Notion, also ask for the URL of the page to put the database on. Step 3 makes it, after one more question. First run `show` of [the database section](#the-database-for-the-reports-in-notion) when these settings are there already: when it lists an `attempt`, or a config that names a database, offer that database first, and ask for no page.
 
 When the box names another bot, show that and ask who is to be in charge.
 
@@ -55,6 +56,22 @@ When the box names another bot, show that and ask who is to be in charge.
 3. Write the settings of each station. In a file that was just made from an example, replace every example value or take it out. In a file that was there, add only what is missing for this repository.
 
    **When the station's own Automation is on and its settings lack this repository, adding it starts work at once.** Leave that for step 5, and say in step 4 that the list does not have the jobs of this station yet.
+4. When the user chose Notion for the reports, make the database as the next section says.
+
+### The database for the reports in Notion
+
+`orca/lib/setup_report_database.py`, in the checkout that the scripts of this bot link to, makes the database with the right columns and writes the settings. When the file is not there, the checkout is too old: ask the user to pull it. Call Notion in no other way, and do not write `report_to` or `notion` yourself. Below, `CONFIG...` is `config/automations/<station>.yaml` in the home of its bot, for each of moody-blues and crazy-diamond whose reports go to Notion. Name both in one call, so that they share one database.
+
+1. Run `python3 <checkout>/orca/lib/setup_report_database.py show --home <home of this bot> CONFIG...`. It lists the settings, the Notion connectors of Codex, and in `attempt` a database that an earlier setup did not finish.
+   - Without a connector, ask the user to connect Notion in Codex, and wait. With several, ask which one.
+   - When a config names a database, or `attempt` has a `data_source`, that one is used and none is made. Tell the user which one, and go on with 3, without `--page`.
+   - When `attempt` has no `data_source`, nobody knows whether Notion made the database. Go to 4.
+2. Run `page --link <connector> --page <URL>`. Show the user the title of the page, and say that **everybody who can see this page will be able to read the reports**, which say what is wrong in the code. `audience` is who Notion says that is. When it is `null`, ask the user to look at Share on the page. Ask whether to make the database there, and wait for a yes.
+3. Run `make --home <home of this bot> --link <connector> --page <URL> CONFIG...`.
+4. When it ends with the error `unknown`, **do not run it again and do not make a database yourself**. Its message says what to look for in Notion. Ask the user to look. When the database is there, run `use --home <home of this bot> --link <connector> --database <its URL> CONFIG...`. Only when the user says that it is not there, run `make` with `--not-in-notion`.
+5. For any other error, put right what the message says and run the same command again. When the database was made already, it goes on with that one.
+
+When the user wants a database that they have already, run `use` instead of 2 and 3. It looks at the columns. When they differ, it lists the differences and writes nothing. Show them to the user, and change nothing in that database. The user changes it, or you make a new one.
 
 ## 4. Show the jobs while the box is paused
 

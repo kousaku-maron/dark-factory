@@ -122,6 +122,8 @@ With systemd:
 | `resume <name>` | Lets the box hand out jobs |
 | `pause <name>` | Stops that. Jobs that a bot already has go on |
 | `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). It also asks you about [what is stuck](#what-no-station-goes-on-with) and about [CI that stays red](#ci-that-stays-red-on-the-default-branch), and does what you answer. With `--peek` it only looks and changes nothing |
+| `job report <job> <state> --run <run>` | For the bot, not for you: records how a job goes. The state is `started`, `working`, `asking`, `done`, or `failed`. `<run>` stands for the one time that the job was handed out, so a late report about an earlier time is refused. `asking` also needs `--item` and `--inputs`, `done` needs `--inputs`, and `failed` needs `--why`. `job next` gives no bot a run yet, so for now every report is refused |
+| `job show <job>` | For you: prints as JSON what is recorded about a job in all boxes: how it went, and what the bot asked you about it. It changes nothing |
 | `serve` | Runs the server in this terminal. Ctrl+C stops it. It does not start when another one runs already |
 | `serve --supervise` | The same for systemd and the like: starts the server again when it dies, and changes to the new version after an update |
 | `update [version]` | Changes to the newest version, or to the one you name |
@@ -130,7 +132,7 @@ With systemd:
 | `doctor [--json]` | Checks that [all is connected right](#check-that-all-is-connected), and shows each problem with its fix. It changes nothing and asks nothing. With `--json` it prints the same for a program |
 | `check` | Says which settings of a box or of the sources cannot be read. `update` asks the new version this before it replaces the old one |
 
-The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `doctor` exits with 1 when it found a problem. `serve` exits with 3 when another server runs already.
+The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `job report` exits with 3 when it refuses a report because the run is not the current one: the bot then stops, and writes, pushes, and answers nothing more. An exit code of 1 or 2 is no reason for the bot to stop its job. `doctor` exits with 1 when it found a problem. `serve` exits with 3 when another server runs already.
 
 ### Check that all is connected
 
@@ -198,12 +200,19 @@ sources:
 | Item | What it is |
 |---|---|
 | `kind` | `github` or `notion` |
-| `connection` | The account that `gh` is logged in with, or the name of the connection to Notion in Codex. It may be left out for `github` |
-| `every`, `timeout` | How often it is read, and how long that may take. When you write none, `1m` and `1m` for `github`, and `30m` and `5m` for `notion` |
+| `connection` | One of the accounts that `gh` is logged in with (`gh auth status` lists them), or the name of the connection to Notion in Codex. When you leave it out for `github`, it is the account that `gh` uses now |
+| `every`, `timeout` | How often each repository is read through it, and how long one such read may take. When you write none, `1m` and `3m` for `github`, and `30m` and `5m` for `notion` |
 
 A mistake in this file stops no box either: each goes on with the last right sources.
 
-**Only the names and the kinds count so far.** The server still reads GitHub with the account that `gh` uses now, and the stations still read the settings in the home of their bot. You can already write the items for later. The server checks `authors`, `max_workers`, `tickets`, and `reports`, and passes all other items below a station on without a check. `dark-factory context my-app harvest` shows what it makes of them:
+The server reads GitHub through the sources of the kind `github`, to see whether it can read the repository and for [`outside/github.json`](#what-is-on-the-pc) of each box:
+
+- Boxes with the same source and the same repository share one read.
+- All reads together take at most 2,500 points an hour, half of what GitHub gives a login. When your `every` would take more, the server waits longer.
+- When a read takes longer than `timeout`, what was read before stays, and `status` tells you to write a longer one. A large repository can need more than `3m`.
+- The server asks `gh` for the token of the account at each read, and writes it nowhere.
+
+**Nothing reads through a source of the kind `notion` yet.** To find [what is stuck](#what-no-station-goes-on-with), and to do what you choose then, `dark-factory` still asks GitHub with the account that `gh` uses now. The stations still read the settings in the home of their bot. You can already write the items for later. The server checks `authors`, `max_workers`, `tickets`, and `reports`, and passes all other items below a station on without a check. `dark-factory context my-app harvest` shows what it makes of them:
 
 ```yaml
 authors: ["@me", "dependabot[bot]"]     # for each station that has none of its own
@@ -260,6 +269,8 @@ The time is since when the job is in this state. Jobs that ended are not in the 
 The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan` in the home of the bot in charge, `~/.orca/bots/<name>/`, which it finds by the `id` in `bot.json`. When several boxes have the same station of the same bot, it asks once, and the answer goes to all of them. Each box lists the jobs of its own repository. A job to tell you something about no pull request and no issue, as when the station stopped, is in all of them, whichever repository it names, and goes out once, through a box that is not paused. While all these boxes are paused, it adds `--look`, and then the station writes nothing.
 
 **When a station fails, `status` shows its reason, and none of its jobs start until it answers again.** The other stations go on.
+
+`dark-factory` can also call a station separately for each box, with everything that it has to know. None of the five works like this yet. **When such a station cannot work, `job next` itself tells you the reason and the fix, on an Orca item that needs you.** That covers wrong settings, a stop, a crash, a timeout, and an answer that makes no sense. You hear of it once the failures go on for as long as [an answer counts](#how-often-and-how-long), which is 5 minutes when you set nothing. You hear of the same reason once, also after the server starts again. A new reason comes on the same item once it has lasted as long. When the station works again, the item closes by itself, and a later failure gets a new one. A paused box tells you nothing.
 
 ### How often and how long
 
@@ -353,9 +364,10 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/factories/<name>/jobs.json` | The server, each time a station answers or fails to: what it said. `job next`: that the bot was told of a late station |
 | `~/.dark-factory/factories/<name>/stuck.json` | The server: what [no station goes on with](#what-no-station-goes-on-with), for how long, and which items you answered |
 | `~/.dark-factory/factories/<name>/main_ci.json` | The server: the same for [CI that stays red](#ci-that-stays-red-on-the-default-branch) |
-| `~/.dark-factory/factories/<name>/outside/github.json` | The server, about once a minute: every open pull request and issue of the repository, and those that closed within 14 days. No station uses it yet |
+| `~/.dark-factory/factories/<name>/outside/github.json` | The server, as often as the [source](#the-sources) says: every open pull request and issue of the repository, and those that closed within 14 days. No station uses it yet |
 | `~/.dark-factory/factories/<name>/outside/github_failed.json` | The server, when it could not read those: why. `github.json` then stays as it was, and `status` shows the reason. It is gone after the next read that works |
 | `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about these two, and on which item |
+| `~/.dark-factory/factories/<name>/outages.json` | `job next`: which reasons it told you why [a station cannot work](#the-jobs-of-a-box) |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
 | `~/.dark-factory/handed.json` | `job next` and the server: the jobs that went out and do not show at their station yet |

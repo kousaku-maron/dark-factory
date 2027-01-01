@@ -4,13 +4,13 @@
 
 ## Run the checks
 
-[`AGENTS.md`](./AGENTS.md) holds the rules. Before you open a pull request, run the checks and tests your branch needs:
+[`AGENTS.md`](./AGENTS.md) holds the rules. While you work on a change, run only the tests that concern it on your machine. Before you open a pull request, commit, push, and let GitHub run all the checks and tests your branch needs, those in Blood too ([how](./dev/ci.md#run-heavy-tests-and-tla-on-github)):
 
 ```bash
-./dev/run-all.sh --changed
+./dev/remote-run.sh tests --changed
 ```
 
-It reads what your branch changes since it left `origin/main`, with uncommitted and untracked files, prints the tests it picks and why, and runs them. The choice is the one CI makes for a pull request ([CI](./dev/ci.md#tests-in-a-pull-request)). It does not fetch, so run `git fetch origin main` first when your `origin/main` is old. When it finds no commit shared with `origin/main`, it runs everything.
+`./dev/run-all.sh --changed` runs the same ones on your machine. It reads what your branch changes since it left `origin/main`, with uncommitted and untracked files, prints the tests it picks and why, and runs them. The choice is the one CI makes for a pull request ([CI](./dev/ci.md#tests-in-a-pull-request)). It does not fetch, so run `git fetch origin main` first when your `origin/main` is old. When it finds no commit shared with `origin/main`, it runs everything.
 
 To run every check and test:
 
@@ -24,7 +24,7 @@ This runs the checks in `dev/`, the tests that span the repository in `dev/test-
 
 Several runs at once slow each other down until the machine stands still, so costly tests start on your machine only when there is room for them (`orca/lib/machine_gate.py`). Tests that together cost at most 50 CPU seconds in `cost_of` (`dev/lib/take-turn.sh`) always start at once. What happens to costlier ones depends on how you start them:
 
-- **`run-all.sh` never waits.** It starts when no other run is going or waiting and the CPU and the memory have room. Otherwise it runs no test and ends at once with exit code 75, which means neither passed nor failed. It then prints what to do instead: push your branch, which makes it public, and [run the tests on GitHub](./dev/ci.md#run-heavy-tests-and-tla-on-github). GitHub does not have the compiler Blood, so the tests that need it skip some or all of their work there. The message names those among your tests, with the command that runs each one on your machine.
+- **`run-all.sh` never waits.** It starts when no other run is going or waiting and the CPU and the memory have room. Otherwise it runs no test and ends at once with exit code 75, which means neither passed nor failed. It then prints what to do instead: push your branch, which makes it public, and [run the tests on GitHub](./dev/ci.md#run-heavy-tests-and-tla-on-github).
 - **A `test-*.sh` that you start directly waits for its turn.** It starts at once when no other run is going. Otherwise it starts 60 seconds or more after the last start, when the CPU and the memory have room, in the order the runs came. While it waits, it says once a minute what it waits for. After 45 minutes it starts as soon as no other run has started for 60 seconds.
 
 A run whose tests take longer than 90 minutes is stopped and fails with exit code 124. CI never waits and never ends with 75, and neither do `--list`, `--plan`, and `--cost`. When the queue itself breaks, the tests run without it, after a warning.
