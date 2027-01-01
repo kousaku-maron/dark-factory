@@ -41,7 +41,8 @@
 (*                  and tells dark-factory which jobs may start            *)
 (*   ScanRead, ScanWrite   the same scan while others act between its      *)
 (*                  reads and its lock: dark-factory's server runs it, and *)
-(*                  take runs in another process                           *)
+(*                  take runs in another process. It saves nothing when a  *)
+(*                  take came meanwhile (the id of it in chosen.json)      *)
 (*   Claim          state.py claim: pending.json -> processing.json, and   *)
 (*                  nothing while there is a processing.json               *)
 (*   Route          state.py route: a conflict queues the PR's record, and *)
@@ -170,9 +171,9 @@ VARIABLES
     long,      \* how often a precheck ran beside an agent
     fac        \* dark-factory: [job (its last answer says that a job of the PR may start), chosen (the PR is in chosen.json),
                \* scan (what a scan that has not saved yet has read: head, conflict, seen, held, moved (the record waited for
-               \* this read); counts (no take came since)), slow (how many such scans there were), named (ghost: a take named
-               \* the PR, and no worker started since), unnamed (ghost: one started without that), twice (ghost: take
-               \* handed over a conflict that an agent had already)]
+               \* this read); counts (no take came since, so it will save)), slow (how many such scans there were), named
+               \* (ghost: a take named the PR, and no worker started since), unnamed (ghost: one started without that), twice
+               \* (ghost: take handed over a conflict that an agent had already)]
 
 vars == <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw, hold, holder, nholds, crashes,
           notes, badPush, stops, ran, long, fac>>
@@ -378,7 +379,7 @@ Save(r, gone) ==
            all    == (IF Fires(r) THEN {Conflict(r)} ELSE {}) \cup Expired \cup Unrouted
        IN /\ heads' = r.head /\ rec' = record
           /\ seen' = (r.conflict /\ (r.seen \/ (Fires(r) /\ Conflict(r) \in Unrouted)))
-          /\ fac' = [fac EXCEPT !.scan = NoScan, !.job = IF r.counts THEN AnyJob(record, all) ELSE @]
+          /\ fac' = [fac EXCEPT !.scan = NoScan, !.job = AnyJob(record, all)]
     /\ sess' = (IF gone THEN NoSessCur ELSE sess) /\ cdw' = (IF gone THEN NoWorkerCur ELSE cdw) /\ ran' = TRUE
     /\ UNCHANGED <<now, gh, moves, pre, preSeen, pcrashed, pending, proc, hold, holder, nholds, crashes, notes, badPush,
                    stops, long>>
@@ -395,9 +396,14 @@ ScanRead ==
     /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw, hold, holder, nholds,
                    crashes, notes, badPush, stops, ran, long>>
 
+\* One that a take overtook saves nothing, and its answer names no job that may start.
 ScanWrite ==
     /\ fac.scan.on /\ pre = "idle"
-    /\ \E gone \in (IF Reconcile /\ rec.st = "running" /\ Gone THEN BOOLEAN ELSE {FALSE}) : Save(fac.scan, gone)
+    /\ IF fac.scan.counts
+       THEN \E gone \in (IF Reconcile /\ rec.st = "running" /\ Gone THEN BOOLEAN ELSE {FALSE}) : Save(fac.scan, gone)
+       ELSE /\ fac' = [fac EXCEPT !.scan = NoScan, !.job = FALSE]
+            /\ UNCHANGED <<now, gh, moves, heads, seen, pre, preSeen, pcrashed, pending, proc, sess, rec, cdw, hold, holder,
+                           nholds, crashes, notes, badPush, stops, ran, long>>
 
 ----------------------------------------------------------------------------
 \* Agent sessions

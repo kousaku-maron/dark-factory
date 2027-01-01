@@ -80,7 +80,7 @@ The `Factory` configs are `Factory`, `FactorySlowScan`, `LiveFactory`, `NoChosen
 | `LongRun` | Two agent sessions, and one precheck that runs beside an agent that lives (`MaxLong`): one that did not touch `processing.json` for 60 minutes, or one that claims a `pending.json` over 15 minutes old while the precheck reads GitHub. `SlowRuns = FALSE`, 1 move, 5 minutes | every invariant |
 | `LiveLongRun` | `LongRun` without holds | every liveness rule but `HoldLeavesAndIsTold` |
 | `Factory` | `LongRun` with `jobs.py` in place of the precheck, and no scan that others overlap | every invariant |
-| `FactorySlowScan` | `Factory` with one scan that others overlap | every invariant; `GivenOnce` and `OneStopPerPush` break, as "What the model found" says |
+| `FactorySlowScan` | `Factory` with one scan that others overlap | every invariant |
 | `LiveFactory` | `FactorySlowScan` | every liveness rule |
 
 The other configs each take one guard out of the code, and the rule the guard keeps breaks. They prove that each rule can fail.
@@ -139,18 +139,16 @@ Each of these takes one guard out.
 
 ## What the model found
 
-Two rules break with every guard in place, both in `FactorySlowScan`, and the code still has this bug. `scan` of `jobs.py` saves what it read before the lock, and does not look whether a `take` came in between:
-
-- It puts back the old `seen.json` (`GivenOnce`). A `take` records a change, its agent routes the event, and then the scan takes the change out of `seen.json` again. The next scan calls it a new job. An agent tells the running worker of it a second time, or a second worker starts on it after the first one reported.
-- It puts back the old `heads.json` (`OneStopPerPush`). Someone pushes, the worker stops, and a `take` reads the new head and queues the PR again. Then the scan saves the head from before the push, and the next worker starts on it, stops for the same push, and uses up a try. This needs more at once: the worker starts and stops during one scan, and dark-factory has an answer that still calls the job ready, from a scan while `pending.json` lay unclaimed for over 15 minutes.
-
-The time for both is short, because dark-factory ends a scan after a minute unless its `timeout` is longer. No second worker runs at the same time (`OneWorker` holds), and none pushes onto the commits of others (`NoPushAfterMove` holds).
-
 Found by the model before the code was written, and fixed in the design:
 
 - A worker that died after its push and before the fix went up left the upper PRs without the fix: the worker that came after it found nothing to push, and so skipped "Propagating to stacked PRs" (`FixGoesUp`). A worker whose record has `lost` now goes up in any case.
 - When such a next worker stopped because someone pushed, and the CI failure it had was of the old commit, nothing was left to do again, so the record went, and with it the only sign that a fix still had to go up (`FixGoesUp`). A record with `lost` now stays.
 - `heads.json` was written after the lock under which the precheck queues a PR again. `next` of another session could take the lock in between and start the worker on the old head (`OneStopPerPush`). `heads.json` now comes first.
+
+Until `scan` looked under the lock whether a `take` had come since it began to read, `FactorySlowScan` broke two rules. The scan saved what it had read before that `take`:
+
+- It put back the old `seen.json` (`GivenOnce`). A `take` recorded a change, its agent routed the event, and then the scan took the change out of `seen.json` again. The next scan called it a new job.
+- It put back the old `heads.json` (`OneStopPerPush`). Someone pushed, the worker stopped, and a `take` read the new head and queued the PR again. Then the scan saved the head from before the push, and the next worker started on it and stopped for the same push.
 
 Until `check_workers` and `unrouted_events` came, `LiveCrash` broke `ConflictNotLeft`: a run that died after `next` left a record that said `running` forever, and one that died after its claim lost its events. `NoReconcile` and `NoKeepUnrouted` show both paths.
 

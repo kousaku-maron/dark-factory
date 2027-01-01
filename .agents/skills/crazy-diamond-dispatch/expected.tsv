@@ -27,12 +27,12 @@ Factory	RetriesEnd	holds
 Factory	StartsAreChosen	holds
 Factory	TypeOK	holds
 FactorySlowScan	EventsKept	holds
-FactorySlowScan	GivenOnce	breaks
+FactorySlowScan	GivenOnce	holds
 FactorySlowScan	HandoffHasAddress	holds
 FactorySlowScan	NoOverlapWithHold	holds
 FactorySlowScan	NoPushAfterMove	holds
 FactorySlowScan	OneNoticePerExpiry	holds
-FactorySlowScan	OneStopPerPush	breaks
+FactorySlowScan	OneStopPerPush	holds
 FactorySlowScan	OneWorker	holds
 FactorySlowScan	RetriesEnd	holds
 FactorySlowScan	StartsAreChosen	holds
