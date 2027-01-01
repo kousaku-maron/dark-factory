@@ -14,7 +14,7 @@ Bring a repository to the point where its box runs, this bot is in charge of it,
 ## Rules that hold in every step
 
 - **Do only what is missing.** A box, an Automation, a file, or a setting that is there stays as it is, whoever made it. Add to it only what this repository needs, and show the change before you make it. The fix of a broken link may say to delete the link. Nothing else gets deleted.
-- **Until the user says yes in step 5, start no work.** Do not run `resume`, do not turn an Automation on or off, and do not register a service, also when a `fix` or a README says to.
+- **Until the user says yes at the end of step 4, start no work.** Do not run `resume`, do not turn an Automation on or off, and do not register a service, also when a `fix` or a README says to.
 - **Take the commands from the tool.** They are in the `fix` of each problem that `doctor --json` prints, and in the README of the installed version. They change between versions, so do not write them from memory.
 - **Ask with choices**, in the tool for questions if you have one, or else as a numbered list in the chat. Put the choice you recommend first and say why. Ask only what you cannot find out, and put all of it into one round. Then wait. Silence or an unclear answer is a no.
 
@@ -26,7 +26,7 @@ Bring a repository to the point where its box runs, this bot is in charge of it,
 4. Read the README of the installed version: `https://raw.githubusercontent.com/kousaku-maron/dark-factory/v<version>/apps/dark-factory/README.md`, or with `main` when that tag does not exist. Read it whole. Read the README of a station, which it links to, once the station is chosen, or when you need it for a question.
 5. Look for the box of this repository in the `config.yaml` of each box, and read which bots are in charge. Without a repository in the request, take the one whose box names this bot. Look at `status` for whether the box is paused.
 
-When `doctor` finds no problem and the box runs, say so and stop. Ask nothing.
+When `doctor` finds no problem, and the box of this repository names this bot and is not paused, say so, with the last paragraph of this page, and stop. Ask nothing.
 
 **When a box on this computer is not paused, starting the server or repairing something can start its work.** Before you do either, tell the user which box that is and ask whether you may `pause` it. On a no, stop.
 
@@ -35,7 +35,7 @@ When `doctor` finds no problem and the box runs, say so and stop. Ask nothing.
 Ask only what step 1 did not answer:
 
 - Which repository. Offer those you find in the settings of this bot and in `gh repo list`.
-- Which stations. Say in one line each what it does and what it writes outside, and recommend the ones that write the least. Use several questions when one does not hold them all.
+- Which stations. A box that is there keeps the ones it has. Say in one line each what it does and what it writes outside, and recommend those that work on this repository already and, of the others, the ones that write the least. Use several questions when one does not hold them all.
 - What the chosen stations cannot work without, such as where the tickets are, as their READMEs say. When a setting lets one chosen station use what another found, such as fixing what a verification found, offer that too. Use the default for everything else, and name those defaults in your summary.
 
 When the box names another bot, show that and ask who is to be in charge.
@@ -62,7 +62,7 @@ Wait until `dark-factory status <name>` shows an answer of every station that is
 
 Then show the user:
 
-- The jobs in the order the box would start them, with the station, what it would do, and the pull request or issue. When there is none, say so and why: a new station first only records the pull requests or tickets that are there, as its README says, and works on what comes after. What fails there now stays as it is.
+- The jobs in the order the box would start them, with the station, what it would do, and the pull request or issue. When there is none, say so and why: a station that never ran before first only records the pull requests or tickets that are there, as its README says, and works on what comes after. What fails there now stays as it is.
 - Everything you put in and wrote, with the defaults you chose.
 - What a yes does, one line each: the server and how it will be kept running, each Automation that goes on, each old one that goes off by its name, and `resume`. An old one is on, belongs to a bot of this box, and starts one of its stations by itself. `doctor` names it only after `resume`, so find it in `orca automations list --json`. Say which other repositories it works on that have no box, because nobody works on them after it is off.
 
