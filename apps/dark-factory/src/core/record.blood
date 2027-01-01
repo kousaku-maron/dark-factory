@@ -1,0 +1,117 @@
+/// What the record of a box, work.json, does to the answers of its stations, and what their answers do to it.
+namespace dark_factory
+
+/// What a scan heard of the reports. Only this may go once its answer is saved.
+pub struct Heard {
+    pub runs: Vec<str>
+    pub questions: Vec<JobQuestion>
+}
+
+pub fn Work.heard_by(w: Work, station: Station) -> Heard {
+    Heard {
+        runs: [r.run.clone() for r in w.runs if r.station == station && r.state is .Done { .. }]
+        questions: [q.clone() for q in w.questions if station.has_job(q.id)]
+    }
+}
+
+/// After the answer of that scan was saved: its results go, and so does a question once its answer was dealt with, or
+/// all of its inputs while it has no answer. One that changed since stays, because the owner may have answered it. True when
+/// something changed.
+pub fn Work.let_go(mut w: Work, heard: Heard) -> bool {
+    let changed = false
+    let questions: Vec<JobQuestion> = []
+    for q in w.questions {
+        let dealt_with = w.dealt_with(q.id, heard)
+        let left = q.clone()
+        left.inputs.retain { i => !dealt_with.contains(i) }
+        if dealt_with.contains("answer:${q.item}") || (left.inputs.is_empty() && q.said.is_empty() && heard.questions.contains(q)) { changed = true; continue }
+        if left != q { changed = true }
+        questions.push(left)
+    }
+    w.questions = questions
+    let before = w.runs.len()
+    w.runs.retain { r => !heard.runs.contains(r.run) }
+    changed || w.runs.len() != before
+}
+
+priv fn Work.dealt_with(w: Work, id: str, heard: Heard) -> Vec<str> {
+    for r in w.runs { if r.id == id && heard.runs.contains(r.run) && r.state is .Done { inputs, .. } { return inputs.clone() } }
+    []
+}
+
+/// The record of a box, or why it cannot be read.
+pub struct BoxRecord {
+    pub box_name: str
+    pub work: Result<Work, Failure>
+}
+
+/// The boxes with what their records say by now about the jobs of the stations that are called for each box. Without its
+/// record nobody knows which jobs of a box are taken, so those stations count as if they had failed.
+pub fn with_records(boxes: Vec<BoxView>, records: Vec<BoxRecord>, now_seconds: i64) -> Vec<BoxView> {
+    let changed = [b.clone() for b in boxes]
+    for record in records {
+        for box in mut changed {
+            if box.name != record.box_name { continue }
+            for i in 0..box.stations.len() {
+                if !box.assignments[i].per_box { continue }
+                match record.work {
+                    .Ok(work) => box.stations[i] = box.stations[i].with_record(work, records, now_seconds),
+                    .Err(failure) => box.stations[i].failure = .Some(failure.clone()),
+                }
+            }
+        }
+    }
+    changed
+}
+
+priv fn StationJobs.with_record(read: StationJobs, work: Work, records: Vec<BoxRecord>, now_seconds: i64) -> StationJobs {
+    let now = read.clone()
+    now.jobs = [job.with_record(work, now_seconds) for job in read.jobs]
+    for r in work.runs {
+        if r.station == read.station && r.is_at_work(now_seconds) && !(read.jobs.any { j => j.id == r.id }) { now.jobs.push(r.holding(r.job())) }
+    }
+    now.running = 0
+    for record in records {
+        let .Ok(other) = record.work else { continue }
+        for r in other.runs { if r.needs_worker && r.station == read.station && r.bot == read.bot && r.is_at_work(now_seconds) { now.running += 1 } }
+    }
+    now
+}
+
+priv fn Job.with_record(job: Job, work: Work, now_seconds: i64) -> Job {
+    match work.standing(job.id, [i.id.clone() for i in job.inputs], now_seconds) {
+        .Free => job.clone(),
+        .Asked => Job { state: .Asking, reason: .None, ..job.clone() },
+        .Rests { until_seconds } => job.held("its last run failed, and it may start again in ${duration(until_seconds - now_seconds)}"),
+        .GivenUp => job.held("$GIVES_UP_AFTER runs in a row failed or were lost"),
+        .Taken => {
+            if work.last_of(job.id) is .Some(r) && r.is_at_work(now_seconds) { return r.holding(job) }
+            job.held("it is done, and its station has not heard of that yet")
+        }
+    }
+}
+
+priv fn Job.held(job: Job, why: str) -> Job { Job { state: .Blocked, reason: .Some(why.clone()), ..job.clone() } }
+
+/// A job that its station does not name any more, as the run has it.
+priv fn JobRun.job(r: JobRun) -> Job {
+    Job {
+        id: r.id.clone()
+        action: ""
+        subject: r.subject.clone()
+        state: .Running
+        reason: .None
+        since_seconds: .Some(r.handed_at_seconds)
+        priority: 0
+        needs_worker: r.needs_worker
+        pr_access: r.pr_access
+    }
+}
+
+/// The run keeps what it was handed out with, also when its station names another commit by now.
+priv fn JobRun.holding(r: JobRun, job: Job) -> Job {
+    let reason: Option<str> = if r.state is .Handed { .Some("handed to ${r.bot}, not started yet") } else { .None }
+    Job { state: .Running, reason, run: .Some(r.run.clone()), subject: r.subject.clone(), needs_worker: r.needs_worker, pr_access: r.pr_access, ..job.clone() }
+}
+
+fn JobRun.is_at_work(r: JobRun, now_seconds: i64) -> bool { !(r.state_at(now_seconds) is .Done { .. } | .Failed { .. } | .Lost { .. }) }

@@ -75,7 +75,7 @@ picks dev/flow-picture/harvest.mjs
 picks .github/scripts/auto-merge-gate.sh dev/test-auto-merge.sh
 picks dev/lib/check-state-writers.py dev/test-check-repo.sh $A/tests/test-new-automation.sh
 picks dev/test-main-alert.sh dev/test-main-alert.sh
-picks dev/station-template/scripts/jobs.py apps/dark-factory/tests/test-station.sh
+picks dev/station-template/scripts/jobs.py apps/dark-factory/tests/test-station.sh apps/dark-factory/tests/test-visit.sh
 
 # A new file that no test names runs every test. A copy of the repository holds
 # it, because a file that is not there counts as deleted.

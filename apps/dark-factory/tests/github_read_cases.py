@@ -60,7 +60,8 @@ def issue(number, state="OPEN", **more):
             "closedByPullRequestsReferences": [], "comments": [], **more}
 
 
-class Reading(unittest.TestCase):
+class Box(unittest.TestCase):
+    """The box my-app in a home of its own, whose server reads the GitHub of the world."""
     maxDiff = None
 
     def setUp(self):
@@ -121,6 +122,8 @@ class Reading(unittest.TestCase):
     def calls(self):
         return json.loads(pathlib.Path(self.world_path).read_text())["calls"]
 
+
+class Reading(Box):
     def test_everything_that_the_stations_read_is_there(self):
         linked = {"repository": {"nameWithOwner": "OWNER/other"}, "headRepository": None}
         reopened = {"__typename": "ReopenedEvent", "createdAt": CHANGED, "actor": None}

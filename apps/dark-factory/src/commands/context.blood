@@ -10,5 +10,5 @@ pub fn context(box_name: str, station: str) -> str needs { std.sys.Env, std.sys.
     let assignment = right.config.assignment_of(box_name, station) catch { BadValue { why } => fail CouldNot { why } }
     let bots = bots_folder()?
     let memory = memory_of(bots, assignment) catch { Failure { why, fix, .. } => fail CouldNot { why: "$why.\nFix: $fix" } }
-    right.config.context(box_name, assignment, memory)
+    std.json.encode(right.config.context(box_name, assignment, memory))
 }
