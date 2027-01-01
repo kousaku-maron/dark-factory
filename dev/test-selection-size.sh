@@ -60,6 +60,16 @@ picks $A/crazy-diamond/README.md $A/tests/test-bot-config-forms.sh $A/tests/test
 picks $A/harvest/assets/flow.svg
 picks README.md
 picks apps/bot-network/README.md
+# Every test of dark-factory, read from its folder: a list of names here goes
+# stale without a conflict when another pull request adds a test there, and then
+# this test fails in every pull request.
+FACTORY="$(cd "$ROOT" && LC_ALL=C && echo apps/dark-factory/tests/test-*.sh)"
+# shellcheck disable=SC2086 # entry points hold no spaces
+{
+  picks apps/dark-factory/src/commands/main.blood $FACTORY
+  picks apps/dark-factory/VERSION $FACTORY dev/test-release-dark-factory.sh
+}
+picks apps/dark-factory/README.md dev/test-release-dark-factory.sh
 picks dev/flow-picture.mjs
 picks dev/flow-picture/harvest.mjs
 picks .github/scripts/auto-merge-gate.sh dev/test-auto-merge.sh

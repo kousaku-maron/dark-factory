@@ -39,12 +39,13 @@ REPO="$SANDBOX/repo"
 mkdir -p "$REPO/dev/lib"
 cp "$ROOT/dev/run-all.sh" "$ROOT/dev/select-tests.sh" "$REPO/dev/"
 cp "$ROOT/dev/lib/repo-files.sh" "$ROOT/dev/lib/take-turn.sh" "$ROOT/dev/lib/test-users.awk" "$REPO/dev/lib/"
-for t in dev/check-repo.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh \
+for t in dev/check-repo.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh dev/test-release-dark-factory.sh \
   orca/lib/tests/test-lib.sh \
   orca/automations/tests/test-owner-contact.sh \
   orca/automations/bot-a/tests/test-bot-a.sh \
   orca/automations/bot-b/tests/test-bot-b.sh \
   orca/plugins/panel/tests/test-panel.sh \
+  apps/dark-factory/tests/test-install.sh \
   apps/pstack-out-of-tree/tests/test-framework.sh \
   plugins/mstack/tests/test-add-formal-verification-oracle.sh \
   plugins/mstack/tests/test-mstack.sh \
@@ -53,10 +54,10 @@ for t in dev/check-repo.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/tes
   printf '#!/usr/bin/env bash\n' > "$REPO/$t"
   chmod +x "$REPO/$t"
 done
-ALL="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh apps/pstack-out-of-tree/tests/test-framework.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh orca/automations/bot-a/tests/test-bot-a.sh orca/automations/bot-b/tests/test-bot-b.sh orca/automations/tests/test-owner-contact.sh orca/lib/tests/test-lib.sh orca/plugins/panel/tests/test-panel.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
-MAC_ALL="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh apps/pstack-out-of-tree/tests/test-framework.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
+ALL="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh apps/dark-factory/tests/test-install.sh apps/pstack-out-of-tree/tests/test-framework.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh dev/test-release-dark-factory.sh orca/automations/bot-a/tests/test-bot-a.sh orca/automations/bot-b/tests/test-bot-b.sh orca/automations/tests/test-owner-contact.sh orca/lib/tests/test-lib.sh orca/plugins/panel/tests/test-panel.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
+MAC_ALL="dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh apps/dark-factory/tests/test-install.sh apps/pstack-out-of-tree/tests/test-framework.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh dev/test-release-dark-factory.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
 # workerd, which the relay's tests start, does not run in the container.
-BASH32_ALL="dev/check-repo.sh apps/pstack-out-of-tree/tests/test-framework.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
+BASH32_ALL="dev/check-repo.sh apps/dark-factory/tests/test-install.sh apps/pstack-out-of-tree/tests/test-framework.sh dev/test-auto-merge.sh dev/test-check-repo.sh dev/test-marketplace.sh dev/test-release-dark-factory.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh"
 # A shell script known only by its shebang, outside orca/.
 mkdir -p "$REPO/.agents/skills/s"
 printf '#!/bin/sh\necho run\n' > "$REPO/.agents/skills/s/run"
@@ -122,6 +123,7 @@ for path in AGENTS.md CLAUDE.md docs/guide.md .agents/capture/page.mjs .agents/s
   .agents/skills/bot-a-model/check.sh .agents/skills/bot-ab-model/SKILL.md .claude/skills/bot-a-model .claude-plugin/marketplace.json \
   .github/dependabot.yml apps/bot-network/src/index.ts apps/pstack-out-of-tree/playbooks/wrapper-pr.md apps/pstack-out-of-tree/scripts/install.sh \
   apps/pstack-out-of-tree/scripts/lib/cleanliness.sh apps/vscode-extension-review-desk/src/extension.ts dev/flow-picture.mjs dev/flow-picture/a.mjs \
+  apps/dark-factory/VERSION apps/dark-factory/install.sh apps/dark-factory/src/commands/main.blood \
   plugins/mstack/skills/capture/SKILL.md plugins/mstack/skills/capture/scripts/capture.mjs plugins/mstack/y; do
   file "$path" "x"
 done
@@ -364,6 +366,13 @@ changed "a renamed file of the relay: as a deleted one" "$RELAY_AND_GATE" "" \
 changed "the relay's deploy.ts: its tests, and the one that compares its list with the gate's" "$RELAY_AND_GATE" "" \
   apps/bot-network/scripts/deploy.ts
 unset UBUNTU_SHARDS
+FACTORY="dev/check-repo.sh apps/dark-factory/tests/test-install.sh"
+changed "dark-factory: its tests, ubuntu only" "$FACTORY" "" apps/dark-factory/src/commands/main.blood
+changed "a shell script of dark-factory: its tests, ubuntu and Bash 3.2" "$FACTORY" "$FACTORY" apps/dark-factory/install.sh
+changed "the version of dark-factory: its tests, and the one of the script that releases it" "$FACTORY dev/test-release-dark-factory.sh" "" \
+  apps/dark-factory/VERSION
+changed "a deleted file of dark-factory: its tests, and the one that checks that files exist" "$FACTORY dev/test-auto-merge.sh" "" \
+  apps/dark-factory/src/gone.blood
 changed "orca/ and plugins/mstack together: both sets, and Bash 3.2 without orca/'s" \
   "dev/check-repo.sh dev/test-marketplace.sh orca/automations/bot-a/tests/test-bot-a.sh plugins/mstack/tests/test-add-formal-verification-oracle.sh plugins/mstack/tests/test-mstack.sh" \
   "$MSTACK" orca/automations/bot-a/scripts/more.py plugins/mstack/y

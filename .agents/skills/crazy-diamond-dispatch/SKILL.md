@@ -1,6 +1,6 @@
 ---
 name: crazy-diamond-dispatch
-description: crazy-diamond が PR に worker を起こすときに、dark-factory の scan と take、人や別の worker の hold、ほかの人の push、重なった agent の実行、落ちた実行との順番で、同じ PR に2人が入ったり、ほかの人の push の上に worker が push したりしないか、head が動いて止まった仕事がやり直されるかを、また、積み重なった PR が下から順に進み、待っている PR がいつか始まるかを、TLA+ のモデルと TLC で確かめる。orca/automations/crazy-diamond/ の precheck.py、jobs.py、state.py、outlook.py、pr_events.py、pr_heads.py、pr_holds.py、worker_queue.py、state_files.py の lock、SKILL.md の worker の手順、orca/lib/ の pr_stack.py と worker_runs.py を変えたときに使う。
+description: crazy-diamond が PR に worker を起こすときに、dark-factory の scan と take、人や別の worker の hold、ほかの人の push、重なった agent の実行、落ちた実行との順番で、同じ PR に2人が入ったり、ほかの人の push の上に worker が push したりしないか、head が動いて止まった仕事がやり直されるかを、また、積み重なった PR が下から順に進み、待っている PR がいつか始まるかを、TLA+ のモデルと TLC で確かめる。orca/automations/crazy-diamond/ の precheck.py、jobs.py、state.py、outlook.py、pr_events.py、pr_heads.py、pr_holds.py、worker_queue.py、state_files.py の lock、SKILL.md の worker の手順、orca/lib/ の pr_stack.py と worker_runs.py、machine_gate.py の ask_for_worker を変えたときに使う。
 ---
 
 # crazy-diamond dispatch
@@ -12,7 +12,7 @@ Two models, checked by TLC in every order of steps within the bounds of each con
 
 ## When to use
 
-Run it when a change touches a function in the coverage record below, the order in which `precheck.run` writes `heads.json`, `pending.json`, and `seen.json`, what `jobs.py` saves in a `scan` or a `take`, the commands of `state.py` that take `state.lock`, `orca/lib/locked_files.py`, `orca/lib/pr_stack.py`, `orca/lib/worker_runs.py`, or step 3 and the worker rules in step 4 of `orca/automations/crazy-diamond/skills/crazy-diamond/SKILL.md`.
+Run it when a change touches a function in the coverage record below, the order in which `precheck.run` writes `heads.json`, `pending.json`, and `seen.json`, what `jobs.py` saves in a `scan` or a `take`, the commands of `state.py` that take `state.lock`, `orca/lib/locked_files.py`, `orca/lib/pr_stack.py`, `orca/lib/worker_runs.py`, what `machine_gate.ask_for_worker` answers when there is no room, or step 3 and the worker rules in step 4 of `orca/automations/crazy-diamond/skills/crazy-diamond/SKILL.md`.
 
 ## Run
 
@@ -61,7 +61,7 @@ Read every result with the `/statechart` skill, and pass it `view.mjs` as the vi
 | `FixGoesUp` | A fix reaches every PR above, or the owner is told that it did not, unless a person holds a PR under it | An upper PR lacks a fix, and nobody knows |
 | `OneAtATime` | Breaks on purpose: at most one worker runs | While it held, PRs that are not in one stack would wait for each other |
 
-`QueuedStarts` and `FixGoesUp` assume weak fairness for `next`, for each worker that neither died nor hangs, for the precheck that gives up a dead worker, and for the 6 hours of `WAIT_LIMIT`. For `next`, that means that the memory and the CPU of the machine are no longer short once enough workers have ended, or that `worker_longest_wait` lets one start while none of its own runs. It also means that whoever has waited longer starts, or has not asked for 5 minutes. A worker that never ends, on a machine whose memory or CPU stays short for ever, does keep a queued PR waiting, so `StackHang` has no short memory.
+`QueuedStarts` and `FixGoesUp` assume weak fairness for `next`, for each worker that neither died nor hangs, for the precheck that gives up a dead worker, and for the 6 hours of `WAIT_LIMIT`. For `next`, that means that the memory and the CPU of the machine are no longer short once enough workers have ended, or that `worker_longest_wait` lets one start while none of its own runs. It also means that whoever has waited longer starts, or has not asked for 5 minutes, and that crazy-diamond asks again within 2 hours (`worker_place`), or its `worker_longest_wait` begins again. A worker that never ends, on a machine whose memory or CPU stays short for ever, does keep a queued PR waiting, so `StackHang` has no short memory.
 
 ## Configs and bounds of one PR
 
