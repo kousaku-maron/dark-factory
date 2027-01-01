@@ -34,19 +34,21 @@ sys.exit(code)
 
 def run_of(pr, run, *inputs, state=None, **changes):
     now = int(time.time())
-    return {"id": f"{JOB}{pr}", "run": run, "station": "crazy-diamond", "bot": "bot:abc", "subject": {"repository": "OWNER/my-app", "pr": pr},
+    return {"id": f"{JOB}{pr}", "run": run, "station": "crazy-diamond", "bot": "bot:abc", "subject": {"repository": "OWNER/my-app", "pr": pr, "sha": f"sha{pr}"},
             "needs_worker": True, "pr_access": "changes", "handed_at_seconds": now, "started_at_seconds": now, "chat": None, "dispatch": None,
             "inputs": list(inputs), "tried": list(inputs), "failures": 0, "before": [], "state": state or {"working": {"heard_at_seconds": now}}, **changes}
 
 
-def done(*inputs):
-    return {"done": {"at_seconds": int(time.time()), "inputs": list(inputs), "result": {"n": 1}, "notes": []}}
+def done(*inputs, notes=(), at_seconds=None):
+    return {"done": {"at_seconds": at_seconds or int(time.time()), "inputs": list(inputs), "result": {"n": 1}, "notes": list(notes)}}
 
 
 class StationBox(Box):
+    """The box with the sample as crazy-diamond, and as sticky-fingers once the settings have it."""
+
     def setUp(self):
         super().setUp()
-        bot, scripts = self.folder / "home/.orca/bots/a", self.folder / "home/.dark-factory/current/stations/crazy-diamond/scripts"
+        bot = self.folder / "home/.orca/bots/a"
         (bot / "scripts/moody-blues").mkdir(parents=True)
         (bot / "bot.json").write_text('{"id": "abc"}')
         # A copy that can be run, because without one the command would find the real orca.
@@ -54,8 +56,9 @@ class StationBox(Box):
         (self.folder / "bin/orca").chmod(0o755)
         shutil.copy(HERE / "fake_station.py", bot / "scripts/moody-blues/jobs.py")
         shutil.copytree(os.environ["STATION_RELEASE"], self.folder / "home/.dark-factory/current")
-        (scripts / "jobs.py").rename(scripts / "sample.py")
-        (scripts / "jobs.py").write_text(WRAPPER)
+        for scripts in (self.folder / "home/.dark-factory/current/stations").glob("*/scripts"):
+            (scripts / "jobs.py").rename(scripts / "sample.py")
+            (scripts / "jobs.py").write_text(WRAPPER)
         proc = self.folder / "proc"
         proc.mkdir()
         (proc / "meminfo").write_text("MemAvailable: 67108864 kB\n")

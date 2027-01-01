@@ -12,7 +12,7 @@ pub struct Call {
     outside: Outside
     work: Vec<RunTold>
     questions: Vec<QuestionTold>
-    notes: Vec<std.json.Value>
+    notes: Vec<NoteTold>
     /// Only for `scan`, as is `finished`.
     @std.Json(omit_empty)
     look: Option<bool>
@@ -62,7 +62,9 @@ priv fn JobQuestion.told(q: JobQuestion) -> QuestionTold {
 }
 
 /// For `scan`. `work` is the record of the box, and with `look` the station may write nothing.
-pub fn Station.call(s: Station, context: Context, github_path: str, work: Work, look: bool, now_seconds: i64) -> Call {
+pub fn Station.call(s: Station, context: Context, github_path: str, work: Work, kept: Notes, look: bool, now_seconds: i64) -> Call {
+    let notes = kept.clone()
+    let _ = notes.take_in(work)
     let runs: Vec<RunTold> = []
     let finished: Vec<ResultTold> = []
     for r in work.runs {
@@ -78,7 +80,7 @@ pub fn Station.call(s: Station, context: Context, github_path: str, work: Work, 
         outside: Outside { github: FileTold { path: github_path.clone() }, tickets: .None }
         work: runs
         questions: [q.told() for q in work.questions if s.has_job(q.id)]
-        notes: []
+        notes: notes.told(context.repository)
         look: .Some(look)
         finished: .Some(finished)
     }

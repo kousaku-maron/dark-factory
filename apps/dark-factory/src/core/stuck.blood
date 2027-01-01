@@ -170,7 +170,11 @@ priv fn Job.goes_on(j: Job) -> bool { j.state != .Blocked || j.waits_for_owner |
 
 /// Whether the pull request is stuck when its checks were cancelled, or when it has no job at all.
 pub fn Pull.may_be_stuck(p: Pull, box: BoxView) -> bool {
-    p.state == "OPEN" && !p.is_draft && !p.is_fork && [j.id.clone() for j in jobs_on(box, p.number) if j.goes_on()].is_empty()
+    p.state == "OPEN" && !p.is_draft && !p.is_fork && box.leaves(p.number)
+}
+
+priv fn BoxView.leaves(box: BoxView, number: i64) -> bool {
+    box.hold_on(number).is_none() && [j.id.clone() for j in jobs_on(box, number) if j.goes_on()].is_empty()
 }
 
 pub fn Pull.version(p: Pull, ci: Ci) -> str { one_line("${p.head()} ${ci.mark}") }
@@ -234,5 +238,5 @@ pub fn BoxView.still_leaves(box: BoxView, stuck: Stuck) -> bool {
         for other in stuck_issues(box) { if other.is_same(stuck) { return true } }
         return false
     }
-    [j.id.clone() for j in jobs_on(box, stuck.number) if j.goes_on()].is_empty()
+    box.leaves(stuck.number)
 }

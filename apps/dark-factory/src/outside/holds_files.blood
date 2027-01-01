@@ -1,0 +1,22 @@
+namespace dark_factory
+
+priv fn Home.holds_path(h: Home) -> str { "${h.path}/holds.json" }
+
+pub fn Home.read_holds(h: Home) -> Vec<Hold> needs { std.sys.Fs } fails { std.sys.IoError, CouldNot } {
+    let path = h.holds_path()
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => return [],
+        std.Malformed { .. } => fail broken_holds(path, "it is not text in UTF-8"),
+        e => fail e,
+    }
+    holds_of(text) catch { BadValue { why } => fail broken_holds(path, why) }
+}
+
+priv fn broken_holds(path: str, why: str) -> CouldNot {
+    CouldNot { why: "$path is broken, so nobody knows which pull requests are on hold, and no job is handed out: $why.\nFix: delete the file, and hold again each pull request that somebody works on" }
+}
+
+/// Call it with Home.lock held. `job next` reads the file under the same lock, so it hands out nothing that is on hold by then.
+pub fn Home.write_holds(h: Home, holds: Vec<Hold>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_durable(h.holds_path(), std.bytes.of_str(std.json.encode(holds)), .Ordered)?
+}
