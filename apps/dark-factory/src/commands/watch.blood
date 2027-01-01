@@ -71,7 +71,8 @@ priv fn answered_on(questions: Vec<Question>, before: Vec<Answered>) -> Vec<Answ
         let .Open(number) = q.state else { continue }
         try {
             let item = show_item(number)?
-            if !item.is_open {
+            // One that dark-factory ended only has to be closed and written down.
+            if !item.is_open || says_below_question(item.events, ENDS) {
                 answered.push(Answered { item: number, choice: .Leave })
             } else if reply_in(item.events, q.number, q.version, q.kind) is .Some(.Chosen(choice)) {
                 answered.push(Answered { item: number, choice })

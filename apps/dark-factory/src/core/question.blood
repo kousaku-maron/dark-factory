@@ -170,13 +170,13 @@ pub fn reply_in(events: Vec<ItemEvent>, number: i64, version: str, kind: Kind) -
     if asked.is_none() { .None } else { .Some(reply) }
 }
 
-/// Whether the item says, below its newest question, that the answer waits for a station.
-pub fn says_it_waits(events: Vec<ItemEvent>) -> bool {
+/// Whether dark-factory wrote this line on the item, below its newest question.
+pub fn says_below_question(events: Vec<ItemEvent>, line: str) -> bool {
     let says = false
     for e in events {
         if e.kind != "commented" || e.actor.kind != "bot" { continue }
         let .Some(data) = e.data else { continue }
-        says = data.ask.is_none() && (says || (data.text ?? "").lines().contains(WAITS))
+        says = data.ask.is_none() && (says || (data.text ?? "").lines().contains(line))
     }
     says
 }

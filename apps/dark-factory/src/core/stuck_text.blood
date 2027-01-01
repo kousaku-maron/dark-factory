@@ -103,6 +103,8 @@ pub fn Stuck.issue_text(s: Stuck) -> str {
 }
 
 pub const WITHDRAWN: str = "聞いた後に状態が変わったので、何もせずにこの質問を終えた"
+/// The item has the reason above, in the comment with ENDS.
+pub const ENDED_ABOVE: str = "上のコメントのとおりに、この質問を終えた"
 pub const LEFT: str = "このまま置く。状態が変わるまで、もう聞かない"
 
 pub fn done_text(choice: Choice, kind: Kind) -> str {
@@ -114,6 +116,12 @@ pub fn done_text(choice: Choice, kind: Kind) -> str {
         .Leave => LEFT,
     }
 }
+
+/// Nothing else that is written on an item has the same line, so it shows that dark-factory ended the question, and not the
+/// owner, who closes an item to leave things as they are.
+pub const ENDS: str = "dark-factory がこのアイテムを閉じます。この後も同じ状態が1時間続いていれば、もう一度聞きます。"
+
+pub fn ends_text(reason: str) -> str { "$reason。\n\n$ENDS\n" }
 
 /// Nothing else that is written on an item has the same line, so it shows that the owner was told.
 pub const WAITS: str = "まだ動かしていません。次の持ち場の今の仕事が分からないためです。"
