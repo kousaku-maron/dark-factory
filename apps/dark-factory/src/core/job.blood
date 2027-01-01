@@ -135,6 +135,9 @@ pub struct StationJobs {
     /// Why the last `publish` failed. The jobs go out all the same.
     @std.Json(omit_empty)
     pub publish_failure: Option<Failure> = .None
+    /// Only of a station that is called for each box, as is `publish_failure`.
+    @std.Json(omit_empty)
+    pub outage: Option<Outage> = .None
 }
 
 /// What is known of the station after the answer, for the box with this repository.
@@ -212,14 +215,26 @@ pub fn BoxJobs.with(saved: Option<BoxJobs>, config: Config, answer: Answer) -> B
     let stations: Vec<StationJobs> = []
     for a in config.assignments {
         let before = BoxJobs.before(saved, a, config.repository)
-        stations.push(if a.is_same(answer.assignment) { before.after(answer, config.repository) } else { before })
+        if !a.is_same(answer.assignment) {
+            stations.push(before)
+            continue
+        }
+        let now = before.after(answer, config.repository)
+        // One that works again still has to get through `publish`.
+        if a.per_box && answer.scan is .Err(failure) { now.outage = .Some(Outage.after(before.outage, failure, answer.read_at_seconds, a.pace)) }
+        stations.push(now)
     }
     BoxJobs { repository: config.repository.full_name(), stations }
 }
 
-pub fn BoxJobs.with_publish_failure(saved: BoxJobs, assignment: Assignment, failure: Option<Failure>) -> BoxJobs {
+/// After a `publish`, which ends the outage of the station when it did not fail.
+pub fn BoxJobs.after_publish(saved: BoxJobs, assignment: Assignment, failure: Option<Failure>, at_seconds: i64) -> BoxJobs {
     let now = saved.clone()
-    for read in mut now.stations { if read.station == assignment.station && read.bot == assignment.bot.id { read.publish_failure = failure.clone() } }
+    for read in mut now.stations {
+        if read.station != assignment.station || read.bot != assignment.bot.id { continue }
+        read.publish_failure = failure.clone()
+        read.outage = if failure is .Some(f) { .Some(Outage.after(read.outage, f, at_seconds, assignment.pace)) } else { .None }
+    }
     now
 }
 

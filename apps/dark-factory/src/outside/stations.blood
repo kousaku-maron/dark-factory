@@ -7,7 +7,27 @@ pub fn bots_folder() -> str needs { std.sys.Env } fails { CouldNot } { std.path.
 
 /// The folder in which the station of this bot keeps its own files.
 pub fn memory_of(bots: str, assignment: Assignment) -> str needs { std.sys.Fs } fails { Failure } {
-    "${home_of(bots, assignment.bot.id)?}/state/${assignment.station.name}"
+    let home = home_of(bots, assignment.bot.id)?
+    let station = assignment.station.name.clone()
+    let usual = "state/$station"
+    let path = "$home/config/automations/$station.yaml"
+    if !(std.sys.Fs.exists(path) ?? true) { return std.path.join(home, usual) }
+    let folder = state_dir_in(path, usual) catch { mistake => fail Failure {
+        why: "the folder of $station is not known: ${mistake.why(path)}"
+        fix: "correct the file. It names the folder as in `state_dir: \"$usual\"`, and without that item it is $usual"
+    } }
+    std.path.join(home, folder)
+}
+
+/// `usual` when the settings of the station leave it out or empty, as the station itself reads them.
+priv fn state_dir_in(path: str, usual: str) -> str needs { std.sys.Fs } fails { Mistake } {
+    let settings = SettingsText.parse(settings_in(path)?)?
+    for item in settings.items("Write each item as `key: value`")? {
+        if item.name != "state_dir" || settings.is_empty(item) { continue }
+        let folder = settings.value(item)?
+        return if folder.is_empty() { usual.clone() } else { folder }
+    }
+    usual.clone()
 }
 
 /// Which jobs the station of this bot has, for all repositories.

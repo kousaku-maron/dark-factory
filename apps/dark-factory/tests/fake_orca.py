@@ -40,6 +40,9 @@ def act(world, command, args):
         return {}
     assert command == "set", command
     entry["item"]["status"] = given["--status"][0]
+    if "--ask" not in given:
+        fake_world.add_event(world, args[0], "bot", given["--comment"][0])
+        return {}
     fake_world.add_event(world, args[0], "bot", given["--comment"][0], ask={"context": given["--comment"][0], "questions": [
         {"prompt": given["--ask"][0], "options": [{"label": o} for o in given["--option"]]}]})
     return {}
