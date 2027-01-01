@@ -200,12 +200,19 @@ sources:
 | 項目 | 意味 |
 |---|---|
 | `kind` | `github` か `notion` |
-| `connection` | `gh` にログインしているアカウントの名前か、Codex の Notion の接続の名前。`github` では省ける |
-| `every`、`timeout` | 読む間隔と、読み終わるのを待つ長さ。書かなければ、`github` は `1m` と `1m`、`notion` は `30m` と `5m` |
+| `connection` | `gh` にログインしているアカウントの1つ（`gh auth status` で一覧が出る）か、Codex の Notion の接続の名前。`github` で省くと、`gh` が今使っているアカウントになる |
+| `every`、`timeout` | リポジトリごとの読む間隔と、1回の読み取りを待つ長さ。書かなければ、`github` は `1m` と `3m`、`notion` は `30m` と `5m` |
 
 このファイルに書き間違いがあっても、箱は止まりません。直前の正しい接続で動き続けます。
 
-**今効くのは、名前と `kind` だけです。** サーバーは今も、`gh` が使っているアカウントで GitHub を読みます。持ち場も、担当の Bot のホームにある設定を読みます。次の項目は、先に書いておけます。サーバーは `authors`、`max_workers`、`tickets`、`reports` を確かめ、持ち場の下のそのほかの項目は、確かめずにそのまま渡します。どう読んだかは `dark-factory context my-app harvest` で見られます。
+サーバーは、`kind` が `github` の接続で、リポジトリを読めるか確かめ、読んだ内容を各箱の [`outside/github.json`](#pc-に置く物) に書きます。
+
+- 接続もリポジトリも同じ箱は、まとめて1回だけ読みます。
+- 読み取りは全部合わせて1時間に2,500点までです。GitHub がログインごとにくれる点数の半分です。`every` のとおりに読むと超えるときは、間隔を延ばします。
+- `timeout` までに読み終わらなければ、前に読んだ内容を残し、`status` に長くするよう出します。大きなリポジトリは `3m` で足りないことがあります。
+- アカウントのトークンは、読むたびに `gh` から受け取り、どこにも書きません。
+
+**`kind` が `notion` の接続は、まだ何も読みません。** [どの持ち場も進めていない物](#どの持ち場も進めていない物)を探すときと、あなたが選んだことをするときは、今も `gh` が使っているアカウントで GitHub を使います。持ち場も、担当の Bot のホームにある設定を読みます。次の項目は、先に書いておけます。サーバーは `authors`、`max_workers`、`tickets`、`reports` を確かめ、持ち場の下のそのほかの項目は、確かめずにそのまま渡します。どう読んだかは `dark-factory context my-app harvest` で見られます。
 
 ```yaml
 authors: ["@me", "dependabot[bot]"]     # 自分の authors がない持ち場の全部に効く
@@ -355,7 +362,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 | `~/.dark-factory/factories/<名前>/jobs.json` | サーバー。持ち場が答えるか、答えずに終わるたびに、その内容を書く。`job next` は、遅い持ち場を Bot に伝えたことを書く |
 | `~/.dark-factory/factories/<名前>/stuck.json` | サーバー。[どの持ち場も進めていない物](#どの持ち場も進めていない物)と、その長さ、あなたが答えたアイテム |
 | `~/.dark-factory/factories/<名前>/main_ci.json` | サーバー。[落ちたままの CI](#デフォルトブランチで落ちたままの-ci) について、同じ内容 |
-| `~/.dark-factory/factories/<名前>/outside/github.json` | サーバーが、およそ1分ごと。リポジトリの開いている PR と issue の全部と、14日以内に閉じた物。まだどの持ち場も使っていません |
+| `~/.dark-factory/factories/<名前>/outside/github.json` | サーバーが、[接続](#外部の接続)に書いた間隔で。リポジトリの開いている PR と issue の全部と、14日以内に閉じた物。まだどの持ち場も使っていません |
 | `~/.dark-factory/factories/<名前>/outside/github_failed.json` | サーバーが、それを読めなかったとき。その理由。`github.json` は前のまま残り、`status` に理由が出ます。次に読めたら消えます |
 | `~/.dark-factory/factories/<名前>/questions.json` | `job next`。この2つのことで何をどのアイテムで聞いたか |
 | `~/.dark-factory/factories/<名前>/resumed` | `resume`。`pause` が消す。これがない箱は止まっている |

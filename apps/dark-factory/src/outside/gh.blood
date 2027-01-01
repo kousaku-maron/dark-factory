@@ -1,25 +1,57 @@
+/// Runs gh, as the login that it uses by itself or as another one that it has.
 namespace dark_factory
 
 pub const GH_TIMEOUT_NS: u64 = 20_000_000_000
 
-pub fn ask_gh(repository: Repository) -> Access needs { std.sys.Process, std.sys.Env } { ask_api("repos/${repository.full_name()}", ".full_name") }
-
-/// Whether gh is there and logged in. Any login may ask this, and it does not count against the limit of GitHub.
-pub fn ask_login() -> Access needs { std.sys.Process, std.sys.Env } { ask_api("rate_limit", ".rate.limit") }
-
-priv fn ask_api(path: str, filter: str) -> Access needs { std.sys.Process, std.sys.Env } {
-    let gh = std.sys.command("gh")
-    for a in ["api", "--method", "GET", path.clone(), "--jq", filter.clone()] { std.sys.arg(mut gh, a) }
+/// For gh, with everything that this process has. Only the main thread can read it.
+pub fn environment_for_gh() -> Vec<str> needs { std.sys.Env } {
     let environment = ["$name=$value" for (name, value) in std.sys.Env.vars()]
     environment.push("GH_PROMPT_DISABLED=1")
-    gh.env = .Some(environment)
-    std.sys.timeout(mut gh, GH_TIMEOUT_NS)
-    let output = std.sys.Process.run_status(gh) catch {
+    environment
+}
+
+pub struct NoLogin { pub why: str }
+
+/// The environment in which gh is the login `connection`. Nothing may show it, because it holds the token.
+fn environment_as(connection: Option<str>, environment: Vec<str>, timeout_ns: u64) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError, NoLogin } {
+    let .Some(login) = connection else { return environment.clone() }
+    let others = environment.filter { e => !e.starts_with("GH_TOKEN=") && !e.starts_with("GITHUB_TOKEN=") }
+    let output = run_gh(["auth", "token", "--hostname", "github.com", "--user=$login"], others, timeout_ns)?
+    let token = output.stdout.trim()
+    if !(output.status is .Code(0)) || token.is_empty() {
+        fail NoLogin { why: "gh gives no token for the connection $login: ${first_line(output.stderr)}" }
+    }
+    others.push("GH_TOKEN=$token")
+    others
+}
+
+fn run_gh(args: Vec<str>, environment: Vec<str>, timeout_ns: u64) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let gh = std.sys.command("gh")
+    for a in args { std.sys.arg(mut gh, a) }
+    gh.env = .Some(environment.clone())
+    // 0 would be no limit.
+    std.sys.timeout(mut gh, std.num.max(timeout_ns, 1))
+    std.sys.Process.run_status(gh)?
+}
+
+pub fn ask_gh(repository: Repository, connection: Option<str>, environment: Vec<str>) -> Access needs { std.sys.Process } {
+    ask_api("repos/${repository.full_name()}", ".full_name", connection, environment)
+}
+
+/// Whether gh is there and logged in. Any login may ask this, and it does not count against the limit of GitHub.
+pub fn ask_login(environment: Vec<str>) -> Access needs { std.sys.Process } { ask_api("rate_limit", ".rate.limit", .None, environment) }
+
+priv fn ask_api(path: str, filter: str, connection: Option<str>, environment: Vec<str>) -> Access needs { std.sys.Process } {
+    let output = try {
+        let login = environment_as(connection, environment, GH_TIMEOUT_NS)?
+        run_gh(["api", "--method", "GET", path.clone(), "--jq", filter.clone()], login, GH_TIMEOUT_NS)?
+    } catch {
+        NoLogin { .. } => return .NotLoggedIn,
         std.sys.IoError { kind, .. } => return match kind {
             .NotFound => .NoGh,
             .TimedOut => .TimedOut,
             other => .Other(other.message()),
-        }
+        },
     }
     match output.status {
         .Code(0) => return .Readable,
