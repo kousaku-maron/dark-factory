@@ -273,7 +273,7 @@ precheck は、動いている作業束の worker のことを Orca に聞く。
    orca automations edit <id> --enabled
    ```
 
-baseline は取らない。一覧で `拾う` と出た開いている issue は、全部 bot が取り込み、`max_parallel_workers: 1` なら1件ずつ進める。人が立てた issue には、エージェントがまずラベルを付ける。既定では、`feature` か `verification` を付けた issue は直さない。記録だけにして、あなたにも知らせない。直させたいときは、bot が取り込む前に、設定の `labels` でそのラベルの `action` を変える。後から変えても、もう記録だけにした issue は戻らない。
+baseline は取らない。一覧で `拾う` と出た開いている issue は、全部 bot が取り込み、`max_parallel_workers: 1` なら1件ずつ進める。どの issue にも、エージェントがまずラベルを付ける。既定では、`feature` か `verification` を付けた issue は直さない。記録だけにして、あなたにも知らせない。直させたいときは、bot が取り込む前に、設定の `labels` でそのラベルの `action` を変える。後から変えても、もう記録だけにした issue は戻らない。
 
 bot が記録だけにした issue と止めた issue は、一覧に `拾わない` と出て、付けたラベルか止まった理由も出る。
 
@@ -292,10 +292,10 @@ Bot Config は、Notion の設定の代わりに、これらの設定を表示�
 公開リポジトリでは、`issues.authors` を `"@me"` だけにしておく。だれでも issue を立てられ、一覧に入れた bot がその文章を写すこともあるため。
 
 - **従う文章**: エージェントと worker が読むのは、一覧にある作者の issue とコメントだけ。後から変えられたかどうかは確かめない。ほかの人の文章を変えられるのは、リポジトリに書き込める人だけだから。一覧に入れた bot には、ほかの人の文章を issue に写させない。
-- **bot が立てた issue**（テストが落ちたときに CI が立てるものなど）は、いつも `repair` として直す。`issues.assignee` を書いたなら、この issue にも担当者が要るので、issue を立てる workflow などで付ける。PR には `Part of #N` と書き、issue は、直ったことを確かめた bot が閉じる。人の issue は PR が閉じる（`Closes #N`）。
+- **一覧に入れた bot が立てた issue**（テストが落ちたときに CI が立てるものなど）も、人の issue と同じ手順で進む。ラベルを付け、`issues.assignee` を書いたなら担当者が要り、PR が閉じる（`Closes #N`）。
 - **PR は draft ではなく、レビューできる状態で開く**。リポジトリに自動マージがあれば、だれも読まないままマージされることがある。
-- **直っていなかったとき**は、もう1本 PR を作る。マージの後に、立てた bot がコメントしたとき、または、だれかが issue を開き直したとき。
-- **止まってオーナーに聞くとき**: 同じ issue が2回戻ってきた。worker が2人終えられなかった。worker が3人手を付けなかった。始めても worker が3回付かなかった。同じ題名の bot の issue の PR が7日で2本になった。聞く場所は Orca の item で、`state.py reopen-task` でもう一度試せる。issue には何も書かない。
+- **直っていなかったとき**は、マージの後にだれかが issue を開き直すと、もう1本 PR を作る。
+- **止まってオーナーに聞くとき**: 同じ issue が2回戻ってきた。worker が2人終えられなかった。worker が3人手を付けなかった。始めても worker が3回付かなかった。聞く場所は Orca の item で、`state.py reopen-task` でもう一度試せる。issue には何も書かない。
 - **自分で直したい issue** は、`issues.assignee` のアカウントを担当から外す。この設定を書いていないときは、precheck が issue を取り込んだ後、worker が始める前に、bot のホームで次の命令を使って止める。`state.py reopen-task` で bot に戻る。
 
   ```bash
@@ -354,7 +354,7 @@ python3 scripts/aerosmith/jobs.py --home . retry <id>    # `stuck` の issue を
 - `take` は、もう始められない仕事が 1 つでもあれば、理由を出して終了コード 3 で終わり、何も変えない。エージェントが作業中、worker の枠が空いていない、仕事がもうない、のどれかである。
 - precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` の内容を Orca の項目に書く。
 - `take` は、選ばれた修理の作業束の id を `pending.json` の `first` に書く。エージェントがこれから作る作業束の id も書く。`state.py next` はこれを先に始める。その後も枠が空いていて PC に余裕がある限り、エージェントは待っているほかの作業束も古い順に始める。precheck は `first` を空にする。
-- `source: github` のとき、`scan` は `stuck` も出す。まだ拾う issue なのに、bot がオーナーに聞かずに止めたものと、一部だけ直した PR がマージされて開いたままのもの。それぞれに `id`、理由の `reason`、`version` がある。`version` は、`retry` の後にまた止まったときと、issue が閉じられて開き直されたときに変わる。bot が自分でオーナーに聞く issue、記録だけにした issue、PR がマージされた bot の issue は出ない。止めた issue は、今も拾うものかを確かめるために、多くても 10 分に 1 回 GitHub から読み直す。precheck が止まっている間は、`stuck` を出さない。
+- `source: github` のとき、`scan` は `stuck` も出す。まだ拾う issue なのに、bot がオーナーに聞かずに止めたものと、一部だけ直した PR がマージされて開いたままのもの。それぞれに `id`、理由の `reason`、`version` がある。`version` は、`retry` の後にまた止まったときと、issue が閉じられて開き直されたときに変わる。bot が自分でオーナーに聞く issue と、記録だけにした issue は出ない。止めた issue は、今も拾うものかを確かめるために、多くても 10 分に 1 回 GitHub から読み直す。precheck が止まっている間は、`stuck` を出さない。
 - `retry` は `state.py reopen-task` と同じことをする。PR がマージされた issue にも、エージェントが作業中のときにも使える。次の `scan` で、その issue は仕事として出る。もう `stuck` にない issue なら、終了コード 3 で終わり、何も変えない。
 
 ## adapter を差し替える

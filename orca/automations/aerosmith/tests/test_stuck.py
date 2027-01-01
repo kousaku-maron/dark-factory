@@ -6,7 +6,7 @@ import unittest
 
 from github_home import ONE, branch
 from test_aerosmith import REPO, base_config, base_fixture, issue, key, pr
-from test_issue_source import OWNER, Repository
+from test_issue_source import CI, OWNER, Repository
 from test_jobs import TELL, Factory, label, repair
 
 STUCK = f"aerosmith.stuck/{REPO}/issue-1"
@@ -101,22 +101,18 @@ class WhatIsStuck(Stuck):
         self.assertEqual((entry["id"], entry["reason"]),
                          (STUCK, "aerosmith が止めた: the PR was closed without merging"))
 
-    def test_one_that_is_open_after_the_merge_of_a_part(self):
-        self.fix_a_part()
-        [entry] = self.stuck()
-        self.assertEqual((entry["id"], entry["reason"]),
-                         (STUCK, f"一部だけ直した PR がマージされ、issue は開いたまま: {pr(101)}"))
+    def test_one_that_is_open_after_the_merge_of_a_part_whoever_opened_it(self):
+        for name, author in {"a person": OWNER, "a bot": CI}.items():
+            with self.subTest(name):
+                self.open_issue(author=author)
+                self.fix_a_part()
+                [entry] = self.stuck()
+                self.assertEqual((entry["id"], entry["reason"]),
+                                 (STUCK, f"一部だけ直した PR がマージされ、issue は開いたまま: {pr(101)}"))
+            self.setUp()
 
     def test_not_one_that_its_pr_closed(self):
         self.put_in_pr()
-        self.merge(pr(101))
-        self.edit_issue(1, state="CLOSED")
-        self.assertEqual((self.stuck(), self.tasks()), ([], {ONE: "merged"}))
-        self.assert_retry_refused()
-
-    def test_not_one_of_a_bot_which_closes_it_itself(self):
-        self.open_issue()
-        self.put_in_pr("Part of")
         self.merge(pr(101))
         self.assertEqual((self.stuck(), self.tasks()), ([], {ONE: "merged"}))
         self.assert_retry_refused()
@@ -275,9 +271,9 @@ class Retry(Stuck):
         self.agent_run()
         b = self.begin("w2")
         self.assertEqual((b["branch"], b["pr"]), (branch(1, 2), None))
-        self.ready_pr(pr(102), b["branch"], "Closes #1\n")
-        self.assertEqual(self.done(b["bundle"], pr=pr(102), handled=[ONE]).returncode, 0)
-        self.merge(pr(102), 11)
+        self.ready_pr(pr(102), b["branch"], "Part of #1\n")
+        self.assertEqual(self.done(b["bundle"], pr=pr(102), handled=[ONE]).returncode, 3)
+        self.merge(pr(102), "2026-12-11T10:00:00Z")
         [entry] = self.stuck()
         self.assertNotEqual(entry["version"], before)
         self.assertIn(pr(102), entry["reason"])

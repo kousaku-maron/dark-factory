@@ -1,24 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Keeps one open issue while the tests fail on main, and another while GitHub has
-# no macOS runner for them, for the main-alert job in
-# .github/workflows/check.yml. Their titles tell the two apart, because only the
-# first asks for a fix.
+# Opens an issue when the tests fail on main, and another when GitHub has had no
+# macOS runner for them, for the main-alert job in .github/workflows/check.yml.
+# Their titles tell the two apart, because only the first asks for a fix. It
+# never closes an issue.
 #
 # RESULTS holds one "<job>=<result>" word per job main-alert needs.
-# - Every result is success: closes both issues with a comment.
+# - Every result is success: does nothing.
 # - Any other result: opens the issue FAILED_TITLE, or comments on the one
 #   already open.
 # - Only test-macos is not success, and each of its shards that did not pass
 #   never got a runner: does nothing, because GitHub often has no macOS runner
-#   free. It leaves an open issue open, since nothing showed that it is fixed.
-#   Once every macOS shard last ran to its end more than MACOS_DAYS ago, passed
-#   or failed, it opens the issue NO_RUNNER_TITLE, or comments on the one
+#   free. Once every macOS shard last ran to its end more than MACOS_DAYS ago,
+#   passed or failed, it opens the issue NO_RUNNER_TITLE, or comments on the one
 #   already open.
-# Only a run of main's current head counts: pushes run side by side, and an
-# older run that finishes later must not close the issue a newer failure
-# opened, or reopen one a newer pass closed.
+# Only a run of main's current head counts: pushes run side by side, and a
+# failure of an older run that finishes later may be fixed on main by now.
+#
+# github-actions[bot] opens at most ISSUES_PER_HOUR issues in an hour and
+# ISSUES_PER_DAY in 24 hours. Every issue it opened counts, whatever its title,
+# closed ones included. At a limit, the script comments on the newest of them
+# instead of opening one, once for each limit and title. check.yml fills both
+# from the repository variables CI_ISSUES_PER_HOUR and CI_ISSUES_PER_DAY, empty
+# when not set.
 #
 # The shards come from the jobs of RUN_URL's run and of main's earlier runs. A
 # read that fails fails the script.
@@ -30,6 +35,18 @@ FAILED_TITLE="Tests fail on main"
 NO_RUNNER_TITLE="No macOS runner for the tests on main"
 MACOS_DAYS=3
 HISTORY=100
+ISSUES_PER_HOUR="${ISSUES_PER_HOUR:-1}"
+ISSUES_PER_DAY="${ISSUES_PER_DAY:-3}"
+
+# check_limit <repository variable> <value>: 0 is refused, because the script
+# would then have no issue to say on that it held one back.
+check_limit() {
+  [[ ! "$2" =~ ^[1-9][0-9]{0,3}$ ]] || return 0
+  echo "::error::The repository variable $1 is \"$2\". Set it to a whole number from 1 to 9999, or delete it to use the default." >&2
+  exit 1
+}
+check_limit CI_ISSUES_PER_HOUR "$ISSUES_PER_HOUR"
+check_limit CI_ISSUES_PER_DAY "$ISSUES_PER_DAY"
 
 # open_issue <title>: prints the number of the bot's open issue with that title.
 # The REST list, unlike search, includes an issue opened a moment ago.
@@ -38,6 +55,25 @@ open_issue() {
   found="$(gh api --paginate "repos/$REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
     --jq ".[] | select(.pull_request == null and .title == \"$1\") | .number")" || return 1
   echo "${found%%$'\n'*}"
+}
+
+# count_recent: counts the issues the bot opened in the last hour and in the last
+# 24 hours, and sets newest to the number of the newest, or 0. GitHub's since
+# compares the last update, so it also lists older issues.
+count_recent() {
+  local now since issues number created
+  in_hour=0 in_day=0 newest=0
+  now="$(date +%s)"
+  # perl, because no flag of date prints a past time on both Linux and macOS.
+  since="$(perl -MPOSIX=strftime -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(shift))' "$((now - 86400))")"
+  issues="$(gh api --paginate "repos/$REPO/issues?state=all&creator=github-actions%5Bbot%5D&since=$since&per_page=100" \
+    --jq '.[] | select(.pull_request == null) | [.number, (.created_at | fromdate)] | @tsv')"
+  while IFS=$'\t' read -r number created; do
+    [[ -n "$number" && $((now - created)) -lt 86400 ]] || continue
+    in_day=$((in_day + 1))
+    if [[ $((now - created)) -lt 3600 ]]; then in_hour=$((in_hour + 1)); fi
+    if [[ "$number" -gt "$newest" ]]; then newest="$number"; fi
+  done <<<"$issues"
 }
 
 # read_macos <run id>: counts the macOS shards of the run: passed, failed,
@@ -87,23 +123,16 @@ for result in $RESULTS; do
   [[ "$result" == test-macos=* ]] || macos_only=no
 done
 
+[[ -n "$unpassed" ]] || exit 0
+
 head="$(gh api "repos/$REPO/commits/main" --jq .sha)"
 if [[ "$head" != "$SHA" ]]; then
   echo "main has moved on from $SHA to $head; its own run reports."
   exit 0
 fi
 
-if [[ -z "$unpassed" ]]; then
-  for title in "$FAILED_TITLE" "$NO_RUNNER_TITLE"; do
-    issue="$(open_issue "$title")"
-    [[ -n "$issue" ]] || continue
-    gh issue close "$issue" --repo "$REPO" --comment "Every test passes at $SHA: $RUN_URL"
-  done
-  exit 0
-fi
-
 title="$FAILED_TITLE"
-hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first."
+hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\` in its description, where N is the number of this issue."
 what="These jobs did not pass on main at $SHA: $unpassed. Run: $RUN_URL."
 if [[ "$macos_only" == yes ]]; then
   read_macos "${RUN_URL##*/}"
@@ -118,15 +147,39 @@ if [[ "$macos_only" == yes ]]; then
     last="None of the newest $HISTORY runs on main ran every macOS shard."
     if [[ -n "$last_url" ]]; then last="Every macOS shard last ran at $ended_at: $last_url."; fi
     title="$NO_RUNNER_TITLE"
-    hint="No test failed in that run. A failure gets an issue of its own, \"$FAILED_TITLE\"."
+    hint="No test failed in that run. A failure gets an issue of its own, \"$FAILED_TITLE\". CI does not close this issue. Close it by hand once the macOS tests have run again."
     what="The macOS tests have not fully run on main for more than $MACOS_DAYS days, because GitHub had no runner for them. $last The run at $SHA had no runner for $idle macOS shard(s) either: $RUN_URL."
   fi
 fi
 
 issue="$(open_issue "$title")"
-if [[ -z "$issue" ]]; then
-  gh issue create --repo "$REPO" --title "$title" \
-    --body "$what $hint This issue closes when every job passes."
-else
+if [[ -n "$issue" ]]; then
   gh issue comment "$issue" --repo "$REPO" --body "Still open. $what"
+  exit 0
 fi
+
+count_recent
+limit=""
+if [[ "$in_hour" -ge "$ISSUES_PER_HOUR" ]]; then
+  limit=CI_ISSUES_PER_HOUR
+  reached="$in_hour issue(s) in the last hour, and the limit is $ISSUES_PER_HOUR"
+fi
+if [[ "$in_day" -ge "$ISSUES_PER_DAY" ]]; then
+  limit=CI_ISSUES_PER_DAY
+  reached="$in_day issue(s) in the last 24 hours, and the limit is $ISSUES_PER_DAY"
+fi
+if [[ -z "$limit" ]]; then
+  gh issue create --repo "$REPO" --title "$title" --body "$what $hint"
+  exit 0
+fi
+
+marker="<!-- main-alert held back: $limit, $title -->"
+comments="$(gh api --paginate "repos/$REPO/issues/$newest/comments?per_page=100" \
+  --jq '.[] | select(.user.login == "github-actions[bot]") | .body')"
+if [[ "$comments" == *"$marker"* ]]; then
+  echo "::notice::$limit holds back the issue \"$title\", as a comment on #$newest already says. $what"
+  exit 0
+fi
+gh issue comment "$newest" --repo "$REPO" --body "CI did not open the issue \"$title\". It has opened $reached (the repository variable \`$limit\`). $what The next run on main that fails after the count is below the limit opens it.
+
+$marker"

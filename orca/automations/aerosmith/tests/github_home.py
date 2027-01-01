@@ -1,5 +1,6 @@
 """A bot home whose ledger holds issues that aerosmith took from GitHub."""
 import os
+import re
 
 from test_aerosmith import HERE, REPO, issue, key
 from test_lost_workers import LostWorker  # puts scripts/ on sys.path
@@ -16,12 +17,17 @@ def github_config(workers=1, **changes):
                  "issues": {"authors": ['"@me"', '"github-actions[bot]"']}}, **changes)
 
 
+def triaged(batch):
+    """The issues that the agent of this batch has to label."""
+    return [e["ticket"]["id"] for e in batch["triage"]]
+
+
 def branch(number, n):
     return f"aerosmith/issue-{number}-{n}"
 
 
 class GitHubHome(LostWorker):
-    """Issue 1 is in the ledger, and a bot opened it. One worker runs at once."""
+    """Issue 1 is in the ledger, and has no label yet. One worker runs at once."""
 
     def setUp(self):
         super(LostWorker, self).setUp()
@@ -40,13 +46,15 @@ class GitHubHome(LostWorker):
     def precheck(self):
         return self.run_script(PRECHECK)
 
-    def take_in(self, number, title="Tests fail on main", by_bot=True):
+    def agent_run(self, labels=None, default="maintenance", targets=None):
+        return super().agent_run(labels, default, targets)
+
+    def take_in(self, number):
         """Puts the issue, open, in the fake GitHub, and in the ledger as a ticket, that ticket's one task, and its goal."""
         ledger, tid = self.ledger(), key(number)
-        work_ledger.add_issue(ledger, tid, issue(number), title, by_bot, LONG_AGO)
+        work_ledger.add_issue(ledger, tid, issue(number), f"Title {number}", LONG_AGO)
         self.save("state", ledger)
-        author = ["Bot", "github-actions"] if by_bot else ["User", "owner"]
-        self.edit_issue(number, state="OPEN", author=author)
+        self.edit_issue(number, state="OPEN", author=["User", "owner"])
 
     def edit_issue(self, number, **changes):
         issues = self.gh.get("issues", {})
@@ -65,6 +73,12 @@ class GitHubHome(LostWorker):
         """The worker pushes the branch and opens a draft PR from it."""
         self.push(name)
         self.edit_pr(url, **dict({"state": "OPEN", "isDraft": True, "headRefName": name, "body": "Part of #1\n"}, **changes))
+
+    def merge(self, url, at="2026-12-10T10:00:00Z"):
+        """Merges the PR, which closes the issues that its description says it closes."""
+        self.edit_pr(url, state="MERGED", mergedAt=at)
+        for number in re.findall(r"^Closes #(\d+)$", self.gh["prs"][url]["body"], re.M):
+            self.edit_issue(number, state="CLOSED")
 
     def bundle(self, bid=f"{ONE}-b1"):
         return self.ledger()["bundles"][bid]

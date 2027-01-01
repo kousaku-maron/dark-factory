@@ -111,8 +111,7 @@ def repair_work(cfg, ledger):
         elif bid in startable:
             put(state=READY, since=b["queued_at"], startable=1, **at)
         else:
-            put(state=BLOCKED, since=b["queued_at"], **at,
-                reason="a running worker has its pull request, or one for another issue with its title is not done")
+            put(state=BLOCKED, since=b["queued_at"], reason="a running worker has its pull request", **at)
     for plan in routing.route_plans(cfg, ledger):
         if plan["to"] not in NEEDS_WORKER and plan["to"] not in WAITS_FOR_OWNER:
             continue

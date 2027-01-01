@@ -5,8 +5,8 @@ import os
 import unittest
 from unittest import mock
 
-from github_home import ONE, PRECHECK, GitHubHome, branch
-from test_aerosmith import AUTOMATION, key, pr
+from github_home import ONE, PRECHECK, GitHubHome, branch, triaged
+from test_aerosmith import AUTOMATION, pr
 from test_lost_workers import EXITED
 from test_state_writer import races, state_command
 
@@ -24,10 +24,10 @@ class WhereItDied(GitHubHome):
         self.assertEqual((self.ledger(), self.read("pending")), (before, None))
         self.write_gh({"branches": ["main"]})
         self.assertEqual(self.precheck().returncode, 0)
-        self.assertEqual(self.read("pending")["route"], [ONE])
+        self.assertEqual(triaged(self.read("pending")), [ONE])
 
     def test_while_the_precheck_writes(self):
-        for file, saved in (("state.json", "unlabeled"), ("pending.json", "open")):
+        for file in ("state.json", "pending.json"):
             with self.subTest(file):
                 marks = os.path.join(self.home, "marks")
                 os.mkdir(marks)
@@ -35,8 +35,8 @@ class WhereItDied(GitHubHome):
                 self.assertTrue(races.until(self, process, os.path.join(marks, "paused")))
                 process.kill()
                 process.communicate()
-                self.assertEqual((self.tasks(), self.read("pending")), ({ONE: saved}, None))
-                self.assertEqual(self.tick()["route"], [ONE])
+                self.assertEqual((self.tasks(), self.read("pending")), ({ONE: "unlabeled"}, None))
+                self.assertEqual(triaged(self.tick()), [ONE])
                 self.assertEqual(self.begin("w1")["run"], 1)
             self.setUp()
 
@@ -45,7 +45,7 @@ class WhereItDied(GitHubHome):
         self.ok("claim")
         self.assertIn("busy", self.precheck().stdout)
         self.age("processing")
-        self.assertEqual(self.tick()["route"], [ONE])
+        self.assertEqual(triaged(self.tick()), [ONE])
         self.assertEqual(self.begin("w1")["bundle"], BUNDLE)
 
     def test_before_the_worker_was_recorded(self):
@@ -71,23 +71,34 @@ class WhereItDied(GitHubHome):
 
     def test_between_the_pr_and_the_report(self):
         self.work()
-        self.open_pr(pr(5), FIRST)
+        self.open_pr(pr(5), FIRST, body="Closes #1\n")
         self.lose("w1")
         again = self.begin("w2")
         self.assertEqual((again["bundle"], again["branch"], again["branch_pushed"], again["pr"]),
                          (BUNDLE, FIRST, True, {"url": pr(5), "state": "draft"}))
         self.assertEqual(self.done(BUNDLE, pr=pr(5), handled=[ONE]).returncode, 0)
-        self.set_pr(pr(5), state="MERGED")
+        self.merge(pr(5))
         self.assertIsNone(self.half_an_hour())
         self.assertEqual((self.tasks(), list(self.ledger()["bundles"])), ({ONE: "merged"}, [BUNDLE]))
 
 
-class ThePrOfALostWorker(GitHubHome):
+class LostPr(GitHubHome):
+    def end(self, state):
+        """PR 5, which says that it closes the issue, merges or closes."""
+        if state == "MERGED":
+            self.merge(pr(5))
+            self.edit("tickets", ONE, active=False)
+        else:
+            self.edit_pr(pr(5), state=state)
+
+
+class ThePrOfALostWorker(LostPr):
     def test_one_that_merged_or_closed_already_gets_no_second_worker(self):
-        for state, task, events in (("MERGED", "merged", []), ("CLOSED", "stopped", ["pr_closed"])):
+        for state, task, events in (("MERGED", "closed", []), ("CLOSED", "stopped", ["pr_closed"])):
             with self.subTest(state):
                 self.work()
-                self.open_pr(pr(5), FIRST, state=state)
+                self.open_pr(pr(5), FIRST, body="Closes #1\n")
+                self.end(state)
                 batch = self.lose("w1")
                 self.assertEqual([e["kind"] for e in (batch or {"events": []})["events"]], events)
                 self.assertEqual((self.tasks(), self.bundle()["state"], self.bundle()["pr"]["url"]),
@@ -134,23 +145,23 @@ class ThePrOfALostWorker(GitHubHome):
         self.assertEqual(self.ledger(), before)
 
 
-class APrTakenUpWhileOpen(GitHubHome):
+class APrTakenUpWhileOpen(LostPr):
     """The first worker opened PR 5 and died without a report. PR 5 merges or closes later."""
 
     def setUp(self):
         super().setUp()
         self.work()
-        self.open_pr(pr(5), FIRST)
+        self.open_pr(pr(5), FIRST, body="Closes #1\n")
         self.half_an_hour()
         self.orca(w1=EXITED)
         self.half_an_hour()
         self.minutes_pass(30)
 
     def over(self, state):
-        self.edit_pr(pr(5), state=state)
+        self.end(state)
         batch = self.tick()
         self.assertEqual((self.tasks(), list(self.ledger()["bundles"]), self.bundle()["state"]),
-                         ({ONE: {"MERGED": "merged", "CLOSED": "stopped"}[state]}, [BUNDLE], state.lower()))
+                         ({ONE: {"MERGED": "closed", "CLOSED": "stopped"}[state]}, [BUNDLE], state.lower()))
         self.assertEqual([e["kind"] for e in (batch or {"events": []})["events"]], ["pr_closed"] * (state == "CLOSED"))
 
     def test_before_the_agent_routes(self):
@@ -171,28 +182,36 @@ class APrTakenUpWhileOpen(GitHubHome):
             self.setUp()
 
     def test_while_the_second_worker_has_it_and_dies(self):
-        for state in ("MERGED", "CLOSED"):
-            with self.subTest(state):
-                self.tick()
-                self.begin("w2", EXITED)
-                self.half_an_hour()
-                self.minutes_pass(30)
-                self.over(state)
-            self.setUp()
+        self.tick()
+        self.begin("w2", EXITED)
+        self.half_an_hour()
+        self.minutes_pass(30)
+        self.over("CLOSED")
+
+    def test_the_owner_is_asked_when_it_merges_under_a_second_worker_that_dies(self):
+        self.tick()
+        self.begin("w2", EXITED)
+        self.half_an_hour()
+        self.minutes_pass(30)
+        self.end("MERGED")
+        [stop] = self.tick()["idle"]
+        self.assertIn("2 workers did not finish it", stop["why"])
+        self.assertEqual((stop["pr"], self.tasks(), self.bundle()["state"]), (pr(5), {ONE: "stopped"}, "merged"))
 
     def test_a_part_that_the_second_worker_reported_goes_on_in_a_new_pr(self):
         self.tick()
         self.begin("w2")
+        self.edit_pr(pr(5), body="Part of #1\n")
         self.assertEqual(self.done(BUNDLE, pr=pr(5), handled=[]).returncode, 0)
         self.edit("tasks", ONE, state="open", attempts=1)
-        self.edit_pr(pr(5), state="MERGED")
+        self.merge(pr(5))
         self.tick()
         self.assertEqual(self.begin("w3")["branch"], SECOND)
 
-    def test_a_persons_issue_that_the_merge_left_open_goes_on_in_a_new_pr(self):
-        self.edit("tasks", ONE, opened_by_bot=False)
+    def test_an_issue_that_the_merge_left_open_goes_on_in_a_new_pr(self):
         self.tick()
-        self.edit_pr(pr(5), state="MERGED")
+        self.edit_pr(pr(5), body="Part of #1\n")
+        self.merge(pr(5))
         self.tick()
         self.assertEqual(self.begin("w2")["branch"], SECOND)
 
@@ -315,23 +334,20 @@ class TheStart(GitHubHome):
 class ItsGoal(GitHubHome):
     """An issue from GitHub is its own goal, whatever its label."""
 
-    def setUp(self):
-        super().setUp()
-        self.take_in(2, "The button does nothing", by_bot=False)
-        self.edit("tickets", ONE, active=False)
-
     def test_it_takes_no_other(self):
-        r = self.run_script("state.py", "target", key(2), "5", "--source", "inferred", "--evidence", "x")
+        r = self.run_script("state.py", "target", ONE, "5", "--source", "inferred", "--evidence", "x")
         self.assertEqual(r.returncode, 1)
         self.assertIn("it takes no goal", r.stderr)
 
     def test_a_worker_cannot_send_it_back_for_one(self):
-        self.assertEqual([t["needs"] for e in self.tick()["triage"] for t in e["tasks"]], [["label"]])
+        self.precheck()
+        batch, _ = self.agent_run(default="bug")
+        self.assertEqual([t["needs"] for e in batch["triage"] for t in e["tasks"]], [["label"]])
         b = self.begin("w1")
-        self.assertEqual((b["tasks"][0]["action"], b["branch"]), ("fix", branch(2, 1)))
-        r = self.done(b["bundle"], pr=None, handled=[], retarget={key(2): "#5 caused it"})
-        self.assertEqual(json.loads(r.stdout)["tasks"], {key(2): "stopped"})
-        self.assertEqual(self.ledger()["tasks"][key(2)]["goal"]["key"], key(2))
+        self.assertEqual((b["tasks"][0]["action"], b["branch"]), ("fix", FIRST))
+        r = self.done(b["bundle"], pr=None, handled=[], retarget={ONE: "#5 caused it"})
+        self.assertEqual(json.loads(r.stdout)["tasks"], {ONE: "stopped"})
+        self.assertEqual(self.ledger()["tasks"][ONE]["goal"]["key"], ONE)
 
 
 class Manual(unittest.TestCase):

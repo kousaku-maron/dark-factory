@@ -25,15 +25,6 @@ When a command is too heavy for this machine, run it the way the repository runs
 
 A failure that only another system or CI shows is normal. Do not take it as fixed. Read the CI log, find the cause there, and fix it. The evidence before the fix is then the part of the CI log that shows the failure, with the URL of the run. Run what you can of the same command here, and record it. Say in the PR that the failure did not show here, on which system it does, and that only the run of CI on the default branch after the merge confirms the fix. When your fix covers the whole failure, list the task in `handled`, although that run is still to come.
 
-## When a bot opened the issue
-
-A task with `opened_by_bot` in the spec is an issue that a bot, such as CI, opened. The same bot closes it once it sees the fix on the default branch, and when the fix does not hold, the issue has to be open still. So the PR must not close it:
-
-- Give the issue a `Part of #N` line of its own in the description, and no `Closes` line, also when the PR fixes all of it.
-- Put no closing keyword (`Closes`, `Fixes`, `Resolves`, or a form of one) before its number in the description, the title, or a commit message, and do not link the issue to the PR. A merge closes the issue for any of them.
-- List the task in `handled` when the PR fixes all of it, as for any other issue.
-- Do not close the issue yourself, and do not comment on it.
-
 ## When there is nothing to fix
 
 Open no PR when the repository holds nothing to fix, such as when CI had no machine free, or when the cause is already fixed on the default branch. Do the same when you may not run the command and cannot find the cause without it. Then `pr` is null, and `reason` says what you found, with the URL or the commit that shows it. Do not list the task in `left`, because you worked on it.

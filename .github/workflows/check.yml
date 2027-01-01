@@ -168,9 +168,12 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write # to open, comment on, and close the alert issue
+      issues: write # to open and comment on the alert issues
       actions: read # to read which macOS shards got a runner, in this run and earlier ones
-    # Runs one at a time, so two failing runs cannot both open an issue.
+    # Runs one at a time, because the script counts the issues CI opened before it
+    # opens another: two runs at once could open the same issue twice, or more
+    # issues than the limits allow. So the group is the same for every run, and
+    # none is canceled between its count and its issue.
     concurrency:
       group: main-alert
       cancel-in-progress: false
@@ -185,4 +188,6 @@ jobs:
           RESULTS: select=${{ needs.select.result }} test-ubuntu=${{ needs.test-ubuntu.result }} test-macos=${{ needs.test-macos.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SHA: ${{ github.sha }}
+          ISSUES_PER_HOUR: ${{ vars.CI_ISSUES_PER_HOUR }}
+          ISSUES_PER_DAY: ${{ vars.CI_ISSUES_PER_DAY }}
         run: .github/scripts/main-alert.sh

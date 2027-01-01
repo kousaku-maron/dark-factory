@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tests .github/scripts/main-alert.sh against a fake gh that keeps the open
-# issues: a failed or unfinished test job on main, on Linux or macOS, opens one
-# issue that names it, a failure while it is open comments on it instead of
-# opening another, and a pass closes it. macOS shards that only got no runner
-# open an issue with another title once every shard last ran more than 3 days
-# ago, and close neither. Also checks that check.yml runs the alert on main only,
-# with the result of every test job main runs.
+# Tests .github/scripts/main-alert.sh against a fake gh that keeps issues, their
+# creation times, and their comments: a failed or unfinished test job on main, on
+# Linux or macOS, opens one issue that names it, a failure while it is open
+# comments on it instead of opening another, and a pass does nothing. macOS
+# shards that only got no runner open an issue with another title once every
+# shard last ran more than 3 days ago. At the limit of issues per hour or per 24
+# hours, the alert comments on the bot's newest issue, once, instead of opening
+# one. Also checks that check.yml runs the alert on main only, one at a time,
+# with the result of every test job main runs and the limits.
 #
 #   ./dev/test-main-alert.sh
 
@@ -16,55 +18,74 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
 ALERT="$ROOT/.github/scripts/main-alert.sh"
 SANDBOX="$(mktemp -d)"
-trap 'rm -rf "$SANDBOX"' EXIT
+trap 'rm -rf "${SANDBOX:?}"' EXIT
 export HOME="$SANDBOX/home"
 mkdir -p "$HOME" "$SANDBOX/bin"
 export PATH="$SANDBOX/bin:$PATH" REPO=o/r RUN_URL=https://example.invalid/run/1 SHA=abc123
+unset ISSUES_PER_HOUR ISSUES_PER_DAY
 FAILURES=0
 
-# The fake gh keeps FAKE/open, one "<number> <title>" line per open issue the
-# bot opened, FAKE/next, the next issue number, and FAKE/head, main's head.
-# FAKE/api-down makes the issue list fail. It answers the issue list
-# as gh does after --jq (the numbers whose title matches), appends every write to
-# FAKE/calls, and puts the last text written in FAKE/text. FAKE/jobs-<run id>
-# holds one "<conclusion> <runner id> <end in epoch seconds> <end>" line per
+# The fake gh keeps the bot's issues in FAKE/issues, one
+# "<number> <open|closed> <created> <updated> <issue|pull> <title>" line each,
+# with tabs between and the times in epoch seconds, and each comment in
+# FAKE/comments/<number>-<count>-<bot|person>. FAKE/next is the next issue number
+# and FAKE/head is main's head. It answers as gh does after --jq, and leaves out
+# only what the request or its filter leaves out. It appends every call to
+# FAKE/asked and every write to FAKE/calls, and puts the last text written in
+# FAKE/text. A read whose path has the text in FAKE/down fails. FAKE/jobs-<run
+# id> holds one "<conclusion> <runner id> <end in epoch seconds> <end>" line per
 # macOS shard of that run, and FAKE/runs one "<run id> <url>" line per run on
-# main, the newest first. A read of a file that is missing fails.
+# main, the newest first. A read of a file that is missing fails, and so does
+# any other call, such as gh issue close.
 FAKE="$SANDBOX/fake"
 export FAKE
 cat > "$SANDBOX/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
-case "$1 $2" in
-  "api repos/o/r/commits/main") cat "$FAKE/head" ;;
-  "api repos/o/r/actions/runs/"*"/jobs?per_page=100")
+echo "$*" >> "$FAKE/asked"
+fail() { echo "fake gh: $*" >&2; exit 1; }
+if [[ "$1" == api && -f "$FAKE/down" && "$2 $3" == *"$(cat "$FAKE/down")"* ]]; then fail "HTTP 502"; fi
+bot="creator=github-actions%5Bbot%5D"
+case "$1 $2 $3" in
+  "api repos/o/r/commits/main --jq") cat "$FAKE/head" ;;
+  "api repos/o/r/actions/runs/"*"/jobs?per_page=100 --jq")
     id="${2#repos/o/r/actions/runs/}"
     tr ' ' '\t' < "$FAKE/jobs-${id%%/*}" ;;
-  "api repos/o/r/actions/workflows/check.yml/runs?branch=main&per_page=100") tr ' ' '\t' < "$FAKE/runs" ;;
-  "api --paginate")
-    [[ ! -f "$FAKE/api-down" ]] || { echo "fake gh: HTTP 502" >&2; exit 1; }
-    [[ "$3" == "repos/o/r/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" ]] || { echo "fake gh: unexpected $3" >&2; exit 1; }
+  "api repos/o/r/actions/workflows/check.yml/runs?branch=main&per_page=100 --jq") tr ' ' '\t' < "$FAKE/runs" ;;
+  "api --paginate repos/o/r/issues?state=open&$bot&per_page=100")
     title="$(sed -n 's/.*\.title == "\([^"]*\)".*/\1/p' <<<"$5")"
-    while read -r n t; do [[ "$t" != "$title" ]] || echo "$n"; done < "$FAKE/open"
-    ;;
-  "issue create")
-    n="$(cat "$FAKE/next")"
-    echo "$((n + 1))" > "$FAKE/next"
-    [[ "$5" == --title ]] || { echo "fake gh: no --title" >&2; exit 1; }
-    echo "$n $6" >> "$FAKE/open"
-    echo "create $n" >> "$FAKE/calls"
-    echo "$8" > "$FAKE/text"
-    ;;
-  "issue comment")
+    awk -F'\t' -v title="$title" '$2 == "open" && $6 == title { print $1 }' "$FAKE/issues" ;;
+  "api --paginate repos/o/r/issues?state=all&$bot&since="*"&per_page=100")
+    [[ "$5" == *"[.number, (.created_at | fromdate)] | @tsv" ]] || fail "unexpected filter $5"
+    since="${3#*&since=}"
+    since="${since%%&*}"
+    while IFS=$'\t' read -r number _ created updated kind _; do
+      [[ "$kind" == issue || "$5" != *"select(.pull_request == null)"* ]] || continue
+      updated="$(perl -MPOSIX=strftime -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(shift))' "$updated")"
+      [[ "$updated" < "$since" ]] || printf '%s\t%s\n' "$number" "$created"
+    done < "$FAKE/issues" ;;
+  "api --paginate repos/o/r/issues/"*"/comments?per_page=100")
+    [[ "$5" == *"| .body" ]] || fail "unexpected filter $5"
+    number="${3#repos/o/r/issues/}"
+    for comment in "$FAKE/comments/${number%%/*}"-*; do
+      [[ -f "$comment" ]] || continue
+      [[ "$comment" == *-bot || "$5" != *'select(.user.login == "github-actions[bot]")'* ]] || continue
+      cat "$comment"
+    done ;;
+  "issue create --repo")
+    [[ $# -eq 8 && "$4 $5 $7" == "o/r --title --body" ]] || fail "unexpected $*"
+    number="$(cat "$FAKE/next")"
+    echo "$((number + 1))" > "$FAKE/next"
+    printf '%s\topen\t%s\t%s\tissue\t%s\n' "$number" "$(date +%s)" "$(date +%s)" "$6" >> "$FAKE/issues"
+    echo "create $number" >> "$FAKE/calls"
+    echo "$8" > "$FAKE/text" ;;
+  "issue comment "*)
+    [[ $# -eq 7 && "$4 $5 $6" == "--repo o/r --body" ]] || fail "unexpected $*"
+    grep "^$3"$'\t' "$FAKE/issues" > /dev/null || fail "no issue $3"
     echo "comment $3" >> "$FAKE/calls"
     echo "$7" > "$FAKE/text"
-    ;;
-  "issue close")
-    grep -v "^$3 " "$FAKE/open" > "$FAKE/open.new" || true
-    mv "$FAKE/open.new" "$FAKE/open"
-    echo "close $3" >> "$FAKE/calls"
-    ;;
-  *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
+    echo "$7" > "$FAKE/comments/$3-$(grep -c . "$FAKE/calls")-bot" ;;
+  *) fail "unexpected $*" ;;
 esac
 GH
 chmod +x "$SANDBOX/bin/gh"
@@ -85,6 +106,7 @@ LINUX="$(results success failure success)"
 MACOS="$(results success success failure)"
 
 DAY=86400
+HOUR_AGO=3700
 NOW="$(date +%s)"
 # shard <conclusion> <runner id> [<seconds ago it ended>]
 shard() { echo "$1 $2 $((NOW - ${3:-0})) ended-${3:-0}-ago"; }
@@ -110,35 +132,71 @@ history() {
   [[ -n "${LAST:-}" ]] || shard cancelled 11 60 > "$FAKE/jobs-5"
 }
 
-# run <RESULTS>...: runs the alert once per RESULTS from no open issue, and
-# prints the writes it made, then the issues left open. SHARDS replaces the
-# macOS shards of every one of them.
-run() {
-  rm -rf "$FAKE"
-  mkdir -p "$FAKE"
-  : > "$FAKE/open"
+# fresh: a GitHub whose bot opened one issue, with another title and 2 days ago.
+fresh() {
+  rm -rf "${SANDBOX:?}/fake"
+  mkdir -p "$FAKE/comments"
+  : > "$FAKE/issues"
   : > "$FAKE/calls"
+  : > "$FAKE/asked"
   echo 7 > "$FAKE/next"
   echo "$SHA" > "$FAKE/head"
-  # Another issue of the bot with another title stays out of it.
-  echo "3 Something else" >> "$FAKE/open"
-  local r
+  add 3 open $((2 * DAY)) issue Something else
   history
-  for r in "$@"; do
-    printf '%s\n' "${SHARDS:-$(shards "$r")}" > "$FAKE/jobs-1"
-    RESULTS="$r" "$ALERT" > /dev/null
+}
+
+# What happens on GitHub between two runs.
+# add <number> <open|closed> <seconds ago> <issue|pull> <title>: the bot opened it.
+add() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$((NOW - $3))" "$((NOW - $3))" "$4" "${*:5}" >> "$FAKE/issues"; }
+# set_field <number> <field> <value>
+set_field() {
+  awk -F'\t' -v OFS='\t' -v n="$1" -v f="$2" -v v="$3" '$1 == n { $f = v } { print }' "$FAKE/issues" > "$FAKE/issues.new"
+  mv "$FAKE/issues.new" "$FAKE/issues"
+}
+close() { set_field "$1" 2 closed; }
+# age <number> <seconds>: the issue was created that long ago. Its last update
+# stays a moment ago.
+age() { set_field "$1" 3 "$((NOW - $2))"; }
+# set_head <sha>: main moved on to that commit.
+set_head() { echo "$1" > "$FAKE/head"; }
+# by_person <number>: a person, not the bot, wrote the comments on the issue.
+by_person() {
+  local comment
+  for comment in "$FAKE/comments/$1"-*-bot; do mv "$comment" "${comment%-bot}-person"; done
+}
+
+# run <step>...: starts from fresh. Runs the alert for each step that is a
+# RESULTS, and any other step as one of the commands above. Prints the writes the
+# alert made, and "exit <code>" for a run that failed, then the issues left open.
+# SHARDS replaces the macOS shards of every run.
+run() {
+  fresh
+  local step words
+  for step in "$@"; do
+    if [[ "$step" != select=* ]]; then
+      read -ra words <<<"$step"
+      "${words[@]}"
+      continue
+    fi
+    printf '%s\n' "${SHARDS:-$(shards "$step")}" > "$FAKE/jobs-1"
+    RESULTS="$step" "$ALERT" > "$FAKE/out" || echo "exit $?" >> "$FAKE/calls"
   done
+  result
+}
+result() {
   tr '\n' ';' < "$FAKE/calls"
-  echo "| open: $(grep -v '^3 ' "$FAKE/open" | cut -d' ' -f1 | tr '\n' ' ')"
+  echo "| open: $(awk -F'\t' '$2 == "open" && $1 != 3 { printf "%s ", $1 }' "$FAKE/issues")"
 }
 # titles: the issues the last run left open, by title.
-titles() { grep -v '^3 ' "$FAKE/open" | cut -d' ' -f2- | tr '\n' ';'; }
+titles() { awk -F'\t' '$2 == "open" && $1 != 3 { printf "%s;", $6 }' "$FAKE/issues"; }
 text_has() { if grep -qF -- "$1" "$FAKE/text"; then echo yes; else echo no; fi; }
 
 check "a Linux failure opens an issue" "create 7;| open: 7 " "$(run "$LINUX")"
 check "its title says that the tests fail" "Tests fail on main;" "$(titles)"
 check "the issue names the failed job, and only that one" yes "$(text_has "abc123: test-ubuntu (failure). Run: ")"
 check "the issue links the run" yes "$(text_has "$RUN_URL")"
+check "the issue says that CI does not close it, and how the fix does" yes \
+  "$(text_has "CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\`")"
 check "a macOS failure opens an issue" "create 7;| open: 7 " "$(run "$MACOS")"
 check "a failure on both opens one issue" "create 7;| open: 7 " "$(run "$(results success failure failure)")"
 check "the issue names both" yes "$(text_has "abc123: test-ubuntu (failure), test-macos (failure). Run: ")"
@@ -162,7 +220,6 @@ check "nor when GitHub reports the job as cancelled" "| open: " "$(SHARDS="$NONE
 LAST=$((3 * DAY - 600))
 check "nor just under 3 days after every shard last ran" "| open: " "$(run "$NO_RUNNER")"
 check "a run with no runner leaves an open issue open and silent" "create 7;| open: 7 " "$(run "$LINUX" "$NO_RUNNER")"
-check "the next full pass closes it" "create 7;close 7;| open: " "$(run "$LINUX" "$NO_RUNNER" "$PASS")"
 check "a Linux failure with no macOS runner opens an issue" "create 7;| open: 7 " "$(run "$(results success failure abandoned)")"
 check "the issue names both" yes "$(text_has "test-ubuntu (failure), test-macos (abandoned)")"
 check "a macOS shard that failed beside one with no runner opens an issue" "create 7;| open: 7 " \
@@ -171,57 +228,116 @@ check "a macOS shard cut off beside one with no runner opens an issue" "create 7
   "$(SHARDS="$(shard cancelled 11; shard cancelled 0)" run "$NO_RUNNER")"
 LAST=$((3 * DAY + 600))
 check "more than 3 days after every shard last ran, it opens one issue" "create 7;comment 7;| open: 7 " "$(run "$NO_RUNNER" "$NO_RUNNER")"
+check "a comment on an open issue does not say that CI held one back" no "$(text_has "CI did not open")"
+run "$NO_RUNNER" > /dev/null
+check "the issue says to close it by hand" yes \
+  "$(text_has "CI does not close this issue. Close it by hand once the macOS tests have run again.")"
 check "its title says that there is no runner, not that the tests fail" "No macOS runner for the tests on main;" "$(titles)"
 check "the text says when they last ran and links that run" yes \
   "$(text_has "Every macOS shard last ran at ended-$LAST-ago: https://example.invalid/run/5.")"
 check "the text counts the shards of this run with no runner" yes "$(text_has "had no runner for 1 macOS shard(s) either: $RUN_URL.")"
-check "a pass closes it" "create 7;close 7;| open: " "$(run "$NO_RUNNER" "$PASS")"
 for r in "$LINUX" "$(results success failure abandoned)" "$MACOS"; do
-  check "a failure while it is open opens an issue of its own ($r)" "create 7;create 8;| open: 7 8 " "$(run "$NO_RUNNER" "$r")"
+  check "a failure while it is open opens an issue of its own ($r)" "create 7;create 8;| open: 7 8 " "$(run "$NO_RUNNER" "age 7 $HOUR_AGO" "$r")"
   check "which has the title of a failure" "No macOS runner for the tests on main;Tests fail on main;" "$(titles)"
 done
 check "no runner while a failure is open opens one beside it" "create 7;create 8;comment 8;| open: 7 8 " \
-  "$(run "$LINUX" "$NO_RUNNER" "$NO_RUNNER")"
-check "a pass closes both" "create 7;create 8;close 7;close 8;| open: " "$(run "$LINUX" "$NO_RUNNER" "$PASS")"
+  "$(run "$LINUX" "age 7 $HOUR_AGO" "$NO_RUNNER" "$NO_RUNNER")"
 LAST=""
 check "with no run that ran every shard, it opens an issue" "create 7;| open: 7 " "$(run "$NO_RUNNER")"
 check "the issue says that it found none" yes "$(text_has "None of the newest 100 runs on main ran every macOS shard.")"
 check "a macOS job that is skipped opens an issue" "create 7;| open: 7 " "$(run "$(results success success skipped)")"
 
-check "a pass closes the open issue" "create 7;close 7;| open: " "$(run "$LINUX" "$PASS")"
-check "a failure after the pass opens a new issue" "create 7;close 7;create 8;| open: 8 " "$(run "$LINUX" "$PASS" "$MACOS")"
+LAST=$((3 * DAY + 600))
+check "a pass leaves the open issues alone" "create 7;create 8;| open: 7 8 " \
+  "$(run "$LINUX" "age 7 $HOUR_AGO" "$NO_RUNNER" "$PASS")"
 check "a pass with no open issue does nothing" "| open: " "$(run "$PASS")"
-check "the other issue of the bot is left alone" "3 Something else" "$(grep '^3 ' "$FAKE/open")"
+check "a pass asks GitHub nothing" "" "$(cat "$FAKE/asked")"
+
+# The limits: 1 issue an hour and 3 in 24 hours, unless the variables are set.
+HOUR_TEXT="CI did not open the issue \"Tests fail on main\". It has opened 1 issue(s) in the last hour, and the limit is 1 (the repository variable \`CI_ISSUES_PER_HOUR\`)."
+check "a second failure within the hour, after the issue was closed, opens none and says so on that issue" \
+  "create 7;comment 7;| open: " "$(run "$LINUX" "close 7" "$LINUX")"
+check "the comment names the issue held back, the limit, and the variable" yes "$(text_has "$HOUR_TEXT")"
+check "the comment has the failure and its run" yes \
+  "$(text_has "These jobs did not pass on main at abc123: test-ubuntu (failure). Run: $RUN_URL.")"
+check "the comment says when the issue opens" yes \
+  "$(text_has "The next run on main that fails after the count is below the limit opens it.")"
+check "a third failure does not repeat the comment" "create 7;comment 7;| open: " \
+  "$(run "$LINUX" "close 7" "$LINUX" "$LINUX")"
+check "but the log says it" yes "$(grep -q '^::notice::CI_ISSUES_PER_HOUR holds back the issue "Tests fail on main"' "$FAKE/out" && echo yes || echo no)"
+check "a person's comment with the same text does not silence it" "create 7;comment 7;comment 7;| open: " \
+  "$(run "$LINUX" "close 7" "$LINUX" "by_person 7" "$LINUX")"
+check "an hour later the failure opens an issue" "create 7;comment 7;create 8;| open: 8 " \
+  "$(run "$LINUX" "close 7" "$LINUX" "age 7 $HOUR_AGO" "$LINUX")"
+check "an issue with another title counts, and gets the comment" "comment 4;| open: 4 " \
+  "$(run "add 4 open 3000 issue Another title" "$LINUX")"
+check "an open issue about the runner holds back the one about a failure" "create 7;comment 7;| open: 7 " \
+  "$(run "$NO_RUNNER" "$LINUX")"
+check "each title held back gets a comment of its own" "comment 4;comment 4;| open: " \
+  "$(run "add 4 closed 3000 issue Another title" "$LINUX" "$NO_RUNNER" "$LINUX" "$NO_RUNNER")"
+check "a pull request of the bot does not count" "create 7;| open: 7 " \
+  "$(run "add 4 closed 3000 pull Another title" "$LINUX")"
+
+TWO="add 4 closed 80000 issue A;add 5 closed $HOUR_AGO issue B"
+DAY_TEXT="It has opened 3 issue(s) in the last 24 hours, and the limit is 3 (the repository variable \`CI_ISSUES_PER_DAY\`)."
+check "a third issue in 24 hours opens" "create 7;| open: 7 " "$(run "${TWO%;*}" "${TWO#*;}" "$LINUX")"
+check "a fourth does not, and the newest issue says so once" "comment 6;| open: " \
+  "$(run "${TWO%;*}" "add 6 closed $HOUR_AGO issue C" "${TWO#*;}" "$LINUX" "$LINUX")"
+check "the comment names the limit for 24 hours" yes "$(text_has "$DAY_TEXT")"
+check "an issue opened more than 24 hours ago does not count, though updated since" "create 7;| open: 7 " \
+  "$(run "${TWO%;*}" "${TWO#*;}" "add 6 closed 60 issue C" "age 6 $((DAY + 100))" "$LINUX")"
+check "with both limits reached, one comment" "comment 6;| open: " \
+  "$(run "${TWO%;*}" "${TWO#*;}" "add 6 closed 60 issue C" "$LINUX")"
+check "which names the limit for 24 hours" yes "$(text_has "$DAY_TEXT")"
+check "and not the one for an hour" no "$(text_has CI_ISSUES_PER_HOUR)"
+check "reaching the second limit later gets a comment of its own" "comment 6;comment 6;| open: " \
+  "$(run "${TWO%;*}" "add 6 closed 60 issue C" "$LINUX" "${TWO#*;}" "$LINUX")"
+
+check "a higher limit per hour lets a second issue open" "create 7;create 8;comment 8;| open: " \
+  "$(ISSUES_PER_HOUR=2 run "$LINUX" "close 7" "$LINUX" "close 8" "$LINUX")"
+check "a lower limit per day holds on its own" "create 7;comment 7;| open: " \
+  "$(ISSUES_PER_HOUR=9999 ISSUES_PER_DAY=1 run "$LINUX" "age 7 $HOUR_AGO" "close 7" "$LINUX")"
+check "a higher limit per day leaves the one per hour" "comment 6;| open: " \
+  "$(ISSUES_PER_DAY=9999 run "${TWO%;*}" "${TWO#*;}" "add 6 closed 60 issue C" "$LINUX")"
+check "an empty limit, as check.yml passes one that is not set, is the default" \
+  "create 7;comment 7;create 8;comment 8;create 9;comment 9;| open: " \
+  "$(ISSUES_PER_HOUR="" ISSUES_PER_DAY="" run "$LINUX" "close 7" "$LINUX" "age 7 $HOUR_AGO" "$LINUX" \
+    "close 8" "$LINUX" "age 8 $HOUR_AGO" "$LINUX" "close 9" "age 9 $HOUR_AGO" "$LINUX")"
+check "an open issue gets its comments whatever the limits" "create 7;comment 7;| open: 7 " \
+  "$(ISSUES_PER_DAY=1 run "$LINUX" "$LINUX")"
+
+# A limit that is not a whole number from 1 to 9999 fails every run, before it
+# asks GitHub anything.
+for name in ISSUES_PER_HOUR ISSUES_PER_DAY; do
+  for value in many 0 -1 1.5 " " "1 2" 10000; do
+    for r in "$PASS" "$LINUX"; do
+      fresh
+      rc=0; env "$name=$value" RESULTS="$r" "$ALERT" > /dev/null 2> "$FAKE/err" || rc=$?
+      check "$name=\"$value\" fails the alert (${r#* })" "1 1 " \
+        "$rc $(grep -cF "The repository variable CI_$name is \"$value\"." "$FAKE/err") $(cat "$FAKE/asked")"
+    done
+  done
+done
 
 # A run of a commit main has moved on from changes nothing: a newer run
 # reports for main.
-superseded() {
-  rm -rf "$FAKE"
-  mkdir -p "$FAKE"
-  echo "7 Tests fail on main" > "$FAKE/open"
-  : > "$FAKE/calls"
-  echo 8 > "$FAKE/next"
-  echo def456 > "$FAKE/head"
-  RESULTS="$1" "$ALERT" > /dev/null
-  tr '\n' ';' < "$FAKE/calls"
-  echo "| open: $(cut -d' ' -f1 "$FAKE/open" | tr '\n' ' ')"
-}
-check "an older run's pass leaves the issue a newer failure opened" "| open: 7 " "$(superseded "$PASS")"
-check "an older run's failure adds nothing" "| open: 7 " "$(superseded "$LINUX")"
+check "an older run's failure adds nothing to an open issue" "create 7;| open: 7 " \
+  "$(run "$LINUX" "set_head def456" "$LINUX")"
+check "and opens none" "| open: " "$(run "set_head def456" "$LINUX")"
 
-# A failed issue lookup fails the job instead of opening a second issue or
-# leaving the issue open with a green job.
-for r in "$LINUX" "$PASS"; do
-  rm -rf "$FAKE"; mkdir -p "$FAKE"; : > "$FAKE/open"; : > "$FAKE/calls"; echo 7 > "$FAKE/next"; echo "$SHA" > "$FAKE/head"
-  touch "$FAKE/api-down"
-  rc=0; RESULTS="$r" "$ALERT" > /dev/null 2>&1 || rc=$?
-  check "a failed issue lookup fails the alert ($r)" "1 " "$rc $(tr '\n' ';' < "$FAKE/calls")"
+# A failed read of the issues or of the comments fails the job, instead of
+# opening a second issue or one too many.
+for read in "issues?state=open" "issues?state=all" "/comments?"; do
+  fresh
+  add 4 closed 60 issue Another title
+  echo "$read" > "$FAKE/down"
+  rc=0; RESULTS="$LINUX" "$ALERT" > /dev/null 2>&1 || rc=$?
+  check "a failed read of $read fails the alert" "1 | open: " "$rc $(result)"
 done
 
 # A failed read of the shards or of the history fails the job too.
 for gone in jobs-1 runs jobs-6; do
-  rm -rf "$FAKE"; mkdir -p "$FAKE"; : > "$FAKE/open"; : > "$FAKE/calls"; echo 7 > "$FAKE/next"; echo "$SHA" > "$FAKE/head"
-  history
+  fresh
   shards "$NO_RUNNER" > "$FAKE/jobs-1"
   rm "$FAKE/$gone"
   rc=0; RESULTS="$NO_RUNNER" "$ALERT" > /dev/null 2>&1 || rc=$?
@@ -239,6 +355,14 @@ check "the alert waits for every test job main runs" yes "$(has "    needs: [${j
 check "the alert gets the result of each" yes "$(has "          RESULTS:$want")"
 check "the alert runs whatever they did, on main only, so never for a pull request" yes \
   "$(has "    if: always() && github.ref == 'refs/heads/main'")"
+for name in ISSUES_PER_HOUR ISSUES_PER_DAY; do
+  check "the alert gets the repository variable CI_$name" yes "$(has "          $name: \${{ vars.CI_$name }}")"
+done
+# Two alerts at once would both count before either opens an issue. A group with
+# an expression in it could differ between two runs.
+group="$(sed -n 's/^      group: //p' <<<"$job")"
+check "every alert is in one concurrency group" yes "$([[ -n "$group" && "$group" != *"{{"* ]] && echo yes || echo no)"
+check "and none cancels another" yes "$(has "      cancel-in-progress: false")"
 check "the alert runs this script" yes "$(has '        run: .github/scripts/main-alert.sh')"
 prefix="$(sed -n 's/.*startswith("\([^"]*\)").*/\1/p' "$ALERT")"
 check "the alert finds the macOS shards by the name check.yml gives them" yes \
