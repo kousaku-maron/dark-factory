@@ -18,7 +18,15 @@ stop_server() {
   [[ -n "$server" ]] || return 0
   kill -9 "$server" 2>/dev/null || true
   wait "$server" 2>/dev/null || true
+  wait_for "the end of what the server had started" nothing_outlives_server
   server=""
+}
+# A scan goes on without its server, in a process group of its own but in the session of the server, and would write to
+# `calls` while a later check compares files. pkill ends with 1 when it finds no process.
+nothing_outlives_server() {
+  local got=0
+  pkill -9 -s "$server" || got=$?
+  [[ "$got" -eq 1 ]]
 }
 trap 'stop_server; rm -rf "${SANDBOX:?}"' EXIT
 export HOME="$SANDBOX/home" XDG_CACHE_HOME="$SANDBOX/cache" XDG_CONFIG_HOME="$SANDBOX/config" TMPDIR="$SANDBOX/tmp"
@@ -144,7 +152,7 @@ start_server() {
   : >"$CALLS"
   sleep 1
   started="$(date +%s)"
-  "$COMMAND" serve >"$SANDBOX/serve.log" 2>&1 &
+  setsid "$COMMAND" serve >"$SANDBOX/serve.log" 2>&1 &
   server=$!
 }
 wait_for() { # wait_for WHAT COMMAND...
