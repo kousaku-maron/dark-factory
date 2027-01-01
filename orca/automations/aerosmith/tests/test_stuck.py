@@ -122,7 +122,7 @@ class WhatIsStuck(Stuck):
         self.assertEqual(self.done(BUNDLE, pr=None, handled=[], reason="It did not fail here.").returncode, 0)
         said = self.said()
         self.assertEqual(([j["id"] for j in said["jobs"]], said["stuck"]), ([TELL], []))
-        self.ok("ack-idle", ONE)
+        self.ok("ack-idle", ONE, *self.ask_about())
         self.assertEqual((self.stuck(), self.tasks()), ([], {ONE: "stopped"}))
         self.assert_retry_refused()
 
