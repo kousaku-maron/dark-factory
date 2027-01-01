@@ -5,7 +5,7 @@ namespace dark_factory
 
 pub struct CouldNot { pub why: str }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc } {
     let order = Order.parse(std.os.args()) catch {
         BadValue { why } => {
             std.sys.Stdio.eprintln("dark-factory: $why.\n\n$USAGE")
@@ -27,11 +27,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 }
                 line
             }
-            .Setup => setup()?,
-            .Serve => { provide { std.tasks.PoolTasks } { serve()? }; "" }
+            .Check => check()?,
+            .Update(version) => update(version)?,
+            .Version => own_version(),
+            .Serve(supervisor) => { provide { std.tasks.PoolTasks } { return serve(supervisor)? } }
+            .Supervise => return supervise()?,
             .Help => USAGE,
         }
-        std.sys.Stdio.write_out("${text.trim()}\n")?
+        if !text.is_empty() { std.sys.Stdio.write_out("${text.trim()}\n")? }
         0
     } catch {
         CouldNot { why } => failed(why),

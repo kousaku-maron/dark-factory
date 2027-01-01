@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tests dark-factory with stand-ins for gh, systemctl, and loginctl. Without Blood it checks only the style of src/ and
-# what setup.sh says.
+# Tests dark-factory with stand-ins for gh and the stations. Without Blood it checks only the style of src/ and what
+# setup.sh says. test-install.sh tests install.sh, and test-server.sh what keeps the server running and up to date.
 #
 #   ./apps/dark-factory/tests/test-dark-factory.sh
 
@@ -23,7 +23,7 @@ stop_server() {
 trap 'stop_server; rm -rf "${SANDBOX:?}"' EXIT
 export HOME="$SANDBOX/home" XDG_CACHE_HOME="$SANDBOX/cache" XDG_CONFIG_HOME="$SANDBOX/config" TMPDIR="$SANDBOX/tmp"
 mkdir -p "$HOME" "$TMPDIR" "$SANDBOX/bin"
-unset DARK_FACTORY_BLOOD DARK_FACTORY_HOME DARK_FACTORY_SERVICE DARK_FACTORY_GATE
+unset DARK_FACTORY_BLOOD DARK_FACTORY_HOME DARK_FACTORY_RELEASES DARK_FACTORY_GATE
 export DARK_FACTORY_GATE_DIR="$SANDBOX/gate" DARK_FACTORY_GATE_PROC="$SANDBOX/proc"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -66,51 +66,20 @@ if [ -e "$SANDBOX/remove-gone" ]; then mv "$HOME/.dark-factory/factories/gone" "
 case "$*" in *repos/OWNER/gone*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; esac
 echo "OWNER/my-app"
 FAKE
-cat >"$SANDBOX/bin/systemctl" <<'FAKE'
-#!/bin/sh
-echo "systemctl $*" >>"$SANDBOX/calls"
-if [ -e "$SANDBOX/no-manager" ]; then echo "Failed to connect to bus" >&2; exit 1; fi
-FAKE
-cat >"$SANDBOX/bin/loginctl" <<'FAKE'
-#!/bin/sh
-echo "loginctl $*" >>"$SANDBOX/calls"
-if [ "$1" = show-user ]; then if [ -e "$SANDBOX/linger" ]; then echo yes; else echo no; fi; exit 0; fi
-if [ -e "$SANDBOX/linger-refused" ]; then echo "Access denied" >&2; exit 1; fi
-touch "$SANDBOX/linger"
-FAKE
 chmod +x "$SANDBOX/bin/"*
 called() { grep -qxF -- "$1" "$CALLS" || fail "expected the call '$1' in: $(cat "$CALLS")"; }
 not_called() { if grep -qF -- "$1" "$CALLS"; then fail "did not expect '$1' in: $(cat "$CALLS")"; fi; }
 
 HOME_FOLDER="$HOME/.dark-factory"
 COMMAND="$HOME_FOLDER/bin/dark-factory"
-UNIT="$XDG_CONFIG_HOME/systemd/user/dark-factory.service"
-installed() { ls -l "$COMMAND" | cut -c1-10; cksum "$COMMAND" "$UNIT"; ls -A "$HOME_FOLDER/bin" "${UNIT%/*}"; }
 
-: >"$CALLS"
-touch "$SANDBOX/linger-refused"
-exits 1 "$PACKAGE/setup.sh"
-says "sudo loginctl enable-linger $(id -un)"
-rm "$SANDBOX/linger-refused"
-[[ -x "$COMMAND" ]] || fail "the command is not there or cannot be run"
-grep -qxF "ExecStart=\"$COMMAND\" serve" "$UNIT" || fail "the unit does not start $COMMAND: $(cat "$UNIT")"
-grep -qxF "Environment=\"PATH=$PATH\"" "$UNIT" || fail "the unit does not have the PATH of setup: $(cat "$UNIT")"
-first="$(installed)"
-: >"$CALLS"
-exits 0 "$COMMAND" setup
-says "$COMMAND status"
-equal "the files after a second setup" "$(installed)" "$first"
-called "systemctl --user daemon-reload"
-called "systemctl --user enable dark-factory"
-called "systemctl --user restart dark-factory"
-called "loginctl enable-linger $(id -un)"
-touch "$SANDBOX/no-manager"
-exits 1 "$COMMAND" setup
-says "systemd=true"
-rm "$SANDBOX/no-manager"
-"$PACKAGE/setup.sh" --build "$SANDBOX/built"
-exits 0 "$SANDBOX/built" help
-echo "test-dark-factory: setup passed."
+exits 0 "$PACKAGE/setup.sh"
+says "No server was started."
+equal "the link in ~/.local/bin" "$(readlink "$HOME/.local/bin/dark-factory")" "$COMMAND"
+exits 0 "$COMMAND" help
+exits 0 "$COMMAND" version
+says "$(cat "$PACKAGE/VERSION")-dev+$(git -C "$PACKAGE" rev-parse --short HEAD)"
+echo "test-dark-factory: setup.sh passed."
 
 # Waits until the server has asked GitHub about every box, and every station, and has saved it all. Then it kills the server
 # while that writes nothing.
@@ -165,12 +134,12 @@ while time.monotonic() < until:
     time.sleep(0.05)
 sys.exit("the server made no turn in 20 s: " + read(log))
 WAIT
-ran_at() { sed -n 's/^{"ran_at_seconds":\([0-9]*\).*/\1/p' "$HOME_FOLDER/state.json" 2>/dev/null || true; }
+ran_at() { sed -n 's/.*"ran_at_seconds":\([0-9]*\).*/\1/p' "$HOME_FOLDER/state.json" 2>/dev/null || true; }
 start_server() {
   : >"$CALLS"
   sleep 1
   started="$(date +%s)"
-  "$COMMAND" serve 2>"$SANDBOX/serve.log" &
+  "$COMMAND" serve >"$SANDBOX/serve.log" 2>&1 &
   server=$!
 }
 wait_for() { # wait_for WHAT COMMAND...
@@ -247,7 +216,7 @@ FAKE
 done
 exits 0 "$COMMAND" status
 says "The server never ran."
-says "Fix: $COMMAND setup"
+says "Fix: $COMMAND serve, or start the service that runs it"
 exits 0 "$COMMAND" factory add OWNER/my-app --bot bot:abc
 says "$(config my-app)"
 says "It is paused: no job is handed out."

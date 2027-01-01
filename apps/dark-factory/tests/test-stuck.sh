@@ -19,6 +19,7 @@ SANDBOX="$(mktemp -d)"
 trap 'rm -rf "${SANDBOX:?}"' EXIT
 export HOME="$SANDBOX/home" XDG_CACHE_HOME="$SANDBOX/cache" TMPDIR="$SANDBOX/tmp" DARK_FACTORY_BLOOD="$BLOOD"
 mkdir -p "$HOME" "$TMPDIR"
-"$PACKAGE/setup.sh" --build "$SANDBOX/dark-factory"
+"$PACKAGE/build.sh" "$SANDBOX/release"
+tar -xzf "$SANDBOX/release/dark-factory-linux-x86_64.tar.gz" -C "$SANDBOX" dark-factory
 DARK_FACTORY_BUILT="$SANDBOX/dark-factory" PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/stuck_cases.py" "$@"
 echo "test-stuck: all passed."

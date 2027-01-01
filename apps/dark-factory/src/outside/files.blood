@@ -15,8 +15,6 @@ pub fn user_home() -> str needs { std.sys.Env } fails { CouldNot } {
     fail CouldNot { why: "HOME is not set" }
 }
 
-pub fn service_name() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("DARK_FACTORY_SERVICE") ?? "dark-factory" }
-
 pub fn Home.program(h: Home) -> str { "${h.path}/bin/dark-factory" }
 pub fn Home.box_folder(h: Home, name: str) -> str { "${h.path}/factories/$name" }
 pub fn Home.config_path(h: Home, name: str) -> str { "${h.box_folder(name)}/config.yaml" }
@@ -198,15 +196,4 @@ pub fn Home.config_file(h: Home, name: str) -> ConfigFile needs { std.sys.Fs } f
     for file in files { if file.name == name { return file.clone() } }
     let there = if files.is_empty() { "There is none yet" } else { "There are: ${std.text.join([f.name.clone() for f in files], ", ")}" }
     fail CouldNot { why: "there is no box \"$name\". $there" }
-}
-
-pub fn Home.install_program(h: Home) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let running = std.sys.Process.self_path()?
-    let program = h.program()
-    if std.sys.Fs.exists(program)? && std.sys.Fs.resolve(program)? == std.sys.Fs.resolve(running)? { return }
-    std.sys.Fs.make_dir_all("${h.path}/bin")?
-    let bytes = std.sys.Fs.read(running)?
-    let file = std.sys.AtomicFile.create(program, 0o755)?
-    file.write_all(bytes) catch { e => { file.abort(); fail e } }
-    file.commit_durable(.Ordered)?
 }

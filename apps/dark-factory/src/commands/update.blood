@@ -1,0 +1,27 @@
+namespace dark_factory
+
+const INSTALL: str = "curl -fsSL https://github.com/kousaku-maron/dark-factory/releases/latest/download/install.sh | sh"
+
+/// Changes to the newest version, or to `version`. The install.sh of the installed version does the work and says how it went.
+pub fn update(version: Option<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find()?
+    let before = home.installed_program()
+    let installer = beside(before, "install.sh")
+    if !home.is_installed(before) || !std.sys.Fs.exists(installer)? {
+        fail CouldNot { why: "nothing that install.sh installed is in ${home.path}, so there is nothing to update. Install it: $INSTALL" }
+    }
+    let script = std.sys.command("sh")
+    for a in [installer, "--update"] { std.sys.arg(mut script, a) }
+    if version is .Some(wanted) { std.sys.arg(mut script, wanted) }
+    script.stdout = .Inherit
+    script.stderr = .Inherit
+    if std.sys.Process.run_status(script)?.status is .Code(0) {
+        if home.installed_program() == before { return "" }
+        return match home.running()? {
+            .Supervised => "The server changes to it by itself within seconds.",
+            .ByHand => "The server that you started by hand still runs the version from before. Stop it with Ctrl+C, then run: ${home.program()} serve",
+            .Nothing => "No server runs. Start it with: ${home.program()} serve, or start the service that runs it",
+        }
+    }
+    fail CouldNot { why: "the update failed" }
+}

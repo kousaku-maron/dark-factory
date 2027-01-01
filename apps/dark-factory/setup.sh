@@ -1,41 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds dark-factory for this machine and installs it.
+# For the people who develop dark-factory: builds this clone and installs it, as install.sh does with a release.
 #
-#   setup.sh                builds, then runs `dark-factory setup`
-#   setup.sh --build FILE   only builds, to FILE
+#   setup.sh
 #
-# DARK_FACTORY_BLOOD names another Blood than ~/.blood/toolchains/v<version>/blood.
-# Exit 1: wrong usage, or `dark-factory setup` failed. Exit 2: Blood is missing or of another version. Exit 3: the build failed.
+# The version names the commit, as in 0.0.1-dev+1a2b3c4, and after it the time when something is not committed, so that
+# `serve --supervise` changes to it. build.sh and install.sh say what the exit codes mean.
 
 HERE="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
-if [[ $# -ne 0 && ( $# -ne 2 || "$1" != --build || -z "$2" ) ]]; then
-  echo "usage: setup.sh [--build FILE]" >&2
+if [[ $# -ne 0 ]]; then
+  echo "usage: setup.sh" >&2
   exit 1
 fi
-
-want="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$HERE/package.blood")"
-blood="${DARK_FACTORY_BLOOD:-$HOME/.blood/toolchains/v$want/blood}"
-have="$("$blood" --version 2>/dev/null | cut -d' ' -f2 || true)"
-if [[ "$have" != "$want" ]]; then
-  {
-    echo "dark-factory needs Blood $want at $blood and found ${have:-none}. Nothing was built."
-    echo "Install Blood as https://github.com/anomalyco/blood says. When you have another version: blood toolchain install $want"
-  } >&2
-  exit 2
-fi
-
-work="$(mktemp -d)"
-trap 'rm -rf "${work:?}"' EXIT
-mkdir "$work/package"
-cp -R "$HERE/package.blood" "$HERE/package.lock" "$HERE/src" "$work/package/"
-if ! (cd "$work/package" && "$blood" build -o "$work/dark-factory" >&2) || [[ ! -f "$work/dark-factory" ]]; then
-  echo "The build of dark-factory failed." >&2
-  exit 3
-fi
-if [[ $# -eq 2 ]]; then
-  cp "$work/dark-factory" "$2"
-else
-  "$work/dark-factory" setup
-fi
+version="$(cat "$HERE/VERSION")-dev+$(git -C "$HERE" rev-parse --short HEAD)"
+if [[ -n "$(git -C "$HERE" status --porcelain -- "$HERE")" ]]; then version="$version.$(date +%Y%m%d%H%M%S)"; fi
+releases="$(mktemp -d)"
+trap 'rm -rf "${releases:?}"' EXIT
+"$HERE/build.sh" "$releases/latest/download" "$version"
+DARK_FACTORY_RELEASES="file://$releases" sh "$HERE/install.sh"
