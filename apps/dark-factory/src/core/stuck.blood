@@ -1,4 +1,5 @@
 /// Which open pull requests and issues no station goes on with, and for how long. Nothing here looks at which station it is.
+/// main_ci.blood finds the third kind, a workflow that stays red.
 namespace dark_factory
 
 /// How long it lasts before the owner is asked.
@@ -15,9 +16,26 @@ pub enum Choice {
     Rerun
     /// Has the station that gave the issue up take it up again.
     Retry
+    /// Opens an issue about it.
+    Report
     Close
     Leave
 }
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Kind {
+    Pull
+    Issue
+    /// Its last run on the default branch failed, and no issue tells of it.
+    Workflow
+}
+
+/// What the server looks at apart from each other, because the stations say nothing about CI on the default branch.
+@derive(Copy, Eq)
+pub enum Topic { Stations, Main }
+
+pub fn Kind.topic(k: Kind) -> Topic { if k == .Workflow { .Main } else { .Stations } }
 
 /// A station that gave up an issue, and the name it has for that.
 @derive(Eq, std.Json)
@@ -30,9 +48,10 @@ pub struct GivenUp {
 @derive(Eq, std.Json)
 pub struct Stuck {
     pub repository: str
-    /// GitHub gives a pull request and an issue of a repository never the same number.
+    /// GitHub gives a pull request and an issue of a repository never the same number. A workflow has its ID here.
     pub number: i64
-    /// .None for a pull request.
+    pub kind: Kind
+    /// Only for an issue.
     pub given_up: Option<GivenUp>
     /// Stays the same as long as it is stuck in the same way, and nobody is asked twice about the same one.
     pub version: str
@@ -41,9 +60,11 @@ pub struct Stuck {
     pub why: Vec<str>
     pub choices: Vec<Choice>
     pub runs: Vec<i64>
+    /// A newer run of the workflow is not over yet, and until then the owner is not asked and nothing is done.
+    pub waits_for_run: bool = false
 }
 
-pub fn Stuck.is_same(s: Stuck, other: Stuck) -> bool { s.number == other.number && s.version == other.version }
+pub fn Stuck.is_same(s: Stuck, other: Stuck) -> bool { s.kind == other.kind && s.number == other.number && s.version == other.version }
 
 /// A pull request that a station asked the owner about last. When that job ends and no other one comes, they have decided.
 @derive(Eq, std.Json)
@@ -59,7 +80,7 @@ pub struct Watched {
     pub quiet_seconds: i64
 }
 
-/// What the server knows of the stuck ones of a box.
+/// What the server knows of the stuck ones of a box, for one topic.
 @derive(std.Json)
 pub struct Watch {
     pub repository: str
@@ -157,6 +178,7 @@ pub fn Pull.stuck(p: Pull, ci: Ci, box: BoxView, decided: Vec<Decided>) -> Optio
     .Some(Stuck {
         repository: if box.repository is .Some(r) { r.full_name() } else { "" }
         number: p.number
+        kind: .Pull
         given_up: .None
         version: p.version(ci)
         title: p.title.clone()
@@ -187,6 +209,7 @@ pub fn stuck_issues(box: BoxView) -> Vec<Stuck> {
             found.push(Stuck {
                 repository: if box.repository is .Some(r) { r.full_name() } else { "" }
                 number
+                kind: .Issue
                 given_up: .Some(GivenUp { station: read.station, bot: read.bot.clone(), id: s.id.clone() })
                 version: one_line(s.version)
                 title: ""
@@ -201,7 +224,8 @@ pub fn stuck_issues(box: BoxView) -> Vec<Stuck> {
 
 /// Whether the stations still say of it what they said at the last look at GitHub.
 pub fn BoxView.still_leaves(box: BoxView, stuck: Stuck) -> bool {
-    if stuck.given_up.is_some() {
+    if stuck.kind == .Workflow { return true }
+    if stuck.kind == .Issue {
         for other in stuck_issues(box) { if other.is_same(stuck) { return true } }
         return false
     }

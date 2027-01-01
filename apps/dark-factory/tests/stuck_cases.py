@@ -1,4 +1,4 @@
-"""What test-stuck.sh checks with the built command."""
+"""What test-stuck.sh checks with the built command about pull requests and issues, and the factory that it checks it in."""
 import json
 import os
 import shutil
@@ -17,6 +17,8 @@ RERUN, RETRY, CLOSE_PR, CLOSE_ISSUE, LEAVE = (
 CLOSED_7 = "PATCH repos/OWNER/my-app/pulls/7 state=closed"
 RERAN_70 = "POST repos/OWNER/my-app/actions/runs/70/rerun"
 WITHDRAWN = "聞いた後に状態が変わった"
+# The files in which the server writes what it found: of pull requests and issues, and of CI on the default branch.
+LOOKS = ("stuck", "main_ci")
 
 
 def check(number, conclusion, run=70, name="test"):
@@ -66,6 +68,7 @@ class Factory:
         write(f"{bot}/bot.json", '{"id": "abc", "name": "a"}')
         write(self.world_path, json.dumps({
             "pulls": {}, "issues": {}, "items": {}, "calls": [], "writes": [], "hooks": [], "gh_fails": [], "orca_is_down": False,
+            "workflows": [], "open_issues": [], "has_issues": True,
             "stations": {"aerosmith": {"max_workers": 4, "jobs": [], "stuck": []}, "moody-blues": {"max_workers": 4, "jobs": []}}}))
         self.env = dict(os.environ, HOME=self.home, WORLD=self.world_path, PATH=f"{folder}/bin:{os.environ['PATH']}",
                         PYTHONPATH=HERE, DARK_FACTORY_HOME=f"{folder}/dark-factory", DARK_FACTORY_SERVICE="df-test",
@@ -120,13 +123,14 @@ class Factory:
 
     def look(self, minutes=5):
         """A look of the server at GitHub and at the open items, this long after the last one."""
-        if os.path.exists(f"{self.box}/stuck.json"):
-            self.rewrite("stuck", lambda watch: watch.update(looked_at_seconds=int(time.time()) - minutes * 60 - 1))
+        for name in LOOKS:
+            if os.path.exists(f"{self.box}/{name}.json"):
+                self.rewrite(name, lambda watch: watch.update(looked_at_seconds=int(time.time()) - minutes * 60 - 1))
         calls, started = len(self.world["calls"]), int(time.time())
         items = [q["state"]["open"]["item"] for q in self.questions() if "open" in q["state"]]
 
         def is_done():
-            if not os.path.exists(f"{self.box}/stuck.json") or self.file("stuck")["looked_at_seconds"] < started:
+            if any(not os.path.exists(f"{self.box}/{name}.json") or self.file(name)["looked_at_seconds"] < started for name in LOOKS):
                 return False
             shown = [c.split()[2] for c in self.world["calls"][calls:] if c.startswith("orca show")]
             # The server writes down what it saw right after its last call.
@@ -145,7 +149,8 @@ class Factory:
     def after_an_hour(self):
         """Lets what is stuck now be so for an hour, and looks again."""
         self.turn()
-        self.rewrite("stuck", lambda watch: [w.update(quiet_seconds=3600) for w in watch["watched"]])
+        for name in LOOKS:
+            self.rewrite(name, lambda watch: [w.update(quiet_seconds=3600) for w in watch["watched"]])
         self.look()
 
     def ten_minutes_later(self):
@@ -708,6 +713,3 @@ class Waiting(Case):
         self.assertIn("Item 1 waits for moody-blues", f.next())
         self.assertEqual(len(self.told(f)), 2)
 
-
-if __name__ == "__main__":
-    unittest.main()

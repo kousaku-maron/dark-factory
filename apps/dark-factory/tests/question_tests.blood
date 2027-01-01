@@ -1,16 +1,16 @@
 namespace dark_factory
 
 priv fn a_stuck() -> Stuck {
-    Stuck { repository: HERE, number: 7, given_up: .None, version: "v1", title: "Change", why: ["x"], choices: [.Rerun, .Close, .Leave], runs: [1] }
+    Stuck { repository: HERE, number: 7, kind: .Pull, given_up: .None, version: "v1", title: "Change", why: ["x"], choices: [.Rerun, .Close, .Leave], runs: [1] }
 }
 
 priv fn a_question(version: str, state: Asking) -> Question {
-    Question { number: 7, is_issue: false, version: version.clone(), state, tried_at_seconds: AT_NOON - 3600, told_at_seconds: .None }
+    Question { number: 7, kind: .Pull, version: version.clone(), state, tried_at_seconds: AT_NOON - 3600, told_at_seconds: .None }
 }
 
 priv fn steps(box: BoxView, watch: Watch, questions: Vec<Question>) -> Vec<str> {
     let all: Vec<str> = []
-    for step in steps_of(box, [box.clone()], watch, questions, AT_NOON) {
+    for step in steps_of(box, [box.clone()], .Stations, watch, questions, AT_NOON) {
         all.push(match step { .Ask(s) => "ask ${s.number}", .Read { item, .. } => "read $item", .Withdraw { item, .. } => "withdraw $item" })
     }
     all
@@ -61,11 +61,11 @@ priv fn owner_says(text: str) -> ItemEvent {
 }
 
 priv fn bot_asks(stuck: Stuck) -> ItemEvent {
-    let options = [Offered { label: c.label(stuck.given_up.is_some()) } for c in stuck.choices]
+    let options = [Offered { label: c.label(stuck.kind) } for c in stuck.choices]
     ItemEvent { id: "q", kind: "commented", actor: Actor { kind: "bot" }, data: .Some(Written { text: .None, answers: .None, ask: .Some(AskedWith { context: .Some(stuck.context("")), questions: [Prompted { options: .Some(options) }] }) }) }
 }
 
-priv fn reply_to(events: Vec<ItemEvent>) -> Option<Reply> { reply_in(events, 7, "v1", false) }
+priv fn reply_to(events: Vec<ItemEvent>) -> Option<Reply> { reply_in(events, 7, "v1", .Pull) }
 
 test "only a choice that the newest question offers is an answer, and the owner's last words count" {
     let asks = bot_asks(a_stuck())
