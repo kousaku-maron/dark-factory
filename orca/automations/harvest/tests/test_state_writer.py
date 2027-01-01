@@ -134,7 +134,7 @@ class Stops(Race):
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.save("stop", stop("the old stop"))
-                self.race(("state.py", "ack-stop", LONG_AGO), before, PRECHECK)
+                self.race(("state.py", "ack-stop", LONG_AGO, "7"), before, PRECHECK)
                 found = self.read("stop")
                 self.assertIn("the new stop", found["message"])
                 self.assertIs(found["reported"], False)
@@ -143,15 +143,16 @@ class Stops(Race):
         self.save("stop", stop("the old stop"))
         self.github_fails("the new stop")
         self.assertEqual(self.precheck().returncode, 12)
-        ack = self.script("state.py", "ack-stop", LONG_AGO)  # the agent read and told the old stop
+        ack = self.script("state.py", "ack-stop", LONG_AGO, "7")  # the agent read and told the old stop
         found = self.read("stop")
         self.assertIn("the new stop", found["message"])
         self.assertIs(found["reported"], False)
         self.assertEqual((ack.returncode, ack.stdout, ack.stderr), (
             1, "", f"stop.json is about another stop, since {found['since']}: {found['message']}; nothing was "
                    "acknowledged\n"))
-        self.assertEqual(self.script("state.py", "ack-stop", found["since"]).returncode, 0)
-        self.assertEqual(self.read("stop"), dict(found, reported=True))
+        self.assertEqual(self.script("state.py", "ack-stop", found["since"], "7").returncode, 0)
+        told = self.read("stop")
+        self.assertEqual(told, dict(found, reported=True, told={"item": 7, "at": told["told"]["at"]}))
 
     def stopped_and_not_told(self):
         self.github_fails("down")
@@ -160,7 +161,7 @@ class Stops(Race):
 
     def test_a_precheck_that_stops_again_does_not_undo_ack_stop(self):
         self.stopped_and_not_told()
-        self.race(PRECHECK, "stop.json", ("state.py", "ack-stop", self.read("stop")["since"]))
+        self.race(PRECHECK, "stop.json", ("state.py", "ack-stop", self.read("stop")["since"], "7"))
         self.assertIs(self.read("stop")["reported"], True)
 
     def test_a_precheck_that_stops_again_reads_the_last_stop_under_the_lock(self):
@@ -168,7 +169,7 @@ class Stops(Race):
         locked, record_stop = state_writer.locked, detection.record_stop
 
         def locked_after_an_ack(state):
-            self.script("state.py", "ack-stop", self.read("stop")["since"])
+            self.script("state.py", "ack-stop", self.read("stop")["since"], "7")
             return locked(state)
 
         def record(*args):
@@ -183,7 +184,7 @@ class Stops(Race):
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.save("stop", stop("over"))
-                self.race(("state.py", "ack-stop", LONG_AGO), before, PRECHECK)
+                self.race(("state.py", "ack-stop", LONG_AGO, "7"), before, PRECHECK)
                 self.assertIsNone(self.read("stop"))
 
 
@@ -307,7 +308,7 @@ class Waiting(HeldLock):
         before = self.saved()
         with self.held():
             for script, *args in (
-                    (precheck,), (state_command, "claim"), (state_command, "release", "x"), (state_command, "ack-stop", LONG_AGO),
+                    (precheck,), (state_command, "claim"), (state_command, "release", "x"), (state_command, "ack-stop", LONG_AGO, "7"),
                     (ledger, "link", item, T1), (ledger, "none", item), (ledger, "unlink", item),
                     (ledger, "ai-link", item, T1, "why"), (ledger, "reject-ai", item), (ledger, "import", other),
                     (ledger, "fix", "x"), (ledger, "keep", "x"), (ledger, "answer", "x", "note"),

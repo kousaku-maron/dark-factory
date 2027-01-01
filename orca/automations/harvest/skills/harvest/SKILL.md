@@ -36,11 +36,13 @@ First run `ls state/harvest/crashes/*.txt`, whether there is something else to d
 
 Then go on. When a `python3` command of this skill prints a traceback instead of its answer, its exit code means nothing: put the traceback on that same item, unless it is there already, and finish. When the owner answers that the cause is fixed, run `rm -f state/harvest/crashes/*.told`, so that a crash that is still there comes up again, and close the item with `orca bot item done <n>`.
 
-1. If `state/harvest/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put the stop reason (`message`) on the stop's Orca item with Needs you, asking whether the owner fixed the cause. Run `python3 S/state.py ack-stop <since>` with the `since` that you read together with that `message`. When it exits 1 and says `stop.json is about another stop`, a precheck stopped again meanwhile: read `stop.json` again, put that reason on the Orca item too, and run `ack-stop` with its `since`. Then finish.
+Next, run `python3 S/state.py remind`. It tells the owner again, on the same Orca item, of a stop that they were told of a day ago or more. Never write such a reminder yourself, and never repeat a stop whose `reported` is `true`. When it says `its item is gone`, `reported` is `false` again, and step 1 tells them on a new item. When it exits 1, Orca failed: go on, and a later run tries again.
+
+1. If `state/harvest/pending.json` does not exist, and `stop.json` exists with `reported` set to `false`, put the stop reason (`message`) on the stop's Orca item with Needs you, asking whether the owner fixed the cause. Run `python3 S/state.py ack-stop <since> <n>` with the `since` that you read together with that `message`, and the number of the item. When it exits 1 and says `stop.json is about another stop`, a precheck stopped again meanwhile: read `stop.json` again, put that reason on the Orca item too, and run `ack-stop` with its `since` and the item. Then finish.
 2. If `pending.json` does not exist (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .` yourself and act on its exit code.
    - `0`: go to "1. Claim".
    - `1`: nothing to do. Finish.
-   - `10` or above: read `stop.json`, and as in step 1, put the reason on the stop's Orca item, run `ack-stop <since>`, and finish.
+   - `10` or above: read `stop.json`. Unless its `reported` is `true`, put the reason on the stop's Orca item as in step 1, and run `ack-stop`. Finish.
 
 ## 1. Claim
 

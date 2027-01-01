@@ -4,6 +4,7 @@ set -uo pipefail
 # The --precheck command of the Orca Automation. Exit 0 wakes the agent, any
 # other exit skips this run. A stop wakes the agent, to tell the owner, on
 # each run until state.py ack-stop marks it reported.
+# What goes on for a day after that wakes it again, each day, for a reminder.
 # A crash of its Python wakes it too (orca/lib/crash-notice.sh).
 #
 #   automation-precheck.sh [<bot home>]   (default: the current directory)
@@ -21,4 +22,5 @@ fi
 if [[ "$rc" -ge 10 ]]; then
   run_python "$STATE" "$SCRIPT_DIR/state.py" --home "$BOT_HOME" unreported-stop && exit 0
 fi
+run_python "$STATE" "$SCRIPT_DIR/state.py" --home "$BOT_HOME" reminder-due && exit 0
 exit 1
