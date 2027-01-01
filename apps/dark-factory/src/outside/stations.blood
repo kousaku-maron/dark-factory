@@ -41,7 +41,7 @@ pub fn scan(bots: str, ask: Ask) -> Answer needs { std.sys.Fs, std.sys.Process, 
     } catch {
         failure => .Err(with_longer_timeout(failure, assignment.station))
     }
-    Answer { assignment, read_at_seconds, scan: found }
+    Answer { assignment, read_at_seconds, scan: found, look: ask.look }
 }
 
 priv fn with_longer_timeout(failure: Failure, station: Station) -> Failure {

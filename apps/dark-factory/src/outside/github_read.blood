@@ -305,19 +305,10 @@ priv fn finish_issue(mut r: Reader, mut i: GithubIssue, u: Unread, timer: std.ti
     } catch { NoAnswer { .. } => i.complete = false }
 }
 
-priv fn Home.outside_folder(h: Home, name: str) -> str { "${h.box_folder(name)}/outside" }
-fn Home.github_path(h: Home, name: str) -> str { "${h.outside_folder(name)}/github.json" }
-priv fn Home.github_failed_path(h: Home, name: str) -> str { "${h.outside_folder(name)}/github_failed.json" }
+fn Home.github_path(h: Home, name: str) -> str { h.outside_path(name, .Github) }
 
-/// Writes nothing when the folder of the box is gone, because then somebody removed the box a moment ago.
 pub fn Home.write_github(h: Home, name: str, file: GithubFile) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !std.sys.Fs.exists(h.box_folder(name))? { return }
-    std.sys.Fs.make_dir_all(h.outside_folder(name))?
-    std.sys.Fs.write_durable(h.github_path(name), std.bytes.of_str(std.json.encode(file)), .Ordered)?
-    std.sys.Fs.remove(h.github_failed_path(name)) catch {
-        std.sys.IoError { kind, .. } if kind is .NotFound => {}
-        e => fail e,
-    }
+    h.write_outside(name, .Github, std.json.encode(file))?
 }
 
 @derive(std.Json)
@@ -326,16 +317,12 @@ priv struct ReadTime {
     read_at: str
 }
 
-/// Keeps what was read before.
 pub fn Home.write_github_failed(h: Home, name: str, repository: Repository, failure: NotRead, now_seconds: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !std.sys.Fs.exists(h.box_folder(name))? { return }
-    std.sys.Fs.make_dir_all(h.outside_folder(name))?
     let last_read_at: Option<str> = .None
     if (try std.json.decode<ReadTime>(std.sys.Fs.read_text(h.github_path(name)) ?? "")) is .Ok(last) && repository.is_named(last.repository) {
         last_read_at = .Some(last.read_at)
     }
-    let failed = FailedRead { at_seconds: now_seconds, why: failure.why.clone(), fix: failure.fix.clone(), last_read_at }
-    std.sys.Fs.write_durable(h.github_failed_path(name), std.bytes.of_str(std.json.encode(failed)), .Ordered)?
+    h.write_outside_failed(name, .Github, last_read_at, failure, now_seconds)?
 }
 
 /// When the file was read, if that was for this repository.
@@ -344,13 +331,4 @@ fn Home.github_read_at(h: Home, name: str, repository: Repository) -> Option<i64
     if last.repository != repository.full_name() { return .None }
     let at = std.time.parse_rfc3339(last.read_at) catch { std.Malformed { .. } => return .None }
     .Some(seconds_of(at))
-}
-
-pub fn Home.github_failures(h: Home, files: Vec<ConfigFile>) -> Vec<BoxFailure> needs { std.sys.Fs } {
-    let failures: Vec<BoxFailure> = []
-    for file in files {
-        let text = std.sys.Fs.read_text(h.github_failed_path(file.name)) ?? ""
-        if (try std.json.decode<FailedRead>(text)) is .Ok(failed) { failures.push(BoxFailure { box_name: file.name.clone(), failed }) }
-    }
-    failures
 }

@@ -483,6 +483,17 @@ needed="$("$ROOT/dev/select-tests.sh" --needs 1/1 $("$ROOT/dev/run-all.sh" --lis
 check "check.yml has a step for each thing that the entry points need, and for nothing else" "$needed" \
   "$(sed -n "s/^ *if: contains(steps.plan.outputs.needs, '\(.*\)')\$/\1/p" "$ROOT/.github/workflows/check.yml" | sort -u)"
 
+check "check.yml installs Blood only in test-ubuntu, outside a pull request, before it chooses the tests" \
+  "test-ubuntu: installs Blood if github.event_name != 'pull_request'
+test-ubuntu: chooses its tests" \
+  "$(awk '
+    /^ *#/ { next }
+    /^  [^ ].*:$/ { job = $1 }
+    /^      - / { when = "always" }
+    /^ *(- )?if: / { when = $0; sub(/^ *(- )?if: /, "", when) }
+    /install-blood\.sh/ { print job, "installs Blood if", when }
+    /--ubuntu-shard/ { print job, "chooses its tests" }' "$ROOT/.github/workflows/check.yml")"
+
 # check.yml starts one ubuntu job for each of the UBUNTU_MAX shards.
 max="$(sed -n 's/^UBUNTU_BUDGET=[0-9]* UBUNTU_MAX=\([0-9]*\)$/\1/p' "$ROOT/dev/select-tests.sh")"
 jobs="$(sed -n 's/^ *k: \[\(.*\)\]$/\1/p' "$ROOT/.github/workflows/check.yml" | tr ',' '\n' | grep -c .)"

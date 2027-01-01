@@ -16,6 +16,11 @@ priv fn SourceKind.parse(text: str) -> SourceKind fails { BadValue } {
 
 pub fn SourceKind.text(k: SourceKind) -> str { match k { .Github => "github", .Notion => "notion" } }
 
+/// What the server reads through it for the boxes.
+pub fn SourceKind.what_is_read(k: SourceKind) -> str {
+    match k { .Github => "the pull requests and issues on GitHub", .Notion => "the tickets in Notion" }
+}
+
 priv fn SourceKind.usual_pace(k: SourceKind) -> Pace {
     match k {
         // The first read of a repository with 440 pull requests and issues took 43 seconds.
@@ -32,6 +37,9 @@ pub struct Source {
     pub connection: Option<str>
     pub pace: Pace
 }
+
+/// For a source of the kind notion, which always has one.
+pub fn Source.connection_name(s: Source) -> str { s.connection.clone() ?? s.name.clone() }
 
 /// The sources that a box may name.
 pub struct Sources {

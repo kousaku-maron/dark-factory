@@ -1,0 +1,59 @@
+/// Reads the tickets in Notion with lib/notion_rows.py of the installed version, and keeps them in the folder outside/ of the
+/// box. A ticket holds what only its team may read, so an error never shows what the program printed.
+namespace dark_factory
+
+/// The program ends by itself when the `timeout` of the source is over, and then says how far it came. Only when it
+/// hangs is it killed, this much later.
+const KILLED_AFTER_SECONDS: i64 = 15
+
+/// `before` are the pages that an earlier read left.
+pub fn Home.read_rows(h: Home, source: Source, of: DatabaseRows, before: Vec<TicketPage>) -> FoundRows needs { std.sys.Fs, std.sys.Process } fails { StoppedRead } {
+    let script = "${h.path}/current/lib/notion_rows.py"
+    if !(std.sys.Fs.exists(script) ?? false) { fail crashed("this version has no part for Notion", "run `dark-factory update`", before) }
+    let question = RowsQuestion {
+        connection: source.connection_name()
+        database: of.database.clone()
+        view: of.view.clone()
+        seconds: source.pace.timeout_seconds
+        pages: before.clone()
+    }
+    let most = source.pace.timeout_seconds + KILLED_AFTER_SECONDS
+    let python = std.sys.command("python3")
+    std.sys.arg(mut python, script)
+    std.sys.timeout(mut python, most.to_u64() * 1_000_000_000)
+    let output = run_with_input(python, std.json.encode(question)) catch {
+        std.sys.IoError { kind, .. } if kind is .TimedOut => fail crashed("the part for Notion did not end by itself and was killed after ${duration(most)}", MAKERS, before),
+        std.sys.IoError { kind, .. } => fail crashed("python3 could not be run (${kind.message()})", "install Python 3.9 or newer", before),
+    }
+    match output.status {
+        .Code(code) => {
+            if code == 0 && FoundRows.parse(output.stdout) is .Some(found) { return found.clone() }
+            if code == 1 && StoppedRead.parse(output.stdout, source) is .Some(stopped) { fail stopped.clone() }
+            fail crashed("the part for Notion ended with exit code $code and without an answer that this version knows", MAKERS, before)
+        }
+        _ => fail crashed("the part for Notion was killed", MAKERS, before),
+    }
+}
+
+priv fn crashed(why: str, fix: str, before: Vec<TicketPage>) -> StoppedRead {
+    StoppedRead { failure: NotRead { why: why.clone(), fix: fix.clone() }, columns: [], pages: before.clone() }
+}
+
+pub fn Home.write_tickets(h: Home, name: str, file: TicketsFile) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write_outside(name, .Notion, std.json.encode(file))?
+}
+
+pub fn Home.write_tickets_failed(h: Home, name: str, of: DatabaseRows, failure: NotRead, now_seconds: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let last_read_at: Option<str> = .None
+    if h.read_tickets_file(name, of) is .Some(last) { last_read_at = .Some(last.read_at.clone()) }
+    h.write_outside_failed(name, .Notion, last_read_at, failure, now_seconds)?
+}
+
+/// The file, if it is of this database and view.
+pub fn Home.read_tickets_file(h: Home, name: str, of: DatabaseRows) -> Option<TicketsFile> needs { std.sys.Fs } {
+    let last = std.json.decode<TicketsFile>(std.sys.Fs.read_text(h.outside_path(name, .Notion)) ?? "") catch { std.json.Bad { .. } => return .None }
+    if last.of == of { .Some(last) } else { .None }
+}
+
+/// For a box that has no tickets in Notion any more, so that `status` shows no old failure.
+pub fn Home.remove_tickets(h: Home, name: str) needs { std.sys.Fs } fails { std.sys.IoError } { h.remove_outside(name, .Notion)? }

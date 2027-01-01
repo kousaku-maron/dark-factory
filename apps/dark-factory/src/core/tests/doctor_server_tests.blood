@@ -65,10 +65,12 @@ test "what the terminal has found already is not said again, and another cause i
 }
 
 test "a failed read of the pull requests counts when nothing else is wrong with GitHub" {
-    let failed: Vec<BoxFailure> = [BoxFailure { box_name: "a", failed: FailedRead { at_seconds: TODAY.seconds - 5, why: "no GraphQL", fix: "look", last_read_at: .None } }]
+    let failed: Vec<BoxFailure> = [BoxFailure { box_name: "a", kind: .Github, failed: FailedRead { at_seconds: TODAY.seconds - 5, why: "no GraphQL", fix: "look", last_read_at: .None } }]
     assert names_in_order(server_read_findings([read_by("a", .Readable)], failed, [], [], DOCTOR)) == [.GithubFailed]
     assert names_in_order(server_read_findings([read_by("a", .NoGh)], failed, [], [], DOCTOR)) == [.GhMissing]
     assert server_read_findings([read_by("a", .Readable)], failed, [], [Finding { name: .GithubFailed, what: "a", fix: "b" }], DOCTOR).is_empty()
+    let of_notion: Vec<BoxFailure> = [BoxFailure { kind: .Notion, ..failed[0].clone() }]
+    assert server_read_findings([read_by("a", .Readable)], of_notion, [], [], DOCTOR).is_empty()
 }
 
 test "a station that fails is one problem for all its boxes, unless the cause is found already" {
@@ -82,6 +84,35 @@ test "a station that fails is one problem for all its boxes, unless the cause is
         assert findings_of([], boxes, [gone.clone()]).is_empty()
         assert findings_of([], boxes, [Finding { stations: ["aerosmith"], ..gone }]).len() == 1
     }
+}
+
+priv fn failing_every(name: str, every_seconds: i64, failure: Failure) -> BoxView {
+    let box = failing_box(name, failure)
+    box.assignments[0].pace.every_seconds = every_seconds
+    box
+}
+
+test "a station that fails says when the server asks it again" {
+    let broken = Failure { why: "it broke", fix: "look" }
+    assert findings_of([], [failing_every("a", 15 * 60, broken)], [])[0].what.contains("usually within 15m, or at once when the server starts again")
+    assert findings_of([], [failing_box("a", broken)], [])[0].what.contains("usually within 1m,")
+    let shared = findings_of([], [failing_every("a", 15 * 60, broken), failing_every("b", 4 * 60, broken)], [])
+    assert shared.len() == 1 && shared[0].what.contains("usually within 4m,")
+}
+
+test "a station that is called for each box is asked again after the next read of GitHub, whatever its interval is" {
+    let box = failing_every("a", 15 * 60, Failure { why: "it broke", fix: "look" })
+    box.assignments[0].per_box = true
+    assert findings_of([], [box], [])[0].what.contains("again by itself after the next read of GitHub, or at once when the server starts again")
+}
+
+test "python3 that the server lacks stays a problem until the station with the longest interval is asked again" {
+    let lacking = Failure { why: "x", fix: "y", no_python: true }
+    let slow = failing_every("b", 15 * 60, lacking)
+    slow.assignments[0].bot = Bot { id: "bot:def" }
+    slow.stations[0].bot = "bot:def"
+    let one = findings_of([], [failing_box("a", lacking), slow], [])
+    assert one.len() == 1 && one[0].what.contains("usually within 15m,")
 }
 
 test "python3 that only the server lacks is one problem" {

@@ -62,6 +62,7 @@ jobs:
       - run: ./apps/dark-factory/tests/test-dark-factory.sh
       - run: ./apps/dark-factory/tests/test-stuck.sh
       - run: ./apps/dark-factory/tests/test-github-read.sh
+      - run: ./apps/dark-factory/tests/test-notion-read.sh
       - run: ./apps/dark-factory/tests/test-visit.sh
       - run: ./apps/dark-factory/tests/test-server.sh
       - run: ./apps/dark-factory/tests/test-doctor.sh

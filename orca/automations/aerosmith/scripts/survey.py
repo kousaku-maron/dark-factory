@@ -58,21 +58,23 @@ def saved_ledger(cfg, state):
     return saved
 
 
-def survey(home, cfg, setup, saved, now):
-    """(the ledger as it is now, the new `changed` entries, the new `events`, a line for each run given up)."""
+def survey(home, cfg, setup, saved, now, anew=False):
+    """(the ledger as it is now, the new `changed` entries, the new `events`, a line for each run given up). With anew,
+    every open issue is read in full, also one that did not change since the last read."""
     ledger = copy.deepcopy(saved) or work_ledger.empty_ledger(cfg.source)
     from_github = cfg.source == aerosmith.GITHUB
     if from_github:
-        changed = issue_source.take_in(cfg, ledger, now)
+        changed, open_now = issue_source.take_in(cfg, ledger, now, anew)
     else:
+        open_now = frozenset()
         bodies, added, changed = notion_source.take_in(home, cfg, ledger, setup.edited, now)
     lost, given_up = check_workers(cfg, ledger, now)  # before check_issues and check_prs, which settle what it leaves
     leave_queue(ledger)
-    check_issues(cfg, ledger)
+    check_issues(cfg, ledger, open_now)
     refresh_targets(cfg, ledger)
     events = lost + check_prs(cfg, ledger)
     try:
-        issue_rounds.open_returned(cfg, ledger)
+        issue_rounds.open_returned(ledger, open_now)
     except github.GhError as e:
         raise Stop("github", str(e)) from None
     events += closed_targets(ledger)
@@ -97,13 +99,15 @@ def gh(args):
         raise Stop("github", str(e)) from None
 
 
-def check_issues(cfg, ledger):
+def check_issues(cfg, ledger, open_now):
     """Closes the unworked issue tasks whose issue is closed or deleted, and gathers the candidate goal PRs of those that
-    have no goal yet."""
+    have no goal yet. open_now are the ids of issues that this run already found open."""
     for tid, task in sorted(ledger["tasks"].items()):
         if task["kind"] != work_ledger.ISSUE or task["state"] not in (work_ledger.UNLABELED, work_ledger.OPEN):
             continue
         needs_goal = not task.get("goal")
+        if tid in open_now and not needs_goal:
+            continue
         fields = "state,body,comments,closedByPullRequestsReferences" if needs_goal else "state"
         try:
             view = github.view_issue(task["ref"], fields)
@@ -168,10 +172,13 @@ def check_prs(cfg, ledger):
     closed without merging, and, once per PR, a PR a bundle's PR had to merge before that merged first. A
     queued bundle of an issue from GitHub whose PR is over leaves the queue, so that no worker starts on it."""
     events = []
-    for bid, b in work_ledger.bundles(ledger, work_ledger.OPEN_BUNDLE_STATES):
-        if not (b.get("pr") or {}).get("url") or b["state"] == work_ledger.QUEUED and not work_ledger.issue_of(ledger, b):
-            continue
-        state = github.pr_state(gh(["pr", "view", b["pr"]["url"], "--json", "state,isDraft,reviewDecision"]))
+    followed = [(bid, b) for bid, b in work_ledger.bundles(ledger, work_ledger.OPEN_BUNDLE_STATES)
+                if (b.get("pr") or {}).get("url")
+                and (b["state"] != work_ledger.QUEUED or work_ledger.issue_of(ledger, b))]
+    state_at = pr_states({b["pr"]["url"] for _, b in followed}
+                         | {github.pr_url(cfg.repository, n) for _, b in followed for n in untold_before(b)})
+    for bid, b in followed:
+        state = state_at[b["pr"]["url"]]
         b["pr"]["state"] = state
         if b["state"] == work_ledger.QUEUED and state in ("merged", "closed"):
             work_ledger.leave_queue(ledger, bid, None)
@@ -188,13 +195,28 @@ def check_prs(cfg, ledger):
                 events.append(bundle_event(ledger, "pr_closed", bid, b))
         if state == "merged":
             continue
-        for n in [n for n in b["before"] if n not in b.get("order_told", [])]:
+        for n in untold_before(b):
             url = github.pr_url(cfg.repository, n)
-            if github.pr_state(gh(["pr", "view", url, "--json", "state,isDraft,reviewDecision"])) == "merged":
+            if state_at[url] == "merged":
                 b["order_told"] = b.get("order_told", []) + [n]
                 event = bundle_event(ledger, "order_broken", bid, b, before=url)
                 events.append(dict(event, id=f"order_broken:{bid}:{n}"))
     return events
+
+
+def untold_before(b):
+    """The PRs that the bundle's PR has to merge before, but for those that merged first and the owner was told of."""
+    return [n for n in b["before"] if n not in b.get("order_told", [])]
+
+
+def pr_states(urls):
+    """{URL: github.pr_state}, read together. One that this read leaves out is read on its own."""
+    try:
+        found = github.pulls_at(urls, "state isDraft reviewDecision")
+    except github.GhError as e:
+        raise Stop("github", str(e)) from None
+    return {url: github.pr_state(found.get(url) or gh(["pr", "view", url, "--json", "state,isDraft,reviewDecision"]))
+            for url in urls}
 
 
 def closed_targets(ledger):

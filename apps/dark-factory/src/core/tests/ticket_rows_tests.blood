@@ -1,0 +1,71 @@
+namespace dark_factory
+
+/// As lib/notion_rows.py prints it, for a database in which nothing has the name that it usually has.
+priv const PRINTED: str = """
+{"columns": [
+  {"name": "Task", "kind": "title", "options": []}, {"name": "Stage", "kind": "status", "options": ["Todo", "Done"]},
+  {"name": "Who", "kind": "person", "options": []}, {"name": "PR", "kind": "url", "options": []}, {"name": "Doc", "kind": "url", "options": []}],
+ "rows": [
+  {"id": "a1", "url": "https://n/a1", "edited_at": "2027-01-01T00:00:00.000Z", "body": "Text", "complete": true,
+   "properties": {"Task": ["Fix it"], "Stage": ["Todo"], "Who": ["user://B2", "user://a1"], "PR": ["https://p/1"], "Doc": ["https://p/1", "https://d/1"]}},
+  {"id": "b2", "url": "https://n/b2", "edited_at": "", "body": "", "complete": false, "properties": {"Task": []}}]}
+"""
+
+priv fn printed() -> FoundRows { FoundRows.parse(PRINTED) ?? FoundRows { columns: [], rows: [] } }
+
+priv fn fitting() -> Mapping { Mapping { title: "Task", status: "Stage", assignee: .Some("Who"), urls: ["PR", "Doc"] } }
+
+priv fn rows_d1() -> DatabaseRows { DatabaseRows { database: "d1", view: .None } }
+
+test "the file has each row with what the mapping makes of its columns" {
+    let file = printed().file_for(fitting(), rows_d1(), "2027-01-01T00:00:00Z")?
+    let text = std.json.encode(file)
+    assert text.starts_with("{\"database\":\"d1\",\"view\":null,\"read_at\":\"2027-01-01T00:00:00Z\",\"columns\":[{\"name\":\"Task\",\"kind\":\"title\",\"options\":[]}")
+    let read = std.json.decode<TicketsFile>(text)?
+    assert read.of == rows_d1() && read.columns == printed().columns
+    let (first, second) = (read.rows[0].clone(), read.rows[1].clone())
+    assert (first.title, first.status) == ("Fix it", "Todo")
+    assert first.assignees == ["a1", "b2"] && first.urls == ["https://p/1", "https://d/1"]
+    assert first.properties.lookup("Doc") == .Some(["https://p/1", "https://d/1"])
+    assert (second.title, second.status) == ("", "") && second.assignees.is_empty() && second.urls.is_empty() && !second.complete
+    assert read.pages() == printed().pages()
+}
+
+test "a mapping that does not fit names the item and the column that the owner wrote, and no other" {
+    for (mapping, item, says) in [
+        (Mapping { title: "Name", ..fitting() }, "title", "has no column \"Name\""), (Mapping { title: "Who", ..fitting() }, "title", "\"Who\", which `mapping` names as title, is not of the kind title"),
+        (Mapping { status: "Status", ..fitting() }, "status", "has no column \"Status\""), (Mapping { status: "PR", ..fitting() }, "status", "is not of the kind status"),
+        (Mapping { assignee: .Some("Owner"), ..fitting() }, "assignee", "has no column \"Owner\""), (Mapping { assignee: .Some("PR"), ..fitting() }, "assignee", "is not of the kind person"),
+        (Mapping { urls: ["PR", "Link"], ..fitting() }, "urls", "has no column \"Link\""),
+    ] {
+        let found = (try printed().file_for(mapping, rows_d1(), "")) is .Ok(_)
+        assert !found
+        let .Some(wrong) = mapping.mistake(printed().columns) else { std.test.fail_msg(says); continue }
+        std.test.assert_msg(wrong.why.contains(says) && wrong.why.contains("names as $item"), wrong.why)
+        assert wrong.fix.contains("write in $item") && !"${wrong.why} ${wrong.fix}".contains("Stage")
+    }
+    let few = Mapping { assignee: .None, urls: [], ..fitting() }
+    assert few.mistake(printed().columns).is_none() && printed().file_for(few, rows_d1(), "")?.rows[0].assignees.is_empty()
+}
+
+priv fn stopped(too_slow: bool, left: i64, columns: str) -> StoppedRead {
+    let source = Source { name: "team", kind: .Notion, connection: .Some("Team"), pace: Pace { every_seconds: 1800, timeout_seconds: 300 } }
+    let text = "{\"stop\": {\"why\": \"no login\", \"fix\": \"log in\"}, \"too_slow\": $too_slow, \"left\": $left, \"columns\": $columns, \"pages\": [{\"id\": \"a1\", \"edited_at\": \"t\", \"body\": \"\", \"complete\": true}]}"
+    StoppedRead.parse(text, source) ?? StoppedRead { failure: NotRead { why: "", fix: "" }, columns: [], pages: [] }
+}
+
+test "a read that stopped keeps its pages, and one that took too long says how to go on" {
+    let other = stopped(false, 3, "[]")
+    assert other.failure == NotRead { why: "no login", fix: "log in" } && other.pages.len() == 1
+    let slow = stopped(true, 12, "[]").failure
+    assert slow.why == "it took longer than the `timeout` of team, which is 5m"
+    assert slow.fix == "write a longer timeout below team in ~/.dark-factory/config.yaml, as in `timeout: 10m`. The next read goes on from there with the 12 tickets that are left"
+    assert !stopped(true, 0, "[]").failure.fix.contains("next read")
+}
+
+test "a box with a wrong mapping hears of that also when the read stopped" {
+    let wrong = Mapping { status: "Status", ..fitting() }
+    let known = stopped(false, 1, "[{\"name\": \"Task\", \"kind\": \"title\", \"options\": []}]")
+    assert known.for_box(Mapping { title: "Name", ..fitting() }).why.contains("\"Name\"")
+    assert stopped(false, 1, "[]").for_box(wrong).why == "no login"
+}

@@ -79,10 +79,10 @@ pub fn login_finding(access: Access, program: str) -> Option<Finding> {
     .Some(Finding { name, what: "$words.", fix })
 }
 
-pub fn repository_finding(box_name: str, repository: str, access: Access, program: str) -> Option<Finding> {
-    let (words, fix) = explain(access, repository, program)
+pub fn repository_finding(file: ConfigFile, config: Config, access: Access, program: str) -> Option<Finding> {
+    let (words, fix) = explain_for_box(access, file, config, program)
     let (.Some(name), .Some(fix)) = (trouble_of(access), fix) else { return .None }
-    .Some(Finding { name, boxes: [box_name.clone()], what: "$box_name: $repository: $words.", fix })
+    .Some(Finding { name, boxes: [file.name.clone()], what: "${file.name}: ${config.repository.full_name()}: $words.", fix })
 }
 
 fn trouble_of(access: Access) -> Option<Trouble> {

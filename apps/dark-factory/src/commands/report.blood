@@ -28,7 +28,12 @@ pub fn job_report(order: ReportOrder) -> u8 needs { std.sys.Stdio, std.sys.Env, 
     for box in works.boxes {
         if !box.work.has_run(report.run) { continue }
         let work = box.work.clone()
-        let changed = work.report(report, chat, all, seconds_of(std.sys.Clock.wall())) catch { NotCurrent { why } => return refuse(report, why) }
+        let now = seconds_of(std.sys.Clock.wall())
+        if work.brought_back(report, now) is .Some(lost) {
+            let others = home.others_on_pr_of(lost, now)?
+            if !others.is_empty() { return refuse(report, "it was lost, and ${std.text.join(others, ", ")} has the pull request now") }
+        }
+        let changed = work.report(report, chat, all, now) catch { NotCurrent { why } => return refuse(report, why) }
         if changed && !report.notes.is_empty() && (work.about(report.id).runs.any { r => r.subject.commit().is_none() }) {
             fail CouldNot { why: "nothing was recorded, because a note is about a commit, and ${report.id} names no pull request with its commit. Report it without --note" }
         }
@@ -37,6 +42,15 @@ pub fn job_report(order: ReportOrder) -> u8 needs { std.sys.Stdio, std.sys.Env, 
     }
     if works.why_unreadable is .Some(why) { fail CouldNot { why } }
     refuse(report, "no box knows this run")
+}
+
+/// Also the jobs of the stations that are not in work.json.
+priv fn Home.others_on_pr_of(home: Home, run: JobRun, now_seconds: i64) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    if run.pr_access != .Changes { return [] }
+    let (.Some(pr), .Some(name)) = (run.subject.pr, run.subject.repository.clone()) else { return [] }
+    let repository = Repository.parse(name) catch { BadValue { .. } => return [] }
+    let boxes = home.boxes(home.config_files()?, home.read_state()?)?
+    at_work_on(boxes, settle(home.read_handed()?, boxes, now_seconds).stays, repository, pr, now_seconds)
 }
 
 priv fn refuse(report: Report, why: str) -> u8 needs { std.sys.Stdio } {

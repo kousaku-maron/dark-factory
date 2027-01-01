@@ -76,9 +76,11 @@ test "a read that failed is a problem that says since when nothing is new, and w
     let network = NotRead.because("gh: no network")
     let failed = FailedRead { at_seconds: READ_AT - 10, why: network.why, fix: network.fix, last_read_at: .Some(github_time(READ_AT - 600)) }
     let now = Now { seconds: READ_AT, zone_seconds: 0 }
-    assert failed.problem("my-app", now).what == "my-app: the pull requests and issues on GitHub could not be read 10 s ago, and what was read 10 min ago stays: gh: no network."
-    assert failed.problem("my-app", now).fix.contains("gh auth status")
-    assert FailedRead { last_read_at: .None, ..failed }.problem("my-app", now).what.contains("nothing was read before: gh: no network.")
+    let box = BoxFailure { box_name: "my-app", kind: .Github, failed }
+    assert box.problem(now).what == "my-app: the pull requests and issues on GitHub could not be read 10 s ago, and what was read 10 min ago stays: gh: no network."
+    assert box.problem(now).fix.contains("gh auth status")
+    let first = BoxFailure { failed: FailedRead { last_read_at: .None, ..box.failed.clone() }, ..box }
+    assert first.problem(now).what.contains("nothing was read before: gh: no network.")
 }
 
 test "a read that took too long names the source and a longer timeout for it" {

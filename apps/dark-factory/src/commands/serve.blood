@@ -1,6 +1,7 @@
 /// The server does five things side by side: once a minute it looks at the boxes, it asks each station when it is due, it
-/// looks for what is stuck (watch.blood), it reads GitHub for the stations (read_sources.blood), and it looks after the jobs
-/// that the bots have (watch_work.blood).
+/// looks for what is stuck (watch.blood), it reads GitHub and Notion for the stations (read_sources.blood), each in a
+/// thread of its own, so that neither waits for the other, and it looks after the jobs that the bots have
+/// (watch_work.blood).
 namespace dark_factory
 
 const TURN_NS: i64 = 60_000_000_000
@@ -36,14 +37,16 @@ pub fn serve(supervisor: Option<u64>) -> u8 needs { std.sys.Stdio, std.sys.Env, 
     defer std.sync.Channel.release(move saves)
     scope {
         let asking = fork {
-            std.tasks.parallel_for(ASKERS + 4) { i =>
+            std.tasks.parallel_for(ASKERS + 5) { i =>
                 if i == 0 {
                     ask_when_due(home, asks, answered)
                 } else if i == 1 {
                     watch_boxes(home)
                 } else if i == 2 {
-                    read_sources(home, environment)
+                    read_sources(home, .Github, environment)
                 } else if i == 3 {
+                    read_sources(home, .Notion, environment)
+                } else if i == 4 {
                     watch_work(home)
                 } else {
                     answer_asks(home, bots, asks, answered, saves)

@@ -1,4 +1,4 @@
-/// When the server reads which repository through which source. Boxes that have both in common share one read and what it found.
+/// When the server reads what through which source. Boxes that have both in common share one read and what it found.
 namespace dark_factory
 
 const NS_PER_SECOND: i64 = 1_000_000_000
@@ -7,25 +7,69 @@ const MOST_POINTS_PER_HOUR: f64 = 2500.0
 /// The longest wait after a read that failed, when the points allow it.
 const RETRY_SECONDS: i64 = 60
 
-pub struct SourceRead {
-    pub source: Source
-    pub repository: Repository
-    /// The names of the boxes that get what it finds.
-    pub boxes: Vec<str>
+pub enum ReadSubject {
+    Repository(Repository)
+    Rows(DatabaseRows)
 }
 
+/// The tickets in a database of Notion, whatever the columns are for a box.
+@derive(Eq, std.Json)
+pub struct DatabaseRows {
+    pub database: str
+    pub view: Option<str>
+}
+
+pub fn ReadSubject.is_same(x: ReadSubject, y: ReadSubject) -> bool {
+    match (x, y) {
+        (.Repository(a), .Repository(b)) => a.is_named(b.full_name()),
+        (.Rows(a), .Rows(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// A box that gets what a read finds.
+@derive(Eq)
+pub struct ReadBox {
+    pub name: str
+    /// Only for rows. With another one the box counts as new, so that it does not wait for its file.
+    pub mapping: Option<Mapping>
+}
+
+pub struct SourceRead {
+    pub source: Source
+    pub subject: ReadSubject
+    pub boxes: Vec<ReadBox>
+}
+
+pub fn SourceRead.box_names(r: SourceRead) -> Vec<str> { [b.name.clone() for b in r.boxes] }
+
 /// Another connection or pace makes it another read, which starts at once and knows nothing of what the old one found.
-pub fn SourceRead.is_same(x: SourceRead, y: SourceRead) -> bool { x.source == y.source && x.repository.is_named(y.repository.full_name()) }
+pub fn SourceRead.is_same(x: SourceRead, y: SourceRead) -> bool { x.source == y.source && x.subject.is_same(y.subject) }
+
+/// Whether its tickets are in Notion.
+pub fn Config.has_rows(c: Config) -> bool { c.read_through(.Notion, "").is_some() }
+
+/// What a box needs of the sources of this kind.
+priv fn Config.read_through(config: Config, kind: SourceKind, name: str) -> Option<SourceRead> {
+    if kind == .Github {
+        return .Some(SourceRead { source: config.source.clone(), subject: .Repository(config.repository.clone()), boxes: [ReadBox { name: name.clone(), mapping: .None }] })
+    }
+    if config.tickets is .Some(tickets) && tickets.table is .Some(table) {
+        let rows = DatabaseRows { database: table.database.clone(), view: table.view.clone() }
+        return .Some(SourceRead { source: tickets.source.clone(), subject: .Rows(rows), boxes: [ReadBox { name: name.clone(), mapping: .Some(table.mapping.clone()) }] })
+    }
+    .None
+}
 
 /// The reads for these boxes, each with its name and its config in force.
-pub fn reads_of(boxes: Vec<(str, Config)>) -> Vec<SourceRead> {
+pub fn reads_of(kind: SourceKind, boxes: Vec<(str, Config)>) -> Vec<SourceRead> {
     let reads: Vec<SourceRead> = []
     for (name, config) in boxes {
-        let read = SourceRead { source: config.source.clone(), repository: config.repository.clone(), boxes: [name.clone()] }
+        let .Some(read) = config.read_through(kind, name) else { continue }
         let shared = false
         for other in mut reads {
             if !other.is_same(read) { continue }
-            other.boxes.push(name.clone())
+            other.boxes.append_cloned(read.boxes)
             shared = true
         }
         if !shared { reads.push(read) }
@@ -39,9 +83,10 @@ pub struct DoneRead {
     /// On a clock that nobody sets.
     pub started_ns: i64
     pub points: i64
-    /// Then the next one does not wait for a long interval.
+    /// Then the next one does not wait for a long interval. Only a read of a repository sets it, because no points slow down
+    /// the reads of Notion.
     pub failed: bool
-    /// What the next one starts from.
+    /// What the next one of a repository starts from.
     pub closed: Option<Closed>
 }
 
@@ -53,12 +98,12 @@ priv fn DoneRead.seconds_to_next(last: DoneRead, pause: i64) -> i64 {
 
 /// Forgets the reads and the boxes that are gone. A box that comes back counts as new.
 pub fn forget_gone(mut done: Vec<DoneRead>, reads: Vec<SourceRead>) {
+    done.retain { last => reads.any { read => read.is_same(last.read) } }
     for last in mut done {
-        let boxes: Vec<str> = []
+        let boxes: Vec<ReadBox> = []
         for read in reads { if read.is_same(last.read) { boxes = read.boxes.clone() } }
-        last.read.boxes.retain { name => boxes.contains(name) }
+        last.read.boxes.retain { box => boxes.contains(box) }
     }
-    done.retain { last => !last.read.boxes.is_empty() }
 }
 
 pub struct NextRead {
@@ -82,7 +127,7 @@ pub fn next_read(reads: Vec<SourceRead>, done: Vec<DoneRead>, now_ns: i64) -> Op
 priv fn SourceRead.due_at_ns(read: SourceRead, done: Vec<DoneRead>, pause: i64) -> i64 {
     for last in done {
         if !last.read.is_same(read) { continue }
-        let has_new_box = ![name.clone() for name in read.boxes if !last.read.boxes.contains(name)].is_empty()
+        let has_new_box = read.boxes.any { box => !last.read.boxes.contains(box) }
         let seconds = if has_new_box { pause } else { last.seconds_to_next(pause) }
         return last.started_ns + seconds * NS_PER_SECOND
     }

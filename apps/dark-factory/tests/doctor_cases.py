@@ -205,7 +205,11 @@ class Doctor(unittest.TestCase):
         self.sources("sources:\n  github:\n    kind: github\n    connection: my-login\n")
         self.finds()
         self.sources("sources:\n  github:\n    kind: github\n    connection: no-login\n")
-        self.assertEqual(self.finds("gh_not_logged_in")[0]["boxes"], ["my-app"])
+        problem = self.finds("gh_not_logged_in")[0]
+        self.assertEqual(problem["boxes"], ["my-app"])
+        self.assertEqual(problem["what"], "my-app: OWNER/private: gh is not logged in as no-login.")
+        self.assertIn(f"compare `connection` in {self.home}/config.yaml with the accounts that `gh auth status` lists", problem["fix"])
+        self.assertIn("log in as no-login: gh auth login", problem["fix"])
 
     def test_the_server_does_not_find_gh(self):
         server = self.serve(without="gh")
@@ -256,6 +260,23 @@ class Doctor(unittest.TestCase):
         for problem, station in zip(problems, STATIONS):
             self.about(problem, [station])
             self.assertIn("the state is broken", problem["what"])
+
+    def test_a_station_with_a_long_interval_says_when_it_is_asked_again(self):
+        write(f"{self.home}/factories/my-app/config.yaml",
+              "repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations:\n  aerosmith:\n  harvest: {every: 15m}\n")
+        write(f"{self.folder}/station-fails", "")
+        server = self.serve()
+        aerosmith, harvest = self.finds("jobs_not_read", "jobs_not_read")
+        self.assertIn("usually within 1m, or at once when the server starts again", aerosmith["what"])
+        self.assertIn("usually within 15m, or at once when the server starts again", harvest["what"])
+        os.unlink(f"{self.folder}/station-fails")
+        server.kill()
+        server.wait()
+        self.serve()
+        until = time.monotonic() + 20
+        while self.run_command("doctor").returncode:
+            self.assertLess(time.monotonic(), until, "the new server did not ask every station at once")
+            time.sleep(0.2)
 
     def test_a_station_without_its_script_is_one_problem(self):
         os.unlink(f"{self.bot}/scripts/harvest")

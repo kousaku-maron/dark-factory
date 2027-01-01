@@ -3,18 +3,20 @@ namespace dark_factory
 /// What a bot has to do, in the order in which it does it.
 priv struct Todo {
     late: Vec<Late>
+    /// Those whose jobs go out with a `take`.
     stations: Vec<Station>
+    handout: str
 }
 
 /// The text that a bot reads, or "" when it has nothing to do.
-pub fn job_next(bot: Bot, peek: bool) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+pub fn job_next(bot: Bot, peek: bool) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let home = Home.find(STATIONS)?
     // Before any job goes out: if this dies while it waits for Orca, the bot has none that it did not hear of.
     let text = if peek { if has_steps(home, bot)? { "$STUCK\n" } else { "" } } else { stuck_text(tend(home, bot)?) }
     let todo = if peek { peek_at(home, bot)? } else { hand_out(home, bot)? }
     for name in box_names_of(todo.late) { text.push(late_text([l.clone() for l in todo.late if l.box_name == name], home.config_path(name))) }
-    if todo.stations.is_empty() { return text }
-    "${text}Run these skills one at a time, in this order: ${std.text.join(["/${s.name}" for s in todo.stations], ", ")}"
+    if !todo.stations.is_empty() { text.push("Run these skills one at a time, in this order: ${std.text.join(["/${s.name}" for s in todo.stations], ", ")}\n") }
+    "$text${todo.handout}"
 }
 
 const STUCK: str = "dark-factory itself has something to ask the owner about what is stuck, to tell them about a station, or to do what they answered."
@@ -26,26 +28,25 @@ priv fn stuck_text(said: Vec<str>) -> str {
 priv fn peek_at(home: Home, bot: Bot) -> Todo needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let now = seconds_of(std.sys.Clock.wall())
     let boxes = home.boxes(home.config_files()?, home.read_state()?)?
-    let stations = stations_of(takable(home, plan_in_line(.Look, boxes, home.read_handed()?, .Some(bot.id.clone()), now)))
-    Todo { late: late_of(boxes, bot.id), stations }
+    let chosen = starting(plan_in_line(.Look, boxes, home.read_handed()?, .Some(bot.id.clone()), now))
+    let handout = peek_text([p.clone() for p in chosen if p.per_box], more_of(boxes, bot.id, this_chat(), now))
+    Todo { late: late_of(boxes, bot.id), stations: stations_of([p.clone() for p in chosen if !p.per_box]), handout }
 }
 
-/// Those that start, of the stations with a `take`. The jobs of a station that is called for each box are only shown so far.
-priv fn takable(home: Home, planned: Vec<Planned>) -> Vec<Planned> {
-    [p.clone() for p in starting(planned) if !(home.known.any { t => t.per_box && t.station == p.station })]
-}
+priv fn this_chat() -> Option<str> needs { std.sys.Env } { std.sys.Env.var_non_empty("ORCA_AGENT_SESSION_ID") }
 
 /// Writes down each step before the next one starts. When this dies before `Taken`, the next call offers the job again.
 /// When it dies after that, the bot may already have the job, so it comes back only when settle() gives it back.
 priv fn hand_out(home: Home, bot: Bot) -> Todo
-    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let bots = bots_folder()?
     let lock = home.lock()?
     defer lock.release()
     let now = seconds_of(std.sys.Clock.wall())
     let boxes = home.boxes(home.config_files()?, home.read_state()?)?
     let settled = settle(home.read_handed()?, boxes, now)
-    let chosen = takable(home, plan_in_line(.Bot, boxes, settled.stays, .Some(bot.id.clone()), now))
+    let starts = starting(plan_in_line(.Bot, boxes, settled.stays, .Some(bot.id.clone()), now))
+    let chosen = [p.clone() for p in starts if !p.per_box]
 
     let handed = settled.stays.clone()
     for p in chosen { handed.push(Handed.taking(p, now)) }
@@ -75,7 +76,31 @@ priv fn hand_out(home: Home, bot: Bot) -> Todo
         }
         if refused.is_none() { started.push(station.clone()) }
     }
-    Todo { late: tell_once(home, boxes, bot), stations: started }
+    // After each `take`, because the time to start a job begins when it is in the record.
+    let handout = Handout { jobs: give_out(home, [p.clone() for p in starts if p.per_box]), more: more_of(boxes, bot.id, this_chat(), now) }
+    Todo { late: tell_once(home, boxes, bot), stations: started, handout: handout.text(home.program()) }
+}
+
+/// A job that cannot be written in the record of its box does not go out, and keeps no other one back.
+priv fn give_out(home: Home, chosen: Vec<Planned>) -> Vec<JobGiven> needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let given: Vec<JobGiven> = []
+    for p in chosen {
+        let why: str = try {
+            let now = seconds_of(std.sys.Clock.wall())
+            let run = new_run()?
+            let work = home.read_work(p.box_name)?
+            let job = work.give(p, run, home.skill_of(p.station), home.question_link(p.box_name, run), now)?
+            home.write_work(p.box_name, work)?
+            given.push(job)
+            if p.verdict is .Start(why) { home.log(.Handed, Handed.taking(p, now), why, now) }
+            continue
+        } catch {
+            CouldNot { why } | BadValue { why } => why,
+            std.sys.IoError { kind, path } => "$path: ${kind.message()}",
+        }
+        std.sys.Stdio.eprintln("dark-factory: the job ${p.job.id} did not go out: $why")
+    }
+    given
 }
 
 /// A box whose file cannot be written comes up again with the next call. The bot has its jobs by now and must hear of them.

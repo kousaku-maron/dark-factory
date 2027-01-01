@@ -43,13 +43,14 @@ def pull_open(*numbers, repo=REPO):
 
 def issue(number, author=OWNER, **fields):
     return {"number": number, "state": "OPEN", "title": f"Title {number}", "body": f"Body {number}", "author": author,
+            "updatedAt": "2026-12-01T00:00:00Z",
             "repository": {"nameWithOwner": REPO}, "assignedActors": [],
             "closedByPullRequestsReferences": [], "timelineItems": [], "comments": [], **fields}
 
 
 def pull(number, author, repo=REPO, head=REPO, **fields):
     return {"__typename": "PullRequest", "url": f"https://github.com/{repo}/pull/{number}", "state": "OPEN",
-            "body": STRANGE, "author": author, "repository": {"nameWithOwner": repo},
+            "updatedAt": "2026-12-01T00:00:00Z", "body": STRANGE, "author": author, "repository": {"nameWithOwner": repo},
             "headRepository": head and {"nameWithOwner": head}, **fields}
 
 

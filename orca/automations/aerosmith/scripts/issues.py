@@ -22,6 +22,7 @@ import argparse
 import collections
 import re
 import sys
+import typing
 
 import aerosmith  # before orca/lib, which it puts on sys.path
 import github
@@ -37,8 +38,8 @@ _REASONS = {
     issue_trust.UNASSIGNED: "設定した担当者にアサインされていない",
     issue_trust.PULL_OPEN: "開いた PR がある",
 }
-_REOPENED = "... on ReopenedEvent { createdAt }"
-_LAST_REOPENED = f"lastReopened: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) {{ nodes {{ {_REOPENED} }} }}"
+LAST_REOPENED = ("lastReopened: timelineItems(last: 1, itemTypes: [REOPENED_EVENT])"
+                 " { nodes { ... on ReopenedEvent { createdAt } } }")
 
 
 # ---------------------------------------------------------------- reads
@@ -51,12 +52,19 @@ class Repository:
         self.owner, self.name = name.split("/")
 
     def open_issues(self):
-        """The number and the author of every open issue, newest first."""
-        fields = f"number author {issue_trust.ACTOR}"
+        """The number, the author, and the updatedAt of every open issue, newest first."""
+        fields = f"number updatedAt author {issue_trust.ACTOR}"
         return _all_pages(lambda after: self._ask(
             "issues(first: 100, after: $after, states: [OPEN], orderBy: {field: CREATED_AT, direction: DESC})"
             f" {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {fields} }} }}",
             "$after: String", after=after)["issues"])
+
+    def open_pulls(self):
+        """Every open pull request of the repository."""
+        return _all_pages(lambda after: self._ask(
+            "pullRequests(first: 100, after: $after, states: [OPEN], orderBy: {field: CREATED_AT, direction: DESC})"
+            f" {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {issue_trust.PULL_FIELDS} }} }}",
+            "$after: String", after=after)["pullRequests"])
 
     def issue(self, number, fields, declared="", **variables):
         issue = self._ask(f"issue(number: $number) {{ {fields} }}", f"$number: Int!{declared}", number=number,
@@ -74,10 +82,6 @@ class Repository:
             number, "timelineItems(first: 100, after: $after, itemTypes: [CROSS_REFERENCED_EVENT])",
             "... on CrossReferencedEvent { source { __typename ... on PullRequest { %s } } }" % issue_trust.PULL_FIELDS)
         return [e["source"] for e in events if e["source"]["__typename"] == "PullRequest"]
-
-    def reopened(self, number):
-        return [e["createdAt"] for e in self._issue_list(
-            number, "timelineItems(first: 100, after: $after, itemTypes: [REOPENED_EVENT])", _REOPENED)]
 
     def comments(self, number):
         return self._issue_list(number, "comments(first: 25, after: $after)",
@@ -124,15 +128,24 @@ def _all_pages(read_page):
 
 # ---------------------------------------------------------------- the verdict
 
+class Judged(typing.NamedTuple):
+    issue: dict
+    verdict: issue_trust.Verdict
+    linked: dict  # {URL: updatedAt} of the PRs of others that it is linked to and that hold it up, or could once they change
+
+
 def judged(repository, number, names, assignee, own=frozenset()):
-    """(the issue, its issue_trust.Verdict). own are the numbers of the bot's own PRs for it, as own_pulls gives them."""
+    """The Judged of an issue, all read now. own are the numbers of the bot's own PRs for it, as own_pulls gives them."""
     def of_others(pulls):
         return [p for p in pulls if github.pr_number(p["url"]) not in own
                 or p["repository"]["nameWithOwner"].lower() != repository.full_name.lower()]
 
-    issue = repository.issue(number, f"{issue_trust.ISSUE_FIELDS} {_LAST_REOPENED}")
-    return issue, issue_trust.judge(issue, of_others(repository.closers(number)), of_others(repository.mentions(number)),
-                                    names, assignee)
+    # The issue comes first: what changes after that gives it a later updatedAt than this one.
+    issue = repository.issue(number, f"{issue_trust.ISSUE_FIELDS} {LAST_REOPENED}")
+    closers, mentions = of_others(repository.closers(number)), of_others(repository.mentions(number))
+    linked = {p["url"]: p["updatedAt"] for p in closers + mentions if p["state"] != "MERGED"
+              and issue_trust.can_hold_up(p, issue["repository"]["nameWithOwner"], names)}
+    return Judged(issue, issue_trust.judge(issue, closers, mentions, names, assignee), linked)
 
 
 def reopened_at(issue):
@@ -189,7 +202,7 @@ def list_issues(repository, names, assignee, own, put_aside):
     listed = [i["number"] for i in found if issue_trust.is_listed(i["author"], names)]
     lines, counts = [], collections.Counter()
     for number in listed:
-        issue, verdict = judged(repository, number, names, assignee, own(number))
+        issue, verdict, _ = judged(repository, number, names, assignee, own(number))
         aside = put_aside(number)
         counts[issue_trust.IGNORE if aside else verdict.action] += 1
         lines.append(_line(issue, verdict, aside))
@@ -204,7 +217,7 @@ def read_issue(repository, number, names, assignee, own):
     if not issue_trust.is_listed(repository.issue(number, f"author {issue_trust.ACTOR}")["author"], names):
         print(_head(number, issue_trust.Verdict(issue_trust.IGNORE, (issue_trust.UNLISTED,))))
         return 1
-    issue, verdict = judged(repository, number, names, assignee, own(number))
+    issue, verdict, _ = judged(repository, number, names, assignee, own(number))
     comments = repository.comments(number)
     shown = [c for c in comments if issue_trust.is_listed(c["author"], names)]
     parts = [_line(issue, verdict), issue["body"]]

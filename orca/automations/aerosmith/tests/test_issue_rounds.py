@@ -129,7 +129,7 @@ class ComingBack(Rounds):
         ledger["tasks"][key(2)].update(state="merged", ticket=ONE)
         ledger["bundles"].clear()
         self.save("state", ledger)
-        self.write_gh(dict(self.gh, fail=["graphql"]))
+        self.write_gh(dict(self.gh, fail=["mergedAt"]))
         self.assertIsNone(self.tick())
 
     def gh_calls(self):

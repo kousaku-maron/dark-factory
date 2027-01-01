@@ -19,7 +19,7 @@ FIRST, SECOND = branch(1, 1), branch(1, 2)
 class WhereItDied(GitHubHome):
     def test_while_the_precheck_reads(self):
         before = self.ledger()
-        self.write_gh(dict(self.gh, fail=["issues/1"]))
+        self.write_gh(dict(self.gh, fail=["states: [OPEN]"]))
         self.assertEqual(self.precheck().returncode, 13)
         self.assertEqual((self.ledger(), self.read("pending")), (before, None))
         self.write_gh({"branches": ["main"]})

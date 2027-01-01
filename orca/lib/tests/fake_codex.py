@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A fake `codex app-server` whose Notion has one data source, for the tests of report_pages.py and of the bots that use it.
+"""A fake `codex app-server` whose Notion has one data source, for the tests of report_pages.py, of the bots that use it, and of
+notion_rows.py.
 
     notion = FakeNotion(tmp_dir)
     env = dict(os.environ, **notion.env)     # CODEX_BIN and FAKE_NOTION
@@ -18,15 +19,26 @@ database. notion.databases has the ones that are there. The data source of a new
 CREATE TABLE text asked for. The text that answers notion-create-database follows the description of that tool and was not
 seen from the real one.
 
+It also answers the two reads of notion_rows.py:
+- A query in view mode gives the rows of a saved view: notion.change(views={url: [page ids]}). Any other view_url is not found.
+- The fetch of a page, by its id, gives its ancestor path, its properties, and its content. A page is one of
+  notion.change(pages=[{"id", "properties", "content"}]), and these may be in it too: "parent", the id of another data source
+  that its ancestor path names, "truncated", and "unknown_block_count".
+A column may also be a status, whose options are in groups as Notion gives them, a person, whose value is a JSON string of a
+list, or a last_edited_time, which only notion.change(pages=[...]) sets. A row has a column called url or id as
+`userDefined:<name>`.
+
 trouble(on, how, text="") makes what is on, a tool or a JSON-RPC method, go wrong. With text, only a call that has that
 text in its arguments. how is one of
   refuse  a tool error, and nothing is done
+  busy    a tool error as of too many questions, and nothing is done
   die     it is done, and the process ends without an answer
   silent  it is done, and no answer ever comes
   async   it is done, and the answer is a task that still runs
   vague   it is done, and the answer names no page
   empty   it is done, and the answer is {}
   twice   it is done, and the answer names a second data source
+  cursor  it is done, and the answer has no has_more, only a next_cursor when there is more
   freeze  it is done and answered, and then nothing is read any more, also not after SIGTERM
   hang    nothing is done, and no answer ever comes
 
@@ -62,8 +74,8 @@ class FakeNotion:
         self.path = os.path.join(directory, "notion.json")
         self.env = {"CODEX_BIN": os.path.abspath(__file__), "FAKE_NOTION": self.path}
         if not os.path.exists(self.path):
-            self._save({"links": [LINK], "columns": COLUMNS, "options": OPTIONS, "pages": [], "unlisted": [], "troubles": [],
-                        "places": [], "databases": [], "sources": {}})
+            self._save({"links": [LINK], "columns": COLUMNS, "options": OPTIONS, "pages": [], "unlisted": [], "views": {},
+                        "troubles": [], "places": [], "databases": [], "sources": {}})
 
     def _load(self):
         with open(self.path, encoding="utf-8") as f:
@@ -146,9 +158,11 @@ def check_keys(args, required, optional=()):
 def check_properties(state, properties):
     for name, value in properties.items():
         check(name in state["columns"], f"no property named {name}")
+        check(state["columns"][name] != "last_edited_time", f"{name} is set by Notion")
         wanted = int if state["columns"][name] == "number" else str
         check(type(value) is wanted, f"{name} is a {state['columns'][name]}, not {value!r}")
-        check(state["columns"][name] != "select" or value in state["options"][name], f"{name} has no option {value!r}")
+        check(state["columns"][name] not in ("select", "status") or value in state["options"][name],
+              f"{name} has no option {value!r}")
 
 
 def lets_through(state, item, page):
@@ -170,11 +184,16 @@ def page_url(page):
 
 
 def source_text(source_id, source):
-    schema = {name: {"name": name, "type": kind, **({"options": [{"name": option, "color": "blue"} for option in
-                                                                 source["options"][name]]} if kind == "select" else {})}
-              for name, kind in source["columns"].items()}
+    schema = {name: column(source, name, kind) for name, kind in source["columns"].items()}
     return (f'<data-source url="collection://{source_id}">\n<data-source-state>'
             f"{json.dumps({'schema': schema}, ensure_ascii=False)}</data-source-state>\n</data-source>")
+
+
+def column(source, name, kind):
+    """A column as the fetch of the data source gives it."""
+    options = [{"name": option, "color": "blue"} for option in source["options"].get(name, [])]
+    shown = {"select": {"options": options}, "status": {"groups": {"to_do": options[:1], "complete": options[1:]}}}
+    return {"name": name, "type": kind, **shown.get(kind, {})}
 
 
 def fetch(state, args):
@@ -182,7 +201,7 @@ def fetch(state, args):
     kind, _, source_id = args["id"].rpartition("collection://")
     if "collection://" in args["id"]:
         source = state if source_id == DATA_SOURCE_ID else state["sources"].get(source_id)
-        check(not kind and source, "no such data source")
+        check(not kind and source, "object_not_found: Could not find it")
         return {"metadata": {"type": "data_source"}, "text": source_text(source_id, source)}
     for kind, found in [("page", place) for place in state["places"]] + [("database", d) for d in state["databases"]]:
         if args["id"] in (found["id"], page_url(found)):
@@ -190,7 +209,13 @@ def fetch(state, args):
             return {"id": f"{page_url(found)}?src=1", "title": found["title"], "url": page_url(found), "metadata": {"type": kind},
                     "text": f"<{kind}>\n{listed}</{kind}>",
                     **({"visibility": found["visibility"]} if "visibility" in found else {})}
-    raise ToolError("object_not_found: Could not find it")
+    page = next((p for p in state["pages"] if p["id"] == args["id"]), None)
+    if page is None:
+        raise ToolError("object_not_found: Could not find it")
+    return {"text": f"<ancestor-path><parent-data-source url=\"collection://{page.get('parent', DATA_SOURCE_ID)}\"/>"
+                    f"</ancestor-path>\n<properties>\n{json.dumps(page['properties'], ensure_ascii=False)}\n</properties>\n"
+                    f"<content>\n{page['content']}\n</content>",
+            **{key: page[key] for key in ("truncated", "unknown_block_count") if key in page}}
 
 
 def parse_create_table(text):
@@ -240,12 +265,19 @@ def create_database(state, args):
 def query(state, args):
     check_keys(args, ("data",))
     data = args["data"]
-    check_keys(data, ("mode", "data_source_url"), ("filter", "filter_properties", "limit", "sort", "start_cursor"))
-    check(data["mode"] == "rows", "mode")
-    check(data["data_source_url"] == f"collection://{DATA_SOURCE_ID}", "no such data source")
+    if data.get("mode") == "view":
+        check_keys(data, ("mode", "view_url"), ("filter_properties", "page_size", "start_cursor"))
+        check(data["view_url"] in state["views"], "Could not find view")
+        listed = [p for p in state["pages"] if p["id"] in state["views"][data["view_url"]]]
+    else:
+        check_keys(data, ("mode", "data_source_url"), ("filter", "filter_properties", "limit", "sort", "start_cursor"))
+        check(data["mode"] == "rows", "mode")
+        check(data["data_source_url"] == f"collection://{DATA_SOURCE_ID}", "Could not find data source")
+        listed = state["pages"]
     shown = data.get("filter_properties", list(state["columns"]))
     check(set(shown) <= set(state["columns"]), "filter_properties")
-    rows = [{"url": page_url(p), **{name: p["properties"].get(name) for name in shown}} for p in state["pages"]
+    rows = [{"url": page_url(p), **{f"userDefined:{name}" if name in ("url", "id") else name: p["properties"].get(name)
+                                     for name in shown}} for p in listed
             if p["id"] not in state["unlisted"] and ("filter" not in data or lets_through(state, data["filter"], p))]
     start = int(data.get("start_cursor", 0))
     end = start + PAGE_SIZE
@@ -283,12 +315,16 @@ def answer_call(notion, state, tool, args, how):
     """The answer of the tool. What it changes is saved before."""
     if how == "refuse":
         raise ToolError("Notion refuses this")
+    if how == "busy":
+        raise ToolError("rate_limited: You have been rate limited.")
     check(tool in TOOLS, f"{tool} is not for reports")
     args = dict(args)
     check(args.pop("link_id", None) in [link["link_id"] for link in state["links"]], "unknown link_id")
     answer = {FETCH: fetch, QUERY: query, CREATE: create, UPDATE: update,
               CREATE_DATABASE: create_database}[tool](state, args)
     notion.change(pages=state["pages"], databases=state["databases"], sources=state["sources"])
+    if how == "cursor":
+        del answer["has_more"]
     if how == "twice":
         return f'{answer}\n<data-source url="collection://{uuid.uuid4()}"></data-source>'
     return {"async": {"async_task": {"id": "task-1", "status": "running"}}, "vague": {"pages": []}, "empty": {}}.get(how, answer)

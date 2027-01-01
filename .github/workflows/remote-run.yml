@@ -77,6 +77,10 @@ jobs:
       # depends on whether Blood is there, and all shards must split them alike.
       - if: needs.plan.outputs.blood == 'yes'
         run: .github/scripts/install-blood.sh
+      # Only the version in apps/dark-factory/workspace.blood is there now. A test
+      # of a package that names another one would skip its part in Blood and pass.
+      - if: needs.plan.outputs.blood == 'yes'
+        run: ./dev/blood-toolchain.sh
       - env:
           SHARD: ${{ matrix.shard }}
           TESTS: ${{ needs.plan.outputs.tests }}

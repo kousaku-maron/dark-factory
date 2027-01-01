@@ -387,7 +387,7 @@ class Reading(Box):
         other = self.write_box("two", "mine")
         with self.serving():
             self.wait_for(lambda: other.exists() and self.failed.exists())
-            self.wait_for(lambda: self.status_says("(gh is not logged in)") and self.status_says("(can be read)"))
+            self.wait_for(lambda: self.status_says("(gh is not logged in as no-login)") and self.status_says("(can be read)"))
         self.assertFalse(self.file.exists())
         self.assertRegex(self.run_it("status"), r"- my-app: the pull requests and issues on GitHub could not be read \d+ s ago, and nothing was read before: "
                          r"gh gives no token for the connection no-login: no oauth token found for github\.com account no-login\.\n  Fix: .*gh auth status")

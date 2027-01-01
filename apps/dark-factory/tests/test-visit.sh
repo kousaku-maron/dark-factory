@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Builds dark-factory as it is once crazy-diamond and sticky-fingers have the mark `per_box`, with the sample of
 # dev/station-template/ in their place, and runs its server against a stand-in for GitHub (visit_cases.py and note_cases.py),
-# and `job next` against one for Orca (outage_cases.py).
+# and `job next` with what it hands out (handout_cases.py) and against a stand-in for Orca (outage_cases.py).
 #
 #   ./apps/dark-factory/tests/test-visit.sh [NAME OF A TEST, as in visit_cases.Visits...]
 
@@ -41,6 +41,6 @@ done
 tar -xzf "$SANDBOX/built/"*.tar.gz -C "$SANDBOX" dark-factory
 # test-reads: orca/lib/locked_files.py orca/lib/pr_stack.py
 cp "$PACKAGE/lib/station.py" "$ROOT/orca/lib/locked_files.py" "$ROOT/orca/lib/pr_stack.py" "$RELEASE/lib/"
-if [[ $# -eq 0 ]]; then set -- visit_cases note_cases outage_cases; fi
+if [[ $# -eq 0 ]]; then set -- visit_cases note_cases handout_cases outage_cases; fi
 DARK_FACTORY_BUILT="$SANDBOX/dark-factory" STATION_RELEASE="$RELEASE" PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$SCRIPT_DIR" python3 -m unittest "$@"
 echo "test-visit: all passed."

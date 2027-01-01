@@ -481,6 +481,9 @@ check "it runs on ubuntu-latest only" "runs-on: ubuntu-latest" "$(grep -o 'runs-
 check "only a person or a program starts it" "workflow_dispatch:" "$(awk '/^on:/ { on = 1; next } /^[^ #]/ { on = 0 } on && /^  [^ ]/ { print $1 }' "$WF")"
 check "it installs Blood when the plan says so" "- if: needs.plan.outputs.blood == 'yes'" \
   "$(grep -B 1 'run: .github/scripts/install-blood.sh$' "$WF" | sed -n '1s/^ *//p')"
+check "right after that, it fails when the packages name different versions of Blood" \
+  "- if: needs.plan.outputs.blood == 'yes' run: ./dev/blood-toolchain.sh" \
+  "$(grep -v '^ *#' "$WF" | grep -A 2 'run: .github/scripts/install-blood.sh$' | sed 1d | tr -s ' \n' ' ' | sed 's/^ //; s/ $//')"
 # expressions_in_run: prints the lines of a run: block that hold a ${{ }}.
 expressions_in_run() {
   awk '

@@ -63,9 +63,9 @@ class Stuck(Factory, Repository):
         self.merge(pr(101))
 
     def minutes_pass(self, minutes):
-        """Since the issue was last judged."""
-        at = datetime.datetime.fromisoformat(self.ledger()["tasks"][ONE]["judged_at"])
-        self.edit("tasks", ONE, judged_at=(at - datetime.timedelta(minutes=minutes)).isoformat())
+        """Since the issue was last read in full."""
+        at = datetime.datetime.fromisoformat(self.ledger()["issue_reads"][ONE]["read_at"])
+        self.edit("issue_reads", ONE, read_at=(at - datetime.timedelta(minutes=minutes)).isoformat())
 
     def open_again(self, at):
         """Somebody closed the issue and opens it again."""
@@ -148,20 +148,7 @@ class WhatIsStuck(Stuck):
         self.assertEqual(self.stuck(), [])
         self.assert_retry_refused()
         self.edit_pr(pr(50), state="CLOSED")
-        self.minutes_pass(11)
         self.assertEqual(len(self.stuck()), 1)
-
-    def test_it_is_read_again_after_ten_minutes_and_not_before(self):
-        self.stop_in_triage()
-        self.stuck()
-        read = self.reads()
-        self.minutes_pass(9)
-        self.stuck()
-        self.assertEqual(self.reads(), read)
-        self.minutes_pass(1)
-        self.stuck()
-        self.stuck()
-        self.assertEqual(self.reads(), read + 1)
 
     def test_one_that_is_only_recorded_or_that_the_owner_is_asked_about_is_not_read_again(self):
         for name, changes in {"recorded": {"state": "skipped", "action": "skip"},
@@ -204,7 +191,6 @@ class OpenedAgain(Stuck):
             self.edit_issue(1, state="CLOSED")
             self.assertEqual(self.stuck(), [])
             self.open_again(at)
-            self.minutes_pass(10)
             seen.append(self.version())
             self.minutes_pass(10)
             self.assertEqual(self.version(), seen[-1], "it was only read again")
@@ -214,7 +200,6 @@ class OpenedAgain(Stuck):
         self.stop_in_triage()
         before = self.version()
         self.open_again("2026-12-10T10:00:00Z")
-        self.minutes_pass(10)
         self.assertNotEqual(self.version(), before)
 
     def test_one_whose_pr_closed_has_another_version(self):
@@ -223,14 +208,12 @@ class OpenedAgain(Stuck):
         self.stuck()
         before = self.version()
         self.open_again("2026-12-10T10:00:00Z")
-        self.minutes_pass(10)
         self.assertNotEqual(self.version(), before)
 
     def test_the_version_stays_without_it(self):
         self.stop_in_triage()
         before = self.version()
         self.edit_issue(1, title="Another title", said=[[*OWNER, "2026-12-10T10:00:00Z", "I leave it."]])
-        self.minutes_pass(10)
         self.assertEqual(self.version(), before)
 
     def test_one_from_before_it_got_stuck_does_not_change_the_version_later(self):
