@@ -67,6 +67,10 @@ class Stuck(Factory, Repository):
         at = datetime.datetime.fromisoformat(self.ledger()["tasks"][ONE]["judged_at"])
         self.edit("tasks", ONE, judged_at=(at - datetime.timedelta(minutes=minutes)).isoformat())
 
+    def open_again(self, at):
+        """Somebody closed the issue and opens it again."""
+        self.edit_issue(1, state="OPEN", reopened=[*self.gh["issues"][issue(1)].get("reopened", []), at])
+
     def reads(self):
         """How often the issue was read from GitHub."""
         with open(self.gh_log, encoding="utf-8") as f:
@@ -192,6 +196,55 @@ class WhatIsStuck(Stuck):
         self.save("state", None)
         self.baseline()
         self.assertEqual(self.stuck(), [])
+
+
+class OpenedAgain(Stuck):
+    """The owner answered to leave or to close a stuck issue, and it was closed and opened again after that."""
+
+    def test_each_time_gives_it_another_version(self):
+        self.stop_in_triage()
+        seen = [self.version()]
+        for at in ("2026-12-10T10:00:00Z", "2026-12-10T10:00:01Z"):
+            self.edit_issue(1, state="CLOSED")
+            self.assertEqual(self.stuck(), [])
+            self.open_again(at)
+            self.minutes_pass(10)
+            seen.append(self.version())
+            self.minutes_pass(10)
+            self.assertEqual(self.version(), seen[-1], "it was only read again")
+        self.assertEqual(len(set(seen)), 3, seen)
+
+    def test_it_has_another_version_when_no_scan_saw_it_closed(self):
+        self.stop_in_triage()
+        before = self.version()
+        self.open_again("2026-12-10T10:00:00Z")
+        self.minutes_pass(10)
+        self.assertNotEqual(self.version(), before)
+
+    def test_one_whose_pr_closed_has_another_version(self):
+        self.put_in_pr()
+        self.edit_pr(pr(101), state="CLOSED")
+        self.stuck()
+        before = self.version()
+        self.open_again("2026-12-10T10:00:00Z")
+        self.minutes_pass(10)
+        self.assertNotEqual(self.version(), before)
+
+    def test_the_version_stays_without_it(self):
+        self.stop_in_triage()
+        before = self.version()
+        self.edit_issue(1, title="Another title", said=[[*OWNER, "2026-12-10T10:00:00Z", "I leave it."]])
+        self.minutes_pass(10)
+        self.assertEqual(self.version(), before)
+
+    def test_one_from_before_it_got_stuck_does_not_change_the_version_later(self):
+        self.open_again("2026-12-01T10:00:00Z")
+        self.put_in_pr()
+        self.edit_pr(pr(101), state="CLOSED")
+        before = self.version()
+        self.assertEqual(self.version(), before)
+        self.minutes_pass(10)
+        self.assertEqual(self.version(), before)
 
 
 class Retry(Stuck):

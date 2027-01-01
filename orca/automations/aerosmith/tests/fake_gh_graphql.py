@@ -130,8 +130,9 @@ class Answer:
         return self.select(found[0], inner)
 
     def connection(self, items, arguments, inner):
-        if not 1 <= arguments["first"] <= 100:
-            raise ValueError("first must be 1 to 100")
+        [wanted] = [arguments[end] for end in ("first", "last") if end in arguments]
+        if not 1 <= wanted <= 100:
+            raise ValueError("first or last must be 1 to 100")
         types = ["".join(word.title() for word in t.split("_")) for t in arguments.get("itemTypes", [])]
         items = [i for i in items if i is None or ((not types or i["__typename"] in types)
                                                    and i.get("state") in arguments.get("states", [i.get("state")])
@@ -139,8 +140,10 @@ class Answer:
                                                                                              i.get("headRefName")))]
         if "orderBy" in arguments:
             items.sort(key=lambda i: i["number"] if i else 0, reverse=arguments["orderBy"]["direction"] == "DESC")
-        start = int((arguments.get("after") or "cursor-0").split("-")[1])
-        end = start + min(arguments["first"], self.fixture.get("page_size", 100))
+        size = min(wanted, self.fixture.get("page_size", 100))
+        start = (max(len(items) - size, 0) if "last" in arguments
+                 else int((arguments.get("after") or "cursor-0").split("-")[1]))
+        end = start + size
         whole = {"totalCount": len(items), "nodes": items[start:end],
                  "pageInfo": {"hasNextPage": end < len(items), "endCursor": f"cursor-{end}"}}
         return {alias: [i and self.select(i, below) for i in whole[name]] if name == "nodes"
