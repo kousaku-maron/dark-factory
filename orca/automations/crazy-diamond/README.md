@@ -31,7 +31,7 @@ Each kind of change has an action, set under `actions` in the config.
 | Kind | Default action | What happens |
 |---|---|---|
 | `conflict` | `fix` | A worker merges the base branch into the PR (merge, not rebase), runs the checks, and pushes. It then propagates the merge bottom-up into any open stacked PRs you authored, checking CI after each push. It aborts and reports when it hits a branch, a cycle, a hold, concurrent work, or a conflict that needs new code or a design decision |
-| `ci_failed` | `fix` | A worker compares the failed job with earlier runs on the PR and the base branch. It fixes a cause it can tie to the PR, pushes, and propagates to open stacked PRs when it pushes a commit. A failure that is already on the base, or whose cause is unknown, is only reported, with links to the compared runs |
+| `ci_failed` | `fix` | A worker compares the failed job with earlier runs on the PR and the base branch. It fixes a cause it can tie to the PR, pushes, and propagates to open stacked PRs when it pushes a commit. A failure that is already on the base, or whose cause is unknown, is only reported, with links to the compared runs. When that is a test or a check, the agent asks you, and recommends an issue to fix it in. With [`ci_reruns`](#running-a-failed-setup-again), a failed setup is first run again |
 | `comment` | `triage_fix` | A worker fixes the small, clear requests, answers each comment as [Replies](#replies) sets (by default a draft in your pending review, and a thumbs-up for a comment that only agrees), and propagates to open stacked PRs when it pushes a commit |
 | `verifier` | `triage_fix` | When `verifier_artifacts_dir` is configured and `<owner>__<repo>__<number>__<head_sha>.json` reports `schema_version: 1`, matching `repo`/`pr_number`/`target_sha`, and at least one finding left to handle, one worker gets all of them. A finding is left to handle when it is an unsuppressed `severity: "blocking"` finding with a non-empty `failure_path` under `verdict: "fail"`, or a `severity: "suggestion"` finding that nobody has triaged yet or that was [found again after a fix or after a worker closed the question about it](#verifier-triage), under either verdict. The worker fixes the blocking findings, and decides each suggestion itself: fix it, decline it with [evidence](#declining-a-suggestion), or ask you. It runs checks, pushes once without force-push or PR comments, records each disposition in `verifier-triage.jsonl`, and propagates to open stacked PRs when it pushes a commit. Findings that need your decision become a [question](#questions-to-the-owner) on Needs you. With [`only_suggestions: issue`](#leaving-suggestions-for-an-issue), an artifact with suggestions and no blocking finding left starts no worker until the PR is merged |
 
@@ -41,7 +41,33 @@ Each kind takes its own default action or one of these three. Any other value st
 - `ignore`: the precheck records the change and wakes nobody.
 - `skill:<name>`: a worker runs that project skill on the change, under the same rules, [Replies](#replies) included. For `ci_failed`, it first compares with earlier runs as `fix` does.
 
-For behavior specific to your project, such as handling an AI reviewer's comments, rerunning CI, or assigning reviewers, write a project skill and set the action to `skill:<name>`. Nothing project-specific is built in.
+For behavior specific to your project, such as handling an AI reviewer's comments, rerunning a failed test, or assigning reviewers, write a project skill and set the action to `skill:<name>`. Nothing project-specific is built in.
+
+### Running a failed setup again
+
+CI also fails for reasons outside the PR: GitHub has no machine for a job, or a download breaks. With `ci_reruns`, the precheck runs the failed jobs of such a run again by itself, before it starts a worker or asks you. A test that failed is never run again: it goes to the `ci_failed` action as before.
+
+```yaml
+ci_reruns:
+  example-org/example-app:
+    setup_steps:             # steps that only prepare the machine
+      - "Set up job"         # GitHub's own first step, which downloads the actions
+      - "Run actions/checkout@*"
+      - "Install example-tool *"
+    summary_jobs:            # jobs that only repeat the results of others
+      - "all tests passed"
+```
+
+Both lists take globs, which match the names that GitHub shows. Write the repository as in `repositories`. A repository that is not in `ci_reruns` gets no reruns. One with empty lists gets them only for jobs that got no machine.
+
+The precheck decides for each GitHub Actions run on its own, and only by the step that failed, never by the log. It runs the failed jobs again when each of them got no machine or failed only in `setup_steps`. Jobs in `summary_jobs` do not count. In these cases the failure goes to the `ci_failed` action instead:
+
+- A step that is not in `setup_steps` failed or was cancelled, in any job of the run.
+- The run was run again before, by the precheck or by somebody else.
+- It is the third failure of the same setup step in the repository within 7 days, as far as the precheck saw them. Then the step itself may be broken.
+- GitHub does not say which steps failed, or the run has more than 100 jobs.
+
+While the run goes on, all CI failures of the PR wait for it. When GitHub does not start it, they go to the action 10 minutes later. A PR on hold is left alone, and so is one that `exclude` matches. With `ci_failed: ignore`, nothing is run again.
 
 ## Replies
 
@@ -391,6 +417,7 @@ Edit `<bot home>/config/automations/crazy-diamond.yaml`. The comments in `config
 | `comment_authors` | everyone but you | Only comments from these logins count. `name[bot]` matches `name`, case does not matter, and your own comments never count |
 | `replies` | drafts, and a thumbs-up on a person's comment that only agrees | Which comments count, and how a worker answers them. See [Replies](#replies) |
 | `actions` | as in [Actions](#actions) | The action for each kind of change |
+| `ci_reruns` | none | Per repository, the setup steps whose failure is run again once, and the jobs that only sum up others. See [Running a failed setup again](#running-a-failed-setup-again) |
 | `verifier_artifacts_dir` | unset (disabled) | Optional directory relative to the bot's home (for example `state/verifications`) holding verifier artifact JSON files (`<owner>__<repo>__<number>__<head_sha>.json`) |
 | `only_suggestions` | `fix` | What becomes of a PR whose verification has only suggestions left: `fix` (the `verifier` action gets them), or `issue` (no worker before the merge, and after it one that makes a GitHub issue of each suggestion worth fixing). See [Leaving suggestions for an issue](#leaving-suggestions-for-an-issue) |
 | `report_to` | `none` | Where [the report](#the-published-report) on the findings goes: `none` (nowhere), `github` (the PR's Artifacts; a public repository in `repositories` stops the precheck), or `notion` |
@@ -541,7 +568,7 @@ When none is left, or `exclude` matches the PR now, the PR leaves the queue, and
 
 ## What one call reads
 
-Each run is one GraphQL call that costs about 7 rate-limit points, so a run every minute uses about 420 of the 5000 points an hour. A PR that the search no longer returns costs one more small call on that run, to confirm whether it closed. A closed or merged PR is dropped from the state and wakes nobody, unless [a reply was left on it](#when-you-decided): the same call reads that, too. A decided reply that is still missing on an open PR costs one more small call, once. With `report_to: github`, each run also asks for the visibility of the repositories in one small call.
+Each run is one GraphQL call that costs about 7 rate-limit points, so a run every minute uses about 420 of the 5000 points an hour. A PR that the search no longer returns costs one more small call on that run, to confirm whether it closed. A closed or merged PR is dropped from the state and wakes nobody, unless [a reply was left on it](#when-you-decided): the same call reads that, too. A decided reply that is still missing on an open PR costs one more small call, once. With `ci_reruns`, each GitHub Actions run with a failure that no event had yet costs one REST call, and one more to run it again. With `report_to: github`, each run also asks for the visibility of the repositories in one small call.
 
 | What | Cap |
 |---|---|
@@ -639,6 +666,7 @@ All in `state/crazy-diamond/`.
 | `replies.json` | `replies.py` | Per PR and comment, the findings and text of the reply, your answers about them with the Orca event each came from, and what of it is on GitHub |
 | `reply-notices.json` | the precheck and `state.py ack-event` | Which replies were looked up as left, and which of them you were told about |
 | `issues.json` | `suggestion_issues.py`, which `state.py record-merged` runs too | Per finding recorded as `issue`: when the last write of its issue began, the URL of the issue, and the last error |
+| `reruns.json` | the precheck and `jobs.py` | With [`ci_reruns`](#running-a-failed-setup-again), for 7 days: each attempt of a GitHub Actions run in which a setup step failed or that was run again, with when that was seen, the steps, and whether it was run again. It is written before GitHub is asked, so that a crash causes no second rerun |
 | `outlook.json` | the precheck; the commands of `state.py` that change one of the other files write it again | For [moody-blues](../moody-blues/README.md): when the precheck that last read GitHub for it began (`written_at`); per open PR its head commit, what crazy-diamond will still do on it by itself (`work`, or `null`), whether a failure of its running checks would start a worker (`ci`), and, only when it has no work yet, from when on it will have some (`work_from`); and per PR the findings somebody declined or asked you about (`decided`) |
 | `state.lock` | `state.py` and the precheck | The lock of every file here but `replies.json` |
 | `replies.lock` | `replies.py` | The lock of `replies.json`, held while a reply goes to GitHub |

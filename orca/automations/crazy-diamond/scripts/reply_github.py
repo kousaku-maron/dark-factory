@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import shutil
-import subprocess
 
 import crazy_diamond
 import github
@@ -18,8 +16,6 @@ from github import GhError
 from model import nodes
 from record_fields import TriageError
 from reply_permission import Place, Said
-
-TIMEOUT_SECONDS = 60
 
 
 @dataclasses.dataclass(frozen=True)
@@ -179,30 +175,8 @@ def react(comment_id):
                    "{ reaction { content } } }", {"id": comment_id})
 
 
-def _rest(*args):
-    gh = shutil.which("gh")
-    if not gh:
-        raise GhError("api", "gh is not on PATH; install the GitHub CLI")
-    try:
-        p = subprocess.run([gh, "api", *args], capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise GhError("api", f"cannot run gh: {e}") from None
-    if p.returncode != 0:
-        lines = (p.stderr or p.stdout or "").strip().splitlines()
-        raise GhError("api", f"gh exited {p.returncode}: {lines[-1] if lines else 'no output'}")
-    values, text, at = [], p.stdout, 0  # gh --paginate may print one JSON value per page
-    try:
-        while text[at:].strip():
-            at += len(text[at:]) - len(text[at:].lstrip())
-            value, at = json.JSONDecoder().raw_decode(text, at)
-            values.append(value)
-    except ValueError:
-        raise GhError("api", "gh printed no JSON") from None
-    return values
-
-
 def _post(endpoint, body):
-    made = _rest("--method", "POST", endpoint, "-f", f"body={body}")[0]
+    made = github.rest("--method", "POST", endpoint, "-f", f"body={body}")[0]
     return Note(made["node_id"], made["body"], made["html_url"])
 
 
@@ -216,11 +190,11 @@ def post_conversation(repo, number, body):
 
 def open_issue(repo, title, body):
     """Opens an issue and returns its URL."""
-    return _rest("--method", "POST", f"repos/{repo}/issues", "-f", f"title={title}", "-f", f"body={body}")[0]["html_url"]
+    return github.rest("--method", "POST", f"repos/{repo}/issues", "-f", f"title={title}", "-f", f"body={body}")[0]["html_url"]
 
 
 def conversation(repo, number, viewer):
     """The viewer's conversation comments on the PR, all pages."""
-    pages = _rest("--paginate", f"repos/{repo}/issues/{number}/comments?per_page=100")
+    pages = github.rest("--paginate", f"repos/{repo}/issues/{number}/comments?per_page=100")
     return tuple(Note(c["node_id"], c.get("body") or "", c["html_url"]) for page in pages for c in page
                  if crazy_diamond.norm_login((c.get("user") or {}).get("login")) == viewer)
