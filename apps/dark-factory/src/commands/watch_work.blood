@@ -41,7 +41,6 @@ pub fn WorkWatch.take_turn(mut w: WorkWatch, home: Home) needs { std.sys.Stdio, 
     }
     for box in boxes {
         let items = w.items_of(box.work)
-        let _ = w.look_at_clock()
         // Only a new answer of Orca may say that a run is lost, because by now it can have found the worker again.
         let news = News { signs: if has_asked { w.signs.clone() } else { [] }, items }
         let seen = box.work.clone()
