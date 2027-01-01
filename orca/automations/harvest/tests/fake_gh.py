@@ -9,7 +9,8 @@ search reports, instead of its real count), "no_end_cursor" (true: pages give no
 A search honors repo:, is:issue/is:pr, and is:open/is:closed only, and pages by `first` and `after`.
 For github_adapter.py, "viewer" is the login gh is logged in with (default alice), an issue may hold "updatedAt", "comments"
 ({"viewerDidAuthor", "body"}), and "events", its timeline ({"__typename", "createdAt", "stateReason"?, "actor"}), of which a
-query gets those from its `since` on. A mutation changes nothing in the fixture; a test that wants the issue closed says so.
+query gets those from its `since` on. "then_items" takes the place of "items" once a search for issues is answered, as when
+something happens on GitHub between two reads of one run. A mutation changes nothing in the fixture; a test that wants the issue closed says so.
 Each call is appended to the log as {"searches", "afters", "numbers", "parents"}, a mutation as {"mutation", "input"}.
 """
 import datetime
@@ -118,6 +119,10 @@ def main(argv):
     if errors:
         print("gh: GraphQL error", file=sys.stderr)
         return 1
+    if "then_items" in fx and any("is:issue" in q for q in searches):
+        fx["items"] = fx.pop("then_items")
+        with open(os.environ["FAKE_GH_FIXTURE"], "w", encoding="utf-8") as f:
+            json.dump(fx, f)
     return 0
 
 

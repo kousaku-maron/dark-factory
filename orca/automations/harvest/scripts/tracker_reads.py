@@ -100,3 +100,10 @@ def get_tickets(reader, tickets, ids):
         for entry in reader.adapter("get", {"ids": ids}).get("tickets") or []:
             t = ticket_from(entry, listed=False)
             tickets[t.id] = t
+
+
+def read_status_again(reader, tickets, ids):
+    """Gives each of these tickets the status it has now. One that `get` no longer finds keeps the status it had."""
+    now = {}
+    get_tickets(reader, now, ids)
+    tickets.update({tid: dataclasses.replace(tickets[tid], status=t.status) for tid, t in now.items() if not t.missing})
