@@ -31,7 +31,12 @@ stations:
 
 """
 
-priv fn context_of(text: str, station: str) -> str { try { parsed(text)?.context("my-app", station)? } catch { Mistake { what, .. } => what, BadValue { why } => why } }
+priv fn context_of(text: str, station: str) -> str {
+    try {
+        let config = parsed(text)?
+        config.context("my-app", config.assignment_of("my-app", station)?, "/b/a/state/$station")
+    } catch { Mistake { what, .. } => what, BadValue { why } => why }
+}
 
 /// What the station gets as its settings when this is written below it.
 priv fn settings_of(below: str) -> str {
@@ -47,7 +52,7 @@ priv fn wrong(text: str) -> str {
 
 test "a station is told the whole box, and its own items as they are written" {
     assert context_of(BOX, "crazy-diamond") == std.text.join([
-        "{\"box\":\"my-app\",\"repository\":\"OWNER/my-app\",\"bot\":\"bot:abc\",\"source\":{\"kind\":\"github\",\"connection\":\"my-login\"},"
+        "{\"box\":\"my-app\",\"repository\":\"OWNER/my-app\",\"bot\":\"bot:abc\",\"memory\":\"/b/a/state/crazy-diamond\",\"source\":{\"kind\":\"github\",\"connection\":\"my-login\"},"
         "\"tickets\":{\"kind\":\"notion\",\"connection\":\"Team Notion\",\"table\":{\"database\":\"00000000-0000-0000-0000-000000000000\",\"view\":null,"
         "\"mapping\":{\"title\":\"Name\",\"status\":\"Status\",\"assignee\":\"Assignee\",\"urls\":[\"PR URL\"]}}},"
         "\"reports\":{\"kind\":\"notion\",\"connection\":\"Team Notion\",\"database\":\"11111111-1111-1111-1111-111111111111\"},"
@@ -59,7 +64,7 @@ test "a station is told the whole box, and its own items as they are written" {
 
 test "what nobody set is left to the station, and the issues and pull requests of GitHub need no more than the source" {
     let text = "repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations: {harvest: {bot: bot:other, every: 5m, timeout: 1m}}\n"
-    assert context_of(text, "harvest").ends_with("\"bot\":\"bot:other\",\"source\":{\"kind\":\"github\",\"connection\":\"my-login\"},\"tickets\":null,\"reports\":null,\"settings\":{}}")
+    assert context_of(text, "harvest").ends_with("\"bot\":\"bot:other\",\"memory\":\"/b/a/state/harvest\",\"source\":{\"kind\":\"github\",\"connection\":\"my-login\"},\"tickets\":null,\"reports\":null,\"settings\":{}}")
     assert context_of("${text}tickets: {source: github}\nreports: {source: github}\n", "harvest").contains("\"tickets\":{\"kind\":\"github\",\"connection\":\"my-login\",\"table\":null},\"reports\":{\"kind\":\"github\",\"connection\":\"my-login\",\"database\":null}")
 }
 

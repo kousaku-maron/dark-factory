@@ -295,7 +295,7 @@ silent_on "Problems"
 SOURCES="$HOME_FOLDER/config.yaml"
 cp "$SOURCES" "$SANDBOX/right-sources"
 exits 0 "$COMMAND" context my-app harvest
-equal "what a station is told" "$(cat "$SANDBOX/said")" '{"box":"my-app","repository":"OWNER/my-app","bot":"bot:abc","source":{"kind":"github","connection":null},"tickets":null,"reports":null,"settings":{}}'
+equal "what a station is told" "$(cat "$SANDBOX/said")" '{"box":"my-app","repository":"OWNER/my-app","bot":"bot:abc","memory":"'"$BOT_HOME"'/state/harvest","source":{"kind":"github","connection":null},"tickets":null,"reports":null,"settings":{}}'
 exits 1 "$COMMAND" context my-app harvst
 says 'the box my-app has no station "harvst". It has: aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers'
 sed 's/kind:/knd:/' "$SANDBOX/right-sources" >"$SOURCES"

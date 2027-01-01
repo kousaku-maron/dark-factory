@@ -6,6 +6,7 @@ priv struct Context {
     box: str
     repository: str
     bot: str
+    memory: str
     source: Connection
     tickets: Option<TicketsContext>
     reports: Option<ReportsContext>
@@ -32,25 +33,30 @@ priv struct ReportsContext {
     database: Option<str>
 }
 
-pub fn Config.context(config: Config, box_name: str, station: str) -> str fails { BadValue } {
-    for i in 0..config.assignments.len() {
-        if config.assignments[i].station.name != station { continue }
-        let tickets: Option<TicketsContext> = .None
-        if config.tickets is .Some(t) { tickets = .Some(TicketsContext { kind: t.source.kind, connection: t.source.connection.clone(), table: t.table.clone() }) }
-        let reports: Option<ReportsContext> = .None
-        if config.reports is .Some(r) { reports = .Some(ReportsContext { kind: r.source.kind, connection: r.source.connection.clone(), database: r.database.clone() }) }
-        return std.json.encode(Context {
-            box: box_name.clone()
-            repository: config.repository.full_name()
-            bot: config.assignments[i].bot.id.clone()
-            source: Connection { kind: config.source.kind, connection: config.source.connection.clone() }
-            tickets
-            reports
-            settings: config.settings[i].json()
-        })
-    }
+pub fn Config.assignment_of(config: Config, box_name: str, station: str) -> Assignment fails { BadValue } {
+    for a in config.assignments { if a.station.name == station { return a.clone() } }
     let there = std.text.join([a.station.name.clone() for a in config.assignments], ", ")
     fail BadValue { why: "the box $box_name has no station \"$station\". It has: $there" }
+}
+
+/// `assignment` is one of this config, and `memory` the folder with the station's own files.
+pub fn Config.context(config: Config, box_name: str, assignment: Assignment, memory: str) -> str {
+    let tickets: Option<TicketsContext> = .None
+    if config.tickets is .Some(t) { tickets = .Some(TicketsContext { kind: t.source.kind, connection: t.source.connection.clone(), table: t.table.clone() }) }
+    let reports: Option<ReportsContext> = .None
+    if config.reports is .Some(r) { reports = .Some(ReportsContext { kind: r.source.kind, connection: r.source.connection.clone(), database: r.database.clone() }) }
+    let settings: std.json.Value = .Null
+    for s in config.settings { if s.station == assignment.station { settings = s.json() } }
+    std.json.encode(Context {
+        box: box_name.clone()
+        repository: config.repository.full_name()
+        bot: assignment.bot.id.clone()
+        memory: memory.clone()
+        source: Connection { kind: config.source.kind, connection: config.source.connection.clone() }
+        tickets
+        reports
+        settings
+    })
 }
 
 /// An item that nobody wrote is left out, and then the station takes what is usual for it.

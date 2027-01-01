@@ -124,7 +124,7 @@ With systemd:
 | `serve --supervise` | The same for systemd and the like: starts the server again when it dies, and changes to the new version after an update |
 | `update [version]` | Changes to the newest version, or to the one you name |
 | `version` | Shows the installed version |
-| `context <name> <station>` | For the stations, not for you: prints as JSON what the settings of the box say to this station |
+| `context <name> <station>` | For the stations, not for you: prints as JSON what the settings of the box say to this station, and in which folder of its bot its own files are |
 | `check` | Says which settings of a box or of the sources cannot be read. `update` asks the new version this before it replaces the old one |
 
 The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `serve` exits with 3 when another server runs already.
