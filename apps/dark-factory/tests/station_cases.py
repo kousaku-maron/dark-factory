@@ -308,7 +308,8 @@ class PublishAndRetry(Case):
 
 class Library(unittest.TestCase):
     """What the scripts of a station meet, and a correct station does not show."""
-    CONTEXT = {"box": "my-app", "repository": "OWNER/my-app", "bot": "bot:abc", "source": {"kind": "github", "connection": None},
+    CONTEXT = {"box": "my-app", "repository": "OWNER/my-app", "bot": "bot:abc",
+               "memory": "/home/me/.orca/bots/x/state/crazy-diamond", "source": {"kind": "github", "connection": None},
                "tickets": {"kind": "notion", "connection": "Team Notion", "table": {"database": "0000"}}, "reports": None,
                "settings": {"actions": {"comment": "ignore"}}}
 
@@ -323,6 +324,8 @@ class Library(unittest.TestCase):
         with self.assertRaises(station.Stop) as stop:
             station.read_context(json.dumps({**self.CONTEXT, "settings": {"actions": {"comment": "x"}}}), read_settings)
         self.assertIn("actions.comment: must be ignore", stop.exception.why)
+        with self.assertRaisesRegex(station.WrongInput, "^memory is missing$"):
+            station.read_context(json.dumps({k: v for k, v in self.CONTEXT.items() if k != "memory"}), read_settings)
 
     def test_a_counted_run_is_forgotten_a_day_after_it_was_last_here(self):
         finished = station.Finished([station.Result("job", "here", (), None)])

@@ -69,6 +69,7 @@ class Box:
 class Context(Box):
     """What `dark-factory context` prints. The connections are for a write, and the base reads what is outside."""
     bot: str
+    memory: str             # the folder of the station's own files
     source: dict            # {"kind", "connection"}
     tickets: dict | None    # {"kind", "connection", "table"}
     reports: dict | None    # {"kind", "connection", "database"}
@@ -252,6 +253,7 @@ _CONNECTION = {"kind": str, "connection": (str, None)}
 _CONTEXT = {
     **_BOX,
     "bot": str,
+    "memory": str,
     "source": _CONNECTION,
     "tickets": ({**_CONNECTION, "table": (dict, None)}, None),
     "reports": ({**_CONNECTION, "database": (str, None)}, None),
