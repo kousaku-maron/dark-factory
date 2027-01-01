@@ -14,7 +14,7 @@ Bring a repository to the point where its box runs, this bot is in charge of it,
 ## Rules that hold in every step
 
 - **Do only what is missing.** A box, an Automation, a file, or a setting that is there stays as it is, whoever made it. Add to it only what this repository needs, and show the change before you make it. The fix of a broken link may say to delete the link. Except for that and for what step 5 takes out again, nothing gets deleted.
-- **Until the user says yes at the end of step 4, start no work.** Do not run `resume`, do not turn an Automation on or off, and do not register a service, also when a `fix` or a README says to. Only the other boxes that you paused run again without that yes.
+- **Until the user says yes at the end of step 4, start no work.** Do not run `resume`, do not turn an Automation on or off, and do not register a service, also when a `fix` or a README says to. Only boxes that you paused run again without that yes, as [their section](#the-boxes-that-you-paused) says.
 - **Take the commands from the tool.** They are in the `fix` of each problem that `doctor --json` prints, and in the README of the installed version. They change between versions, so do not write them from memory.
 - **Ask with choices**, in the tool for questions if you have one, or else as a numbered list in the chat. Put the choice you recommend first and say why. Ask only what you cannot find out, and put all of it into one round. Then wait. Silence or an unclear answer is a no.
 
@@ -30,7 +30,7 @@ When `doctor` finds no problem, and the box of this repository names this bot an
 
 **When a box on this computer is not paused, starting the server or repairing something can start its work, and adding this repository to the settings of one of its stations can change the tickets and pull requests of this repository.** All boxes with the same station of the same bot share its settings. Before you do any of the three, tell the user which box that is and ask whether you may `pause` it. On a no, stop.
 
-Write down the name of each other box that you paused, and of no box that was paused before. However this setup ends, also when it stops before step 5, [these boxes run again](#the-other-boxes-that-you-paused). Tell the user that when you ask whether you may pause them.
+Write down the name of each box that you paused, also the one of this repository, and of no box that was paused before. [These boxes run again](#the-boxes-that-you-paused): the other ones however this setup ends, and the one of this repository when it ends before you ask at the end of step 4 whether to start. From then on, the answer decides about that one. Tell the user that when you ask whether you may pause them.
 
 ## 2. Ask what to use
 
@@ -58,7 +58,7 @@ When the box names another bot, show that and ask who is to be in charge.
    **A server that ran before this setup has to run after it too, however it ends. So never put a server of yours in its place**, also when a `fix` says to start it again, or when it stopped in the meantime. Once the boxes are paused as the end of step 1 says:
 
    - When a service runs it, restart that service as the README says.
-   - When somebody started it by hand, ask the user to stop it and to run `dark-factory serve` again in a terminal of their own. On a no, leave it running and stop this setup.
+   - When somebody started it by hand, ask the user to stop it and to run `dark-factory serve` again in a terminal of their own. On a no, leave it running, let [the boxes that you paused](#the-boxes-that-you-paused) run again, also the one of this repository, and stop this setup.
 
    Then wait until `doctor --json` finds neither that problem nor another one of the server. This server is not one that you started in step 3, so step 5 does not end it.
 
@@ -113,22 +113,24 @@ Ask whether to start. Offer to register the server with the service manager, to 
 
 1. End the server you started in step 3. Register the service as the README says, or wait until the user has started theirs. Do not overwrite a service file that is there and differs: show the difference and ask.
 2. Turn on the Automation that gets the jobs of each bot of the box.
-3. Turn off the old Automations you named. When settings had to wait for this, write them now, show the new list, and ask again. On a no to that, take these settings out, turn the old Automations on again, leave the box paused, and let [the other boxes](#the-other-boxes-that-you-paused) run again.
-4. Run `dark-factory resume <name>`, and then let [the other boxes](#the-other-boxes-that-you-paused) run again.
+3. Turn off the old Automations you named. When settings had to wait for this, write them now, show the new list, and ask again. On a no to that, take these settings out, turn the old Automations on again, leave the box paused, and let [the other boxes](#the-boxes-that-you-paused) run again.
+4. Run `dark-factory resume <name>`, and then let [the other boxes](#the-boxes-that-you-paused) run again.
 5. Run `doctor` until it finds no problem. A server that has just started needs up to a minute.
 
-When a step fails and you cannot put it right, run `dark-factory pause <name>`, let [the other boxes](#the-other-boxes-that-you-paused) run again, wait as long as the README says for going back under "Switch a box over", and only then turn the old Automations you turned off on again. Say what failed.
+When a step fails and you cannot put it right, run `dark-factory pause <name>`, let [the other boxes](#the-boxes-that-you-paused) run again, wait as long as the README says for going back under "Switch a box over", and only then turn the old Automations you turned off on again. Say what failed.
 
-**On a no**, end the server you started in step 3, let [the other boxes](#the-other-boxes-that-you-paused) run again, and change nothing else.
+**On a no**, end the server you started in step 3, let [the other boxes](#the-boxes-that-you-paused) run again, and change nothing else.
 
-### The other boxes that you paused
+### The boxes that you paused
 
-These are the boxes you wrote down in step 1. The box of this repository is not one of them: the answer to step 4 decides about it. When you paused no other box, skip this.
+These are the boxes you wrote down in step 1. Once you have asked at the end of step 4 whether to start, leave the box of this repository out, because the answer decides about it. When no box is left, skip this.
 
-1. Unless the box of this repository runs now, end the server you started in step 3, and take this repository out of the settings that the other boxes share. A station has one settings file in the home of its bot, for every box where that bot has that station. While this repository is in there, a box that runs again can start work on it. Take out only what this setup added for this repository, and leave the files that no box you paused uses.
-2. Run `dark-factory resume <name>` for each of these boxes.
-3. Look at each with `dark-factory status <name>`. When one is still paused, tell the user its name, that it starts no work until then, and the command that starts it: `dark-factory resume <name>`. When no server runs, say that they start no work until one does.
+1. Unless the box of this repository runs now, take this repository out of the settings that these boxes share. A station has one settings file in the home of its bot, for every box where that bot has that station. While this repository is in there, a box that runs again can start work on it. Take out only what this setup added for this repository, and leave the files that no box you paused uses.
+2. When the box of this repository is one of these boxes, nobody has said yes to what this setup changed for it. So also put back the rest of that: the values you changed for this repository in those files, and the stations and the bot in the `config.yaml` of the box. When you took out or put back anything, wait until `dark-factory status <name>` shows that each station was read or asked after that, because a box that runs again also starts jobs from the last answer. When no server runs, wait instead until that answer no longer counts, as the README says under "How often and how long".
+3. Unless the box of this repository runs now, end the server you started in step 3.
+4. Run `dark-factory resume <name>` for each of these boxes.
+5. Look at each with `dark-factory status <name>`. When one is still paused, tell the user its name, that it starts no work until then, and the command that starts it: `dark-factory resume <name>`. When no server runs, say that they start no work until one does.
 
 ## 6. Say how it ended
 
-Say what runs now, or that the box is paused and none of its work starts. Name the other boxes that run again, and the settings you took out for them, which the next setup adds again. Say how to go on: type `/dark-factory:setup` again to start a box that is paused, `dark-factory pause <name>` to stop one that runs, and `dark-factory status` to look.
+Say what runs now, or that the box is paused and none of its work starts. Name the boxes that run again, and the settings you took out for them, which the next setup adds again. Say how to go on: type `/dark-factory:setup` again to start a box that is paused, `dark-factory pause <name>` to stop one that runs, and `dark-factory status` to look.
