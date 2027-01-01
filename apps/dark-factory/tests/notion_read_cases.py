@@ -16,7 +16,7 @@ SECRETS = ("Secret title", "Secret body", "link-1", "Notion refuses this")
 def ticket(page_id, day=1, **more):
     return {"id": page_id, "content": f"Secret body {page_id[0]} of day {day}", "properties": {
         "Name": f"Secret title {page_id[0]}", "Status": "Todo", "Owner": '["user://AB-2", "user://AB-1"]', "PR URL": "https://pr",
-        "Docs": "https://docs", "Edited": f"2027-01-0{day}T00:00:00.000Z"}, **more}
+        "Docs": "https://docs", "Edited": f"2026-12-0{day}T00:00:00.000Z"}, **more}
 
 
 class Tickets(Box):
@@ -81,9 +81,9 @@ class Tickets(Box):
         self.assertEqual([row["id"] for row in file["rows"]], IDS)
         self.assertEqual(file["rows"][0], {
             "id": IDS[0], "url": f"https://app.notion.com/p/{IDS[0]}", "title": "Secret title 1", "status": "Todo",
-            "assignees": ["ab-1", "ab-2"], "urls": ["https://pr"], "edited_at": "2027-01-01T00:00:00.000Z",
+            "assignees": ["ab-1", "ab-2"], "urls": ["https://pr"], "edited_at": "2026-12-01T00:00:00.000Z",
             "properties": {"Name": ["Secret title 1"], "Status": ["Todo"], "Owner": ["user://AB-2", "user://AB-1"], "PR URL": ["https://pr"],
-                           "Docs": ["https://docs"], "Edited": ["2027-01-01T00:00:00.000Z"]},
+                           "Docs": ["https://docs"], "Edited": ["2026-12-01T00:00:00.000Z"]},
             "body": "Secret body 1 of day 1", "complete": True})
         other = json.loads(two.read_text())["rows"][0]
         self.assertEqual((other["assignees"], other["urls"]), ([], ["https://docs", "https://pr"]))

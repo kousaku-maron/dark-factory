@@ -7,6 +7,9 @@
 namespace dark_factory
 
 const PERSON_START: str = "user://"
+/// Edits close together can share one `last_edited_time` (blocks were seen up to 6 s after it), so a body edited
+/// within this many seconds before `read_at`, at or after `read_at`, or with an unreadable time is read again next time.
+const RECENT_EDIT_SECONDS: i64 = 60
 
 @derive(std.Json)
 pub struct TicketsFile {
@@ -52,7 +55,7 @@ pub struct RowsQuestion {
     pub pages: Vec<TicketPage>
 }
 
-/// The body of a ticket, which the next read takes over when `edited_at` is still the same.
+/// The body of a ticket, which the next read takes over when `edited_at` is still the same and old enough.
 @derive(std.Json, Eq)
 pub struct TicketPage {
     pub id: str
@@ -63,6 +66,19 @@ pub struct TicketPage {
 
 pub fn TicketsFile.pages(f: TicketsFile) -> Vec<TicketPage> {
     [TicketPage { id: r.id.clone(), edited_at: r.edited_at.clone(), body: r.body.clone(), complete: r.complete } for r in f.rows]
+}
+
+/// The pages whose body the next read may reuse: those with a readable `edited_at` strictly earlier than
+/// `read_at - RECENT_EDIT_SECONDS`. Compares instants, because Notion writes `.mmmZ` and `read_at` is `Z`.
+pub fn reusable_pages(pages: Vec<TicketPage>, read_at: str) -> Vec<TicketPage> {
+    let started = std.time.parse_rfc3339(read_at) catch { std.Malformed { .. } => return [] }
+    let window_ns = RECENT_EDIT_SECONDS * 1_000_000_000
+    [p.clone() for p in pages if is_settled(p.edited_at, started, window_ns)]
+}
+
+priv fn is_settled(edited_at: str, started: std.time.Timestamp, window_ns: i64) -> bool {
+    let edited = std.time.parse_rfc3339(edited_at) catch { std.Malformed { .. } => return false }
+    std.time.between(edited, started).ns > window_ns
 }
 
 /// What it prints when it read everything.
