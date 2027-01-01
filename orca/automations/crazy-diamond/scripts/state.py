@@ -316,7 +316,7 @@ def next_worker(cfg, state, writer, home, agent=None):
                         start_head_sha=start_head_sha)
     if chosen is not None:
         # Before workers.json: after a crash in between, the PR waits to be chosen again.
-        writer.write_chosen({"prs": [k for k in chosen["prs"] if k != key]})
+        writer.write_chosen(dict(chosen, prs=[k for k in chosen["prs"] if k != key]))
     writer.write_workers(workers)
     return cli_args.emit(dict(workers[key], key=key,
                               **{k: head[k] for k in ("head_sha", "base_ref", "base_sha") if k in head},

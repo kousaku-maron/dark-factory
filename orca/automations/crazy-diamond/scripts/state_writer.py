@@ -101,7 +101,8 @@ class _Writer(Writer):
             os.utime(self._state.processing, (0, 0))
 
     def write_chosen(self, data):
-        """The PRs that dark-factory lets `state.py next` start one worker on, or none for a bot that decides itself."""
+        """The PRs that dark-factory lets `state.py next` start one worker on, with the id of the last take of PRs. None for
+        a bot that decides itself."""
         self._put(self._state.chosen, data)
 
     def write_stop(self, data):
