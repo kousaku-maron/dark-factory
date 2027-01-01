@@ -29,6 +29,13 @@ def every_mark():
         [mark("crazy-diamond", "PENDING"), mark("moody-blues", "FAILURE")]]
 
 
+def in_run(c, conclusion, workflow="CI"):
+    """The check as a job of a GitHub Actions run that ended with this conclusion, or that has not ended (None)."""
+    return {**c, "startedAt": "2027-01-01T01:13:01Z", "checkSuite": {
+        "status": "COMPLETED" if conclusion else "IN_PROGRESS", "conclusion": conclusion, "app": {"slug": "github-actions"},
+        "workflowRun": {"event": "pull_request", "workflow": {"name": workflow}}}}
+
+
 def passed(count):
     return [check(f"job-{i}", "SUCCESS") for i in range(count)]
 
@@ -71,6 +78,40 @@ class Precheck(BotHome):
         self.set_prs(pr_node(1, checks=[dict(mark("moody-blues", "FAILURE"), targetUrl="https://ci.example.com/1")]))
         [ev] = self.events()
         self.assertEqual(ev["detail"]["new"], ["moody-blues"])
+
+    def test_a_job_that_failed_in_a_cancelled_run_wakes_nobody(self):
+        """As the job that collects the results of the others does when someone cancels the run."""
+        code, _, events, head, seen, outlook = self.outcome(
+            [in_run(check("test", "CANCELLED"), "CANCELLED"), in_run(check("gate"), "CANCELLED")])
+        self.assertEqual((code, events, head["due"], seen["ci"]["reported"]), (1, None, None, []))
+        self.assertEqual((outlook["work"], outlook["ci"]), (None, False))
+
+    def test_a_failure_in_another_run_counts_beside_a_cancelled_run(self):
+        real = {**check("lint"), "detailsUrl": "https://example.com/runs/real"}
+        for name in ("lint", "gate"):  # gate: both runs have a job of this name
+            with self.subTest(name):
+                _, _, events, *_ = self.outcome(
+                    [in_run(check("gate"), "CANCELLED"), in_run({**real, "name": name}, "FAILURE", "Nightly")])
+                self.assertEqual([e["detail"]["failed"] for e in events], [[{"name": name, "url": real["detailsUrl"]}]])
+
+    def test_a_cancelled_job_in_a_run_that_failed_hides_no_failure(self):
+        _, _, events, *_ = self.outcome([in_run(check("test", "CANCELLED"), "FAILURE"), in_run(check("gate"), "FAILURE")])
+        self.assertEqual([e["detail"]["new"] for e in events], [["gate"]])
+
+    def test_a_cancelled_suite_that_is_no_run_hides_no_failure(self):
+        """Another app puts checks that have nothing to do with each other in one suite."""
+        _, _, events, *_ = self.outcome([{**check("lint"), "checkSuite": {
+            "status": "COMPLETED", "conclusion": "CANCELLED", "app": {"slug": "other"}, "workflowRun": None}}])
+        self.assertEqual([e["detail"]["new"] for e in events], [["lint"]])
+
+    def test_a_failure_waits_until_its_run_has_a_result(self):
+        """The last job of a run ends some seconds before the run does, and only then GitHub says that it was cancelled."""
+        code, _, events, head, seen, _ = self.outcome([in_run(check("gate"), None)])
+        self.assertEqual((code, events, head["due"], seen["ci"]["reported"]), (1, None, "ci_failed", []))
+        for conclusion, new in (("CANCELLED", []), ("FAILURE", [["gate"]])):
+            with self.subTest(conclusion):
+                _, _, events, *_ = self.outcome([in_run(check("gate"), conclusion)])
+                self.assertEqual([e["detail"]["new"] for e in events or []], new)
 
     def test_the_checks_after_the_first_page_count_and_a_mark_there_does_not(self):
         for page in (2, 3):

@@ -551,7 +551,7 @@ Each run is one GraphQL call that costs about 7 rate-limit points, so a run ever
 | Reviews | the newest 30 |
 | Review threads | the newest 30, with the newest 10 comments each |
 
-A new comment is always among the newest, so the caps miss one only when more than the cap arrive between two runs. With `publish_commit_status`, further calls read the older ones too, on every run. A cancelled check is not a failure. A review counts as a comment only when it has a body. A line comment matches `replies` texts through its review's body only while that review is among the newest 30.
+A new comment is always among the newest, so the caps miss one only when more than the cap arrive between two runs. With `publish_commit_status`, further calls read the older ones too, on every run. A cancelled check is not a failure, and neither is a job that failed in a GitHub Actions run that was cancelled as a whole. A review counts as a comment only when it has a body. A line comment matches `replies` texts through its review's body only while that review is among the newest 30.
 
 ## Enable the Automation
 
@@ -608,7 +608,7 @@ A hold that ran out is an event with `"kind": "hold_expired"`, `"action": "notif
 
 When `<bot home>/bot.json` exists or `--agent` is passed, each event that starts a worker (one with `pr` and an `action` other than `notify`) also carries `worker_model` (`{"agent", "model", "effort", "source"}`) and `worker_start_args` (a list such as `["--agent", "claude", "--model", "...", "--effort", "..."]`). `hold_expired` and `notify` events omit them. `state.py next` emits the same two fields for the worker it starts without storing them in `workers.json`.
 
-In a `ci_failed` event, `failed` has every check that failed on the head, and `new` the names of those no event had yet. While checks run, failures wait for the others, so one event has them all. When a check is still running 6 hours after checks were first seen running on that head, the failures fire without it, and each later one fires at once. Failures on another head than the one a running worker started from, such as its own push, wait until that worker ends, because it fixes only the head it started from. With `ci_failed: notify` they do not wait for it. A failure that is still queued leaves the queue when the precheck reads another head on which nothing fails, unless the PR is excluded.
+In a `ci_failed` event, `failed` has every check that failed on the head, and `new` the names of those no event had yet. While checks run, or the GitHub Actions run of one has not ended, failures wait for the others, so one event has them all. When a check is still running 6 hours after checks were first seen running on that head, the failures fire without it, and each later one fires at once. Failures on another head than the one a running worker started from, such as its own push, wait until that worker ends, because it fixes only the head it started from. With `ci_failed: notify` they do not wait for it. A failure that is still queued leaves the queue when the precheck reads another head on which nothing fails, unless the PR is excluded.
 
 A commit status that an Automation wrote, such as the one of [moody-blues](../moody-blues/README.md#the-commit-status-on-a-pr), is no check: it starts no worker, holds up no failure, and stays out of the event. The precheck knows it by `#automation-status=` in its link. When a worker waits for CI, it uses `state.py wait-checks`, which leaves these statuses out too.
 
