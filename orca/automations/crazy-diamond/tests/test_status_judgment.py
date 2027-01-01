@@ -112,6 +112,7 @@ def asked(finding, answered_by=None, at="2026-12-20T10:30:00Z"):
 
 VERIFIER = {  # name -> ({head: artifact fields}, triage, questions, what is left); None: no verifier_artifacts_dir
     "off": (None, [], [], {DONE}),
+    "off, and a worker closed a question": (None, [triaged(IDEA, "needs_human", "worker")], [asked(IDEA, "worker")], {DONE}),
     "not verified yet": ({}, [], [], {TIME}),
     "only an older head is verified": ({OLD_HEAD: {"verdict": "pass", "findings": []}}, [], [], {TIME}),
     "passed": ({HEAD: {"verdict": "pass", "findings": []}}, [], [], {DONE}),

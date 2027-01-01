@@ -19,7 +19,7 @@ GOAL_SOURCES = (TICKET_SOURCE, CANDIDATES, INFERRED, OWNER_SOURCE, LABEL_SOURCE)
 # How a bundle's worker settles it: add to the open goal PR itself, or open a new PR on `base`.
 JOIN_TARGET, NEW_PR = "join_target", "new_pr"
 # Task states. BASELINE, SKIPPED, and STOPPED are final, and so are MERGED and CLOSED, but for an issue from GitHub that
-# came back (issue_rounds.py). reopen-task opens a STOPPED task again.
+# came back (issue_rounds.py) or is stuck (is_stuck). retry opens a STOPPED task, or a stuck one, again.
 BASELINE, UNLABELED, OPEN, BUNDLED, IN_PR, MERGED, SKIPPED, CLOSED, STOPPED = (
     "baseline", "unlabeled", "open", "bundled", "in_pr", "merged", "skipped", "closed", "stopped")
 LIVE_TASK_STATES = (UNLABELED, OPEN, BUNDLED, IN_PR)
@@ -261,6 +261,19 @@ def stopped_idle(task):
     return task["state"] == STOPPED and task.get("idle_told") is not None
 
 
+def stopped_untold(task):
+    """Whether the task stopped and nobody asks the owner about it, though its label is one to work on."""
+    return task["state"] == STOPPED and task.get("idle_told") is None and task["action"] != aerosmith.SKIP
+
+
+def is_stuck(ledger, tid):
+    """Whether the task is an issue from GitHub that is still one to work on, and with which nothing goes on though nobody
+    told the owner so: it stopped, or the PR that merged fixed only a part of it. The bot of an issue closes it itself."""
+    task = ledger["tasks"][tid]
+    return is_from_github(tid, task) and ledger["tickets"][tid]["active"] and (
+        stopped_untold(task) or task["state"] == MERGED and not is_bot_issue(task))
+
+
 def leave_bundle(ledger, tid):
     """Takes a stopped task off the bundle it stopped in. What happens to that bundle no longer changes the task."""
     task = ledger["tasks"][tid]
@@ -277,6 +290,15 @@ def open_again(ledger, tid):
     task.update(state=OPEN if task.get("action") else UNLABELED, reason=None, untouched=0, idle_told=None)
     if is_from_github(tid, task):
         task.update(attempts=0, unstarted=0)
+
+
+def retry(ledger, tid, now):
+    """Opens a stopped or stuck task again because the owner asked. What came before no longer counts for an issue from
+    GitHub. now has microseconds there, because asked_until tells two stops for the same reason apart."""
+    open_again(ledger, tid)
+    task = ledger["tasks"][tid]
+    if is_from_github(tid, task):
+        task.update(returned=0, asked_until=now)
 
 
 def join_bundle(ledger, bid, task_ids):

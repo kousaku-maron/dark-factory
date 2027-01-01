@@ -31,7 +31,7 @@ First run `ls state/sticky-fingers/crashes/*.txt`. Each file it lists is about a
 
 When a `python3` command of this skill prints a traceback instead of its answer, put it on that same item and finish.
 
-Then run `python3 S/state.py remind`. It tells the owner again, on the same item, of a stop that they were told of a day ago or more. Never write such a reminder yourself. When it says `its item is gone`, `reported` is `false` again, and the step below tells them on a new item. When it exits 1, Orca failed: go on, and a later run tries again.
+Then run `python3 S/state.py remind`. It writes to the same item again about a stop that the owner heard of a day ago or more. Never write such a reminder yourself. When it says `its item is gone`, `reported` is `false` again, and the step below tells them on a new item. When it exits 1, Orca failed: go on, and a later run tries again.
 
 Then run `python3 S/state.py claim`.
 

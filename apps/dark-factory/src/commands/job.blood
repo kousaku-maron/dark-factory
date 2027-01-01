@@ -9,11 +9,18 @@ priv struct Todo {
 /// The text that a bot reads, or "" when it has nothing to do.
 pub fn job_next(bot: Bot, peek: bool) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let home = Home.find()?
+    // Before any job goes out: if this dies while it waits for Orca, the bot has none that it did not hear of.
+    let text = if peek { if has_steps(home, bot)? { "$STUCK\n" } else { "" } } else { stuck_text(tend(home, bot)?) }
     let todo = if peek { peek_at(home, bot)? } else { hand_out(home, bot)? }
-    let text = ""
     for name in box_names_of(todo.late) { text.push(late_text([l.clone() for l in todo.late if l.box_name == name], home.config_path(name))) }
     if todo.stations.is_empty() { return text }
     "${text}Run these skills one at a time, in this order: ${std.text.join(["/${s.name()}" for s in todo.stations], ", ")}"
+}
+
+const STUCK: str = "dark-factory itself has something to ask the owner about what no station goes on with, or does what they answered."
+
+priv fn stuck_text(said: Vec<str>) -> str {
+    if said.is_empty() { "" } else { "dark-factory itself did this. Do nothing about it:\n${std.text.join(said, "\n")}\n" }
 }
 
 priv fn peek_at(home: Home, bot: Bot) -> Todo needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {

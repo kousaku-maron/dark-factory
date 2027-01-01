@@ -347,12 +347,15 @@ orca automations edit <id> --enabled
 python3 scripts/aerosmith/jobs.py --home . scan          # reads and records what the precheck does, and prints every job as JSON
 python3 scripts/aerosmith/jobs.py --home . scan --look   # the same JSON, and writes nothing in state/
 python3 scripts/aerosmith/jobs.py --home . take <id>...  # writes pending.json for these jobs; the agent goes on as always
+python3 scripts/aerosmith/jobs.py --home . retry <id>    # opens an issue of `stuck` again
 ```
 
 - `scan` never writes `pending.json` and does not look at the load of the machine. Changes and events that it finds once stay in `state.json` (`untold`) until `take` hands them to an agent, or until the precheck does when you turn the Automation back on.
 - `take` exits 3, says why, and changes nothing when one of the jobs cannot start any more: an agent is at work, no worker slot is free, or the job is gone.
 - A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent puts `stop.json` on its Orca item. The daily reminder of questions is a job as well.
 - `take` writes the ids of the bundles of the chosen repairs in `first` of `pending.json`, also of a bundle that the agent has yet to make. `state.py next` starts these first. After them, the agent also starts the other queued bundles, oldest first, as long as a slot is free and the machine has room. The precheck leaves `first` empty.
+- With `source: github`, `scan` also prints `stuck`: the issues that are still to be worked on, but that the bot stopped without asking you, or whose PR merged and fixed only a part. Each has an `id`, the `reason`, and a `version` that changes when the issue gets stuck again after a `retry`. An issue that the bot asks you about itself, an issue that it only recorded, and an issue of a bot whose PR merged are not there. To keep the list true, a stopped issue is read from GitHub again every 10 minutes at most. While the precheck is stopped, `stuck` is missing.
+- `retry` does what `state.py reopen-task` does, also for an issue whose PR merged, and also while an agent is at work. The next `scan` then shows the issue as a job. It exits 3 and changes nothing when the issue is not in `stuck` any more.
 
 ## Replace the adapter
 

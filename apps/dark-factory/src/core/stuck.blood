@@ -1,0 +1,187 @@
+/// Which open pull requests and issues no station goes on with, and for how long. Nothing here looks at which station it is.
+namespace dark_factory
+
+/// How long it lasts before the owner is asked.
+pub const ASK_AFTER: i64 = 3600
+pub const LOOK_EVERY: i64 = 5 * 60
+/// What a longer time between two looks counts for, as when the server or the PC was off.
+const LONGEST_GAP: i64 = 2 * LOOK_EVERY
+
+/// What the owner can choose. Each one is offered only where it can be done.
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Choice {
+    /// Starts the workflow runs again that failed or were cancelled.
+    Rerun
+    /// Has the station that gave the issue up take it up again.
+    Retry
+    Close
+    Leave
+}
+
+/// A station that gave up an issue, and the name it has for that.
+@derive(Eq, std.Json)
+pub struct GivenUp {
+    pub station: Station
+    pub bot: str
+    pub id: str
+}
+
+@derive(Eq, std.Json)
+pub struct Stuck {
+    pub repository: str
+    /// GitHub gives a pull request and an issue of a repository never the same number.
+    pub number: i64
+    /// .None for a pull request.
+    pub given_up: Option<GivenUp>
+    /// Stays the same as long as it is stuck in the same way, and nobody is asked twice about the same one.
+    pub version: str
+    pub title: str
+    /// What is known of the reason, for the owner.
+    pub why: Vec<str>
+    pub choices: Vec<Choice>
+    pub runs: Vec<i64>
+}
+
+pub fn Stuck.is_same(s: Stuck, other: Stuck) -> bool { s.number == other.number && s.version == other.version }
+
+/// A pull request that a station asked the owner about last. When that job ends and no other one comes, they have decided.
+@derive(Eq, std.Json)
+pub struct Decided {
+    pub number: i64
+    pub head: str
+}
+
+@derive(std.Json)
+pub struct Watched {
+    pub stuck: Stuck
+    /// How long it has been so, without the times when nobody could say.
+    pub quiet_seconds: i64
+}
+
+/// What the server knows of the stuck ones of a box.
+@derive(std.Json)
+pub struct Watch {
+    pub repository: str
+    pub looked_at_seconds: i64
+    pub watched: Vec<Watched>
+    pub decided: Vec<Decided>
+    /// The items whose question is about a state that is over.
+    pub over: Vec<i64>
+    /// The open items that the owner has written on or closed since the question.
+    pub answered: Vec<i64>
+}
+
+pub fn Watch.new(repository: Repository) -> Watch {
+    Watch { repository: repository.full_name(), looked_at_seconds: 0, watched: [], decided: [], over: [], answered: [] }
+}
+
+pub fn Watch.parse(text: str) -> Option<Watch> {
+    let watch = std.json.decode<Watch>(text) catch { std.json.Bad { .. } => return .None }
+    .Some(watch)
+}
+
+/// After a look that found these stuck.
+pub fn Watch.after(before: Watch, found: Vec<Stuck>, now_seconds: i64) -> Watch {
+    let passed = std.num.clamp(now_seconds - before.looked_at_seconds, 0, LONGEST_GAP)
+    let watched: Vec<Watched> = []
+    for stuck in found {
+        let quiet_seconds = 0
+        for w in before.watched { if w.stuck.is_same(stuck) { quiet_seconds = w.quiet_seconds + passed } }
+        watched.push(Watched { stuck: stuck.clone(), quiet_seconds })
+    }
+    Watch { looked_at_seconds: now_seconds, watched, ..before.clone() }
+}
+
+/// After a look that could not say which ones no station goes on with. That time does not count.
+pub fn Watch.after_nothing(before: Watch, now_seconds: i64) -> Watch { Watch { looked_at_seconds: now_seconds, ..before.clone() } }
+
+/// Why nobody can say now what no station goes on with: one of them has no answer that counts. One that has something to
+/// tell about no pull request and no issue may have stopped for it, and then it leaves out its other jobs.
+pub fn BoxView.unsure(box: BoxView, boxes: Vec<BoxView>, now_seconds: i64) -> Option<str> {
+    for read in box.stations {
+        let name = read.station.name()
+        if read.failure.is_some() || read.read_at_seconds == 0 { return .Some("the jobs of $name cannot be read") }
+        if now_seconds - read.read_at_seconds >= pace_of(boxes, read.station, read.bot).good_for() { return .Some("the jobs of $name are old") }
+        for job in read.jobs {
+            if job.action == "tell" && job.subject.pr.is_none() && job.subject.issue.is_none() { return .Some("$name has something to tell first") }
+        }
+    }
+    .None
+}
+
+priv fn jobs_on(box: BoxView, number: i64) -> Vec<Job> {
+    let jobs: Vec<Job> = []
+    for read in box.stations { for job in read.jobs { if job.subject.pr == .Some(number) { jobs.push(job.clone()) } } }
+    jobs
+}
+
+/// Whether the job gets the pull request further without CI: it waits for its turn, is at work, asks the owner, or will
+/// push a commit, which starts CI.
+priv fn Job.goes_on(j: Job) -> bool { j.state != .Blocked || j.waits_for_owner || j.pr_access == .Changes }
+
+/// Whether the pull request is stuck when its checks were cancelled, or when it has no job at all.
+pub fn Pull.may_be_stuck(p: Pull, box: BoxView) -> bool {
+    p.state == "OPEN" && !p.is_draft && !p.is_fork && [j.id.clone() for j in jobs_on(box, p.number) if j.goes_on()].is_empty()
+}
+
+pub fn Pull.version(p: Pull, ci: Ci) -> str { one_line("${p.head()} ${ci.mark}") }
+
+pub fn Pull.stuck(p: Pull, ci: Ci, box: BoxView, decided: Vec<Decided>) -> Option<Stuck> {
+    if !p.may_be_stuck(box) || ci.running { return .None }
+    let jobs = jobs_on(box, p.number)
+    if ci.cancelled.is_empty() && (!jobs.is_empty() || decided.contains(Decided { number: p.number, head: p.head() })) { return .None }
+    let choices: Vec<Choice> = if ci.runs.is_empty() { [.Close, .Leave] } else { [.Rerun, .Close, .Leave] }
+    .Some(Stuck {
+        repository: if box.repository is .Some(r) { r.full_name() } else { "" }
+        number: p.number
+        given_up: .None
+        version: p.version(ci)
+        title: p.title.clone()
+        why: why_of_pull(p, ci, jobs)
+        choices
+        runs: ci.runs.clone()
+    })
+}
+
+/// Which pull requests the owner has decided about, after this look at all open ones.
+pub fn decided_after(before: Vec<Decided>, pulls: Vec<Pull>, box: BoxView) -> Vec<Decided> {
+    let decided: Vec<Decided> = []
+    for p in pulls {
+        let jobs = jobs_on(box, p.number)
+        let now = Decided { number: p.number, head: p.head() }
+        let asks = !([j.id.clone() for j in jobs if j.state == .Asking && !j.needs_worker].is_empty())
+        if asks || (jobs.is_empty() && before.contains(now)) { decided.push(now) }
+    }
+    decided
+}
+
+/// The issues that a station of the box gave up.
+pub fn stuck_issues(box: BoxView) -> Vec<Stuck> {
+    let found: Vec<Stuck> = []
+    for read in box.stations {
+        for s in read.stuck {
+            let .Some(number) = s.subject.issue else { continue }
+            found.push(Stuck {
+                repository: if box.repository is .Some(r) { r.full_name() } else { "" }
+                number
+                given_up: .Some(GivenUp { station: read.station, bot: read.bot.clone(), id: s.id.clone() })
+                version: one_line(s.version)
+                title: ""
+                why: [one_line(s.reason)]
+                choices: [.Retry, .Close, .Leave]
+                runs: []
+            })
+        }
+    }
+    found
+}
+
+/// Whether the stations still say of it what they said at the last look at GitHub.
+pub fn BoxView.still_leaves(box: BoxView, stuck: Stuck) -> bool {
+    if stuck.given_up.is_some() {
+        for other in stuck_issues(box) { if other.is_same(stuck) { return true } }
+        return false
+    }
+    [j.id.clone() for j in jobs_on(box, stuck.number) if j.goes_on()].is_empty()
+}

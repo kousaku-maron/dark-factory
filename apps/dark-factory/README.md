@@ -62,7 +62,7 @@ Run `setup.sh` again after you pull a change, or whenever something is missing. 
 | `status [name]` | Shows when the server last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
 | `resume <name>` | Lets the box hand out jobs |
 | `pause <name>` | Stops that. Jobs that a bot already has go on |
-| `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). With `--peek` it only looks and changes nothing |
+| `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). It also [asks you about what is stuck](#what-no-station-goes-on-with) and does what you answer. With `--peek` it only looks and changes nothing |
 | `setup` | Installs the running program, registers the service, and starts it. `setup.sh` builds the program and then calls this |
 | `serve` | The server. systemd runs it, not you |
 
@@ -163,6 +163,25 @@ There is one line for the room on the PC, for all boxes and for the workers that
 
 `~/.dark-factory/factories/<name>/log.jsonl` has a line for each job that went out, with the reason, and for each that a station refused or that went back in the line.
 
+## What no station goes on with
+
+A pull request or an issue can stay open without any station working on it, as when its CI was cancelled. **When that lasts for an hour, `dark-factory` asks you once, on an Orca item that says what is stuck, what it knows of the reason, and what you can choose.** It asks through the bot of the first station of the box. No agent reads your answer: `job next` itself does what you chose.
+
+| It is stuck | What you can choose |
+|---|---|
+| An open pull request that is no draft and not from a fork, whose CI does not run, and that no station has a job for. Also one whose CI was cancelled, when its jobs only wait for that | Run the CI again, when a run failed or was cancelled. Close it. Leave it |
+| An open issue that a station says it gave up, such as one that [aerosmith](../../orca/automations/aerosmith/README.md) stopped, or that a merged pull request fixed only in part | Have that station try again. Close it. Leave it |
+
+You are not asked about a pull request that waits for its turn, is at work, or waits for your answer to a station, or that you already answered a station about. You are not asked about an issue that no station gave up, such as a feature or an investigation.
+
+**Only an answer with the exact words of a choice counts, and your newest words count.** A button writes these words. Within a few minutes, right before `job next` acts, it reads your answer, GitHub, and the last answers of the stations again. It does nothing and closes the item when the state is another one by then: a new commit, another result of the CI, a reopening, or a station that took it up. When GitHub refuses, it asks again on the same item and says why.
+
+It does not ask twice about the same state, also after you chose to leave it or closed the item. It asks again after a new commit, a new CI run that fails or is cancelled, a reopening, or when the station gives the issue up again. When it closed the item without doing anything and the same state is back, it asks after another hour.
+
+The server looks every 5 minutes. The hour counts only while every station of the box has answered in time and none has to tell its bot about a stop, because nobody can say otherwise what has no station. A paused box asks nothing and does nothing.
+
+A station names what it gave up in `stuck` of its `scan`, with a `version` that changes when it gives the same thing up again, and takes it up again with `jobs.py retry <id>`. One without these two gives nothing up.
+
 ## Switch a box over
 
 1. Look at `status` for a while. The box is paused, so its order is only what it would do.
@@ -180,6 +199,8 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/factories/<name>/config.yaml` | You |
 | `~/.dark-factory/state.json` | The server, after each answer: when it last ran, the last right settings of each box, and whether it could read the repository |
 | `~/.dark-factory/factories/<name>/jobs.json` | The server, each time a station answers or fails to: what it said. `job next`: that the bot was told of a late station |
+| `~/.dark-factory/factories/<name>/stuck.json` | The server: what [no station goes on with](#what-no-station-goes-on-with), for how long, and which items you answered |
+| `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about that, and on which item |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
 | `~/.dark-factory/handed.json` | `job next` and the server: the jobs that went out and do not show at their station yet |
@@ -187,7 +208,7 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.config/systemd/user/dark-factory.service` | `setup` |
 
 - The server keeps in memory only when it asked which station, and asks them all after a start, so you can stop it at any time. systemd starts it again when it dies.
-- It opens no port. It only reads from GitHub, through `gh`. In the homes of the bots, only the `jobs.py` of the stations writes.
+- It opens no port. The server only reads from GitHub, through `gh`, and from Orca. `job next` closes a pull request or an issue, or runs CI again, only when you [chose that](#what-no-station-goes-on-with). In the homes of the bots, only the `jobs.py` of the stations writes.
 - The server finds `python3`, `gh`, `git`, and `orca` on the `PATH` that you had when you ran `setup`.
 - `setup` turns on [lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) for your user, so that the server starts with the PC and not when you log in. On WSL2, it starts with the Linux distribution, which Windows starts only when something uses it.
 - The log is in `journalctl --user -u dark-factory`.
@@ -196,12 +217,13 @@ To remove it all, run `systemctl --user disable --now dark-factory`, then delete
 
 ## Development
 
-The code is in [Blood](https://github.com/anomalyco/blood): `src/core/` decides and touches no file, command, or clock, `src/outside/` talks to files, the homes of the bots, `gh`, and systemd, and `src/commands/` has the commands.
+The code is in [Blood](https://github.com/anomalyco/blood): `src/core/` decides and touches no file, command, or clock, `src/outside/` talks to files, the homes of the bots, `gh`, `orca`, and systemd, and `src/commands/` has the commands.
 
 ```bash
 ./apps/dark-factory/tests/test-dark-factory.sh
+./apps/dark-factory/tests/test-stuck.sh   # finds what is stuck, asks, and does what the owner answers
 ```
 
-The tests use a temporary home and stand-ins for `gh`, systemd, and the stations. Without Blood, as in CI, they check what they can, say `SKIPPED`, and pass.
+The tests use a temporary home and stand-ins for `gh`, `orca`, systemd, and the stations. Without Blood, as in CI, they check what they can, say `SKIPPED`, and pass.
 
 `DARK_FACTORY_HOME` names another folder than `~/.dark-factory`, and `DARK_FACTORY_SERVICE` another service than `dark-factory`. Set both to try a change on a PC where the real server runs. `setup` then registers a second service, so remove it afterwards.

@@ -1,0 +1,88 @@
+/// What the owner reads on the Orca items about what no station goes on with. They read Japanese, and all of it is here.
+namespace dark_factory
+
+const MAX_NAMES: u64 = 10
+
+/// A text that somebody else wrote, on one line and without what would make a link or code of it. It is only shown.
+pub fn one_line(text: str) -> str {
+    let words = [w.clone() for w in text.replace("\n", " ").replace("\r", " ").replace("\t", " ").split(" ") if !w.is_empty()]
+    let line = std.text.join(words, " ")
+    for (from, to) in [("[", "［"), ("]", "］"), ("`", "'"), ("<", "＜"), (">", "＞")] { line = line.replace(from, to) }
+    line
+}
+
+priv fn names(all: Vec<str>) -> str {
+    let shown: Vec<str> = []
+    for name in all { if shown.len() < MAX_NAMES { shown.push(one_line(name)) } }
+    if all.len() > MAX_NAMES { "${std.text.join(shown, "、")}、ほか ${all.len() - MAX_NAMES} 件" } else { std.text.join(shown, "、") }
+}
+
+pub fn why_of_pull(p: Pull, ci: Ci, jobs: Vec<Job>) -> Vec<str> {
+    let why: Vec<str> = []
+    if !ci.cancelled.is_empty() { why.push("CI がキャンセルされたまま: ${names(ci.cancelled)}") }
+    if !ci.failed.is_empty() { why.push("CI が失敗したまま: ${names(ci.failed)}") }
+    if p.mergeable == "CONFLICTING" { why.push("コンフリクトがある") }
+    if p.review == .Some("CHANGES_REQUESTED") { why.push("レビューで変更を求められている") }
+    if p.review == .Some("REVIEW_REQUIRED") { why.push("必要なレビューの承認がまだない") }
+    if p.auto_merge.is_some() { why.push("自動マージはオンで、GitHub が条件のそろうのを待っている") }
+    for job in jobs { if job.reason is .Some(reason) { why.push("${one_line(job.id)} が待っている理由: ${one_line(reason)}") } }
+    if why.is_empty() { why.push("GitHub の上では、CI にもレビューにも問題は見えない。どの持ち場も、この PR に仕事がないと答えている") }
+    why
+}
+
+priv fn thing(is_issue: bool) -> str { if is_issue { "issue" } else { "PR" } }
+
+pub fn Choice.label(c: Choice, is_issue: bool) -> str {
+    match c {
+        .Rerun => "CI をもう一度流す",
+        .Retry => "もう一度直させる",
+        .Close => "${thing(is_issue)} を閉じる",
+        .Leave => "このまま置く",
+    }
+}
+
+priv fn Choice.effect(c: Choice, is_issue: bool) -> str {
+    match c {
+        .Rerun => "失敗したかキャンセルされたワークフローを、同じコミットで流し直す",
+        .Retry => "止めた持ち場に戻し、もう一度 worker に直させる",
+        .Close => if is_issue { "直さずに閉じる" } else { "マージせずに閉じる。ブランチは残る" },
+        .Leave => "何もしない。状態が変わるまで、もう聞かない",
+    }
+}
+
+pub fn Stuck.item_title(s: Stuck) -> str { "止まっている ${thing(s.given_up.is_some())}: ${s.repository}#${s.number}" }
+pub fn Stuck.prompt(s: Stuck) -> str { "止まっている ${thing(s.given_up.is_some())} #${s.number} をどうしますか？" }
+pub const DONE_MEANS: str = "答えのとおりに動かしたか、止まっていた状態が終わった"
+
+/// Nothing else has the same line, so an answer below it is about this state and no other.
+pub fn version_line(number: i64, version: str) -> str { "**状態**: `#$number $version`" }
+
+pub fn Stuck.context(s: Stuck, note: str) -> str {
+    let is_issue = s.given_up.is_some()
+    let path = if is_issue { "issues" } else { "pull" }
+    let text = if note.is_empty() { "" } else { "$note\n\n" }
+    text.push("[${s.repository}#${s.number} ${one_line(s.title)}](https://github.com/${s.repository}/$path/${s.number})\n\n")
+    text.push("この ${thing(is_issue)} は1時間以上、どの持ち場も進めていません。\n\n**分かっていること**\n\n")
+    for why in s.why { text.push("- $why\n") }
+    text.push("\n**選ぶとどうなるか**\n\n")
+    for choice in s.choices { text.push("- ${choice.label(is_issue)}: ${choice.effect(is_issue)}\n") }
+    text.push("\n答えは dark-factory が読んで、数分のうちに動かします。動くのは、上の選択肢と同じ言葉だけの答えです。Bot は、この答えを受け取っても何も操作しないでください。\n\n")
+    text.push("${version_line(s.number, s.version)}\n")
+    text
+}
+
+pub const WITHDRAWN: str = "聞いた後に状態が変わったので、何もせずにこの質問を終えた"
+pub const LEFT: str = "このまま置く。状態が変わるまで、もう聞かない"
+
+pub fn done_text(choice: Choice, is_issue: bool) -> str {
+    match choice {
+        .Rerun => "CI をもう一度流した",
+        .Retry => "持ち場に戻した",
+        .Close => "${thing(is_issue)} を閉じた",
+        .Leave => LEFT,
+    }
+}
+
+pub fn refused_text(choice: Choice, is_issue: bool, why: str) -> str {
+    "「${choice.label(is_issue)}」はできませんでした（${one_line(why)}）。もう一度選んでください。"
+}

@@ -1,0 +1,111 @@
+/// The pull requests and issues on GitHub: what the server reads of them, and the three things that the owner can choose.
+namespace dark_factory
+
+const PULL_FIELDS: str = """
+number title state is_draft: isDraft is_fork: isCrossRepository sha: headRefOid mergeable review: reviewDecision
+auto_merge: autoMergeRequest { at: enabledAt }
+reopened: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { nodes { ... on ReopenedEvent { at: createdAt } } }
+"""
+const PAGE_FIELDS: str = "page: pageInfo { more: hasNextPage cursor: endCursor }"
+const CHECK_FIELDS: str = """
+... on CheckRun { id: databaseId name status conclusion started: startedAt
+  suite: checkSuite { app { slug } run: workflowRun { id: databaseId event workflow { name } } } }
+... on StatusContext { context state target: targetUrl }
+"""
+
+pub struct NoAnswer { pub why: str }
+
+/// Every open pull request, however many there are.
+pub fn open_pulls(repository: Repository) -> Vec<Pull> needs { std.sys.Process } fails { NoAnswer } {
+    let pulls: Vec<Pull> = []
+    let after: Option<str> = .None
+    loop {
+        let found = "pullRequests(states: OPEN, first: 50, after: $$after) { $PAGE_FIELDS nodes { $PULL_FIELDS } }"
+        let text = graphql(repository, "$$after: String", found, ".data.repository.pullRequests", after, [])?
+        let answer = std.json.decode<Pulls>(text) catch { bad => fail NoAnswer { why: "GitHub's list of pull requests: ${bad.format()}" } }
+        for p in answer.nodes { pulls.push(p.clone()) }
+        if !answer.page.more { return pulls }
+        after = next_page(after, answer.page)?
+    }
+}
+
+pub fn one_pull(repository: Repository, number: i64) -> Pull needs { std.sys.Process } fails { NoAnswer } {
+    let text = graphql(repository, "$$number: Int!", "pullRequest(number: $$number) { $PULL_FIELDS }", ".data.repository.pullRequest", .None, ["number=$number"])?
+    std.json.decode<Pull>(text) catch { bad => fail NoAnswer { why: "GitHub's answer about PR #$number: ${bad.format()}" } }
+}
+
+/// Every check of the commit.
+pub fn ci_of(repository: Repository, sha: str) -> Ci needs { std.sys.Process } fails { NoAnswer } {
+    let checks: Vec<Check> = []
+    let after: Option<str> = .None
+    loop {
+        let contexts = "contexts(first: 100, after: $$after) { $PAGE_FIELDS nodes { $CHECK_FIELDS } }"
+        let found = "object(oid: \"$sha\") { ... on Commit { statusCheckRollup { $contexts } } }"
+        let text = graphql(repository, "$$after: String", found, ".data.repository.object.statusCheckRollup.contexts", after, [])?
+        if text.trim() == "null" || text.trim().is_empty() { return Ci.of(checks) }
+        let answer = std.json.decode<Checks>(text) catch { bad => fail NoAnswer { why: "GitHub's list of the checks of $sha: ${bad.format()}" } }
+        for c in answer.nodes { checks.push(c.clone()) }
+        if !answer.page.more { return Ci.of(checks) }
+        after = next_page(after, answer.page)?
+    }
+}
+
+priv fn next_page(before: Option<str>, page: Page) -> Option<str> fails { NoAnswer } {
+    if page.cursor.is_none() || page.cursor == before { fail NoAnswer { why: "GitHub's list has a next page that it does not name" } }
+    page.cursor.clone()
+}
+
+/// What `jq` leaves of the answer.
+priv fn graphql(repository: Repository, declared: str, found: str, jq: str, after: Option<str>, numbers: Vec<str>) -> str needs { std.sys.Process } fails { NoAnswer } {
+    let query = "query($$owner: String!, $$name: String!, $declared) { repository(owner: $$owner, name: $$name) { $found } }"
+    let args: Vec<str> = ["api", "graphql", "-f", "query=$query", "-f", "owner=${repository.owner}", "-f", "name=${repository.name}", "--jq", jq.clone()]
+    if after is .Some(cursor) {
+        args.push("-f")
+        args.push("after=$cursor")
+    }
+    for n in numbers {
+        args.push("-F")
+        args.push(n.clone())
+    }
+    let output = gh(args)?
+    if output.status is .Code(0) { return output.stdout.clone() }
+    fail NoAnswer { why: "gh: ${first_line(output.stderr)}" }
+}
+
+priv fn gh(args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { NoAnswer } {
+    let command = std.sys.command("gh")
+    for a in args { std.sys.arg(mut command, a) }
+    std.sys.timeout(mut command, GH_TIMEOUT_NS)
+    std.sys.Process.run_status(command) catch { std.sys.IoError { kind, .. } => fail NoAnswer { why: "gh: ${kind.message()}" } }
+}
+
+pub fn issue_is_open(repository: Repository, number: i64) -> bool needs { std.sys.Process } fails { NoAnswer } {
+    let output = gh(["api", "--method", "GET", "repos/${repository.full_name()}/issues/$number", "--jq", ".state"])?
+    if output.status is .Code(0) { return output.stdout.trim() == "open" }
+    fail NoAnswer { why: "gh: ${first_line(output.stderr)}" }
+}
+
+/// GitHub read the request and will not do it.
+pub struct Refused { pub why: str }
+
+pub fn rerun(repository: Repository, run: i64) needs { std.sys.Process } fails { NoAnswer, Refused } {
+    change(["api", "--method", "POST", "repos/${repository.full_name()}/actions/runs/$run/rerun"])?
+}
+
+pub fn close_pull(repository: Repository, number: i64) needs { std.sys.Process } fails { NoAnswer, Refused } {
+    change(["api", "--method", "PATCH", "repos/${repository.full_name()}/pulls/$number", "-f", "state=closed"])?
+}
+
+pub fn close_issue(repository: Repository, number: i64) needs { std.sys.Process } fails { NoAnswer, Refused } {
+    change(["api", "--method", "PATCH", "repos/${repository.full_name()}/issues/$number", "-f", "state=closed", "-f", "state_reason=not_planned"])?
+}
+
+priv fn change(args: Vec<str>) needs { std.sys.Process } fails { NoAnswer, Refused } {
+    let output = gh(args)?
+    if output.status is .Code(0) { return }
+    let why = first_line(output.stderr)
+    for code in ["HTTP 403", "HTTP 404", "HTTP 409", "HTTP 410", "HTTP 422"] {
+        if output.stderr.contains(code) && !output.stderr.contains("rate limit") { fail Refused { why: "GitHub: $why" } }
+    }
+    fail NoAnswer { why: "gh: $why" }
+}

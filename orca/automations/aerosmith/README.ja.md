@@ -347,12 +347,15 @@ orca automations edit <id> --enabled
 python3 scripts/aerosmith/jobs.py --home . scan          # precheck と同じ読み取りと記録をし、仕事を全部 JSON で出す
 python3 scripts/aerosmith/jobs.py --home . scan --look   # 同じ JSON を出し、state/ には何も書かない
 python3 scripts/aerosmith/jobs.py --home . take <id>...  # この仕事だけの pending.json を書く。その後のエージェントの動きは同じ
+python3 scripts/aerosmith/jobs.py --home . retry <id>    # `stuck` の issue をもう一度試す
 ```
 
 - `scan` は `pending.json` を書かず、PC の混み具合も見ない。1 回しか見つからない変更と出来事は、`take` がエージェントに渡すまで `state.json`（`untold`）に残る。Automation を有効に戻したときは、precheck が渡す。
 - `take` は、もう始められない仕事が 1 つでもあれば、理由を出して終了コード 3 で終わり、何も変えない。エージェントが作業中、worker の枠が空いていない、仕事がもうない、のどれかである。
 - precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` の内容を Orca の項目に書く。質問を1日に1回もう一度知らせるのも、1つの仕事になる。
 - `take` は、選ばれた修理の作業束の id を `pending.json` の `first` に書く。エージェントがこれから作る作業束の id も書く。`state.py next` はこれを先に始める。その後も枠が空いていて PC に余裕がある限り、エージェントは待っているほかの作業束も古い順に始める。precheck は `first` を空にする。
+- `source: github` のとき、`scan` は `stuck` も出す。まだ拾う issue なのに、bot がオーナーに聞かずに止めたものと、一部だけ直した PR がマージされて開いたままのもの。それぞれに `id`、理由の `reason`、`version` がある。`version` は、`retry` の後にまた止まると変わる。bot が自分でオーナーに聞く issue、記録だけにした issue、PR がマージされた bot の issue は出ない。止めた issue は、今も拾うものかを確かめるために、多くても 10 分に 1 回 GitHub から読み直す。precheck が止まっている間は、`stuck` を出さない。
+- `retry` は `state.py reopen-task` と同じことをする。PR がマージされた issue にも、エージェントが作業中のときにも使える。次の `scan` で、その issue は仕事として出る。もう `stuck` にない issue なら、終了コード 3 で終わり、何も変えない。
 
 ## adapter を差し替える
 

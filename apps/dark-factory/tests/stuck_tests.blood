@@ -1,0 +1,121 @@
+namespace dark_factory
+
+priv fn a_check(id: i64, conclusion: str) -> Check {
+    Check {
+        id: .Some(id)
+        name: .Some("test")
+        status: .Some(if conclusion.is_empty() { "IN_PROGRESS" } else { "COMPLETED" })
+        conclusion: if conclusion.is_empty() { .None } else { .Some(conclusion.clone()) }
+        started: .Some("2026-01-01T00:00:0${id % 10}Z")
+        suite: .Some(Suite { app: .Some(App { slug: "github-actions" }), run: .Some(Run { id: id * 10, event: "push", workflow: Workflow { name: "CI" } }) })
+        context: .None
+        state: .None
+        target: .None
+    }
+}
+
+priv fn called(check: Check, name: str) -> Check { Check { name: .Some(name.clone()), ..check.clone() } }
+
+priv fn a_status(context: str, state: str, target: str) -> Check {
+    Check { id: .None, name: .None, status: .None, conclusion: .None, started: .None, suite: .None, context: .Some(context.clone()), state: .Some(state.clone()), target: .Some(target.clone()) }
+}
+
+priv fn a_pull() -> Pull {
+    Pull {
+        number: 7
+        title: "Change"
+        state: "OPEN"
+        is_draft: false
+        is_fork: false
+        sha: "1e85841"
+        mergeable: "MERGEABLE"
+        review: .None
+        auto_merge: .None
+        reopened: Events { nodes: [] }
+    }
+}
+
+priv fn cancelled() -> Ci { Ci.of([a_check(1, "CANCELLED")]) }
+priv fn passed() -> Ci { Ci.of([a_check(1, "SUCCESS")]) }
+
+/// A box whose crazy-diamond has these jobs.
+priv fn box_with(jobs: Vec<Job>) -> BoxView { box_of("my-app", [read_of(.CrazyDiamond, jobs), read_of(.Aerosmith, [])]) }
+
+priv fn waiting_reader() -> Job { as_state(verify_of_pr(7), .Blocked) }
+
+test "the newest run of a check counts, and a status that a station wrote is no CI" {
+    assert !passed().running && passed().runs.is_empty() && passed().mark.is_empty()
+    let ci = Ci.of([a_check(1, "CANCELLED"), a_check(2, "SUCCESS"), called(a_check(3, "FAILURE"), "lint"), called(a_check(4, "CANCELLED"), "docs")])
+    assert ci.cancelled == ["docs"] && ci.failed == ["lint"] && ci.runs == [30, 40] && ci.mark == "3,4"
+    assert Ci.of([a_check(1, "CANCELLED"), a_check(2, "")]).running
+    assert Ci.of([a_check(1, "SKIPPED"), called(a_check(2, "NEUTRAL"), "lint")]).mark.is_empty()
+    let statuses = Ci.of([a_status("deploy", "FAILURE", ""), a_status("moody-blues", "PENDING", "https://x.test/#automation-status=1")])
+    assert !statuses.running && statuses.failed == ["deploy"] && statuses.runs.is_empty() && statuses.mark == "deploy=FAILURE"
+    assert Ci.of([a_status("deploy", "PENDING", "")]).running
+}
+
+test "a pull request with a job that goes on is not stuck" {
+    let owner_waits = waiting_reader()
+    owner_waits.waits_for_owner = true
+    for job in [fix_of_pr(7), as_state(verify_of_pr(7), .Running), as_state(verify_of_pr(7), .Asking), owner_waits, as_state(fix_of_pr(7), .Blocked)] {
+        assert a_pull().stuck(cancelled(), box_with([job.clone()]), []).is_none()
+    }
+    assert a_pull().stuck(passed(), box_with([waiting_reader()]), []).is_none()
+    assert a_pull().stuck(cancelled(), box_with([waiting_reader()]), []) is .Some(s) && s.choices == [.Rerun, .Close, .Leave]
+    assert a_pull().stuck(passed(), box_with([fix_of_pr(8)]), []) is .Some(s) && s.choices == [.Close, .Leave]
+}
+
+test "a draft, one of a fork, one that is not open, and one whose CI runs are not stuck" {
+    for pull in [Pull { is_draft: true, ..a_pull() }, Pull { is_fork: true, ..a_pull() }, Pull { state: "MERGED", ..a_pull() }] {
+        assert pull.stuck(cancelled(), box_with([]), []).is_none()
+    }
+    assert a_pull().stuck(Ci.of([a_check(1, "CANCELLED"), called(a_check(2, ""), "lint")]), box_with([]), []).is_none()
+}
+
+test "the owner who answered a station has decided until the next commit, but not about CI that was cancelled" {
+    let asks = as_state(verify_of_pr(7), .Asking)
+    asks.needs_worker = false
+    let decided = decided_after([], [a_pull()], box_with([asks]))
+    assert decided.len() == 1 && decided_after(decided, [a_pull()], box_with([])) == decided
+    assert a_pull().stuck(passed(), box_with([]), decided).is_none()
+    assert a_pull().stuck(cancelled(), box_with([]), decided).is_some()
+    let pushed = Pull { sha: "abc", ..a_pull() }
+    assert pushed.stuck(passed(), box_with([]), decided).is_some() && decided_after(decided, [pushed], box_with([])).is_empty()
+    assert decided_after(decided, [a_pull()], box_with([fix_of_pr(7)])).is_empty()
+}
+
+test "nobody can say while a station has no answer that counts" {
+    let box = box_with([])
+    assert box.unsure([box.clone()], AT_NOON).is_none()
+    assert box.unsure([box.clone()], AT_NOON + 24 * 3600).is_some()
+    assert box_with([tell()]).unsure([box.clone()], AT_NOON).is_some()
+    let failed = box.clone()
+    failed.stations[1].failure = .Some(a_failure(.None))
+    assert failed.unsure([failed.clone()], AT_NOON).is_some()
+    let unread = box_of("my-app", [StationJobs.unread(assigned(.Harvest, "bot:abc"))])
+    assert unread.unsure([unread.clone()], AT_NOON).is_some()
+}
+
+priv fn quiet(watch: Watch) -> Vec<i64> { [w.quiet_seconds for w in watch.watched] }
+
+test "only the time between looks that found it stuck in the same way counts" {
+    let stuck = a_pull().stuck(cancelled(), box_with([]), []).get()?
+    let first = Watch.new(Repository { owner: "OWNER", name: "my-app" }).after([stuck.clone()], AT_NOON)
+    assert quiet(first) == [0]
+    let later = first.after([stuck.clone()], AT_NOON + 300)
+    assert quiet(later) == [300]
+    assert quiet(later.after_nothing(AT_NOON + 600).after([stuck.clone()], AT_NOON + 900)) == [600]
+    assert quiet(later.after([stuck.clone()], AT_NOON + 24 * 3600)) == [900]
+    assert quiet(later.after([Stuck { version: "x", ..stuck.clone() }], AT_NOON + 600)) == [0]
+    assert quiet(later.after([], AT_NOON + 600).after([stuck.clone()], AT_NOON + 900)) == [0]
+}
+
+test "a station says which issues it gave up, and one that says nothing has none" {
+    let scan = Scan.parse("{\"max_workers\": 1, \"jobs\": [], \"stuck\": [{\"id\": \"a\", \"subject\": {\"repository\": \"OWNER/my-app\", \"issue\": 5}, \"version\": \"v\", \"reason\": \"two\\nlines\"}, {\"id\": \"b\", \"subject\": {\"repository\": \"OWNER/other\", \"issue\": 6}, \"version\": \"v\", \"reason\": \"\"}]}")?
+    assert Scan.parse("{\"max_workers\": 1, \"jobs\": []}")?.stuck.is_empty()
+    let assignment = assigned(.Harvest, "bot:abc")
+    let read = StationJobs.unread(assignment).after(Answer { assignment, read_at_seconds: AT_NOON, scan: .Ok(scan) }, Repository { owner: "OWNER", name: "my-app" })
+    let found = stuck_issues(box_of("my-app", [read]))
+    assert found.len() == 1 && found[0].number == 5 && found[0].why == ["two lines"] && found[0].choices == [.Retry, .Close, .Leave]
+    assert found[0].given_up is .Some(g) && g.station == .Harvest && g.id == "a"
+}

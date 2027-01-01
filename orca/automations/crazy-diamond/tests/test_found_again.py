@@ -2,9 +2,10 @@
 goes to a worker once more, with what was recorded, until the round limit stops it.
 """
 import json
+import os
 import unittest
 
-from test_crazy_diamond import REPO, check, pr_node
+from test_crazy_diamond import REPO, base_config, check, pr_node
 from test_verifier_questions import CRASH, RENAME, SHA1, SHA2, SHA3, SPLIT, QuestionHome, fp, question, record
 
 KEY = f"{REPO}#1"
@@ -229,6 +230,19 @@ class QuestionClosedByAWorker(VerifiedHome):
         self.at(SHA2, RENAME)
         self.assert_quiet()
         self.assertEqual(self.status(), ("pending", "オーナーの返事か対応を待っています: 質問 1 件"))
+
+    def test_without_the_artifacts_folder_a_change_on_another_pr_still_wakes_the_agent(self):
+        self.asked(RENAME)
+        self.close()
+        self.at(SHA2)
+        self.assert_quiet()
+        self.write_config(dict(base_config(), publish_commit_status="true"))
+        self.set_prs(pr_node(1, sha=SHA2, checks=[check("ci", "SUCCESS")]), pr_node(2, mergeable="CONFLICTING"))
+        r = self.run_script("automation-precheck.sh", cwd=self.home)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "crashes")), r.stdout + r.stderr)
+        self.assertEqual([(e["pr"]["key"], e["kind"]) for e in self.state_file("pending.json")["events"]],
+                         [(f"{REPO}#2", "conflict")])
 
     def test_the_round_limit_stops_it_as_any_suggestion(self):
         self.asked(RENAME)

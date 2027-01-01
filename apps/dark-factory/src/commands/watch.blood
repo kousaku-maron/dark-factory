@@ -1,0 +1,76 @@
+/// The part of the server that finds what no station goes on with and sees when the owner wrote on an item. It asks and
+/// changes nothing: `job next` does, in the chat of the bot.
+namespace dark_factory
+
+const WATCH_PAUSE: std.time.Duration = std.time.Duration { ns: 60_000_000_000 }
+
+pub fn watch_boxes(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    while true {
+        try {
+            for file in home.config_files()? {
+                let boxes = home.boxes(home.config_files()?, home.read_state()?)
+                for box in boxes {
+                    if box.name != file.name || box.paused { continue }
+                    if box.repository is .Some(repository) { watch_box(home, box, boxes, repository) }
+                }
+            }
+        } catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is stuck: $path: ${kind.message()}") }
+        std.sys.Clock.sleep(WATCH_PAUSE)
+    }
+}
+
+/// A look that fails changes nothing. What it found before counts until it is too old.
+priv fn watch_box(home: Home, box: BoxView, boxes: Vec<BoxView>, repository: Repository) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try {
+        let watch = home.read_watch(box.name, repository)
+        let questions = home.read_questions(box.name)?
+        let now = seconds_of(std.sys.Clock.wall())
+        if now - watch.looked_at_seconds >= LOOK_EVERY {
+            watch = if box.unsure(boxes, now).is_some() { watch.after_nothing(now) } else { look(watch, box, repository, questions, now)? }
+            home.write_watch(box.name, watch)?
+        }
+        let answered = items_written_on(questions, watch.answered)
+        if answered != watch.answered {
+            watch.answered = answered
+            home.write_watch(box.name, watch)?
+        }
+    } catch {
+        NoAnswer { why } => std.sys.Stdio.eprintln("dark-factory: what is stuck in ${box.name}: $why"),
+        CouldNot { why } => std.sys.Stdio.eprintln("dark-factory: $why"),
+        std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("dark-factory: what is stuck in ${box.name}: $path: ${kind.message()}"),
+    }
+}
+
+/// Reads the checks only of the pull requests that it needs them of, because that takes a call for each.
+priv fn look(before: Watch, box: BoxView, repository: Repository, questions: Vec<Question>, now: i64) -> Watch needs { std.sys.Process } fails { NoAnswer } {
+    let pulls = open_pulls(repository)?
+    let decided = decided_after(before.decided, pulls, box)
+    let stuck = stuck_issues(box)
+    let versions = [(s.number, s.version.clone()) for s in stuck]
+    for p in pulls {
+        if p.is_draft || (!p.may_be_stuck(box) && open_question(questions, p.number).is_none()) { continue }
+        let ci = ci_of(repository, p.sha)?
+        versions.push((p.number, p.version(ci)))
+        if p.stuck(ci, box, decided) is .Some(s) { stuck.push(s) }
+    }
+    Watch { decided, over: over_of(questions, versions), ..before.after(stuck, now) }
+}
+
+/// Of the open items, those that the owner wrote on or closed since the question. One that Orca does not show now stays as
+/// it was.
+priv fn items_written_on(questions: Vec<Question>, before: Vec<i64>) -> Vec<i64> needs { std.sys.Stdio, std.sys.Process } {
+    let items: Vec<i64> = []
+    for q in questions {
+        let .Open(number) = q.state else { continue }
+        try {
+            let item = show_item(number)?
+            if !item.is_open || reply_in(item.events, q.number, q.version, q.is_issue) is .Some(.Chosen(_)) { items.push(number) }
+        } catch {
+            NoOrca { why } => {
+                std.sys.Stdio.eprintln("dark-factory: the item $number: $why")
+                if before.contains(number) { items.push(number) }
+            }
+        }
+    }
+    items
+}

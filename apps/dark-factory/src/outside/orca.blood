@@ -1,0 +1,108 @@
+/// The items on Orca. Only the chat of a bot can write on them, so the server reads and `job next` writes.
+namespace dark_factory
+
+const ORCA_TIMEOUT_NS: u64 = 20_000_000_000
+
+pub struct NoOrca { pub why: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct ItemHead {
+    number: i64
+    title: str
+    closed_at: Option<i64>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Found {
+    item: Option<ItemHead>
+    items: Option<Vec<ItemHead>>
+    events: Option<Vec<ItemEvent>>
+    next_cursor: Option<str>
+}
+
+@derive(std.Json)
+priv struct Said {
+    ok: bool
+    result: Option<Found>
+}
+
+pub struct Item {
+    pub is_open: bool
+    pub events: Vec<ItemEvent>
+}
+
+/// The item with all its events, the oldest first.
+pub fn show_item(number: i64) -> Item needs { std.sys.Process } fails { NoOrca } {
+    let item = Item { is_open: false, events: [] }
+    let args: Vec<str> = ["show", "$number"]
+    loop {
+        let found = ask_orca(args)?
+        let (.Some(head), .Some(events)) = (found.item, found.events) else { fail NoOrca { why: "Orca does not show the item $number" } }
+        item.is_open = head.closed_at.is_none()
+        for e in events { item.events.push(e.clone()) }
+        let .Some(cursor) = found.next_cursor else { return item }
+        args = ["show", "$number", "--after", cursor]
+    }
+}
+
+/// The open item of this bot for the stuck one. `link` and the title tell it from every other item.
+pub fn item_for(link: str, title: str) -> i64 needs { std.sys.Process } fails { NoOrca } {
+    let there = items_with(link, title)?
+    if !there.is_empty() { return there[0] }
+    change_item(["add", "--title", title.clone(), "--done-means", DONE_MEANS, "--link", link.clone()])?
+    let added = items_with(link, title)?
+    if !added.is_empty() { return added[0] }
+    fail NoOrca { why: "the item \"$title\" was added, and Orca does not list it" }
+}
+
+priv fn items_with(link: str, title: str) -> Vec<i64> needs { std.sys.Process } fails { NoOrca } {
+    let args: Vec<str> = ["list", "--link", link.clone(), "--limit", "100"]
+    let found = ask_orca(args)?
+    [head.number for head in found.items ?? [] if head.title == title]
+}
+
+pub fn ask_on(item: i64, stuck: Stuck, note: str) needs { std.sys.Process } fails { NoOrca } {
+    let args: Vec<str> = ["set", "$item", "--status", "needs-you", "--comment", stuck.context(note), "--ask", stuck.prompt()]
+    for choice in stuck.choices {
+        args.push("--option")
+        args.push(choice.label(stuck.given_up.is_some()))
+    }
+    change_item(args)?
+}
+
+pub fn close_item(item: i64, reason: str) needs { std.sys.Process } fails { NoOrca } {
+    change_item(["done", "$item", "--force", "--reason", reason.clone()])?
+}
+
+priv fn change_item(args: Vec<str>) needs { std.sys.Process } fails { NoOrca } { let _ = run_orca(args)? }
+
+priv fn ask_orca(args: Vec<str>) -> Found needs { std.sys.Process } fails { NoOrca } {
+    let text = run_orca(args)?
+    let said = std.json.decode<Said>(text) catch { bad => fail NoOrca { why: "orca bot item ${args[0]}: ${bad.format()}" } }
+    let .Some(found) = said.result else { fail NoOrca { why: "orca bot item ${args[0]} gave no result" } }
+    found
+}
+
+@derive(std.Json)
+priv struct IsOk {
+    ok: bool
+    error: Option<OrcaError>
+}
+
+@derive(std.Json)
+priv struct OrcaError { message: str }
+
+priv fn run_orca(args: Vec<str>) -> str needs { std.sys.Process } fails { NoOrca } {
+    let what = "orca bot item ${args[0]}"
+    let command = std.sys.command("orca")
+    for a in ["bot", "item"] { std.sys.arg(mut command, a) }
+    for a in args { std.sys.arg(mut command, a) }
+    std.sys.arg(mut command, "--json")
+    std.sys.timeout(mut command, ORCA_TIMEOUT_NS)
+    let output = std.sys.Process.run_status(command) catch { std.sys.IoError { kind, .. } => fail NoOrca { why: "$what: ${kind.message()}" } }
+    let is = std.json.decode<IsOk>(output.stdout) catch { std.json.Bad { .. } => fail NoOrca { why: "$what: ${first_line(output.stderr)}" } }
+    if !is.ok { fail NoOrca { why: "$what: ${if is.error is .Some(e) { e.message.clone() } else { "it failed" }}" } }
+    output.stdout.clone()
+}

@@ -43,8 +43,17 @@ class Job:
         return dict(out, below=list(self.below), waits_for_owner=self.waits_for_owner or self.state == ASKING)
 
 
+@dataclasses.dataclass(frozen=True)
+class Stuck:
+    """What the station gave up on without telling the owner, and can take up again."""
+    id: str
+    subject: dict  # like that of a Job
+    version: str   # stays while it is stuck in the same way, and never comes back once the station took it up again
+    reason: str    # for the owner, in Japanese
+
+
 class Refused(Exception):
-    """A job of `take` cannot start any more. Nothing was written."""
+    """A job of `take` cannot start any more, or what `retry` names is not stuck any more. Nothing was written."""
 
 
 def pr_job_id(station, action, pr):
@@ -103,22 +112,30 @@ def file_job(station, what, told, repository, pending_waits):
                reason=told["message"])
 
 
-def main(argv, usage, home_arg, scan, take):
-    """scan(home, look) returns (max_workers, [Job]), and take(home, ids) writes pending.json or raises Refused. Only the
-    JSON goes to stdout; what the code of a precheck prints goes to stderr."""
+def main(argv, usage, home_arg, scan, take, retry=None):
+    """scan(home, look) returns (max_workers, [Job]), and take(home, ids) writes pending.json or raises Refused. A station
+    that says what it gave up on returns (max_workers, [Job], [Stuck]), and has retry(home, id), which takes that up again or
+    raises Refused. Only the JSON goes to stdout; what the code of a precheck prints goes to stderr."""
     home, rest = home_arg(argv)
     try:
         if rest in (["scan"], ["scan", "--look"]):
             with contextlib.redirect_stdout(sys.stderr):
-                max_workers, jobs = scan(home, len(rest) == 2)
-            print(json.dumps({"max_workers": max_workers, "jobs": [j.to_dict() for j in jobs]}, ensure_ascii=False))
+                max_workers, jobs, *stuck = scan(home, len(rest) == 2)
+            said = {"max_workers": max_workers, "jobs": [j.to_dict() for j in jobs]}
+            if stuck:
+                said["stuck"] = [dataclasses.asdict(s) for s in stuck[0]]
+            print(json.dumps(said, ensure_ascii=False))
             return 0
         if rest[:1] == ["take"] and rest[1:] and not any(a.startswith("-") for a in rest):
             with contextlib.redirect_stdout(sys.stderr):
                 take(home, list(dict.fromkeys(rest[1:])))
             return 0
+        if retry and rest[:1] == ["retry"] and len(rest) == 2 and not rest[1].startswith("-"):
+            with contextlib.redirect_stdout(sys.stderr):
+                retry(home, rest[1])
+            return 0
     except Refused as e:
-        print(f"nothing was taken: {e}", file=sys.stderr)
+        print(f"nothing was {'opened' if rest[0] == 'retry' else 'taken'}: {e}", file=sys.stderr)
         return REFUSED
     print(usage, file=sys.stderr)
     return 2
