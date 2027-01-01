@@ -67,6 +67,8 @@ The precheck decides for each GitHub Actions run on its own, and only by the ste
 - It is the third failure of the same setup step in the repository within 7 days, as far as the precheck saw them. Then the step itself may be broken.
 - GitHub does not say which steps failed, or the run has more than 100 jobs.
 
+GitHub ends a job that got no machine as cancelled, and its run as failed. So a run can fail although none of its checks did. The same rules decide whether the precheck runs it again, but when it does not, nothing goes to the `ci_failed` action, because no check failed. A run that somebody or a new push cancelled as a whole is never run again.
+
 While the run goes on, all CI failures of the PR wait for it. When GitHub does not start it, they go to the action 10 minutes later. A PR on hold is left alone, and so is one that `exclude` matches. With `ci_failed: ignore`, nothing is run again.
 
 In a repository that `ci_reruns` names, the agent also asks in another way about a failed test or check that the PR did not cause, or whose cause is unknown: it recommends an issue to fix the test in, and opens it when you choose that. In any other repository it recommends no issue.
@@ -570,7 +572,7 @@ When none is left, or `exclude` matches the PR now, the PR leaves the queue, and
 
 ## What one call reads
 
-Each run is one GraphQL call that costs about 7 rate-limit points, so a run every minute uses about 420 of the 5000 points an hour. A PR that the search no longer returns costs one more small call on that run, to confirm whether it closed. A closed or merged PR is dropped from the state and wakes nobody, unless [a reply was left on it](#when-you-decided): the same call reads that, too. A decided reply that is still missing on an open PR costs one more small call, once. With `ci_reruns`, each GitHub Actions run with a failure that no event had yet costs one REST call, and one more to run it again. With `report_to: github`, each run also asks for the visibility of the repositories in one small call.
+Each run is one GraphQL call that costs about 7 rate-limit points, so a run every minute uses about 420 of the 5000 points an hour. A PR that the search no longer returns costs one more small call on that run, to confirm whether it closed. A closed or merged PR is dropped from the state and wakes nobody, unless [a reply was left on it](#when-you-decided): the same call reads that, too. A decided reply that is still missing on an open PR costs one more small call, once. With `ci_reruns`, each GitHub Actions run with a failure that no event had yet costs one REST call, and one more to run it again. So does a failed run in which jobs were only cancelled, until the precheck has decided about it. With `report_to: github`, each run also asks for the visibility of the repositories in one small call.
 
 | What | Cap |
 |---|---|
@@ -669,7 +671,7 @@ All in `state/crazy-diamond/`.
 | `reply-notices.json` | the precheck and `state.py ack-event` | Which replies were looked up as left, and which of them you were told about |
 | `owner-questions.json` | `state.py ack-event` for `limit_reached` and `worker_lost`; `state.py remind`; `reset-rounds` and a new worker on the PR take a question away; `jobs.py take` | The questions about a round limit or lost workers without an answer, each with its item and when you were last told |
 | `issues.json` | `suggestion_issues.py`, which `state.py record-merged` runs too | Per finding recorded as `issue`: when the last write of its issue began, the URL of the issue, and the last error |
-| `reruns.json` | the precheck and `jobs.py` | With [`ci_reruns`](#running-a-failed-setup-again), for 7 days: each attempt of a GitHub Actions run in which a setup step failed or that was run again, with when that was seen, the steps, and whether it was run again. It is written before GitHub is asked, so that a crash causes no second rerun |
+| `reruns.json` | the precheck and `jobs.py` | With [`ci_reruns`](#running-a-failed-setup-again), for 7 days: each attempt of a GitHub Actions run that the precheck decided about, with when that was, the setup steps that failed, and whether it was run again. It is written before GitHub is asked, so that a crash causes no second rerun |
 | `outlook.json` | the precheck; the commands of `state.py` that change one of the other files write it again | For [moody-blues](../moody-blues/README.md): when the precheck that last read GitHub for it began (`written_at`); per open PR its head commit, what crazy-diamond will still do on it by itself (`work`, or `null`), whether a failure of its running checks would start a worker (`ci`), and, only when it has no work yet, from when on it will have some (`work_from`); and per PR the findings somebody declined or asked you about (`decided`) |
 | `state.lock` | `state.py` and the precheck | The lock of every file here but `replies.json` |
 | `replies.lock` | `replies.py` | The lock of `replies.json`, held while a reply goes to GitHub |
