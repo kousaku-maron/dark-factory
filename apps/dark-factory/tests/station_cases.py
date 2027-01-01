@@ -57,6 +57,10 @@ def done(run, *inputs, job=JOB_41):
     return {"id": job, "run": run, "state": "done", "inputs": list(inputs), "result": None}
 
 
+def question(item, *events, job=JOB_41, is_open=True):
+    return {"id": job, "run": f"run-{item}", "item": item, "inputs": ["ci:1e85841:test"], "open": is_open, "events": list(events)}
+
+
 def ids(answer):
     return {j["subject"]["pr"]: [i["id"] for i in j["inputs"]] for j in answer["jobs"]}
 
@@ -168,6 +172,24 @@ class Scan(Case):
                 self.pulls(pull(41, "fix-a", "main", SHA_41, *checks, **changes))
                 answer = self.answer("scan", notes=notes, settings={**self.input["settings"], **settings})
                 self.assertEqual(ids(answer), want)
+
+    def test_the_answer_of_the_owner_is_an_input_until_a_result_has_it(self):
+        said = {"event": "e2", "text": "Use the new API", "answers": None}
+        ci, both = {41: ["ci:1e85841:test"]}, {41: ["ci:1e85841:test", "answer:88"]}
+        for what, questions, want in (
+                ("answered", [question(88, said)], both),
+                ("answered and closed", [question(88, said, is_open=False)], both),
+                ("waits for its answer", [question(88)], ci),
+                ("closed without an answer", [question(88, is_open=False)], ci),
+                ("about another pull request", [question(88, said, job="crazy-diamond.fix/OWNER/my-app/pr-40")],
+                 {40: ["answer:88"], **ci}),
+                ("only the second one answered", [question(87), question(88, said)], both)):
+            with self.subTest(what):
+                self.assertEqual(ids(self.answer("scan", finished=[], questions=questions)), want)
+        job, = self.answer("scan", finished=[], questions=[question(88, said)])["jobs"]
+        self.assertEqual(job["inputs"][1], {"id": "answer:88", "kind": "answer", "data": {"item": 88, "events": [said]}})
+        for finished in ([done("a", "answer:88")], []):
+            self.assertEqual(ids(self.answer("scan", finished=finished, questions=[question(88, said)])), ci)
 
     def test_the_base_leaves_out_authors_that_nobody_wrote(self):
         self.assertEqual(ids(self.answer("scan", settings={})), {41: ["ci:1e85841:test"]})
@@ -286,7 +308,8 @@ class PublishAndRetry(Case):
 
 class Library(unittest.TestCase):
     """What the scripts of a station meet, and a correct station does not show."""
-    CONTEXT = {"box": "my-app", "repository": "OWNER/my-app", "bot": "bot:abc", "source": {"kind": "github", "connection": None},
+    CONTEXT = {"box": "my-app", "repository": "OWNER/my-app", "bot": "bot:abc",
+               "memory": "/home/me/.orca/bots/x/state/crazy-diamond", "source": {"kind": "github", "connection": None},
                "tickets": {"kind": "notion", "connection": "Team Notion", "table": {"database": "0000"}}, "reports": None,
                "settings": {"actions": {"comment": "ignore"}}}
 
@@ -301,6 +324,8 @@ class Library(unittest.TestCase):
         with self.assertRaises(station.Stop) as stop:
             station.read_context(json.dumps({**self.CONTEXT, "settings": {"actions": {"comment": "x"}}}), read_settings)
         self.assertIn("actions.comment: must be ignore", stop.exception.why)
+        with self.assertRaisesRegex(station.WrongInput, "^memory is missing$"):
+            station.read_context(json.dumps({k: v for k, v in self.CONTEXT.items() if k != "memory"}), read_settings)
 
     def test_a_counted_run_is_forgotten_a_day_after_it_was_last_here(self):
         finished = station.Finished([station.Result("job", "here", (), None)])

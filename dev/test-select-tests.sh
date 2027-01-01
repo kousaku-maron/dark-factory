@@ -5,8 +5,8 @@ set -euo pipefail
 # run-all.sh --changed run, picks the entry points each kind of change needs: a
 # pull request runs the tests of the components it changes, and of what uses
 # the files it changes, on ubuntu, and in the Bash 3.2 jobs only for a file
-# that needs them, and never runs macOS, while a push to main and the daily
-# schedule run every entry point on ubuntu and on macOS. Neither macOS nor the
+# that needs them, and never runs macOS, while any other event selects every entry
+# point for ubuntu and for macOS. Neither macOS nor the
 # Bash 3.2 jobs run orca/'s tests, and the Bash 3.2 jobs skip the relay's too.
 #
 #   ./dev/test-select-tests.sh
@@ -432,7 +432,7 @@ rm "$REPO/orca/automations/tests/unused.js"
 git -C "$REPO" checkout -q "$OWNER_CONTACT"
 UBUNTU_SHARDS=10 BASH32_SHARDS=3
 
-for event in push schedule workflow_dispatch; do
+for event in schedule workflow_dispatch; do
   check "a $event run: everything, and macOS without orca/'s tests" "$(outputs "$ALL" "" "$MAC_ALL")" "$("$REPO/dev/select-tests.sh" --event "$event")"
 done
 check "a pull request with no parent to diff: everything, and Bash 3.2 without orca/'s and the relay's tests" "$(outputs "$ALL" "$BASH32_ALL")" \
@@ -464,7 +464,7 @@ orca/automations/bot-a/tests/test-bot-a.sh${T}orca/automations/bot-a/scripts/run
 orca/lib/tests/test-lib.sh${T}changed orca/lib/base.py" \
   "$(echo orca/lib/base.py | "$REPO/dev/select-tests.sh" --changed --why)"
 check "--why gives every entry point of a full run a reason" "$(tr ' ' '\n' <<<"$ALL" | sed '1d')" \
-  "$("$REPO/dev/select-tests.sh" --event push --why | sed -n "s/${T}a push run takes every entry point\$//p")"
+  "$("$REPO/dev/select-tests.sh" --event schedule --why | sed -n "s/${T}a schedule run takes every entry point\$//p")"
 rc=0; "$REPO/dev/select-tests.sh" --changed --why --ubuntu-shard 1 < /dev/null > /dev/null 2>&1 || rc=$?
 check "--why with --ubuntu-shard is a usage error" 2 "$rc"
 
