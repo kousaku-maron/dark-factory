@@ -387,7 +387,7 @@ class Cases(Factory, HookSteps, BotHome):
         self.take(STOP)
         self.assertIsNone(self.read("pending"), "the agent looks at stop.json only without one")
         self.assertEqual(self.states()[STOP], "running")
-        self.assertEqual(self.script("state.py", "ack-stop", self.read("stop")["since"]).returncode, 0)
+        self.assertEqual(self.script("state.py", "ack-stop", self.read("stop")["since"], "7").returncode, 0)
         self.assertEqual(self.scan()[STOP]["waits_for_owner"], True)
         self.tracker["accounts"] = [{"name": "Example", "workspace": "Example Inc."}]
         self.assertEqual(self.states(), {settle("issue-3"): "ready"})

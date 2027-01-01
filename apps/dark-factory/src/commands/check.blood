@@ -1,9 +1,10 @@
 namespace dark_factory
 
 pub fn check() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, CouldNot } {
-    let files = Home.find()?.config_files()?
+    let home = Home.find(STATIONS)?
+    let files = home.config_files()?
     let mistakes: Vec<str> = []
-    for file in files { if Reading.of(file, .None).mistake is .Some(mistake) { mistakes.push(mistake.text(file.path)) } }
+    for file in files { if Reading.of(file, .None, home.known).mistake is .Some(mistake) { mistakes.push(mistake.text(file.path)) } }
     if !mistakes.is_empty() { fail CouldNot { why: "wrong settings:\n${std.text.join(mistakes, "\n")}" } }
     "The settings of ${boxes(files.len())} are right."
 }

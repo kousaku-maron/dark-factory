@@ -1,0 +1,19 @@
+/// The stations of the tests of this package, which cannot see the real ones.
+namespace dark_factory
+
+const AEROSMITH: Station = Station { name: "aerosmith" }
+const MOODY_BLUES: Station = Station { name: "moody-blues" }
+const CRAZY_DIAMOND: Station = Station { name: "crazy-diamond" }
+const HARVEST: Station = Station { name: "harvest" }
+
+const SAMPLES: [Traits; 4] = [
+    Traits { station: AEROSMITH, timeout_minutes: 2, takes_issues_of_me: true }
+    Traits { station: MOODY_BLUES, timeout_minutes: 1 }
+    Traits { station: CRAZY_DIAMOND, timeout_minutes: 1 }
+    Traits { station: HARVEST, timeout_minutes: 5 }
+]
+
+priv fn usual_pace_of(station: Station) -> Pace {
+    let .Some(traits) = traits_of(SAMPLES, station.name) else { return Pace { every_seconds: 0, timeout_seconds: 0 } }
+    traits.usual_pace()
+}

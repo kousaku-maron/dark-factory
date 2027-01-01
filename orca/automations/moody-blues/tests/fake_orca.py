@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A fake `orca` for the tests, first on PATH: `orca orchestration worker-show --dispatch <id> --json`.
+"""A fake `orca` for the tests, first on PATH: `orca orchestration worker-show --dispatch <id> --json`, and the items of
+orca/lib/tests/fake_items.py.
 
 $FAKE_ORCA names a JSON file {"<dispatch>": {"state", "stage", "liveness"}}. An id it lacks was never known. Each call is
 appended to <file>.log.
@@ -8,8 +9,13 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "lib", "tests"))
+import fake_items  # noqa: E402
+
 
 def main(argv):
+    if argv[:2] == ["bot", "item"]:
+        return fake_items.answer(argv)
     path = os.environ["FAKE_ORCA"]
     with open(f"{path}.log", "a", encoding="utf-8") as f:
         f.write(json.dumps(argv) + "\n")

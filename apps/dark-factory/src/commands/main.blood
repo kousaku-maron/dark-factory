@@ -3,8 +3,6 @@
 /// - #9078: no closure that fails, and no `@inline`.
 namespace dark_factory
 
-pub struct CouldNot { pub why: str }
-
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.os.Libc } {
     let order = Order.parse(std.os.args()) catch {
         BadValue { why } => {
@@ -27,6 +25,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 }
                 line
             }
+            .JobReport(report) => return job_report(report)?,
+            .JobShow(id) => job_show(id)?,
             .Check => check()?,
             .Update(version) => update(version)?,
             .Version => own_version(),

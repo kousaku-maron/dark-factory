@@ -2,9 +2,13 @@
 import json
 import os
 import subprocess
+import sys
 import unittest
 
 from bot_home import FOLDER, REPO, BotHome
+
+sys.path.insert(0, os.path.join(FOLDER, "..", "..", "lib", "tests"))
+import fake_items  # noqa: E402
 
 
 class Station(BotHome):
@@ -68,12 +72,38 @@ class Station(BotHome):
         self.ok("state", "unreported-stop")
         with open(os.path.join(self.state, "stop.json"), encoding="utf-8") as f:
             since = json.load(f)["since"]
-        self.assertEqual(self.run_script("state", "ack-stop", "another").returncode, 1)
-        self.ok("state", "ack-stop", since)
+        self.assertEqual(self.run_script("state", "ack-stop", "another", "7").returncode, 1)
+        self.ok("state", "ack-stop", since, "7")
         self.assertEqual(self.jobs(), {"tell -": "asking"})
         self.configure(wait_minutes=0)
         self.assertEqual(self.jobs(), {"ask 41": "ready"})
         self.assertEqual(self.files(), ["ledger.json"])
+
+    def test_a_wrong_config_comes_back_once_a_day_until_it_is_fixed(self):
+        self.configure(repositories=("no-slash",))
+        self.assertEqual(self.jobs(), {"tell -": "ready"})
+        stop = os.path.join(self.state, "stop.json")
+        self.orca("add", "--title", "stopped", "--done-means", "it runs", "--link", stop)
+        self.orca("set", 1, "--status", "needs-you", "--comment-file", "-", "--ask", "直りましたか？", "--option", "はい", text="x")
+        with open(stop, encoding="utf-8") as f:
+            self.ok("state", "ack-stop", json.load(f)["since"], "1")
+        for day in (1, 2):
+            fake_items.a_day_passes(self.state)
+            self.assertEqual(self.jobs(), {"tell -": "ready"})
+            self.ok("jobs", "take", self.scanned[0]["id"])
+            self.assertEqual(self.jobs(), {"tell -": "running"})
+            self.ok("state", "remind")
+            self.ok("state", "remind")
+            self.assertEqual(self.jobs(), {"tell -": "asking"})
+            comments = [e["data"]["text"] for e in self.item(1)["events"] if e["kind"] == "commented"]
+            self.assertEqual(len(comments), 1 + day)
+            self.assertIn("'no-slash' is not OWNER/REPO", comments[-1])
+        self.assertEqual(self.questions(), [(1, "直りましたか？")])
+        fake_items.a_day_passes(self.state)
+        self.configure(wait_minutes=0)
+        self.assertEqual(self.jobs(), {})
+        self.ok("state", "remind")
+        self.assertEqual(len([e for e in self.item(1)["events"] if e["kind"] == "commented"]), 3)
 
     def test_a_missing_login_is_told_and_an_outage_fails_the_scan(self):
         self.set(fail={"gh read": "gh: To get started with GitHub CLI, please run:  gh auth login"})

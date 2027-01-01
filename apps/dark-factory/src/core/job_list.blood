@@ -5,6 +5,7 @@ pub struct Seen {
     pub handed: Vec<Handed>
     pub turn: Turn
     pub machine: Machine
+    pub failed_reads: Vec<BoxFailure> = []
 }
 
 /// The jobs of one box. A paused one is shown as if it were resumed.
@@ -36,8 +37,8 @@ pub fn jobs_text(name: str, seen: Seen, now: Now, program: str, mut problems: Ve
         if read.failure is .Some(failure) {
             let asked = if read.asked_at_seconds == 0 { "" } else { ", asked ${ago(now, read.asked_at_seconds)}" }
             let last = if read.read_at_seconds == 0 { "" } else { ", last read ${ago(now, read.read_at_seconds)}" }
-            lines.push("    ${pad("", NUMBER_WIDTH)}${pad(read.station.name(), STATION_WIDTH)}cannot be read$asked$last\n")
-            problems.push(Problem { what: "$name: the jobs of ${read.station.name()} cannot be read: ${failure.why}.", fix: failure.fix.clone() })
+            lines.push("    ${pad("", NUMBER_WIDTH)}${pad(read.station.name, STATION_WIDTH)}cannot be read$asked$last\n")
+            problems.push(Problem { what: "$name: the jobs of ${read.station.name} cannot be read: ${failure.why}.", fix: failure.fix.clone() })
         } else if read.read_at_seconds > 0 {
             oldest = .Some(std.num.min(oldest ?? std.i64.MAX, read.read_at_seconds))
         }
@@ -66,8 +67,8 @@ priv fn rows_of(box: BoxView, planned: Vec<Planned>) -> Vec<Row> {
     for p in planned {
         if p.box_name != box.name { continue }
         match p.verdict {
-            .Start(_) => rows.push(Row { number: "${rows.len() + 1}", station: p.station, job: p.job.clone(), state: "next", text: "" }),
-            .Wait(why) => waiting.push(Row { number: "", station: p.station, job: p.job.clone(), state: "waiting", text: why.clone() }),
+            .Start(_) => rows.push(Row { number: "${rows.len() + 1}", station: p.station.clone(), job: p.job.clone(), state: "next", text: "" }),
+            .Wait(why) => waiting.push(Row { number: "", station: p.station.clone(), job: p.job.clone(), state: "waiting", text: why.clone() }),
         }
     }
     for (state, word) in [(JobState.Running, "running"), (.Asking, "asking"), (.Blocked, "waiting")] {
@@ -75,7 +76,7 @@ priv fn rows_of(box: BoxView, planned: Vec<Planned>) -> Vec<Row> {
         let some: Vec<Row> = []
         for read in box.stations {
             for job in read.jobs {
-                if job.state == state { some.push(Row { number: "", station: read.station, job: job.clone(), state: word.clone(), text: job.reason.clone() ?? "" }) }
+                if job.state == state { some.push(Row { number: "", station: read.station.clone(), job: job.clone(), state: word.clone(), text: job.reason.clone() ?? "" }) }
             }
         }
         some.sort_by { x, y => compare_jobs(x.job, y.job) }
@@ -102,7 +103,7 @@ priv fn Widths.of(rows: Vec<Row>, now: Now) -> Widths {
 }
 
 priv fn Widths.line(w: Widths, row: Row, now: Now) -> str {
-    let start = "${pad(row.number, NUMBER_WIDTH)}${pad(row.station.name(), STATION_WIDTH)}${pad(row.job.action, w.action)}"
+    let start = "${pad(row.number, NUMBER_WIDTH)}${pad(row.station.name, STATION_WIDTH)}${pad(row.job.action, w.action)}"
     let line = "$start${pad(row.job.subject.text(), w.subject)}${pad(row.state, 9)}${pad(since_text(row.job, now), w.since)}${row.text}"
     line[0..line.len() - trailing_spaces(line)].clone()
 }

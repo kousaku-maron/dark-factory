@@ -162,7 +162,7 @@ FREE="$(f modified README.md; f modified README.ja.md; f modified AGENTS.md; f m
   f modified apps/bot-network/scripts/webhook-input.ts
   f modified orca/automations/harvest/README.md; f modified orca/automations/harvest/config.example.yaml
   f added orca/automations/crazy-diamond/tests/test-new.py; f added orca/lib/tests/test_notion_codex.py
-  f modified apps/dark-factory/src/main.blood; f modified apps/dark-factory/install.sh
+  f modified apps/dark-factory/src/commands/main.blood; f modified apps/dark-factory/install.sh
   f removed dev/test-old.sh; f renamed plugins/mstack/b.mjs plugins/mstack/a.mjs; f changed dev/select-tests.sh)"
 held on "a pull request of 1000 files with no held file" "$(i=0; while [ "$i" -lt 970 ]; do f added "plugins/mstack/gen/$i.md"; i=$((i + 1)); done; printf '%s\n' "$FREE")"
 held on "agent rules, checks, dependencies, plugins, bots and their skills, and the Markdown and tests of the framework and the relay" "$FREE"

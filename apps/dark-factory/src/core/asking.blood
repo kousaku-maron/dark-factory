@@ -75,7 +75,8 @@ pub fn pace_of(boxes: Vec<BoxView>, station: Station, bot: str) -> Pace {
             })
         }
     }
-    found ?? Pace.usual(station)
+    // Every caller has the station from one of these boxes, so this is never needed.
+    found ?? Pace { every_seconds: USUAL_EVERY_SECONDS, timeout_seconds: 60 }
 }
 
 const SPARE: i64 = 2 * 60

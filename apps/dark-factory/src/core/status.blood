@@ -22,14 +22,15 @@ pub struct Server {
     pub installed: Option<str>
 }
 
-pub fn status_text(files: Vec<ConfigFile>, server: Server, seen: Seen, now: Now, program: str) -> str {
+pub fn status_text(files: Vec<ConfigFile>, server: Server, seen: Seen, now: Now, program: str, known: [Traits]) -> str {
     let problems: Vec<Problem> = []
     let text = server_text(server, now, program, mut problems)
     if files.is_empty() { text.push("\nThere is no box yet. Add one: $program factory add OWNER/REPO --bot ID\n") }
     for file in files {
-        let reading = Reading.of(file, server.last)
+        let reading = Reading.of(file, server.last, known)
         text.push(box_text(file, reading, program, mut problems))
         if reading.in_force.is_some() { text.push(jobs_text(file.name, seen, now, program, mut problems)) }
+        for f in seen.failed_reads { if f.box_name == file.name { problems.push(f.failed.problem(f.box_name, now)) } }
     }
     if problems.is_empty() { return text }
     text.push("\nProblems:\n")
@@ -62,6 +63,8 @@ priv fn server_problem(server: Server, now: Now, program: str) -> Option<Problem
 
 priv fn seconds_since(state: State, now: Now) -> i64 { std.num.max(now.seconds - state.ran_at_seconds, 0) }
 
+pub fn seconds_of(t: std.time.Timestamp) -> i64 { t.ns / 1_000_000_000 }
+
 priv fn local_time(seconds: i64, now: Now) -> str {
     std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: seconds * 1_000_000_000 }, now.zone_seconds), "%F %T")
 }
@@ -91,7 +94,7 @@ priv fn box_text(file: ConfigFile, reading: Reading, program: str, mut problems:
         "not checked yet"
     }
     let text = "\n${file.name}\n  repository     $repository ($access)\n"
-    for a in in_force.config.assignments { text.push("  ${pad(a.station.name(), STATION_WIDTH)}${a.bot.id}\n") }
+    for a in in_force.config.assignments { text.push("  ${pad(a.station.name, STATION_WIDTH)}${a.bot.id}\n") }
     text
 }
 

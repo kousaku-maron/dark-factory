@@ -19,7 +19,7 @@ pub fn late_of(boxes: Vec<BoxView>, bot: str) -> Vec<Late> {
             if pace_of(boxes, read.station, read.bot).timeout_seconds > t.waited_seconds { continue }
             if is_told(boxes, read, t.waited_seconds) { continue }
             if ![l.box_name.clone() for l in late if l.station == read.station].is_empty() { continue }
-            late.push(Late { box_name: box.name.clone(), station: read.station, waited_seconds: t.waited_seconds })
+            late.push(Late { box_name: box.name.clone(), station: read.station.clone(), waited_seconds: t.waited_seconds })
         }
     }
     late
@@ -51,7 +51,7 @@ pub fn late_text(late: Vec<Late>, config_path: str) -> str {
     let text = "Tell the owner on the open Orca item that this prints: orca bot item list --link '$config_path'\n"
     text.push("When it prints none, add an item with that link. Set it to Needs you, and keep the questions on it that have no answer yet. Say:\n")
     for l in late {
-        let station = l.station.name()
+        let station = l.station.name
         text.push("- The box ${l.box_name}: $station did not answer within ${duration(l.waited_seconds)}. Until it answers, none of its jobs starts. ")
         text.push("Recommend `${longer_than(l.waited_seconds)}` for $station in $config_path, as in `$station: {${longer_than(l.waited_seconds)}}`, and ask whether it is set.\n")
     }

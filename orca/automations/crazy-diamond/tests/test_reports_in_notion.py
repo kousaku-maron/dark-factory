@@ -528,7 +528,7 @@ class TheOwnerHearsOfWrongColumns(ReportHome):
         return r.returncode
 
     def ack(self):
-        self.state_py("ack-columns", self.state_file("columns.json")["since"])
+        self.state_py("ack-columns", self.state_file("columns.json")["since"], "7")
 
     def test_once_and_the_status_is_written_all_the_same(self):
         r = self.ends(14)
@@ -598,7 +598,7 @@ class TheOwnerHearsOfWrongColumns(ReportHome):
         os.remove(os.path.join(self.state, "columns.json"))
         self.set_prs(pr_node(1, sha=SHA1, checks=[PASSED]), refuse_statuses={REPO: "gh: Forbidden (HTTP 403)"})
         self.ends(13)
-        self.state_py("ack-stop", self.state_file("stop.json")["since"])
+        self.state_py("ack-stop", self.state_file("stop.json")["since"], "7")
         self.ends(13)
         self.assertEqual(self.wakes(), 0)
         self.ack()
@@ -623,7 +623,7 @@ class TheOwnerHearsOfWrongColumns(ReportHome):
         self.ends(14)
         found = self.state_file("columns.json")
         self.assertEqual((len(found["problems"]), found["reported"]), (5, False))
-        r = self.state_py("ack-columns", since, code=1)
+        r = self.state_py("ack-columns", since, "7", code=1)
         self.assertIn(f"columns.json is about other problems, since {found['since']}: ", r.stderr)
         self.assertEqual(self.state_file("columns.json"), found)
 

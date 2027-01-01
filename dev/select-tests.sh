@@ -30,7 +30,11 @@ set -euo pipefail
 #
 #   shard=<k>/<n>, or nothing when the selection needs fewer than k shards
 #   tests=<the ubuntu entry points>
-#   needs_shellcheck=<yes when the shard runs a test that runs shellcheck, else no>
+#   needs=<what the job fetches before the tests, as needs_of names it>
+#
+#   ./dev/select-tests.sh --needs <k>/<n> <entry point>...
+#
+# prints that needs= line for a shard of any kind of job.
 #
 # A pull_request run checks out the merge commit, so HEAD^1..HEAD is what the
 # pull request changes, and --changed reads a pull request's paths too. Any
@@ -108,8 +112,44 @@ bot_tests_of_skill() {
   done
 }
 
+# needs_of <entry point>: prints what CI fetches for it in a step of its own, so
+# that a failed download fails that step and not the tests:
+#
+#   node shellcheck        programs that the entry point runs
+#   gitleaks tla2tools bot-network
+#                          what the entry point downloads itself when it is not
+#                          there, as on a developer's machine
+#
+# check.yml has a "Fetch" step for each. A new component gets Node, and a new test
+# that needs something else gets a line here.
+needs_of() {
+  case "$1" in
+    dev/check-repo.sh | dev/test-check-repo.sh | orca/automations/tests/test-new-automation.sh) echo shellcheck ;;
+    dev/test-scan-secrets.sh) echo gitleaks ;;
+    orca/automations/harvest/tests/*) echo tla2tools ;;
+    apps/bot-network/tests/*) echo node bot-network ;;
+    dev/test-marketplace.sh) echo node ;;
+    # Bash, Python, and Blood.
+    dev/* | apps/dark-factory/tests/* | orca/automations/*/tests/* | orca/lib/tests/*) ;;
+    *) echo node ;;
+  esac
+}
+
+# needs <k>/<n> <entry point>...: prints the needs= line of that shard.
+needs() {
+  local plan t tool list=""
+  plan="$(./dev/run-all.sh --plan "$@")" || return 1
+  while read -r t _; do
+    for tool in $(needs_of "$t"); do
+      [[ " $list " == *" $tool "* ]] || list="$list${list:+ }$tool"
+    done
+  done <<<"$plan"
+  echo "needs=$list"
+}
+
 usage() {
   echo "usage: $0 (--event <event> | --changed | --branch) [--ubuntu-shard <k> | --why]" >&2
+  echo "       $0 --needs <k>/<n> <entry point>..." >&2
   exit 2
 }
 
@@ -124,6 +164,11 @@ elif [[ $# -ge 2 && "${*: -1}" == --why ]]; then
 fi
 
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+if [[ "${1:-}" == --needs ]]; then
+  [[ $# -ge 3 && -z "$ubuntu_shard$why" ]] || usage
+  needs "${@:2}"
+  exit 0
+fi
 . dev/lib/repo-files.sh
 
 # PICKS: one line "<prefix><TAB><reason>" per prefix of the entry points to
@@ -263,15 +308,12 @@ macos_shards="$(shards "$MACOS_BUDGET" "$MACOS_MAX" $mac_tests)"
 bash32_shards="$(shards "$BASH32_BUDGET" "$BASH32_MAX" $bash32_tests)"
 if [[ -n "$ubuntu_shard" ]]; then
   shard="$(grep -o "\"$ubuntu_shard/[0-9]*\"" <<<"$ubuntu_shards" | tr -d '"' || true)"
-  needs_shellcheck=no
-  # Only these three run shellcheck.
+  needs="needs="
   # shellcheck disable=SC2086 # entry points hold no spaces
-  if [[ -n "$shard" ]] && grep -qE '^(dev/(test-)?check-repo|orca/automations/tests/test-new-automation)\.sh ' <<<"$(./dev/run-all.sh --plan "$shard" $tests)"; then
-    needs_shellcheck=yes
-  fi
+  if [[ -n "$shard" ]]; then needs="$(needs "$shard" $tests)"; fi
   echo "shard=$shard"
   echo "tests=$tests"
-  echo "needs_shellcheck=$needs_shellcheck"
+  echo "$needs"
   exit 0
 fi
 echo "ubuntu_tests=$tests"

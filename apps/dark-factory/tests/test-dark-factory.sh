@@ -10,7 +10,7 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/../../../dev/lib/system-bash.sh"
 PACKAGE="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
 STYLE="$SCRIPT_DIR/../../../orca/automations/moody-blues/tests/check-blood-style.awk"
-version="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$PACKAGE/package.blood")"
+version="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$PACKAGE/workspace.blood")"
 BLOOD="${DARK_FACTORY_BLOOD:-$HOME/.blood/toolchains/v$version/blood}"
 SANDBOX="$(mktemp -d)"
 server=""
@@ -50,7 +50,7 @@ fi
 export DARK_FACTORY_BLOOD="$BLOOD"
 
 mkdir "$SANDBOX/package"
-cp -R "$PACKAGE/package.blood" "$PACKAGE/package.lock" "$PACKAGE/src" "$PACKAGE/tests" "$SANDBOX/package/"
+cp -R "$PACKAGE/workspace.blood" "$PACKAGE/package.lock" "$PACKAGE/src" "$SANDBOX/package/"
 # With an empty cache Blood gets its yaml package from GitHub, so this needs the network.
 (cd "$SANDBOX/package" && "$BLOOD" test --engine native)
 
@@ -58,8 +58,10 @@ export SANDBOX PATH="$SANDBOX/bin:$PATH"
 CALLS="$SANDBOX/calls"
 cat >"$SANDBOX/bin/gh" <<'FAKE'
 #!/bin/sh
-# What looks for stuck pull requests and for CI that stays red asks at any time, and finds none here. test-stuck.sh tests it.
-case "$*" in "api graphql"*) echo '{"page": {"more": false, "cursor": null}, "nodes": []}'; exit ;;
+# What looks for stuck pull requests and for CI that stays red, and what reads GitHub for the stations, asks at any time and
+# finds nothing here. test-stuck.sh and test-github-read.sh test them.
+case "$*" in *"viewer { login }"*) echo '{"cost": 1, "page": {"more": false}, "nodes": [{"viewer": "owner", "default_branch": "main", "visibility": "PRIVATE"}]}'; exit ;;
+  "api graphql"*) echo '{"cost": 1, "page": {"more": false, "cursor": null}, "nodes": []}'; exit ;;
   *default_branch*) echo '{"name": "main", "has_issues": true}'; exit ;;
   *actions/workflows*) exit ;;
 esac

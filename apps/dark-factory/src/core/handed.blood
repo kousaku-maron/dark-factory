@@ -34,7 +34,7 @@ pub struct Handed {
 pub fn Handed.taking(p: Planned, now_seconds: i64) -> Handed {
     Handed {
         box_name: p.box_name.clone()
-        station: p.station
+        station: p.station.clone()
         bot: p.bot.clone()
         id: p.job.id.clone()
         needs_worker: p.job.needs_worker
@@ -50,8 +50,10 @@ pub fn Handed.is_for(h: Handed, bot: str, station: Station, id: str) -> bool { h
 
 pub fn Handed.is_outstanding(h: Handed) -> bool { h.phase is .Taking | .Taken }
 
-pub fn handed_of(text: str) -> Vec<Handed> fails { BadValue } {
-    std.json.decode<Vec<Handed>>(text) catch { bad => fail BadValue { why: bad.format() } }
+pub fn handed_of(text: str, known: [Traits]) -> Vec<Handed> fails { BadValue } {
+    let handed = std.json.decode<Vec<Handed>>(text) catch { bad => fail BadValue { why: bad.format() } }
+    check_known(known, [h.station.clone() for h in handed])?
+    handed
 }
 
 pub struct GivenBack {
@@ -122,7 +124,7 @@ priv fn Handed.next_of_taken(h: Handed, boxes: Vec<BoxView>, now_seconds: i64) -
     }
     if all_newer && started { return .Stays(Phase.Started { at_seconds: read_at_seconds }) }
     if all_newer && !ready {
-        if blocked is .Some(why) { return .GivenBack("${h.station.name()} says now: $why") }
+        if blocked is .Some(why) { return .GivenBack("${h.station.name} says now: $why") }
         return .Ends
     }
     let start_within = START_WITHIN + pace_of(boxes, h.station, h.bot).good_for()

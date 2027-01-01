@@ -1,0 +1,5 @@
+Package {
+    name: "dark_factory.stations.moody_blues"
+    caps: []
+    deps: [Dep { name: "dark_factory.core" }]
+}

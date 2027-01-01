@@ -9,7 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 . "$SCRIPT_DIR/../../../dev/lib/system-bash.sh"
 PACKAGE="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
-version="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$PACKAGE/package.blood")"
+version="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$PACKAGE/workspace.blood")"
 BLOOD="${DARK_FACTORY_BLOOD:-$HOME/.blood/toolchains/v$version/blood}"
 if [[ ! -x "$BLOOD" ]]; then
   echo "test-server: SKIPPED, because there is no Blood at $BLOOD."
@@ -71,7 +71,7 @@ release() { # release VERSION: the same program as another version, and the newe
   cp "$NEWEST/"* "$SANDBOX/releases/download/v$1/"
 }
 
-printf '#!/bin/sh\ncase "$*" in "api graphql"*) echo '\''{"page": {"more": false, "cursor": null}, "nodes": []}'\'' ;; *) echo OWNER/my-app ;; esac\n' >"$SANDBOX/bin/gh"
+printf '#!/bin/sh\ncase "$*" in *"viewer { login }"*) echo '\''{"cost": 1, "page": {"more": false}, "nodes": [{"viewer": "owner", "default_branch": "main", "visibility": "PRIVATE"}]}'\'' ;; "api graphql"*) echo '\''{"cost": 1, "page": {"more": false, "cursor": null}, "nodes": []}'\'' ;; *) echo OWNER/my-app ;; esac\n' >"$SANDBOX/bin/gh"
 chmod +x "$SANDBOX/bin/gh"
 "$PACKAGE/build.sh" "$SANDBOX/built"
 mkdir "$SANDBOX/version"

@@ -1,0 +1,5 @@
+Package {
+    name: "dark_factory.stations.sticky_fingers"
+    caps: []
+    deps: [Dep { name: "dark_factory.core" }]
+}

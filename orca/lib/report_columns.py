@@ -3,7 +3,8 @@ gives, and on what a bot saves as columns.json while they are not:
 
     {"data_source": id, "problems": [sentence], "message": all of it for the owner, "since": ISO time,
      "checked_at": ISO time of the last look, "error": why that look said nothing or null, "reported": the owner was told,
-     "taken_at": ISO time when jobs.py handed it to an agent, only once it did}
+     "told": on which item and when (reminders.py), only once they were, "taken_at": ISO time when jobs.py handed it to an
+     agent, only once it did}
 
 Without that file the columns are right, or nobody has looked. Each function returns a new record, None for no file, and
 saving it is up to the caller. Python standard library only.
@@ -65,15 +66,13 @@ def check_failed(record, error):
 
 
 def found(record, data_source, wrong, automation, now):
-    """The record after a look that found these problems. The owner is told again only when one of them is new, and until then
-    the agent that jobs.py handed the record to keeps it."""
+    """The record after a look that found these problems. What was noted in it stays, such as that the owner was told, until one
+    of them is new."""
     if not wrong:
         return None
     known = record is not None and record["data_source"] == data_source and set(wrong) <= set(record["problems"])
-    return {"data_source": data_source, "problems": wrong, "message": text.columns_message(automation, wrong),
-            "since": record["since"] if known else now, "checked_at": now, "error": None,
-            "reported": known and record["reported"],
-            **({"taken_at": record["taken_at"]} if known and "taken_at" in record else {})}
+    return {"since": now, "reported": False, **(record if known else {}), "data_source": data_source, "problems": wrong,
+            "message": text.columns_message(automation, wrong), "checked_at": now, "error": None}
 
 
 def warning(record):
