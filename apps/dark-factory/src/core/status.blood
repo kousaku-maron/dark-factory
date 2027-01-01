@@ -38,24 +38,26 @@ pub fn status_text(files: Vec<ConfigFile>, server: Server, seen: Seen, now: Now,
 }
 
 priv fn server_text(server: Server, now: Now, program: str, mut problems: Vec<Problem>) -> str {
-    if server_problem(server, now, program) is .Some(problem) { problems.push(problem) }
+    if server_problem(server, now, program) is .Some((_, problem)) { problems.push(problem) }
     let .Some(state) = server.last else { return "Server: never ran\n" }
     let ago = duration(seconds_since(state, now))
     "Server: version ${state.version}, last ran at ${local_time(state.ran_at_seconds, now)}, $ago ago\n"
 }
 
-priv fn server_problem(server: Server, now: Now, program: str) -> Option<Problem> {
-    let fix = "$program serve, or start the service that runs it"
+pub fn start_server(program: str) -> str { "$program serve, or start the service that runs it" }
+
+pub fn server_problem(server: Server, now: Now, program: str) -> Option<(Trouble, Problem)> {
+    let fix = start_server(program)
     if server.gave_up is .Some(end) {
-        return .Some(Problem { what: "The server gave up at ${local_time(end.at_seconds, now)}: ${end.why}.", fix })
+        return .Some((.ServerGaveUp, Problem { what: "The server gave up at ${local_time(end.at_seconds, now)}: ${end.why}.", fix }))
     }
-    let .Some(state) = server.last else { return .Some(Problem { what: "The server never ran.", fix }) }
+    let .Some(state) = server.last else { return .Some((.ServerNeverRan, Problem { what: "The server never ran.", fix })) }
     let ago = seconds_since(state, now)
     if ago > STOPPED_AFTER {
-        return .Some(Problem { what: "The server does not run. It looks once a minute, and the last time was ${duration(ago)} ago.", fix })
+        return .Some((.ServerNotRunning, Problem { what: "The server does not run. It looks once a minute, and the last time was ${duration(ago)} ago.", fix }))
     }
     if server.runs && server.installed is .Some(installed) && installed != state.version {
-        return .Some(Problem { what: "The server still runs version ${state.version}, and $installed is installed.", fix: "stop it and start it again: $fix" })
+        return .Some((.ServerOldVersion, Problem { what: "The server still runs version ${state.version}, and $installed is installed.", fix: "stop it and start it again: $fix" }))
     }
     .None
 }
@@ -74,15 +76,18 @@ pub fn duration(seconds: i64) -> str {
     if seconds < 48 * 3600 { "${seconds / 3600} h" } else { "${seconds / 86400} days" }
 }
 
-priv fn box_text(file: ConfigFile, reading: Reading, program: str, mut problems: Vec<Problem>) -> str {
-    if reading.mistake is .Some(mistake) {
-        let until = if reading.in_force.is_some() {
-            "Until then the server goes on with the last right config."
-        } else {
-            "The box does not run until then, because there was never a right config."
-        }
-        problems.push(Problem { what: mistake.text(file.path), fix: "write it right and save the file. $until" })
+pub fn config_problem(file: ConfigFile, reading: Reading) -> Option<Problem> {
+    let .Some(mistake) = reading.mistake else { return .None }
+    let until = if reading.in_force.is_some() {
+        "Until then the server goes on with the last right config."
+    } else {
+        "The box does not run until then, because there was never a right config."
     }
+    .Some(Problem { what: mistake.text(file.path), fix: "write it right and save the file. $until" })
+}
+
+priv fn box_text(file: ConfigFile, reading: Reading, program: str, mut problems: Vec<Problem>) -> str {
+    if config_problem(file, reading) is .Some(problem) { problems.push(problem) }
     let .Some(in_force) = reading.in_force else { return "\n${file.name}: does not run\n" }
     let repository = in_force.config.repository.full_name()
     let access = if reading.access is .Some(access) {
@@ -103,7 +108,8 @@ pub fn pad(name: str, width: u64) -> str {
     text
 }
 
-priv fn explain(access: Access, repository: str, program: str) -> (str, Option<str>) {
+/// What it means, and the fix when it is a problem.
+pub fn explain(access: Access, repository: str, program: str) -> (str, Option<str>) {
     match access {
         .Readable => ("can be read", .None),
         .NoGh => ("gh was not found", .Some("install gh (https://cli.github.com), then start the server again")),

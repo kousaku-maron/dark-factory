@@ -1,0 +1,60 @@
+namespace dark_factory
+
+const WELL: u8 = 0
+const ILL: u8 = 1
+
+/// Looks at all that has to be connected for the boxes to run. It changes nothing and asks nothing.
+pub fn doctor(json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find(STATIONS)?
+    let last = home.read_state()?
+    let files = home.config_files()?
+    let boxes = home.boxes_without_jobs(files, last)
+    let diagnosis = Diagnosis { boxes: [f.name.clone() for f in files], problems: [] }
+
+    for tool in [Tool.Git, .Python, .Orca] { if !is_installed(tool.command()) { diagnosis.problems.push(tool.missing()) } }
+    let login = login_finding(ask_login(), home.program())
+    diagnosis.add(login)
+    let now = std.sys.Clock.wall()
+    let server = Server { runs: home.running()? != .Nothing, last: last.clone(), gave_up: home.read_gave_up()?, installed: home.installed_version() }
+    diagnosis.add(server_finding(server, Now { seconds: seconds_of(now), zone_seconds: std.sys.Clock.zone_offset(now)? }, home.program()))
+    for file in files { diagnosis.add(config_finding(file, Reading.of(file, last, home.known))) }
+    if login.is_none() {
+        for box in boxes {
+            if box.repository is .Some(repository) { diagnosis.add(repository_finding(box.name, repository.full_name(), ask_gh(repository), home.program())) }
+        }
+    }
+    for p in bot_findings(home, duties_of(boxes))? { diagnosis.problems.push(p.clone()) }
+
+    std.sys.Stdio.write_out(if json { "${std.json.encode(diagnosis)}\n" } else { diagnosis.text(home.program()) })?
+    if diagnosis.problems.is_empty() { WELL } else { ILL }
+}
+
+priv fn Diagnosis.add(mut d: Diagnosis, finding: Option<Finding>) { if finding is .Some(one) { d.problems.push(one.clone()) } }
+
+priv fn bot_findings(home: Home, duties: Vec<Duty>) -> Vec<Finding> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CouldNot } {
+    let bots = bots_folder()?
+    let findings: Vec<Finding> = []
+    let automations: Option<Vec<Automation>> = .None
+    if !duties.is_empty() && is_installed(Tool.Orca.command()) {
+        automations = try { .Some(list_automations()?) } catch {
+            NoOrca { why } => {
+                findings.push(Finding { name: .OrcaFailed, what: "The Automations cannot be read: $why.", fix: "start Orca, and see what this says: orca automations list" })
+                .None
+            }
+        }
+    }
+    for duty in duties {
+        let bot = bot_home(bots, duty.bot) catch {
+            failure => {
+                findings.push(duty.bot_missing(failure))
+                continue
+            }
+        }
+        for station in duty.stations {
+            if duty.script_finding(station, bot, look_for_script(bot, station)) is .Some(one) { findings.push(one) }
+            if duty.skill_finding(station, bot, look_for_skill(bot, station)) is .Some(one) { findings.push(one) }
+        }
+        if automations is .Some(all) { for one in duty.automation_findings(bot, all, home.program()) { findings.push(one.clone()) } }
+    }
+    findings
+}

@@ -2,9 +2,14 @@ namespace dark_factory
 
 pub const GH_TIMEOUT_NS: u64 = 20_000_000_000
 
-pub fn ask_gh(repository: Repository) -> Access needs { std.sys.Process, std.sys.Env } {
+pub fn ask_gh(repository: Repository) -> Access needs { std.sys.Process, std.sys.Env } { ask("repos/${repository.full_name()}", ".full_name") }
+
+/// Whether gh is there and logged in. Any login may ask this, and it does not count against the limit of GitHub.
+pub fn ask_login() -> Access needs { std.sys.Process, std.sys.Env } { ask("rate_limit", ".rate.limit") }
+
+priv fn ask(path: str, filter: str) -> Access needs { std.sys.Process, std.sys.Env } {
     let gh = std.sys.command("gh")
-    for a in ["api", "--method", "GET", "repos/${repository.full_name()}", "--jq", ".full_name"] { std.sys.arg(mut gh, a) }
+    for a in ["api", "--method", "GET", path.clone(), "--jq", filter.clone()] { std.sys.arg(mut gh, a) }
     let environment = ["$name=$value" for (name, value) in std.sys.Env.vars()]
     environment.push("GH_PROMPT_DISABLED=1")
     gh.env = .Some(environment)

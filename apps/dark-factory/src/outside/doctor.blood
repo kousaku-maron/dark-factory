@@ -1,0 +1,63 @@
+/// What `doctor` looks at on this PC. It changes nothing.
+namespace dark_factory
+
+/// Whether a command of this name is in a folder of the PATH.
+pub fn is_installed(command: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    for folder in (std.sys.Env.var_non_empty("PATH") ?? "").split(":") {
+        if leads_somewhere(std.path.join(folder, command)) { return true }
+    }
+    false
+}
+
+/// Whether something is at the path, and at its end when it is a link.
+priv fn leads_somewhere(path: str) -> bool needs { std.sys.Fs } {
+    let end = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return false }
+    std.sys.Fs.exists(end) ?? false
+}
+
+@derive(std.Json)
+priv struct NameFile { name: str }
+
+pub fn bot_home(bots: str, bot: str) -> BotHome needs { std.sys.Fs } fails { Failure } {
+    let path = home_of(bots, bot)?
+    let file = std.json.decode<NameFile>(std.sys.Fs.read_text("$path/bot.json") ?? "") catch { std.json.Bad { .. } => NameFile { name: std.path.file_name(path) ?? "" } }
+    BotHome { path, name: file.name }
+}
+
+pub fn look_for_script(home: BotHome, station: Station) -> FileState needs { std.sys.Fs } { look_for(home, station.jobs_script()) }
+
+pub fn look_for_skill(home: BotHome, station: Station) -> FileState needs { std.sys.Fs } {
+    let found = look_for(home, station.skill())
+    if found != .There { return found }
+    let path = "${home.path}/${station.skill()}"
+    if skill_source(std.sys.Fs.read_text(path) ?? "") is .Some(source) && !leads_somewhere(source) {
+        return .Broken { at: std.path.parent(path) ?? path, target: source }
+    }
+    .There
+}
+
+priv fn look_for(home: BotHome, file: str) -> FileState needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text("${home.path}/$file")
+    if text.is_some() { return .There }
+    let at = home.path.clone()
+    for part in file.split("/") {
+        at = "$at/$part"
+        let target = std.sys.Fs.read_link(at) catch { std.sys.IoError { .. } => continue }
+        if !leads_somewhere(at) { return .Broken { at, target } }
+    }
+    .Missing
+}
+
+@derive(std.Json)
+priv struct AutomationList { automations: Vec<Automation> }
+
+@derive(std.Json)
+priv struct AutomationsSaid { result: AutomationList }
+
+/// Those of every bot.
+pub fn list_automations() -> Vec<Automation> needs { std.sys.Process } fails { NoOrca } {
+    let what = "orca automations list"
+    let text = orca_says(what, ["automations", "list"])?
+    let said = std.json.decode<AutomationsSaid>(text) catch { bad => fail NoOrca { why: "$what: ${bad.format()}" } }
+    said.result.automations.clone()
+}

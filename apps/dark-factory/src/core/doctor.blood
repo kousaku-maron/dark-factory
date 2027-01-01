@@ -1,0 +1,219 @@
+/// What `doctor` finds wrong, one finding for each thing to put right.
+namespace dark_factory
+
+/// In JSON these are names for programs, as in "gh_not_logged_in", so they stay as they are.
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Trouble {
+    GhMissing
+    GhNotLoggedIn
+    GithubTimedOut
+    GithubFailed
+    GitMissing
+    PythonMissing
+    OrcaMissing
+    OrcaFailed
+    ServerNeverRan
+    ServerGaveUp
+    ServerNotRunning
+    ServerOldVersion
+    ConfigWrong
+    RepositoryNotFound
+    BotMissing
+    ScriptMissing
+    ScriptLinkBroken
+    SkillMissing
+    SkillLinkBroken
+    AutomationMissing
+    AutomationOff
+    OldAutomationOn
+}
+
+@derive(std.Json)
+pub struct Finding {
+    pub name: Trouble
+    /// Which boxes, stations, and bot it is about. Empty when it is about the whole PC.
+    pub boxes: Vec<str> = []
+    pub stations: Vec<str> = []
+    pub bot: Option<str> = .None
+    pub what: str
+    pub fix: str
+}
+
+@derive(std.Json)
+pub struct Diagnosis {
+    /// Every box that was looked at.
+    pub boxes: Vec<str>
+    pub problems: Vec<Finding>
+}
+
+pub fn Diagnosis.text(d: Diagnosis, program: str) -> str {
+    let text = if d.boxes.is_empty() {
+        "There is no box yet. Add one: $program factory add OWNER/REPO --bot ID\n"
+    } else {
+        "Boxes: ${std.text.join(d.boxes, ", ")}\n"
+    }
+    text.push(if d.problems.is_empty() { "No problem found.\n" } else { "Problems:\n" })
+    for p in d.problems { text.push("- ${p.what}\n  Fix: ${p.fix}\n") }
+    text
+}
+
+/// A command that the server and the stations run.
+@derive(Copy)
+pub enum Tool { Git, Python, Orca }
+
+pub fn Tool.command(t: Tool) -> str { match t { .Git => "git", .Python => "python3", .Orca => "orca" } }
+
+pub fn Tool.missing(t: Tool) -> Finding {
+    let name = match t { .Git => Trouble.GitMissing, .Python => Trouble.PythonMissing, .Orca => Trouble.OrcaMissing }
+    Finding { name, what: "${t.command()} was not found.", fix: "install ${t.command()}, and start the server again in a terminal that finds it" }
+}
+
+/// From a question that any login may ask.
+pub fn login_finding(access: Access, program: str) -> Option<Finding> {
+    // Its usual fix looks at a repository, and here is none.
+    if access is .Other(why) { return .Some(Finding { name: .GithubFailed, what: "gh failed: $why.", fix: "see what this says: gh api rate_limit" }) }
+    let (words, fix) = explain(access, "", program)
+    let (.Some(name), .Some(fix)) = (trouble_of(access), fix) else { return .None }
+    .Some(Finding { name, what: "$words.", fix })
+}
+
+pub fn repository_finding(box_name: str, repository: str, access: Access, program: str) -> Option<Finding> {
+    let (words, fix) = explain(access, repository, program)
+    let (.Some(name), .Some(fix)) = (trouble_of(access), fix) else { return .None }
+    .Some(Finding { name, boxes: [box_name.clone()], what: "$box_name: $repository: $words.", fix })
+}
+
+priv fn trouble_of(access: Access) -> Option<Trouble> {
+    match access {
+        .Readable => .None,
+        .NoGh => .Some(.GhMissing),
+        .NotLoggedIn => .Some(.GhNotLoggedIn),
+        .NotFound => .Some(.RepositoryNotFound),
+        .TimedOut => .Some(.GithubTimedOut),
+        .Other(_) => .Some(.GithubFailed),
+    }
+}
+
+/// `status` judges by when the server last ran, so it learns only after minutes that the server ended.
+pub fn server_finding(server: Server, now: Now, program: str) -> Option<Finding> {
+    if server_problem(server, now, program) is .Some((name, problem)) { return .Some(Finding { name, what: problem.what.clone(), fix: problem.fix.clone() }) }
+    if server.runs { return .None }
+    .Some(Finding { name: .ServerNotRunning, what: "The server does not run.", fix: start_server(program) })
+}
+
+pub fn config_finding(file: ConfigFile, reading: Reading) -> Option<Finding> {
+    let .Some(problem) = config_problem(file, reading) else { return .None }
+    .Some(Finding { name: .ConfigWrong, boxes: [file.name.clone()], what: problem.what.clone(), fix: problem.fix.clone() })
+}
+
+/// What a bot does for the boxes.
+pub struct Duty {
+    pub bot: str
+    pub boxes: Vec<BoxView>
+    /// Each once, whichever boxes have it.
+    pub stations: Vec<Station>
+}
+
+pub fn duties_of(boxes: Vec<BoxView>) -> Vec<Duty> {
+    let duties: Vec<Duty> = []
+    for box in boxes {
+        for a in box.assignments {
+            let at = 0
+            while at < duties.len() && duties[at].bot != a.bot.id { at += 1 }
+            if at == duties.len() { duties.push(Duty { bot: a.bot.id.clone(), boxes: [], stations: [] }) }
+            if !(duties[at].boxes.any { b => b.name == box.name }) { duties[at].boxes.push(box.clone()) }
+            if !duties[at].stations.contains(a.station) { duties[at].stations.push(a.station.clone()) }
+        }
+    }
+    duties
+}
+
+/// The boxes that have this station of this bot.
+priv fn Duty.boxes_with(d: Duty, station: Station) -> Vec<BoxView> {
+    [b.clone() for b in d.boxes if b.assignments.any { a => a.station == station && a.bot.id == d.bot }]
+}
+
+priv fn names_of(boxes: Vec<BoxView>) -> Vec<str> { [b.name.clone() for b in boxes] }
+
+pub fn Duty.bot_missing(d: Duty, failure: Failure) -> Finding {
+    let boxes = names_of(d.boxes)
+    Finding {
+        name: .BotMissing
+        boxes: boxes.clone()
+        stations: [s.name.clone() for s in d.stations]
+        bot: .Some(d.bot.clone())
+        what: "${std.text.join(boxes, ", ")}: ${failure.why}."
+        fix: failure.fix.clone()
+    }
+}
+
+/// A file in the home of a bot.
+@derive(Eq)
+pub enum FileState {
+    There
+    Missing
+    /// `at` is the link, or the file that stands for one. Nothing is at `target`.
+    Broken { at: str, target: str }
+}
+
+pub fn Duty.script_finding(d: Duty, station: Station, home: BotHome, found: FileState) -> Option<Finding> {
+    d.file_finding(station, home, station.jobs_script(), found, .ScriptMissing, .ScriptLinkBroken)
+}
+
+pub fn Duty.skill_finding(d: Duty, station: Station, home: BotHome, found: FileState) -> Option<Finding> {
+    d.file_finding(station, home, station.skill(), found, .SkillMissing, .SkillLinkBroken)
+}
+
+priv fn Duty.file_finding(d: Duty, station: Station, home: BotHome, file: str, found: FileState, missing: Trouble, broken: Trouble) -> Option<Finding> {
+    let install = station.install_step(home)
+    let (name, what, fix) = match found {
+        .There => return .None,
+        .Missing => (missing, "${home.path}/$file is not there or cannot be read, and ${d.bot} runs ${station.name} with it.", install),
+        .Broken { at, target } => (broken, "$at leads to $target, which is not there, and ${d.bot} runs ${station.name} with it.", "delete ${quoted(at)}. Then $install"),
+    }
+    .Some(Finding { name, boxes: names_of(d.boxes_with(station)), stations: [station.name.clone()], bot: .Some(d.bot.clone()), what, fix })
+}
+
+/// The one that gets the jobs has to be there and on, and no old one may start the same station in a box that runs.
+pub fn Duty.automation_findings(d: Duty, home: BotHome, automations: Vec<Automation>, program: str) -> Vec<Finding> {
+    let findings: Vec<Finding> = []
+    let getting = [a.clone() for a in automations if a.gets_jobs(d.bot)]
+    if !(getting.any { a => a.enabled }) {
+        let about = Finding {
+            name: .AutomationMissing
+            boxes: names_of(d.boxes)
+            stations: [s.name.clone() for s in d.stations]
+            bot: .Some(d.bot.clone())
+            what: "${d.bot} has no Automation that gets its jobs, so it never starts one. Its precheck has to be: ${peek_command(program, d.bot)}"
+            fix: create_command(home, program, d.bot)
+        }
+        if !getting.is_empty() {
+            about.name = .AutomationOff
+            about.what = "The Automation \"${getting[0].name}\", which gets the jobs of ${d.bot}, is turned off."
+            about.fix = "orca automations edit ${getting[0].id} --enabled"
+        }
+        findings.push(about)
+    }
+    for station in d.stations {
+        let running = [b.clone() for b in d.boxes_with(station) if !b.paused]
+        if running.is_empty() { continue }
+        for a in automations {
+            if !a.enabled || !a.is_of(d.bot) || !a.starts(station) { continue }
+            findings.push(Finding {
+                name: .OldAutomationOn
+                boxes: names_of(running)
+                stations: [station.name.clone()]
+                bot: .Some(d.bot.clone())
+                what: "The Automation \"${a.name}\" still starts ${station.name} of ${d.bot}, and ${std.text.join(names_of(running), ", ")} hands out its jobs too, so a job can start twice."
+                fix: "orca automations edit ${a.id} --disabled"
+            })
+        }
+    }
+    findings
+}
+
+priv fn create_command(home: BotHome, program: str, bot: str) -> str {
+    let prompt = "Run `$program job next --bot $bot` once in this home, and do what it prints. When it ends with exit code 1, there is nothing to do."
+    "orca automations create --bot ${quoted(home.name)} --name 'dark-factory' --trigger '* * * * *' --precheck ${quoted(peek_command(program, bot))} --runs-in new --results-to none --prompt ${quoted(prompt)}"
+}
