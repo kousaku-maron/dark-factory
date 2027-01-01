@@ -150,6 +150,8 @@ def main(argv):
     if "rateLimit" not in line:  # what else the server asks finds nothing
         if "graphql" in argv:
             print('{"page": {"more": false, "cursor": null}, "nodes": []}')
+        elif "/issues/" in line:
+            print("open")
         elif "actions/workflows" not in line:
             print('{"name": "main", "has_issues": true}' if "default_branch" in line else "OWNER/my-app")
         return
