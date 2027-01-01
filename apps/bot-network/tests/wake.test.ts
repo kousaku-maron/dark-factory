@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import { once } from "node:events";
-import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 import { addPair, DAY, FakeOrca, HOUR, MINUTE, randomToken, SECOND, SHARED_BY_MANY_TESTS, startRelay, until, type Bot } from "./harness.ts";
 
@@ -99,12 +96,10 @@ test("a redirect is not followed, so the bearer goes nowhere else", async (t) =>
 });
 
 test("an unreachable webhook is a network error, without its address", async (t) => {
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
   const { orcaBot, museBot } = await addPair(t, relay);
-  await relay.admin({ op: "set-wake", bot: orcaBot.name, wake: { mode: "webhook", url: `http://127.0.0.1:${port}/`, bearer: "x" } });
+  // Not the port of a server that has closed: the system can give that one to the next server, which then takes the call.
+  // It never gives out port 1 on its own.
+  await relay.admin({ op: "set-wake", bot: orcaBot.name, wake: { mode: "webhook", url: "http://127.0.0.1:1/", bearer: "x" } });
   await museBot.send(orcaBot);
   await untilLastWake(orcaBot, "will retry: network error");
 });
