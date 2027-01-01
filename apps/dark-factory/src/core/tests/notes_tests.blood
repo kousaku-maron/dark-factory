@@ -33,7 +33,7 @@ priv fn texts(notes: Notes) -> Vec<str> { ["${k.repository}#${k.pr} ${k.sha} ${k
 
 test "the notes of the runs that are done are taken in, each kind for itself" {
     let working = done_with(HERE, 42, [("verification", "x")], AT_NOON)?
-    working.state = .Working
+    working.state = .Working(AT_NOON)
     let no_commit = done_with(HERE, 43, [("verification", "x")], AT_NOON)?
     no_commit.subject.sha = .None
     let run = done_with(HERE, 41, [("verification", "a"), ("size", "b")], AT_NOON)?

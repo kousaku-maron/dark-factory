@@ -44,7 +44,8 @@ priv struct QuestionTold {
     item: i64
     inputs: Vec<str>
     open: bool
-    events: Vec<std.json.Value>
+    /// What the owner wrote below the question, the oldest first.
+    events: Vec<OwnerSaid>
 }
 
 @derive(std.Json)
@@ -56,9 +57,8 @@ priv struct ResultTold {
     result: Option<std.json.Value>
 }
 
-/// The record does not say yet what the owner did on the item, so the question counts as open.
 priv fn JobQuestion.told(q: JobQuestion) -> QuestionTold {
-    QuestionTold { id: q.id.clone(), run: q.run.clone(), item: q.item, inputs: q.inputs.clone(), open: true, events: [] }
+    QuestionTold { id: q.id.clone(), run: q.run.clone(), item: q.item, inputs: q.inputs.clone(), open: q.is_open, events: q.said.clone() }
 }
 
 /// For `scan`. `work` is the record of the box, and with `look` the station may write nothing.

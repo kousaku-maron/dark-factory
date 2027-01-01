@@ -14,8 +14,9 @@ pub fn Work.heard_by(w: Work, station: Station) -> Heard {
     }
 }
 
-/// After the answer of that scan was saved: its results go, and so does a question once all of its inputs or its answer
-/// were dealt with. One that changed since stays, because the owner may have answered it. True when something changed.
+/// After the answer of that scan was saved: its results go, and so does a question once its answer was dealt with, or
+/// all of its inputs while it has no answer. One that changed since stays, because the owner may have answered it. True when
+/// something changed.
 pub fn Work.let_go(mut w: Work, heard: Heard) -> bool {
     let changed = false
     let questions: Vec<JobQuestion> = []
@@ -23,7 +24,7 @@ pub fn Work.let_go(mut w: Work, heard: Heard) -> bool {
         let dealt_with = w.dealt_with(q.id, heard)
         let left = q.clone()
         left.inputs.retain { i => !dealt_with.contains(i) }
-        if dealt_with.contains("answer:${q.item}") || (left.inputs.is_empty() && heard.questions.contains(q)) { changed = true; continue }
+        if dealt_with.contains("answer:${q.item}") || (left.inputs.is_empty() && q.said.is_empty() && heard.questions.contains(q)) { changed = true; continue }
         if left != q { changed = true }
         questions.push(left)
     }

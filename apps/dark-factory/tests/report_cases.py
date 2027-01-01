@@ -46,7 +46,7 @@ class Reports(unittest.TestCase):
         del f.env["ORCA_AGENT_SESSION_ID"]
         self.report(f, 0, "working", "--inputs", "comment:2")
         run = f.file("work")["runs"][0]
-        self.assertEqual((run["state"], run["chat"], run["dispatch"], run["inputs"]), ("working", "chat-1", "ctx_1", INPUTS))
+        self.assertEqual((list(run["state"]), run["chat"], run["dispatch"], run["inputs"]), (["working"], "chat-1", "ctx_1", INPUTS))
         for name, value in {"result": {"verdict": "ok", "n": 1.50}, "note": [None, "é"]}.items():
             write(f"{f.folder}/{name}.json", json.dumps(value))
         self.report(f, 0, "done", "--inputs", ",".join(INPUTS), "--result", f"{f.folder}/result.json",
