@@ -13,9 +13,10 @@ test "each source has its kind, its login, and how often it is read" {
     assert sources_of("sources:\n  team-notion: {kind: notion, connection: Team Notion}\n")? == [notion]
 }
 
-test "the first sources need no login, and no file registers nothing" {
+test "the first sources need no login and have the usual pace, and no file registers nothing" {
     let sources = sources_of(FIRST_SOURCES)?
     assert sources.len() == 1 && sources[0].name == "github" && sources[0].connection.is_none()
+    assert sources[0].pace == Pace { every_seconds: 60, timeout_seconds: 180 }
     assert sources_of("")?.is_empty() && sources_of("# Nothing yet\n")?.is_empty()
 }
 

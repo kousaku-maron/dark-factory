@@ -70,25 +70,39 @@ class Reading(unittest.TestCase):
         (self.folder / "bin/gh").symlink_to(HERE / "fake_github.py")
         (self.folder / "home/.orca/bots").mkdir(parents=True)
         self.world_path = str(self.folder / "world")
-        self.env = {**os.environ, "HOME": str(self.folder / "home"), "WORLD": self.world_path, "DARK_FACTORY_GATE_DIR": str(self.folder / "gate"),
+        own = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        self.env = {**own, "HOME": str(self.folder / "home"), "WORLD": self.world_path, "DARK_FACTORY_GATE_DIR": str(self.folder / "gate"),
                     "PATH": f"{self.folder}/bin:{os.environ['PATH']}"}
         self.box = self.folder / "home/.dark-factory/factories/my-app"
         self.file, self.failed = self.box / "outside/github.json", self.box / "outside/github_failed.json"
         self.write_world([], [])
         self.run_it("factory", "add", "OWNER/my-app", "--bot", "bot:abc")
 
-    def write_world(self, pulls, issues, checks=None, fails=(), most_given=10000):
+    def write_world(self, pulls, issues, checks=None, fails=(), most_given=10000, tokens=None, hidden_from=(), slow=None):
         heads = {p["headRefOid"]: {"__typename": "Commit", "oid": p["headRefOid"], "statusCheckRollup":
                                    {"contexts": checks[p["number"]]} if p["number"] in (checks or {}) else None} for p in pulls}
         things = [*pulls, *issues, *(t for p in pulls for t in p["reviewThreads"])]
-        world = {"calls": [], "hooks": [], "gh_fails": list(fails), "most_given": most_given, "by_id": {**heads, **{t["id"]: t for t in things}}, "github": {
-            "rateLimit": {"cost": 1}, "viewer": {"login": "owner"}, "repository": {
+        world = {"calls": [], "hooks": [], "gh_fails": list(fails), "most_given": most_given, "tokens": tokens or {},
+                 "hidden_from": list(hidden_from), "slow": slow, "by_id": {**heads, **{t["id"]: t for t in things}}, "github": {
+            "rateLimit": {"cost": 1}, "repository": {
                 "defaultBranchRef": {"name": "main"}, "visibility": "PRIVATE", "pullRequests": pulls, "issues": issues}}}
         if not os.path.exists(self.world_path):
             pathlib.Path(self.world_path).write_text("{}")
         with fake_world.changing(self.world_path) as known:
             known.clear()
             known.update(world)
+
+    def write_sources(self, **sources):
+        """Each as a source of the kind github with these items."""
+        text = "sources:\n" + "".join(f"  {name}: {json.dumps({'kind': 'github', **items})}\n" for name, items in sources.items())
+        (self.folder / "home/.dark-factory/config.yaml").write_text(text)
+
+    def write_box(self, name, source, repository="OWNER/my-app", stations="harvest"):
+        """Gives the file with what is on GitHub for this box."""
+        box = self.folder / "home/.dark-factory/factories" / name
+        box.mkdir(exist_ok=True)
+        (box / "config.yaml").write_text(f"repository: {repository}\nsource: {source}\nbot: bot:abc\nstations:\n  {stations}:\n")
+        return box / "outside/github.json"
 
     def run_it(self, *arguments):
         p = subprocess.run([os.environ["DARK_FACTORY_BUILT"], *arguments], env=self.env, capture_output=True, text=True, check=False)
@@ -253,3 +267,78 @@ class Reading(unittest.TestCase):
         self.assertEqual([p["state"] for p in file["pulls"]], ["MERGED"] * 69)
         self.assertEqual(file["issues"][0]["state"], "CLOSED")
         self.assertEqual(len([c for c in self.calls() if "pullRequests(states: [CLOSED, MERGED]" in c]), 1)
+
+    def status_says(self, text):
+        return text in self.run_it("status")
+
+    def test_each_connection_is_read_with_its_own_login_and_no_token_shows(self):
+        tokens = {login: f"secret-of-{login}" for login in ("my-login", "other-login", "login-of-the-server")}
+        self.write_world([pull(1)], [], tokens=tokens)
+        self.env["GH_TOKEN"] = tokens["login-of-the-server"]
+        self.write_sources(mine={"connection": "my-login"}, other={"connection": "other-login"}, plain={})
+        files = {"my-login": self.write_box("my-app", "mine"), "other-login": self.write_box("two", "other"),
+                 "login-of-the-server": self.write_box("three", "plain")}
+        with self.serving():
+            self.wait_for(lambda: all(f.exists() for f in files.values()))
+            self.wait_for(lambda: self.run_it("status").count("(can be read)") == 3)
+        self.assertEqual({login: json.loads(f.read_text())["viewer"] for login, f in files.items()}, {login: login for login in files})
+        shown = [(self.folder / "log").read_text(), self.run_it("status"), *self.calls()]
+        shown += [f.read_text() for f in (self.folder / "home/.dark-factory").rglob("*") if f.is_file()]
+        self.assertTrue(any("--user=my-login" in text for text in shown))
+        for text in shown:
+            self.assertNotIn("secret-of", text)
+
+    def test_a_connection_without_a_login_shows_and_stops_no_other_box(self):
+        self.write_world([pull(1)], [], tokens={"my-login": "secret-of-my-login"}, hidden_from=["owner"])
+        self.write_sources(gone={"connection": "no-login"}, mine={"connection": "my-login"})
+        self.write_box("my-app", "gone")
+        other = self.write_box("two", "mine")
+        with self.serving():
+            self.wait_for(lambda: other.exists() and self.failed.exists())
+            self.wait_for(lambda: self.status_says("(gh is not logged in)") and self.status_says("(can be read)"))
+        self.assertFalse(self.file.exists())
+        self.assertRegex(self.run_it("status"), r"- my-app: the pull requests and issues on GitHub could not be read \d+ s ago, and nothing was read before: "
+                         r"gh gives no token for the connection no-login: no oauth token found for github\.com account no-login\.\n  Fix: .*gh auth status")
+
+    def test_boxes_with_the_same_source_and_repository_share_one_read(self):
+        self.write_world([pull(1)], [])
+        two, wrong = self.write_box("two", "github", "owner/My-App"), self.write_box("wrong", "github", stations="harvst")
+
+        def read_both():
+            before = {f: f.stat().st_mtime_ns if f.exists() else 0 for f in (self.file, two)}
+            with self.serving():
+                self.wait_for(lambda: all(f.exists() and f.stat().st_mtime_ns > before[f] for f in before))
+                self.wait_for(lambda: self.run_it("status").count("(can be read)") == 2)
+            self.assertEqual(self.file.read_bytes(), two.read_bytes())
+            return len(json.loads(two.read_text())["pulls"]), len([c for c in self.calls() if "viewer {" in c])
+
+        self.assertEqual(read_both(), (1, 1))
+        self.assertFalse(wrong.parent.exists())
+        self.write_world([pull(1), pull(2)], [])
+        self.write_box("two", "github", "owner/My-App", stations="harvst")
+        self.assertEqual(read_both(), (2, 1))
+
+    def test_a_read_that_takes_longer_than_the_timeout_fails_as_a_whole(self):
+        pulls, issues, checks = self.many()
+        for slow in ("viewer {", 'node(id: "P1")'):  # the first question, and one of a list that may stay incomplete
+            self.write_sources(github={})
+            self.write_world(pulls, issues, checks)
+            self.read_once()
+            before = self.file.read_bytes()
+            self.assertFalse(self.failed.exists())
+            self.write_sources(github={"timeout": "10s"})
+            self.write_world(pulls, issues, checks, slow=slow)
+            with self.serving():
+                self.wait_for(self.failed.exists, 18)
+            self.assertTrue(any(slow in c for c in self.calls()))
+            self.assertEqual(self.file.read_bytes(), before)
+            self.assertRegex(self.run_it("status"), r"what was read \d+ s ago stays: it took longer than the `timeout` of github, which is 10s\.\n"
+                             r"  Fix: write a longer timeout below github in ~/\.dark-factory/config\.yaml, as in `timeout: 20s`")
+
+    def test_a_short_interval_reads_again_well_before_a_minute(self):
+        self.write_world([pull(1)], [])
+        self.write_sources(github={"every": "1s"})
+        with self.serving():
+            self.wait_for(self.file.exists)
+            first = self.file.stat().st_mtime_ns
+            self.wait_for(lambda: self.file.stat().st_mtime_ns > first, 30)
