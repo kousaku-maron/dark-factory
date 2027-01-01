@@ -17,6 +17,8 @@ GREEN = {**BROKEN, "conclusion": "success"}
 WAITED = {**NO_RUNNER, "name": "test (ubuntu)"}
 MACOS_BROKEN = {**BROKEN, "name": "test (macos)"}
 MACOS_GREEN = {**GREEN, "name": "test (macos)"}
+# It had a runner and was cancelled, as fail-fast does to the other jobs when one fails.
+MACOS_STOPPED = {**MACOS_BROKEN, "conclusion": "cancelled"}
 
 
 def hours_ago(hours):
@@ -105,6 +107,8 @@ class Asking(Case):
             "the newest only lacked a runner, and what failed passed in it": [*red, run(3, "failure", NO_RUNNER, GREEN)],
             "what failed passed since, each in another run": [run(1, "success"), run(2, "failure", BROKEN, MACOS_BROKEN), run(3, "failure", WAITED, MACOS_GREEN),
                                                               run(4, "failure", GREEN, NO_RUNNER)],
+            "what failed passed since, and the job that was stopped with it lacked a runner": [run(1, "success"), run(2, "failure", BROKEN, MACOS_STOPPED),
+                                                                                                run(3, "failure", GREEN, NO_RUNNER)],
             "it could not start, and now only lacks a runner": [run(1, "success"), run(2, "startup_failure", jobs=[]), run(3, "failure", NO_RUNNER)],
             "a newer one is not over": [*red, run(3, None)],
             "a pull request": [run(1, "success"), run(2, event="pull_request")], "another branch": [run(1, "success"), run(2, head_branch="x")]}
@@ -123,6 +127,11 @@ class Asking(Case):
                  "another job of the same name passed since": [*red, run(3, "failure", WAITED, GREEN)],
                  "one of two passed since": [run(1, "success"), run(2, "failure", BROKEN, MACOS_BROKEN), run(3, "failure", WAITED, MACOS_GREEN)],
                  "a later failure passed since, and this one did not": [*red, run(3, "failure", WAITED, MACOS_BROKEN), run(4, "failure", WAITED, MACOS_GREEN)],
+                 "what failed did not pass since, and another job was stopped with it": [run(1, "success"), run(2, "failure", BROKEN, MACOS_STOPPED),
+                                                                                         run(3, "failure", WAITED, NO_RUNNER)],
+                 "a job was cancelled and no other one failed": [run(1, "success"), run(2, "failure", MACOS_STOPPED), run(3, "failure", GREEN, NO_RUNNER)],
+                 "a job failed, and was stopped with another one since": [run(1, "success"), run(2, "failure", MACOS_BROKEN), run(3, "failure", BROKEN, MACOS_STOPPED),
+                                                                          run(4, "failure", GREEN, NO_RUNNER)],
                  "out of time": [run(1, "timed_out")], "an older one is not over": [run(1, None), run(2)]}
         for name, runs in cases.items():
             with self.subTest(name):
@@ -348,13 +357,18 @@ class NothingIsDone(Case):
         def passes_while_another_job_lacks_a_runner(world):
             world["workflows"][0]["runs"].append(run(3, "failure", NO_RUNNER, GREEN))
 
+        def passes_while_the_job_stopped_with_it_lacks_a_runner(world):
+            world["workflows"][0]["runs"][1]["jobs"].append(MACOS_STOPPED)
+            passes_while_another_job_lacks_a_runner(world)
+
         def fails_anew(world):
             world["workflows"][0]["runs"].extend([run(3, "success"), run(4)])
 
         def is_gone(world):
             world["workflows"] = []
 
-        for change in (is_fixed, is_known, passes_while_another_job_lacks_a_runner, fails_anew, is_gone):
+        for change in (is_fixed, is_known, passes_while_another_job_lacks_a_runner, passes_while_the_job_stopped_with_it_lacks_a_runner,
+                       fails_anew, is_gone):
             for choice in (None, RERUN, REPORT):
                 with self.subTest(change.__name__, choice=choice):
                     f = self.asked_about_ci()
