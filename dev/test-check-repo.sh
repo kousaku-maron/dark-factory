@@ -78,6 +78,19 @@ precheck_writes_for_bot_a() {
   mv writers.tmp "$WRITERS"
 }
 
+# blood_version <version> [<file>]: makes every package name the version, and
+# installs a stand-in for it that has the file.
+blood_version() {
+  local f folder="$HOME/.blood/toolchains/v$1"
+  for f in apps/dark-factory/workspace.blood orca/automations/moody-blues/blood/package.blood; do
+    sed "s/toolchain: \".*\"/toolchain: \"$1\"/" "$f" > pin.tmp
+    mv pin.tmp "$f"
+  done
+  script "$folder/blood" 'exit 0'
+  chmod +x "$folder/blood"
+  if [[ $# -gt 1 ]]; then put "$folder/$2" '# Blood'; fi
+}
+
 # run_case <dir>: runs the case <dir>/case describes in <dir>/tree, a fresh
 # copy of $BASE, then check-repo on it with the shellcheck of $SC_BIN, and
 # writes check-repo's output to <dir>/out.txt and the verdict to <dir>/result.
@@ -519,18 +532,6 @@ expect pass "rule 20: another binary file" sh -c 'printf "\211PNG\r\n\032\n\000"
 
 # Rule 21: one version of Blood, with its official skill. Each case has a
 # version of its own, because all cases share one HOME.
-# blood_version <version> [<file>]: makes every package name the version, and
-# installs a stand-in for it that has the file.
-blood_version() {
-  local f folder="$HOME/.blood/toolchains/v$1"
-  for f in apps/dark-factory/workspace.blood orca/automations/moody-blues/blood/package.blood; do
-    sed "s/toolchain: \".*\"/toolchain: \"$1\"/" "$f" > pin.tmp
-    mv pin.tmp "$f"
-  done
-  script "$folder/blood" 'exit 0'
-  chmod +x "$folder/blood"
-  if [[ $# -gt 1 ]]; then put "$folder/$2" '# Blood'; fi
-}
 expect fail "rule 21: two versions of Blood" put apps/dark-factory/workspace.blood 'Workspace {' '    toolchain: "9.0.1"' '}'
 expect_output "apps/dark-factory/workspace.blood: 9.0.1"
 expect_output "orca/automations/moody-blues/blood/package.blood: "
