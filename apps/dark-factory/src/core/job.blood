@@ -92,6 +92,8 @@ pub struct Failure {
     pub fix: str
     /// How long the server waited, when no answer came in that time.
     pub waited_seconds: Option<i64> = .None
+    /// The server did not find python3, so no station can answer it.
+    pub no_python: bool = false
 }
 
 /// The last time that a station did not answer in time.

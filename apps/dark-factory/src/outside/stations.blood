@@ -78,7 +78,7 @@ priv fn run_station(bots: str, station: Station, bot: str, args: Vec<str>, timeo
             fix
             waited_seconds: .Some(timeout_seconds)
         }
-        std.sys.IoError { kind, .. } => fail Failure { why: "python3 $script could not be run (${kind.message()})", fix },
+        std.sys.IoError { kind, .. } => fail Failure { why: "python3 $script could not be run (${kind.message()})", fix, no_python: kind is .NotFound },
     }
     match output.status {
         .Code(0) => output.stdout.clone(),

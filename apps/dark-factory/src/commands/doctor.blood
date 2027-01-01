@@ -3,21 +3,23 @@ namespace dark_factory
 const WELL: u8 = 0
 const ILL: u8 = 1
 
-/// Looks at all that has to be connected for the boxes to run. It changes nothing and asks nothing.
+/// Looks at all that has to be connected for the boxes to run, from this terminal and as the server that runs saw it last. The
+/// two can have another PATH and another login of gh. It changes nothing and asks nothing.
 pub fn doctor(json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
     let home = Home.find(STATIONS)?
     let last = home.read_state()?
     let files = home.config_files()?
-    let boxes = home.boxes_without_jobs(files, last)
+    let boxes = home.boxes(files, last)
     let diagnosis = Diagnosis { boxes: [f.name.clone() for f in files], problems: [] }
 
     for tool in [Tool.Git, .Python, .Orca] { if !is_installed(tool.command()) { diagnosis.problems.push(tool.missing()) } }
     let environment = environment_for_gh()
     let login = login_finding(ask_login(environment), home.program())
     diagnosis.add(login)
-    let now = std.sys.Clock.wall()
+    let wall = std.sys.Clock.wall()
+    let now = Now { seconds: seconds_of(wall), zone_seconds: std.sys.Clock.zone_offset(wall)? }
     let server = Server { runs: home.running()? != .Nothing, last: last.clone(), gave_up: home.read_gave_up()?, installed: home.installed_version() }
-    diagnosis.add(server_finding(server, Now { seconds: seconds_of(now), zone_seconds: std.sys.Clock.zone_offset(now)? }, home.program()))
+    diagnosis.add(server_finding(server, now, home.program()))
     diagnosis.add(sources_finding(home.sources_file()))
     for file in files { diagnosis.add(config_finding(file, Reading.of(file, last, home.known))) }
     if login.is_none() {
@@ -29,6 +31,10 @@ pub fn doctor(json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, 
         }
     }
     for p in bot_findings(home, duties_of(boxes))? { diagnosis.problems.push(p.clone()) }
+    if server.is_at_work(now, home.program()) {
+        let reads = [ServerRead.of(file, last, home.known) for file in files]
+        for p in server_read_findings(reads, home.github_failures(files), boxes, diagnosis.problems, home.program()) { diagnosis.problems.push(p.clone()) }
+    }
 
     std.sys.Stdio.write_out(if json { "${std.json.encode(diagnosis)}\n" } else { diagnosis.text(home.program()) })?
     if diagnosis.problems.is_empty() { WELL } else { ILL }

@@ -1,0 +1,103 @@
+/// What `doctor` finds in the records of the server: GitHub and the jobs of the stations, when its last try to read them
+/// failed. A command or a login that this terminal has can be missing there.
+namespace dark_factory
+
+const TRIES_AGAIN: str = "It tries again by itself, usually within a minute, and until then this shows its last try."
+const DIFFERS: str = "when the same works in this terminal, correct the environment of the server, such as its PATH and its login of gh, and start it again. Otherwise"
+const SAME_PATH: str = "start the server again in a terminal that finds it. If systemd starts the server, write its service again in such a terminal first, which changes the PATH of the server"
+
+/// What GitHub last said to the server about the repository of a box. `access` is .None when it was not asked yet, or
+/// was asked before the settings changed.
+pub struct ServerRead {
+    pub box_name: str
+    pub repository: str
+    pub access: Option<Access>
+}
+
+pub fn ServerRead.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> ServerRead {
+    let reading = Reading.of(file, last, known)
+    let repository = if reading.in_force is .Some(right) { right.config.repository.full_name() } else { "" }
+    ServerRead { box_name: file.name.clone(), repository, access: if is_read_as_now(file, last, known) { reading.access } else { .None } }
+}
+
+/// What a server that stopped left behind is too old to say anything.
+pub fn Server.is_at_work(server: Server, now: Now, program: str) -> bool {
+    let finding = server_finding(server, now, program)
+    finding.is_none() || finding is .Some(one) && one.name == .ServerOldVersion
+}
+
+/// `found` is what `doctor` has found already. A problem with the same cause is not said again.
+pub fn server_read_findings(reads: Vec<ServerRead>, failed: Vec<BoxFailure>, boxes: Vec<BoxView>, found: Vec<Finding>, program: str) -> Vec<Finding> {
+    let findings: Vec<Finding> = []
+    for read in reads {
+        let .Some(access) = read.access else { continue }
+        if trouble_of(access) is .Some(name) {
+            if !is_found(found, name, read.box_name) { add_access(mut findings, read, name, access, program) }
+            continue
+        }
+        for f in failed {
+            if f.box_name != read.box_name || is_found(found, .GithubFailed, read.box_name) { continue }
+            let what = "${f.box_name}: the server could not read the pull requests and issues on GitHub: ${f.failed.why}. $TRIES_AGAIN"
+            findings.push(Finding { name: .GithubFailed, boxes: [f.box_name.clone()], what, fix: "$DIFFERS ${f.failed.fix}" })
+        }
+    }
+    for box in boxes {
+        for read in box.stations { if read.failure is .Some(failure) { add_failure(mut findings, box.name, read, failure, found) } }
+    }
+    findings
+}
+
+priv fn is_found(found: Vec<Finding>, name: Trouble, box_name: str) -> bool {
+    found.any { f => f.name == name && (f.boxes.is_empty() || f.boxes.contains(box_name)) }
+}
+
+/// What is wrong with gh itself is one problem for all boxes.
+priv fn add_access(mut findings: Vec<Finding>, read: ServerRead, name: Trouble, access: Access, program: str) {
+    let (words, _) = explain(access, read.repository, program)
+    let look = "env -u GH_TOKEN -u GITHUB_TOKEN gh repo view ${read.repository}"
+    let fix = match access {
+        .Readable => return,
+        .NoGh => "put gh into the PATH of the server: $SAME_PATH",
+        .NotLoggedIn => "if the server has a GH_TOKEN of its own, correct that one. Otherwise log in so that the server finds it too, which a GH_TOKEN in a terminal does not do: env -u GH_TOKEN -u GITHUB_TOKEN gh auth login",
+        .NotFound => "check the name in config.yaml, and that the login that gh has for the server may see it. A GH_TOKEN in a terminal is not that login: $look",
+        .TimedOut => "check the network, and whether the environment of the server lacks a proxy that this terminal has",
+        .Other(_) => "$DIFFERS see what this says: $look",
+    }
+    let boxes: Vec<str> = []
+    if name == .GhMissing || name == .GhNotLoggedIn {
+        for f in findings { if f.name == name { boxes = f.boxes.clone() } }
+        findings.retain { f => f.name != name }
+    }
+    boxes.push(read.box_name.clone())
+    let what = "${std.text.join(boxes, ", ")}: the server could not read GitHub: $words. $TRIES_AGAIN"
+    findings.push(Finding { name, boxes, what, fix })
+}
+
+/// A station of a bot answers for all boxes at once, and without python3 none of them answers.
+priv fn add_failure(mut findings: Vec<Finding>, box_name: str, read: StationJobs, failure: Failure, found: Vec<Finding>) {
+    if failure.no_python && is_found(found, .PythonMissing, box_name) || read.lacks_its_home(box_name, found) { return }
+    let name = if failure.no_python { Trouble.PythonMissing } else { Trouble.JobsNotRead }
+    for f in mut findings {
+        if f.name != name || !failure.no_python && !f.is_about(read) { continue }
+        if !f.boxes.contains(box_name) { f.boxes.push(box_name.clone()) }
+        if !f.stations.contains(read.station.name) { f.stations.push(read.station.name.clone()) }
+        return
+    }
+    let about = Finding { name, boxes: [box_name.clone()], stations: [read.station.name.clone()], what: "", fix: "" }
+    if failure.no_python {
+        about.what = "The server did not find python3, so it cannot read the jobs of the stations. $TRIES_AGAIN"
+        about.fix = "put python3 into the PATH of the server: $SAME_PATH"
+    } else {
+        about.bot = .Some(read.bot.clone())
+        about.what = "The server could not read the jobs of ${read.station.name} of ${read.bot}: ${failure.why}. $TRIES_AGAIN"
+        about.fix = "$DIFFERS ${failure.fix}"
+    }
+    findings.push(about)
+}
+
+/// Whether it is found already that the bot or the script of the station is not there.
+priv fn StationJobs.lacks_its_home(read: StationJobs, box_name: str, found: Vec<Finding>) -> bool {
+    found.any { f => f.name is .BotMissing | .ScriptMissing | .ScriptLinkBroken && f.is_about(read) && f.boxes.contains(box_name) }
+}
+
+priv fn Finding.is_about(f: Finding, read: StationJobs) -> bool { f.bot is .Some(bot) && bot == read.bot && f.stations.contains(read.station.name) }
