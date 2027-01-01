@@ -132,7 +132,7 @@ if [[ "$head" != "$SHA" ]]; then
 fi
 
 title="$FAILED_TITLE"
-hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\` in its description, where N is the number of this issue."
+hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. CI does not close this issue. The pull request that fixes the failure closes it, with \`Closes #N\` in its description, where N is the number of this issue. If the work ends with no pull request that fixes it, close this issue by hand. While it stays open, the next failure only adds a comment here, and nobody starts to fix it."
 what="These jobs did not pass on main at $SHA: $unpassed. Run: $RUN_URL."
 if [[ "$macos_only" == yes ]]; then
   read_macos "${RUN_URL##*/}"
