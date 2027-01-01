@@ -51,7 +51,7 @@ Problems:
   Fix: write it right and save the file. Until then the server goes on with the last right config.
 ```
 
-Run `setup.sh` again after you pull a change, or whenever something is missing. It puts everything back in place and restarts the server. You do not need to pause a factory first: it stays as it was, and the jobs that a bot has already taken go on. Afterwards, check in `status` that the server last ran a few seconds ago.
+Run `setup.sh` again after you pull a change, or whenever something is missing. It puts everything back in place and restarts the server. You do not need to pause a factory first: it stays as it was, and the jobs that a bot has already taken go on. Afterwards, check that the new server runs. When `setup.sh` ends without an error, note the time to the second, as `date` shows it. Wait two minutes, then look at `status`: the time the server last ran must be later than the time you noted. If it is not, the new server does not run, and `journalctl --user -u dark-factory` shows why.
 
 ## Commands
 
