@@ -72,7 +72,7 @@ test "the access of another repository does not count" {
 
 test "each failure of gh has a fix" {
     for (access, fix) in [
-        (Access.NoGh, "install gh"), (.NotLoggedIn, "gh auth login"), (.NotFound, "check the name"), (.TimedOut, "check the network"),
+        (Access.NoGh, "install gh"), (.NotLoggedIn, "compare `connection` in /f/config.yaml"), (.NotFound, "check the name"), (.TimedOut, "check the network"),
         (.Other("no space"), "see what this says: gh repo view OWNER/my-app"),
     ] { assert status_of([file(config("OWNER/my-app"))], server(state(0, access))).contains("  Fix: $fix") }
 }
@@ -90,6 +90,28 @@ test "what could not be read on GitHub and in Notion is said for its box alone" 
   Fix: wait
 
 """
+}
+
+priv fn status_without_login(asked: str, now: str) -> str {
+    let last = State { factories: [Factory { name: "my-app", last_right: .Some(SettingsTexts { sources: asked.clone(), config: config("OWNER/my-app") }), access: .Some(.NotLoggedIn) }], ..state(0, .NotLoggedIn) }
+    status_of([ConfigFile { sources: sources_file(now), ..file(config("OWNER/my-app")) }], server(last))
+}
+
+test "without a login, a box that names an account shows which one, and another box does not" {
+    let usual = "sources:\n  github:\n    kind: github\n"
+    let wrong = "$usual    connection: no-login\n"
+    let named = status_without_login(wrong, wrong)
+    assert named.contains("OWNER/my-app (gh is not logged in as no-login)\n")
+    assert named.contains("- my-app: gh is not logged in as no-login.\n  Fix: compare `connection` in /f/config.yaml with the accounts that `gh auth status` lists.")
+    assert named.contains("log in as no-login: gh auth login\n")
+    let unnamed = status_without_login(usual, usual)
+    assert unnamed.contains("OWNER/my-app (gh is not logged in)\n")
+    assert unnamed.contains("- my-app: gh is not logged in.\n  Fix: gh auth login\n")
+}
+
+test "what gh said about another account does not count" {
+    let text = status_without_login("sources: {github: {kind: github, connection: no-login}}\n", "sources: {github: {kind: github, connection: my-login}}\n")
+    assert text.contains("OWNER/my-app (not checked yet)\n") && !text.contains("Problems")
 }
 
 test "a server that never ran or stopped is a problem" {
