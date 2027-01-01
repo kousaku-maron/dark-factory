@@ -4,9 +4,12 @@ That is so when every failed job of the run either got no machine or failed only
 names as setup. The jobs it names as summaries do not count. Only the conclusions of the steps decide, never a log. Any other
 failure, or one that cannot be read, goes to a worker as without this file.
 
-reruns.json has an entry for each attempt with a failed setup step, and for each that was started again:
-{"<OWNER/REPO>/<run>/<attempt>": {"at", "setup": [names of the steps], "rerun"}}. It is saved before GitHub is asked. So after
-a crash in between, nothing is started a second time: the failure goes to a worker once RERUN_WAIT is over.
+GitHub ends a job that got no machine as cancelled, and its run as failed. When no other job of the run failed, no check of
+the PR did, so no worker hears of that run. It is started again by the same rules, or left as it is.
+
+reruns.json has an entry for each attempt that had ended when it was read:
+{"<OWNER/REPO>/<run>/<attempt>": {"at", "setup": [names of the setup steps that failed], "rerun"}}. It is saved before GitHub
+is asked. So after a crash in between, nothing is started a second time: the failure goes to a worker once RERUN_WAIT is over.
 Python standard library only.
 """
 from __future__ import annotations
@@ -23,7 +26,7 @@ import model
 import pr_events
 import state_files
 import state_writer
-from pr_checks import GOOD_CONCLUSIONS
+from pr_checks import GOOD_CONCLUSIONS, unsuccessful
 
 RERUN_WAIT = datetime.timedelta(minutes=10)  # until a run that was started again shows up as running
 WINDOW = datetime.timedelta(days=7)
@@ -82,27 +85,47 @@ def decide(saved, repo, run, attempt, now):
               for name in entry["setup"]]
     rerun = (attempt.external and attempt.number == 1
              and all(before.count(name) + 1 < MAX_SETUP_FAILURES for name in attempt.setup))
-    entry = {"at": now.isoformat(), "setup": list(attempt.setup), "rerun": rerun} if rerun or attempt.setup else None
-    return (RERUN if rerun else HAND_OVER), entry
+    return (RERUN if rerun else HAND_OVER), {"at": now.isoformat(), "setup": list(attempt.setup), "rerun": rerun}
+
+
+def run_ids(pr, urls):
+    """The ids of the GitHub Actions runs of the PR's repository that these URLs of checks lead to."""
+    found = (re.match(rf"https://[^/]+/{re.escape(pr.repo)}/actions/runs/(\d+)(?:/|$)", url) for url in urls)
+    return {m[1] for m in found if m}
 
 
 def failed_runs(pr, seen_pr):
-    """The ids of the GitHub Actions runs with a failed check that no event had yet."""
+    """The runs with a failed check that no event had yet."""
     reported = pr_events.reported_failures(seen_pr, pr)
-    found = (re.match(rf"https://[^/]+/{re.escape(pr.repo)}/actions/runs/(\d+)(?:/|$)", check.url)
-             for check in pr.failing if check.name not in reported)
-    return sorted({m[1] for m in found if m})
+    return run_ids(pr, [check.url for check in pr.failing if check.name not in reported])
+
+
+def only_cancelled_runs(pr):
+    """The runs that failed although none of their checks did, because a job was cancelled. A run that somebody or a new
+    push cancelled did not fail: GitHub calls the run itself cancelled."""
+    cancelled = [c.get("detailsUrl") or "" for c in unsuccessful(pr.checks)
+                 if c.get("conclusion") == "CANCELLED" and (c.get("checkSuite") or {}).get("conclusion") == "FAILURE"]
+    return run_ids(pr, cancelled) - run_ids(pr, [check.url for check in pr.failing])
+
+
+def is_settled(saved, repo, run, now):
+    """Whether the run will not be started again, whatever its jobs say now. No event tells that an only cancelled run was
+    looked at, so without this each precheck would read it once more."""
+    return any(key.startswith(f"{repo}/{run}/")
+               and (not entry["rerun"] or now >= state_files.parse_iso(entry["at"]) + RERUN_WAIT)
+               for key, entry in saved.items())
 
 
 def rerun(cfg, state, prs, seen_prs, now, *, dry_run=False):
     """Starts the runs of these PRs again that decide() says. Returns the keys of the PRs whose CI failures wait for such a
     run. With dry_run it only returns the keys."""
-    waiting = set()
+    waiting, before = set(), state_files.read_json(state.reruns, {})
     for pr in prs:
         rules = cfg.ci_reruns.get(pr.repo)
         if rules is None or cfg.actions["ci_failed"] == crazy_diamond.IGNORE or model.is_excluded(cfg, pr):
             continue
-        for run in failed_runs(pr, seen_prs.get(pr.key) or {}):
+        cancelled = {run for run in only_cancelled_runs(pr) if not is_settled(before, pr.repo, run, now)}
+        for run in sorted(failed_runs(pr, seen_prs.get(pr.key) or {}) | cancelled):
             try:
                 attempt = read_attempt(pr.repo, run, rules)
             except github.GhError as e:

@@ -1,0 +1,32 @@
+/// Where the files of a station are, from the home of its bot. Nothing else says so: who moves them changes this file.
+namespace dark_factory
+
+pub fn Station.jobs_script(s: Station) -> str { "scripts/${s.name}/jobs.py" }
+
+/// What the Automation of the station itself starts. The one that gets its jobs from `job next` does not.
+pub fn Station.precheck_script(s: Station) -> str { "scripts/${s.name}/automation-precheck.sh" }
+
+pub fn Station.skill(s: Station) -> str { "skills/${s.name}/SKILL.md" }
+
+/// The file that holds the real text of a skill. install.py writes only this pointer to it into the home of a bot, and that
+/// breaks as a link does when somebody moves the checkout.
+pub fn skill_source(skill: str) -> Option<str> {
+    for line in skill.lines() {
+        if line.starts_with("Read `/") && line.contains("` and follow it") { return .Some(line.split("`")[1].clone()) }
+    }
+    .None
+}
+
+/// A bot as a person sees it.
+pub struct BotHome {
+    pub path: str
+    pub name: str
+}
+
+/// How to put the files of the station into the home of the bot.
+pub fn Station.install_step(s: Station, home: BotHome) -> str {
+    "in a checkout of https://github.com/kousaku-maron/dark-factory run this, with your own timezone, and leave the Automation off that it may add: orca/automations/${s.name}/install.sh ${quoted(home.path)} --bot ${quoted(home.name)} --set timezone=Asia/Tokyo"
+}
+
+/// As one word of a shell.
+pub fn quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
