@@ -86,14 +86,14 @@ test "the owner who answered a station has decided until the next commit, but no
 
 test "nobody can say while a station has no answer that counts" {
     let box = box_with([])
-    assert box.unsure([box.clone()], AT_NOON).is_none()
-    assert box.unsure([box.clone()], AT_NOON + 24 * 3600).is_some()
-    assert box_with([tell()]).unsure([box.clone()], AT_NOON).is_some()
+    assert box.silent([box.clone()], AT_NOON).is_empty()
+    assert box.silent([box.clone()], AT_NOON + 24 * 3600) == [Silent { station: .CrazyDiamond, why: .Old }, Silent { station: .Aerosmith, why: .Old }]
+    assert box_with([tell()]).silent([box.clone()], AT_NOON) == [Silent { station: .CrazyDiamond, why: .TellsFirst }]
     let failed = box.clone()
     failed.stations[1].failure = .Some(a_failure(.None))
-    assert failed.unsure([failed.clone()], AT_NOON).is_some()
+    assert failed.silent([failed.clone()], AT_NOON) == [Silent { station: .Aerosmith, why: .CannotBeRead }]
     let unread = box_of("my-app", [StationJobs.unread(assigned(.Harvest, "bot:abc"))])
-    assert unread.unsure([unread.clone()], AT_NOON).is_some()
+    assert unread.silent([unread.clone()], AT_NOON) == [Silent { station: .Harvest, why: .CannotBeRead }]
 }
 
 priv fn quiet(watch: Watch) -> Vec<i64> { [w.quiet_seconds for w in watch.watched] }

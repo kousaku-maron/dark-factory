@@ -176,6 +176,8 @@ You are not asked about a pull request that waits for its turn, is at work, or w
 
 **Only an answer with the exact words of a choice counts, and your newest words count.** A button writes these words. Within a few minutes, right before `job next` acts, it reads your answer, GitHub, and the last answers of the stations again. It does nothing and closes the item when the state is another one by then: a new commit, another result of the CI, a reopening, or a station that took it up. When GitHub refuses, it asks again on the same item and says why.
 
+**While a station of the box has stopped or cannot be read, your answer waits.** The item then says once which stations it waits for, and the answer is done once every station answers again. Leaving it, or closing the item, needs no station and works at any time.
+
 It does not ask twice about the same state, also after you chose to leave it or closed the item. It asks again after a new commit, a new CI run that fails or is cancelled, a reopening, or when the station gives the issue up again. When it closed the item without doing anything and the same state is back, it asks after another hour.
 
 The server looks every 5 minutes. The hour counts only while every station of the box has answered in time and none has to tell its bot about a stop, also one that names another repository, because nobody can say otherwise what has no station. A paused box asks nothing and does nothing.

@@ -68,8 +68,14 @@ pub struct Watch {
     pub decided: Vec<Decided>
     /// The items whose question is about a state that is over.
     pub over: Vec<i64>
-    /// The open items that the owner has written on or closed since the question.
-    pub answered: Vec<i64>
+    pub answered: Vec<Answered>
+}
+
+/// An open question that the owner chose something for. Closing its item leaves things as they are.
+@derive(Copy, Eq, std.Json)
+pub struct Answered {
+    pub item: i64
+    pub choice: Choice
 }
 
 pub fn Watch.new(repository: Repository) -> Watch {
@@ -96,15 +102,33 @@ pub fn Watch.after(before: Watch, found: Vec<Stuck>, now_seconds: i64) -> Watch 
 /// After a look that could not say which ones no station goes on with. That time does not count.
 pub fn Watch.after_nothing(before: Watch, now_seconds: i64) -> Watch { Watch { looked_at_seconds: now_seconds, ..before.clone() } }
 
-/// Why nobody can say now what no station goes on with: one of them has no answer that counts, or may have stopped.
-pub fn BoxView.unsure(box: BoxView, boxes: Vec<BoxView>, now_seconds: i64) -> Option<str> {
+@derive(Copy, Eq)
+pub enum NoWord {
+    CannotBeRead
+    Old
+    /// It has a job that may be a stop.
+    TellsFirst
+}
+
+@derive(Copy, Eq)
+pub struct Silent {
+    pub station: Station
+    pub why: NoWord
+}
+
+/// The stations without an answer that counts. While there is one, nobody can say what no station goes on with.
+pub fn BoxView.silent(box: BoxView, boxes: Vec<BoxView>, now_seconds: i64) -> Vec<Silent> {
+    let silent: Vec<Silent> = []
     for read in box.stations {
-        let name = read.station.name()
-        if read.failure.is_some() || read.read_at_seconds == 0 { return .Some("the jobs of $name cannot be read") }
-        if now_seconds - read.read_at_seconds >= pace_of(boxes, read.station, read.bot).good_for() { return .Some("the jobs of $name are old") }
-        for job in read.jobs { if job.may_be_a_stop() { return .Some("$name has something to tell first") } }
+        if read.failure.is_some() || read.read_at_seconds == 0 {
+            silent.push(Silent { station: read.station, why: .CannotBeRead })
+        } else if now_seconds - read.read_at_seconds >= pace_of(boxes, read.station, read.bot).good_for() {
+            silent.push(Silent { station: read.station, why: .Old })
+        } else if (read.jobs.any { job => job.may_be_a_stop() }) {
+            silent.push(Silent { station: read.station, why: .TellsFirst })
+        }
     }
-    .None
+    silent
 }
 
 priv fn jobs_on(box: BoxView, number: i64) -> Vec<Job> {
