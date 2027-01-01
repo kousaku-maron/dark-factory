@@ -17,7 +17,7 @@ pub struct TicketTable {
 }
 
 /// The names of the columns.
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub struct Mapping {
     pub title: str
     pub status: str

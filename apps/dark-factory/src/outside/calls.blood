@@ -97,7 +97,7 @@ priv fn Home.call_station(h: Home, assignment: Assignment, command: str, input: 
 }
 
 /// A program that ends without reading all of it says itself what is wrong.
-priv fn run_with_input(command: std.sys.Command, input: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+fn run_with_input(command: std.sys.Command, input: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
     let child = std.sys.spawn_stdin(command)?
     try { child.write_all(std.bytes.of_str(input))? } catch {
         std.sys.IoError { kind, .. } if kind is .BrokenPipe => {}

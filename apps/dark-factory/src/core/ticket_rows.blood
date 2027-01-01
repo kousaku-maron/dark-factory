@@ -1,0 +1,196 @@
+/// The tickets of a box that are in Notion, as outside/tickets.json has them, so that no station has to ask Notion itself.
+/// The file is only ever written with all rows of the database, or of the view when the box names one. So a ticket that
+/// is not in it is not there. `read_at` says when the read of it began.
+///
+/// A ticket with `complete: false` has a body that Notion did not give whole. Nothing may be judged from what is missing
+/// in that body. All other fields of such a ticket are whole.
+namespace dark_factory
+
+const PERSON_START: str = "user://"
+
+@derive(std.Json)
+pub struct TicketsFile {
+    @std.Json(flatten)
+    pub of: DatabaseRows
+    pub read_at: str
+    pub columns: Vec<Column>
+    pub rows: Vec<Ticket>
+}
+
+@derive(std.Json, Eq)
+pub struct Column {
+    pub name: str
+    /// As Notion calls it: title, status, person, url, and so on.
+    pub kind: str
+    /// What can be chosen. Empty for a kind that has no choice.
+    pub options: Vec<str>
+}
+
+/// A row with what the mapping of the box makes of its columns.
+@derive(std.Json)
+pub struct Ticket {
+    pub id: str
+    pub url: str
+    pub title: str
+    pub status: str
+    /// The IDs of the persons, in lower case and sorted.
+    pub assignees: Vec<str>
+    pub urls: Vec<str>
+    pub edited_at: str
+    pub properties: Map<str, Vec<str>>
+    pub body: str
+    pub complete: bool
+}
+
+/// What lib/notion_rows.py reads from its input.
+@derive(std.Json)
+pub struct RowsQuestion {
+    pub connection: str
+    pub database: str
+    pub view: Option<str>
+    pub seconds: i64
+    pub pages: Vec<TicketPage>
+}
+
+/// The body of a ticket, which the next read takes over when `edited_at` is still the same.
+@derive(std.Json, Eq)
+pub struct TicketPage {
+    pub id: str
+    pub edited_at: str
+    pub body: str
+    pub complete: bool
+}
+
+pub fn TicketsFile.pages(f: TicketsFile) -> Vec<TicketPage> {
+    [TicketPage { id: r.id.clone(), edited_at: r.edited_at.clone(), body: r.body.clone(), complete: r.complete } for r in f.rows]
+}
+
+/// What it prints when it read everything.
+@derive(std.Json)
+pub struct FoundRows {
+    pub columns: Vec<Column>
+    pub rows: Vec<FoundRow>
+}
+
+@derive(std.Json)
+pub struct FoundRow {
+    pub id: str
+    pub url: str
+    pub edited_at: str
+    pub properties: Map<str, Vec<str>>
+    pub body: str
+    pub complete: bool
+}
+
+pub fn FoundRows.parse(text: str) -> Option<FoundRows> {
+    let found = std.json.decode<FoundRows>(text) catch { std.json.Bad { .. } => return .None }
+    .Some(found)
+}
+
+pub fn FoundRows.pages(f: FoundRows) -> Vec<TicketPage> {
+    [TicketPage { id: r.id.clone(), edited_at: r.edited_at.clone(), body: r.body.clone(), complete: r.complete } for r in f.rows]
+}
+
+/// The file of one box. Fails when its mapping does not fit the database.
+pub fn FoundRows.file_for(f: FoundRows, mapping: Mapping, of: DatabaseRows, read_at: str) -> TicketsFile fails { NotRead } {
+    if mapping.mistake(f.columns) is .Some(mistake) { fail mistake.clone() }
+    TicketsFile { of: of.clone(), read_at: read_at.clone(), columns: f.columns.clone(), rows: [r.ticket(mapping) for r in f.rows] }
+}
+
+priv fn FoundRow.ticket(r: FoundRow, mapping: Mapping) -> Ticket {
+    let assignees: Vec<str> = []
+    if mapping.assignee is .Some(column) {
+        for person in r.values(column) { assignees.push(std.text.ascii_lower_str(person.replace(PERSON_START, ""))) }
+    }
+    assignees.sort()
+    let urls: Vec<str> = []
+    for column in mapping.urls { for url in r.values(column) { if !urls.contains(url) { urls.push(url.clone()) } } }
+    Ticket {
+        id: r.id.clone()
+        url: r.url.clone()
+        title: r.first_value(mapping.title)
+        status: r.first_value(mapping.status)
+        assignees
+        urls
+        edited_at: r.edited_at.clone()
+        properties: r.properties.clone()
+        body: r.body.clone()
+        complete: r.complete
+    }
+}
+
+priv fn FoundRow.values(r: FoundRow, column: str) -> Vec<str> { r.properties.lookup(column) ?? [] }
+
+priv fn FoundRow.first_value(r: FoundRow, column: str) -> str { r.values(column).get_cloned(0) ?? "" }
+
+/// What is wrong with the first column that does not fit. It names only what the owner wrote, and no other column.
+pub fn Mapping.mistake(m: Mapping, columns: Vec<Column>) -> Option<NotRead> {
+    let wanted: Vec<(str, str, Option<str>)> = [("title", m.title.clone(), .Some("title")), ("status", m.status.clone(), .Some("status"))]
+    if m.assignee is .Some(name) { wanted.push(("assignee", name.clone(), .Some("person"))) }
+    for name in m.urls { wanted.push(("urls", name.clone(), .None)) }
+    for (item, name, kind) in wanted {
+        let found = [c.kind.clone() for c in columns if c.name == name]
+        if found.is_empty() {
+            return .Some(NotRead {
+                why: "the database has no column \"$name\", which `mapping` names as $item"
+                fix: "write in $item, below `mapping` in the config.yaml of the box, the name of a column as Notion shows it"
+            })
+        }
+        if kind is .Some(kind) && found[0] != kind {
+            return .Some(NotRead {
+                why: "the column \"$name\", which `mapping` names as $item, is not of the kind $kind"
+                fix: "write in $item, below `mapping` in the config.yaml of the box, the name of a column of the kind $kind"
+            })
+        }
+    }
+    .None
+}
+
+/// A read that did not get everything.
+pub struct StoppedRead {
+    pub failure: NotRead
+    /// Empty when they are not known.
+    pub columns: Vec<Column>
+    /// What the next read starts from.
+    pub pages: Vec<TicketPage>
+}
+
+@derive(std.Json)
+priv struct StoppedTold {
+    stop: Stop
+    too_slow: bool
+    left: i64
+    columns: Vec<Column>
+    pages: Vec<TicketPage>
+}
+
+/// What it prints when it did not read everything. .None: it crashed.
+pub fn StoppedRead.parse(text: str, source: Source) -> Option<StoppedRead> {
+    let told = std.json.decode<StoppedTold>(text) catch { std.json.Bad { .. } => return .None }
+    let failure = NotRead { why: told.stop.why.clone(), fix: told.stop.fix.clone() }
+    if told.too_slow {
+        failure = NotRead.too_slow(source)
+        if told.left > 0 {
+            let tickets = if told.left == 1 { "the 1 ticket that is left" } else { "the ${told.left} tickets that are left" }
+            failure.fix.push(". The next read goes on from there with $tickets")
+        }
+    }
+    .Some(StoppedRead { failure, columns: told.columns.clone(), pages: told.pages.clone() })
+}
+
+/// What a box hears of it. A wrong mapping has to be put right anyway, and waiting does not help there.
+pub fn StoppedRead.for_box(s: StoppedRead, mapping: Mapping) -> NotRead {
+    if s.columns.is_empty() { return s.failure.clone() }
+    mapping.mistake(s.columns) ?? s.failure.clone()
+}
+
+/// What the server keeps of a database between two reads. Not of a source, because it is as good with a longer `timeout`.
+pub struct KeptPages {
+    pub of: DatabaseRows
+    pub pages: Vec<TicketPage>
+}
+
+/// Forgets those of the databases that no box reads any more.
+pub fn forget_pages(mut kept: Vec<KeptPages>, reads: Vec<SourceRead>) {
+    kept.retain { k => reads.any { r => r.subject.is_same(.Rows(k.of.clone())) } }
+}

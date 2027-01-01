@@ -9,8 +9,23 @@ priv fn through(source: str, repository: str) -> Config fails { Mistake } {
 
 priv fn read_every(name: str, every_seconds: i64) -> SourceRead {
     let source = Source { name: name.clone(), kind: .Github, connection: .None, pace: Pace { every_seconds, timeout_seconds: 60 } }
-    SourceRead { source, repository: Repository { owner: "OWNER", name: name.clone() }, boxes: [name.clone()] }
+    SourceRead { source, subject: .Repository(Repository { owner: "OWNER", name: name.clone() }), boxes: [github_box(name)] }
 }
+
+priv fn github_box(name: str) -> ReadBox { ReadBox { name: name.clone(), mapping: .None } }
+
+/// The reads of Notion for boxes that each have this below `tickets:`.
+priv fn reads_of_tickets(boxes: Vec<(str, str)>) -> Vec<SourceRead> fails { Mistake } {
+    let sources = sources_of("sources:\n  github: {kind: github}\n  team: {kind: notion, connection: Team, every: 24h}\n  slow: {kind: notion, connection: Team, every: 24h, timeout: 1h}\n")?
+    let configs: Vec<(str, Config)> = []
+    for (name, tickets) in boxes {
+        let text = "repository: OWNER/$name\nsource: github\nbot: bot:abc\ntickets: $tickets\nstations: {harvest: }\n"
+        configs.push((name.clone(), Config.parse(text, SAMPLES, sources)?))
+    }
+    reads_of(.Notion, configs)
+}
+
+priv const ROWS: str = "{source: team, database: d1, mapping: {title: Name, status: Status}}"
 
 priv fn done_at(read: SourceRead, seconds: i64, points: i64) -> DoneRead {
     DoneRead { read: read.clone(), started_ns: seconds * SECOND, points, closed: .None }
@@ -19,15 +34,15 @@ priv fn done_at(read: SourceRead, seconds: i64, points: i64) -> DoneRead {
 /// The first box of the read that is due first, and in how many seconds.
 priv fn next_of(reads: Vec<SourceRead>, done: Vec<DoneRead>, at_seconds: i64) -> (str, i64) {
     let .Some(next) = next_read(reads, done, at_seconds * SECOND) else { return ("none", 0) }
-    (next.read.boxes[0].clone(), next.wait_ns / SECOND)
+    (next.read.boxes[0].name.clone(), next.wait_ns / SECOND)
 }
 
 test "boxes with the same source and repository share one read" {
-    let reads = reads_of([
+    let reads = reads_of(.Github, [
         ("one", through("often", "OWNER/my-app")?), ("two", through("daily", "OWNER/my-app")?), ("three", through("often", "owner/My-App")?),
         ("four", through("other-login", "OWNER/my-app")?), ("five", through("often", "OWNER/other")?),
     ])
-    assert ["${r.source.name}: ${std.text.join(r.boxes, " ")}" for r in reads] == ["often: one three", "daily: two", "other-login: four", "often: five"]
+    assert ["${r.source.name}: ${std.text.join(r.box_names(), " ")}" for r in reads] == ["often: one three", "daily: two", "other-login: four", "often: five"]
 }
 
 test "each is read at its own interval, and one that was never read before all others" {
@@ -42,7 +57,7 @@ test "each is read at its own interval, and one that was never read before all o
 
 test "a box that is added later or comes back does not wait for a long interval" {
     let before = read_every("one", 24 * 3600)
-    let both = SourceRead { boxes: ["one", "two"], ..before.clone() }
+    let both = SourceRead { boxes: [github_box("one"), github_box("two")], ..before.clone() }
     assert next_of([before.clone()], [done_at(before, 1000, 5)], 1060) == ("one", 24 * 3600 - 60)
     assert next_of([both.clone()], [done_at(before, 1000, 5)], 1060).1 <= 0
     let done: Vec<DoneRead> = [done_at(both, 1000, 5)]
@@ -58,6 +73,37 @@ test "a read with another pace or login starts at once, and the old one is forgo
     assert next_of([new.clone()], done, 1001).1 <= 0
     forget_gone(mut done, [new])
     assert done.is_empty()
+}
+
+test "boxes with the same source, database, and view share one read of Notion, whatever their mappings are" {
+    let reads = reads_of_tickets([
+        ("one", ROWS), ("two", "{source: team, database: d1, mapping: {title: Task, status: Stage}}"),
+        ("three", "{source: team, database: d1, view: v1, mapping: {title: Name, status: Status}}"),
+        ("four", "{source: slow, database: d1, mapping: {title: Name, status: Status}}"),
+        ("five", "{source: team, database: d2, mapping: {title: Name, status: Status}}"), ("six", "{source: github}"),
+    ])?
+    assert ["${r.source.name}: ${std.text.join(r.box_names(), " ")}" for r in reads] == ["team: one two", "team: three", "slow: four", "team: five"]
+}
+
+test "a box with another mapping gets its tickets at once, and no other database is read for it" {
+    let other = ("two", "{source: team, database: d2, mapping: {title: Name, status: Status}}")
+    let before = reads_of_tickets([("one", ROWS), other.clone()])?
+    let after = reads_of_tickets([("one", ROWS.replace("Status", "Stage")), other])?
+    let done: Vec<DoneRead> = [done_at(before[0], 1000, 0), done_at(before[1], 1000, 0)]
+    assert next_of(before, done, 1060) == ("one", 24 * 3600 - 60)
+    forget_gone(mut done, after)
+    assert done.len() == 2
+    assert next_of(after, done, 1060).0 == "one" && next_of(after, done, 1060).1 <= 0
+    assert next_of([after[1].clone()], done, 1060).1 == 24 * 3600 - 60
+}
+
+test "the pages of a database outlive a longer timeout, and not the last box that reads it" {
+    let of = DatabaseRows { database: "d1", view: .None }
+    let kept: Vec<KeptPages> = [KeptPages { of, pages: [] }]
+    forget_pages(mut kept, reads_of_tickets([("one", ROWS.replace("team", "slow"))])?)
+    assert kept.len() == 1
+    forget_pages(mut kept, reads_of_tickets([("one", ROWS.replace("d1", "d2"))])?)
+    assert kept.is_empty()
 }
 
 /// The points of an hour of reads that each take a second for 10 points: those of the first read of each, and those of all others.
