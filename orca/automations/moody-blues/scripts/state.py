@@ -23,11 +23,11 @@
                                                                    at, and the owner is told again of what is still wrong
     state.py [--home DIR] ack-missing-skills <item>
     state.py [--home DIR] reminder-due                             exit 0 when the owner was told of stop.json,
-                                                                   columns.json, or missing_skills.json a day ago or
-                                                                   more
+                                                                   columns.json, missing_skills.json, or
+                                                                   outlook_unreadable.json a day ago or more
     state.py [--home DIR] remind                                   then tells them again, on the same item
-    state.py [--home DIR] ack-outlook-unreadable                   the owner has been told about outlook_unreadable.json;
-                                                                   the PRs of pending.json are next
+    state.py [--home DIR] ack-outlook-unreadable <item>            the owner has been told about outlook_unreadable.json,
+                                                                   on that item; the PRs of pending.json are next
     state.py [--home DIR] blood-trial                              how often the Blood program decided as turns.decide,
                                                                    for each build of it, and where the cases are in
                                                                    which it did not
@@ -206,10 +206,10 @@ def ack_missing_skills(state, writer, item):
     return 0
 
 
-def ack_outlook_unreadable(state, writer):
+def ack_outlook_unreadable(state, writer, item):
     record, pending = state_files.read_json(state.outlook_unreadable), state_files.read_json(state.pending) or {}
     if record:
-        writer.write_outlook_unreadable(dict(record, reported=True))
+        writer.write_outlook_unreadable(dict(record, reported=True, told=reminders.told_on(item)))
     if pending.pop("outlook_unreadable", None):
         writer.write_pending(pending)
     print("acknowledged: outlook_unreadable.json" if record else "crazy-diamond's outlook.json can be read again")
@@ -491,11 +491,11 @@ def run_command(argv):
         with state_writer.locked(state) as writer:
             return ack_missing_skills(state, writer, args[0])
     if cmd in ("reminder-due", "remind") and not args:
-        told = reminders.Reminders(state, state_writer.locked, ("stop", "columns", "missing_skills"))
+        told = reminders.Reminders(state, state_writer.locked, ("stop", "columns", "missing_skills", "outlook_unreadable"))
         return told.send() if cmd == "remind" else 0 if told.due() else 1
-    if cmd == "ack-outlook-unreadable" and not args:
+    if cmd == "ack-outlook-unreadable" and len(args) == 1 and args[0].isdigit():
         with state_writer.locked(state) as writer:
-            return ack_outlook_unreadable(state, writer)
+            return ack_outlook_unreadable(state, writer, args[0])
     if cmd == "blood-trial" and not args:
         return tell_blood_trial(state)
     if cmd == "show" and not args:

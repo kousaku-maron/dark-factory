@@ -1,6 +1,7 @@
 """What test-stuck.sh checks with the built command about pull requests and issues, and the factory that it checks it in."""
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -113,9 +114,13 @@ class Factory:
         write(f"{self.box}/{name}.json", json.dumps(value))
 
     def serve_until(self, is_done):
+        """Returns when the server and its calls have ended, because a call goes on, and writes, after its server is killed."""
         log = f"{self.folder}/serve.log"
-        with open(log, "w") as said:
-            server = subprocess.Popen([BUILT, "serve"], env=self.env, stdout=said, stderr=said)
+        # The server and its calls inherit `held`. Once the last of them is gone, `ended` is at its end.
+        ended, held = os.pipe()
+        with open(ended, "rb") as ended, open(log, "w") as said:
+            server = subprocess.Popen([BUILT, "serve"], env=self.env, stdout=said, stderr=said, pass_fds=[held])
+            os.close(held)
             try:
                 until = time.monotonic() + 20
                 while not is_done():
@@ -124,6 +129,7 @@ class Factory:
             finally:
                 server.kill()
                 server.wait()
+                assert select.select([ended], [], [], 60)[0], "a call of the killed server still runs"
 
     def ask_stations(self):
         if os.path.exists(f"{self.box}/jobs.json"):
@@ -232,6 +238,17 @@ class Case(unittest.TestCase):
     def assert_withdrawn(self, f):
         self.assertEqual(f.world["writes"], [])
         self.assertIn(WITHDRAWN, f.item()["reason"])
+
+
+class Serving(Case):
+    def test_no_call_of_a_killed_server_is_left(self):
+        f = self.factory()
+        calls = f"{f.folder}/calls"
+        write(f"{f.folder}/bin/gh", f"#!/bin/sh\necho began >>'{calls}'\nsleep 1\necho ended >>'{calls}'\n")
+        f.serve_until(lambda: os.path.exists(calls))
+        with open(calls) as file:
+            said = file.read().split()
+        self.assertEqual(said.count("ended"), said.count("began"), said)
 
 
 class Asking(Case):

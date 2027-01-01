@@ -15,6 +15,11 @@ GH = """
 import os, sys
 if os.path.exists(os.environ["FAKES"] + "/logged-out"):
     sys.exit(4)
+if sys.argv[1:3] == ["auth", "token"]:
+    sys.exit("no oauth token found") if "--user=no-login" in sys.argv else print("token-of-my-login")
+    sys.exit()
+if "repos/OWNER/private" in sys.argv and os.environ.get("GH_TOKEN") != "token-of-my-login":
+    sys.exit("gh: Not Found (HTTP 404)")
 if "repos/OWNER/gone" in sys.argv:
     sys.exit("gh: Not Found (HTTP 404)")
 # What reads GitHub for the stations asks at any time, and no test here is about it. test-github-read.sh tests it.
@@ -164,6 +169,15 @@ class Doctor(unittest.TestCase):
         os.unlink(f"{self.folder}/logged-out")
         self.config("OWNER/gone")
         self.assertEqual(self.finds("repository_not_found")[0]["boxes"], ["my-app"])
+
+    def test_github_through_the_connection_of_the_box(self):
+        self.config("OWNER/private")
+        self.serve()
+        self.finds("repository_not_found")
+        self.sources("sources:\n  github:\n    kind: github\n    connection: my-login\n")
+        self.finds()
+        self.sources("sources:\n  github:\n    kind: github\n    connection: no-login\n")
+        self.assertEqual(self.finds("gh_not_logged_in")[0]["boxes"], ["my-app"])
 
     def test_wrong_settings(self):
         self.serve()

@@ -71,6 +71,7 @@ While something waits for you, the Automation writes to the same item again, 24 
 | The precheck stopped on a wrong setting or a failed connection | all five | it is fixed |
 | Wrong columns in Notion | moody-blues, crazy-diamond | they are fixed |
 | Missing skills | moody-blues | they are installed |
+| The state of crazy-diamond cannot be read | moody-blues | it can be read, or `crazy_diamond_outlook` is removed |
 | A question about a PR that reached a round limit, or whose workers were lost | crazy-diamond | you answer, the counts are reset or another worker starts on it, or the PR is closed |
 | A question about tasks that stopped at a limit, or whose workers were lost | aerosmith | you answer, or the task is open again |
 
@@ -132,26 +133,38 @@ moody-blues and crazy-diamond write a report about each pull request they work o
 To set up `notion`:
 
 1. Connect Notion in Codex. The bot writes through that connector, without running a model.
-2. Make a Notion database with the columns below. Their names are Japanese: copy each one, and the options of the two selects, from [`report_page_text.py`](./lib/report_page_text.py). Both bots can use the same database. Share it only with the people who may read the reports.
+2. Choose a page in Notion that only the people who may read the reports can see. Everybody who can see the page can read them.
+3. Let a program make the database on that page and write the config. [`/dark-factory:setup`](../plugins/README.md#set-up-dark-factory) asks you for the page and runs it. To run it yourself, name the config of each bot that is to write there, and the name of Codex's Notion connector:
 
-   | Column | Type | Holds |
-   |---|---|---|
-   | `TITLE` | Title | The number and title of the pull request |
-   | `REPOSITORY` | Text | `OWNER/REPO` |
-   | `PR_URL` | URL | The URL of the pull request |
-   | `COMMIT` | Text | The commit the report is about |
-   | `KIND` | Select | `VERIFICATION` (moody-blues) or `TRIAGE` (crazy-diamond) |
-   | `RESULT` | Select | `PASSED` or `FAILED` (moody-blues); `WAITS_FOR_OWNER`, `UNDECIDED`, or `DECIDED` (crazy-diamond) |
-   | `BLOCKING` | Number | How many findings block the merge |
-
-3. Set this in the config. `data_source` is the URL that Notion gives for the data source of that database, or its UUID.
-
-   ```yaml
-   report_to: notion
-   notion:
-     link_name: "Example"   # the name of Codex's Notion connector
-     data_source: "collection://00000000-0000-0000-0000-000000000000"
+   ```bash
+   python3 orca/lib/setup_report_database.py make --home ~/.orca/bots/<bot> --link "Example" --page <URL of the page> \
+     ~/.orca/bots/<bot>/config/automations/moody-blues.yaml ~/.orca/bots/<bot>/config/automations/crazy-diamond.yaml
    ```
+
+   It makes one database for all of them, and none when a config names one already. When it cannot tell whether Notion made the database, it makes no second one, and says what to look for in Notion. When it stops before the config is written, run it again: it goes on with the database it made.
+
+To use a database that you have, run `use` with `--database <URL of the database>` in place of `make` and `--page`. It changes nothing in the database. It writes the config when the columns are right, and lists the differences when they are not.
+
+The database has these columns. Their names are Japanese, and [`report_page_text.py`](./lib/report_page_text.py) has each one and the options of the two selects:
+
+| Column | Type | Holds |
+|---|---|---|
+| `TITLE` | Title | The number and title of the pull request |
+| `REPOSITORY` | Text | `OWNER/REPO` |
+| `PR_URL` | URL | The URL of the pull request |
+| `COMMIT` | Text | The commit the report is about |
+| `KIND` | Select | `VERIFICATION` (moody-blues) or `TRIAGE` (crazy-diamond) |
+| `RESULT` | Select | `PASSED` or `FAILED` (moody-blues); `WAITS_FOR_OWNER`, `UNDECIDED`, or `DECIDED` (crazy-diamond) |
+| `BLOCKING` | Number | How many findings block the merge |
+
+The config then has this. `data_source` is the URL that Notion gives for the data source of that database, or its UUID.
+
+```yaml
+report_to: notion
+notion:
+  link_name: "Example"   # the name of Codex's Notion connector
+  data_source: "collection://00000000-0000-0000-0000-000000000000"
+```
 
 - **A page is overwritten when its report changes**, so do not write on it. The report is made by a program from the JSON in the bot's home, which stays the source.
 - **Writing a page holds nothing up.** The precheck starts a process of its own for it and does not wait. That process ends after 120 seconds, and the next run writes what is left. Until the page is there, the commit status opens the pull request.

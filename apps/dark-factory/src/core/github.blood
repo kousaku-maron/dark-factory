@@ -4,11 +4,8 @@
 namespace dark_factory
 
 const CLOSED_WITHIN: i64 = 14 * 24 * 3600
-const READ_EVERY: i64 = 60
 /// How often all closed ones are read again. In between, only those that changed are.
 const CLOSED_EVERY: i64 = 3600
-/// GitHub gives a login 5,000 points an hour. The other half is for the stations and for what the bots do.
-const MOST_POINTS_PER_HOUR: i64 = 2500
 /// Two changes can become visible in another order than they happened in.
 const OVERLAP: i64 = 120
 
@@ -16,7 +13,7 @@ const OVERLAP: i64 = 120
 pub struct GithubFile {
     pub repository: str
     pub read_at: str
-    /// The login of `gh`.
+    /// The login that read it.
     pub viewer: str
     pub default_branch: str
     pub visibility: str
@@ -66,6 +63,7 @@ pub struct GithubPull {
     pub assignees: Vec<Account>
     pub labels: Vec<str>
     pub files: Vec<str>
+    /// How many GitHub says there are, and 0 when it does not give the list. The pull request is not complete then.
     pub files_total: i64
     pub closes: Vec<Reference>
     /// The texts of the comments that the viewer wrote and did not send yet.
@@ -276,14 +274,30 @@ pub fn github_time(seconds: i64) -> str {
     std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: seconds * 1_000_000_000 }, 0), "%FT%TZ")
 }
 
-/// How long after the start of the last read of all boxes the next one starts, when that one took so many points.
-pub fn read_again_after(points: i64) -> i64 { std.num.max(READ_EVERY, (points * 3600 + MOST_POINTS_PER_HOUR - 1) / MOST_POINTS_PER_HOUR) }
+/// Why a read of GitHub failed, and what the owner can do about it.
+pub struct NotRead {
+    pub why: str
+    pub fix: str
+}
+
+pub fn NotRead.because(why: str) -> NotRead {
+    NotRead { why: why.clone(), fix: "check the network, and see what this says: gh auth status. The server reads again by itself" }
+}
+
+pub fn NotRead.too_slow(source: Source) -> NotRead {
+    let waited = source.pace.timeout_seconds
+    NotRead {
+        why: "it took longer than the `timeout` of ${source.name}, which is ${time_text(waited)}"
+        fix: "write a longer timeout below ${source.name} in ~/.dark-factory/config.yaml, as in `${longer_than(waited)}`"
+    }
+}
 
 /// That the last read of a box failed. The file with what was read before stays.
 @derive(std.Json)
 pub struct FailedRead {
     pub at_seconds: i64
     pub why: str
+    pub fix: str
     /// When the file was read that is still there.
     pub last_read_at: Option<str>
 }
@@ -298,6 +312,6 @@ pub fn FailedRead.problem(f: FailedRead, box_name: str, now: Now) -> Problem {
     if f.last_read_at is .Some(text) && (try std.time.parse_rfc3339(text)) is .Ok(at) { before = "what was read ${ago(now, seconds_of(at))} stays" }
     Problem {
         what: "$box_name: the pull requests and issues on GitHub could not be read ${ago(now, f.at_seconds)}, and $before: ${f.why}."
-        fix: "check the network, and see what this says: gh auth status. The server reads again by itself"
+        fix: f.fix.clone()
     }
 }

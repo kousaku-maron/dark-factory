@@ -11,6 +11,8 @@ KIND = "種類"  # select
 RESULT = "結果"  # select
 BLOCKING = "マージを止める指摘"  # number
 
+DATABASE_TITLE = "PR のレポート"  # of a database that the setup makes
+
 # KIND
 VERIFICATION = "検証"
 TRIAGE = "判断"

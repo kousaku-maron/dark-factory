@@ -37,7 +37,7 @@
 | [`crazy-diamond`](./orca/automations/crazy-diamond/README.ja.md) | コンフリクト、CI の失敗、コメントを直して push する | PR と、その上に積んだ自分の PR のブランチ、返信の下書き、リアクション。設定するとコメント、レポート、コミットステータス |
 | [`harvest`](./orca/automations/harvest/README.ja.md) | チケット・PR・issue を紐付けて、チケットの状態を管理する。状態の食い違いは、設定した原因のものだけ自動で直し、ほかは人に聞く | 許したときだけ、チケットのステータスとリンク |
 
-**作業ラインをまとめて回すとき**: [`dark-factory`](./apps/dark-factory/README.ja.md) は、上の4つの Automation の仕事を、リポジトリごとの箱でまとめて渡すコマンドとサーバーです。次に始める仕事を選んで、担当のボットに渡します。Automation ではないので、ボットには入れません。新しい箱は止まった状態で始まり、その間は4つの Automation がこれまでどおり動きます。箱を動かす前に、同じ仕事が二重に始まらないよう、[4つの Automation を無効にします](./apps/dark-factory/README.ja.md#箱を切り替える)。
+**作業ラインをまとめて回すとき**: [`dark-factory`](./apps/dark-factory/README.ja.md) は、上の4つの Automation の仕事を、リポジトリごとの箱でまとめて渡すコマンドとサーバーです。次に始める仕事を選んで、担当のボットに渡します。Automation ではないので、ボットには入れません。新しい箱は止まった状態で始まり、その間は4つの Automation がこれまでどおり動きます。箱を動かす前に、同じ仕事が二重に始まらないよう、[4つの Automation を無効にします](./apps/dark-factory/README.ja.md#箱を切り替える)。ボットのチャットで [`/dark-factory:setup`](./plugins/README.ja.md#dark-factory-を使い始める) と打つと、ここまでを聞かれたことに答えながら進められます。
 
 **のぞき窓と操作盤**: 人が PR を調べ、設定を変える道具です。
 

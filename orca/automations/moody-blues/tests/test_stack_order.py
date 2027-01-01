@@ -4,6 +4,7 @@ that died. Runs the real scripts against tests/fake_gh.py and tests/fake_orca.py
 import datetime
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -11,6 +12,9 @@ import unittest
 import test_moody_blues
 from test_moody_blues import HERE, OTHER_REPO, REPO, artifact_store, check_run, make_artifact, make_finding, pr_node
 from verification_artifacts import finding_fingerprint
+
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "lib", "tests"))
+import fake_items  # noqa: E402
 
 LIVE = {"state": "ready", "stage": "running", "liveness": "live"}
 SETTLED = {"state": "succeeded", "stage": "settled", "liveness": "exited"}
@@ -126,7 +130,7 @@ class TurnCase(unittest.TestCase):
             record = json.loads(r.stdout)
             if "outlook_unreadable" in record:
                 self.told.append(record["outlook_unreadable"])
-                self.assertEqual(self.run_script("state.py", "ack-outlook-unreadable").returncode, 0)
+                self.assertEqual(self.run_script("state.py", "ack-outlook-unreadable", "7").returncode, 0)
                 continue
             self.started(record["key"], record["run"], f"ctx_{record['run']}")
             started.append(record)
@@ -472,6 +476,45 @@ class UnreadableCrazyDiamond(TurnCase):
         self.assertEqual((self.tick(), len(self.told)), ([], 1))
         self.assertEqual((self.record()["since"], self.record()["reported"]), (since, True))
         self.assertIn("not JSON", self.record()["why"])
+
+    def told_on_item_7(self):
+        """The owner has just heard that outlook.json is missing. Returns the items of the fake Orca."""
+        self.write_outlook(None)
+        self.tick(*stack(1, 2))
+        self.blackout_since(minutes=31)
+        self.tick()
+        self.assertEqual(len(self.told), 1)
+        items = fake_items.Items(self.orca_file)
+        items.asks(7, "crazy-diamond は動いていますか？")
+        return items
+
+    def a_day_passes(self):
+        fake_items.a_day_passes(os.path.join(self.home, "state", "moody-blues"))
+
+    def test_the_owner_hears_of_it_again_each_day_until_it_can_be_read(self):
+        items = self.told_on_item_7()
+        for day, (text, why) in enumerate(((None, "it is missing"), ("not JSON", "not JSON")), 1):
+            self.write_outlook(text)
+            self.assertEqual(self.run_script("automation-precheck.sh").returncode, 1)
+            self.a_day_passes()
+            self.assertEqual(self.run_script("automation-precheck.sh").returncode, 0)
+            self.assertFalse(os.path.exists(os.path.join(self.home, "state", "moody-blues", "pending.json")))
+            self.assertEqual(self.run_script("state.py", "remind").returncode, 0)
+            self.assertEqual(len(items.reminders(7)), day)
+            self.assertIn(os.path.join(self.home, OUTLOOK), items.reminders(7)[-1])
+            self.assertIn(why, items.reminders(7)[-1])
+        self.a_day_passes()
+        self.crazy({1: "a worker runs on it"})
+        self.assertEqual(self.run_script("automation-precheck.sh").returncode, 1)
+        self.assertEqual(self.run_script("state.py", "remind").returncode, 0)
+        self.assertEqual((len(items.reminders(7)), len(self.told)), (2, 1))
+
+    def test_the_owner_is_told_on_a_new_item_when_the_old_one_is_gone(self):
+        items = self.told_on_item_7()
+        self.a_day_passes()
+        items.remove(7)
+        self.assertIn("its item is gone", self.run_script("state.py", "remind").stdout)
+        self.assertEqual((self.tick(), len(self.told)), ([], 2))
 
     def test_an_agent_that_never_acks_leaves_it_for_the_next_one(self):
         self.write_outlook(None)
