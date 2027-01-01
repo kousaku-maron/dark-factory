@@ -8,6 +8,8 @@ pub struct Planned {
     pub bot: str
     pub job: Job
     pub verdict: Verdict
+    /// As Traits has it, so the job goes into work.json and not to a `take`.
+    pub per_box: bool = false
 }
 
 priv fn Planned.starts(p: Planned) -> bool { p.verdict is .Start(_) }
@@ -44,7 +46,14 @@ pub fn plan(boxes: Vec<BoxView>, handed: Vec<Handed>, bot: Option<str>, now_seco
             Verdict.Start(order_text(job, now_seconds))
         }
         if verdict is .Start(_) { pass.start(read, job) }
-        pass.planned.push(Planned { box_name: boxes[c.box].name.clone(), station: read.station.clone(), bot: read.bot.clone(), job: job.clone(), verdict })
+        pass.planned.push(Planned {
+            box_name: boxes[c.box].name.clone()
+            station: read.station.clone()
+            bot: read.bot.clone()
+            job: job.clone()
+            verdict
+            per_box: boxes[c.box].assignments[c.station].per_box
+        })
     }
     pass.planned
 }

@@ -48,6 +48,7 @@ pub fn with_records(boxes: Vec<BoxView>, records: Vec<BoxRecord>, now_seconds: i
         for box in mut changed {
             if box.name != record.box_name { continue }
             box.record_unreadable = record.work.is_err()
+            if record.work is .Ok(work) { box.runs = work.runs.clone() }
             for i in 0..box.stations.len() {
                 if !box.assignments[i].per_box { continue }
                 match record.work {

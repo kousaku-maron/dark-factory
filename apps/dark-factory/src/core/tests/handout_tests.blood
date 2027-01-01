@@ -1,0 +1,52 @@
+namespace dark_factory
+
+priv fn at_work_on_41(chat: Option<str>, dispatch: Option<str>) -> Work fails { BadValue, NotCurrent } {
+    let w = Work {}
+    hand_out(mut w, 41, ["ci"], "r1", AT_NOON)?
+    let _ = w.report(Report { id: ID_41, run: "r1", said: .Started(dispatch.clone()) }, chat, [], AT_NOON)?
+    w
+}
+
+priv fn more_in(w: Work, now_seconds: i64, paused: bool, bot: str, chat: Option<str>) -> Vec<str> {
+    let box = box_of("my-app", [read_of(CRAZY_DIAMOND, [offered(41, ["ci", "comment"])])])
+    box.assignments[0].per_box = true
+    box.paused = paused
+    let boxes = with_records([box], [record_of("my-app", w)], now_seconds)
+    [std.text.join([i.id.clone() for i in m.inputs], ",") for m in more_of(boxes, bot, chat, now_seconds)]
+}
+
+test "the new inputs of a job at work go to the one that can pass them on" {
+    let with_worker = at_work_on_41(.Some("chat-1"), .Some("ctx_1"))?
+    assert more_in(with_worker, AT_NOON, false, "bot:abc", .None) == ["comment"]
+    assert more_in(with_worker, AT_NOON, false, "bot:abc", .Some("chat-2")) == ["comment"]
+    assert more_in(with_worker, AT_NOON, false, "bot:other", .None) == []
+    assert more_in(with_worker, AT_NOON, true, "bot:abc", .None) == []
+    assert more_in(with_worker, AT_NOON + 3600, false, "bot:abc", .None) == []
+
+    let without = at_work_on_41(.Some("chat-1"), .None)?
+    assert more_in(without, AT_NOON, false, "bot:abc", .Some("chat-1")) == ["comment"]
+    assert more_in(without, AT_NOON, false, "bot:abc", .Some("chat-2")) == []
+    assert more_in(without, AT_NOON, false, "bot:abc", .None) == []
+    assert more_in(at_work_on_41(.None, .None)?, AT_NOON, false, "bot:abc", .None) == ["comment"]
+}
+
+test "a job that has not started or is over gets no new inputs" {
+    let handed = Work {}
+    hand_out(mut handed, 41, ["ci"], "r1", AT_NOON)?
+    assert more_in(handed, AT_NOON, false, "bot:abc", .None) == []
+    for end in [Said.Done(["ci"]), .Failed("x"), .Asking { item: 88, inputs: ["ci"] }] {
+        let w = at_work_on_41(.None, .Some("ctx_1"))?
+        reports(mut w, ID_41, "r1", end, AT_NOON)?
+        assert more_in(w, AT_NOON, false, "bot:abc", .None) == []
+    }
+}
+
+test "a job at work does not get what the owner wants left alone" {
+    let w = at_work_on_41(.None, .Some("ctx_1"))?
+    reports(mut w, ID_41, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON)?
+    assert w.learn(News { items: [ItemNews { item: 88, is_open: false, closed_by_owner: true, said: [] }] }, AT_NOON)
+    hand_out(mut w, 41, ["comment"], "r2", AT_NOON)?
+    assert more_in(w, AT_NOON, false, "bot:abc", .None) == []
+    reports(mut w, ID_41, "r2", .Started(.Some("ctx_2")), AT_NOON)?
+    assert more_in(w, AT_NOON, false, "bot:abc", .None) == []
+}

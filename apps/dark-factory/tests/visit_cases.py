@@ -131,11 +131,6 @@ class Visits(StationBox):
             self.assertRegex(row, rf"^{place} (crazy-diamond fix|moody-blues verify) PR #{number} next ")
         self.assertEqual([i["id"] for i in self.station()["jobs"][0]["inputs"]], ["ci:sha41:test"])
 
-        # Its jobs are only shown, and the others go out as before.
-        self.assertIn("in this order: /moody-blues\n", self.run_it("job", "next", "--bot", "bot:abc"))
-        self.assertEqual([h["id"] for h in json.loads((self.box.parent.parent / "handed.json").read_text())], ["verify-43"])
-        self.assertFalse(self.work.exists())
-
     def test_a_result_is_given_to_one_scan_and_goes(self):
         question = {"id": f"{JOB}41", "run": "r0", "bot": "bot:abc", "item": 88, "subject": {"pr": 41}, "inputs": ["ci:sha41:test"],
                     "is_open": True, "said": []}

@@ -257,6 +257,12 @@ pub fn Work.about(w: Work, id: str) -> Work {
     Work { runs: [r.clone() for r in w.runs if r.id == id], questions: [q.clone() for q in w.questions if q.id == id] }
 }
 
+/// The run that this report would bring back after it was taken for lost.
+pub fn Work.brought_back(w: Work, r: Report, now_seconds: i64) -> Option<JobRun> {
+    if !(r.said is .Started(_) | .Working(_)) { return .None }
+    w.runs.find { run => run.run == r.run && run.state_at(now_seconds) is .Lost { .. } }
+}
+
 pub fn Work.is_empty(w: Work) -> bool { w.runs.is_empty() && w.questions.is_empty() }
 
 fn Work.last_of(w: Work, id: str) -> Option<JobRun> {
@@ -270,6 +276,10 @@ fn JobRun.state_at(r: JobRun, now_seconds: i64) -> RunState {
         return .Lost { at_seconds: until, why: "${r.bot} did not start it in ${duration(START_WITHIN)}" }
     }
     r.state.clone()
+}
+
+fn JobRun.worker_memory_still_looks_free(r: JobRun, now_seconds: i64) -> bool {
+    if r.started_at_seconds is .Some(at) { now_seconds - at < MEMORY_SHOWS_AFTER } else { true }
 }
 
 /// Whether this run is at work and both change the same pull request.
