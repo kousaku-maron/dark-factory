@@ -18,7 +18,8 @@ pub fn SourceKind.text(k: SourceKind) -> str { match k { .Github => "github", .N
 
 priv fn SourceKind.usual_pace(k: SourceKind) -> Pace {
     match k {
-        .Github => Pace { every_seconds: USUAL_EVERY_SECONDS, timeout_seconds: 60 },
+        // The first read of a repository with 440 pull requests and issues took 43 seconds.
+        .Github => Pace { every_seconds: USUAL_EVERY_SECONDS, timeout_seconds: 3 * 60 },
         .Notion => Pace { every_seconds: 30 * 60, timeout_seconds: 5 * 60 },
     }
 }

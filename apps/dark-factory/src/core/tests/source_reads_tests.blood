@@ -1,0 +1,102 @@
+namespace dark_factory
+
+priv const SECOND: i64 = 1_000_000_000
+
+priv fn through(source: str, repository: str) -> Config fails { Mistake } {
+    let text = "sources:\n  often: {kind: github, every: 1s}\n  daily: {kind: github, every: 24h}\n  other-login: {kind: github, connection: my-login, every: 1s}\n"
+    let sources = Sources { path: "/f/config.yaml", registered: sources_of(text)? }
+    Config.parse("repository: $repository\nsource: $source\nbot: bot:abc\nstations: {harvest: }\n", SAMPLES, sources)?
+}
+
+priv fn read_every(name: str, every_seconds: i64) -> SourceRead {
+    let source = Source { name: name.clone(), kind: .Github, connection: .None, pace: Pace { every_seconds, timeout_seconds: 60 } }
+    SourceRead { source, repository: Repository { owner: "OWNER", name: name.clone() }, boxes: [name.clone()] }
+}
+
+priv fn done_at(read: SourceRead, seconds: i64, points: i64) -> DoneRead {
+    DoneRead { read: read.clone(), started_ns: seconds * SECOND, points, closed: .None }
+}
+
+/// The first box of the read that is due first, and in how many seconds.
+priv fn next_of(reads: Vec<SourceRead>, done: Vec<DoneRead>, at_seconds: i64) -> (str, i64) {
+    let .Some(next) = next_read(reads, done, at_seconds * SECOND) else { return ("none", 0) }
+    (next.read.boxes[0].clone(), next.wait_ns / SECOND)
+}
+
+test "boxes with the same source and repository share one read" {
+    let reads = reads_of([
+        ("one", through("often", "OWNER/my-app")?), ("two", through("daily", "OWNER/my-app")?), ("three", through("often", "owner/My-App")?),
+        ("four", through("other-login", "OWNER/my-app")?), ("five", through("often", "OWNER/other")?),
+    ])
+    assert ["${r.source.name}: ${std.text.join(r.boxes, " ")}" for r in reads] == ["often: one three", "daily: two", "other-login: four", "often: five"]
+}
+
+test "each is read at its own interval, and one that was never read before all others" {
+    let (often, seldom, new) = (read_every("often", 60), read_every("seldom", 900), read_every("new", 900))
+    let done: Vec<DoneRead> = [done_at(often, 1000, 5), done_at(seldom, 1010, 5)]
+    assert next_of([often.clone(), seldom.clone()], done, 1020) == ("often", 40)
+    assert next_of([often.clone(), seldom.clone()], [done_at(often, 1900, 5), done_at(seldom, 1010, 5)], 1920) == ("seldom", -10)
+    let (name, wait) = next_of([often, seldom, new], done, 5000)
+    assert name == "new" && wait <= 0
+    assert next_of([], done, 5000) == ("none", 0)
+}
+
+test "a box that is added later or comes back does not wait for a long interval" {
+    let before = read_every("one", 24 * 3600)
+    let both = SourceRead { boxes: ["one", "two"], ..before.clone() }
+    assert next_of([before.clone()], [done_at(before, 1000, 5)], 1060) == ("one", 24 * 3600 - 60)
+    assert next_of([both.clone()], [done_at(before, 1000, 5)], 1060).1 <= 0
+    let done: Vec<DoneRead> = [done_at(both, 1000, 5)]
+    assert next_of([both.clone()], done, 1060).1 > 0
+    forget_gone(mut done, [before])
+    assert next_of([both], done, 1060).1 <= 0
+}
+
+test "a read with another pace or login starts at once, and the old one is forgotten" {
+    let old = read_every("one", 24 * 3600)
+    let new = read_every("one", 3600)
+    let done: Vec<DoneRead> = [done_at(old, 1000, 5)]
+    assert next_of([new.clone()], done, 1001).1 <= 0
+    forget_gone(mut done, [new])
+    assert done.is_empty()
+}
+
+/// The points of an hour of reads that each take a second for 10 points: those of the first read of each, and those of all others.
+priv fn points_in_an_hour(reads: Vec<(SourceRead, i64)>) -> (i64, i64) {
+    let all = [read.clone() for (read, _) in reads]
+    let done: Vec<DoneRead> = []
+    let (first, others) = (0i64, 0i64)
+    let now_ns = SECOND
+    let end_ns = now_ns + 3600 * SECOND
+    while next_read(all, done, now_ns) is .Some(next) {
+        if next.wait_ns > 0 { now_ns += next.wait_ns }
+        if now_ns >= end_ns { break }
+        let points = 0i64
+        for (read, costs) in reads { if read.is_same(next.read) { points = costs } }
+        if [d.points for d in done if d.read.is_same(next.read)].is_empty() { first += points } else { others += points }
+        done.retain { d => !d.read.is_same(next.read) }
+        done.push(DoneRead { started_ns: now_ns, ..done_at(next.read, 0, points) })
+        now_ns += points * SECOND / 10
+    }
+    (first, others)
+}
+
+test "the reads of an hour take at most half of its points, besides the first of each, which all start at once" {
+    let cases: Vec<Vec<(SourceRead, i64)>> = [
+        [(read_every("a", 1), 5)],
+        [(read_every("a", 1), 1), (read_every("b", 1), 300)],
+        [(read_every("a", 1), 40), (read_every("b", 60), 40), (read_every("c", 900), 400), (read_every("d", 24 * 3600), 2000)],
+        [(read_every("a", 60), 2400), (read_every("b", 60), 1)],
+    ]
+    for reads in cases {
+        let (first, others) = points_in_an_hour(reads)
+        std.test.assert_msg(others <= 2500, "$others points")
+        let once = 0i64
+        for (_, costs) in reads { once += costs }
+        assert first == once
+    }
+    // A short interval uses nearly all of them, and a cheap read is not slowed down.
+    let (_, used) = points_in_an_hour([(read_every("a", 1), 5)])
+    std.test.assert_msg(used > 2200, "$used points")
+    assert points_in_an_hour([(read_every("a", 60), 5)]) == (5, 59 * 5)
+}
