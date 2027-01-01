@@ -6,7 +6,8 @@ from stuck_cases import LEAVE, RERUN, WITHDRAWN
 
 REPORT = "issue を立てる"
 CHECK = 900
-LINK = "https://github.com/OWNER/my-app/actions/runs/"
+REPOSITORY = "OWNER/my-app"
+LINK = f"https://github.com/{REPOSITORY}/actions/runs/"
 RERAN = "POST repos/OWNER/my-app/actions/runs/{}/rerun"
 OPENED = "POST repos/OWNER/my-app/issues title=CI が落ちたまま: check.yml (main) assignees[]=owner"
 NO_RUNNER = {"name": "test (macos)", "conclusion": "cancelled", "runner_id": 0}
