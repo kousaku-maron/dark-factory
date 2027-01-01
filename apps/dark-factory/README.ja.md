@@ -310,7 +310,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 | 「issue を立てる」 | リポジトリで issue が使えるとき | `gh` のユーザーの名前で、そのユーザーを担当にして立てる。失敗したジョブと実行へのリンクを書く。`@me` の [issue を拾う](../../orca/automations/aerosmith/README.ja.md#github-の-issue-を拾う) aerosmith がいれば、直し始める |
 | 「このまま置く」 | いつでも | 何もしない |
 
-**落ちていると見なすのは、デフォルトブランチで終わった一番新しい実行が失敗しているワークフローです。** PR や別のブランチの実行、スキップやキャンセルされた実行は数えません。成功しなかったジョブがどれも runner をもらえなかっただけの実行は、落ちたと見なしません。もっと新しい実行が終わっていない間は、聞かず、答えも待たせます。1時間は、その間も数えます。
+**落ちていると見なすのは、デフォルトブランチでジョブが失敗し、その後のどの実行でもそのジョブが成功していないワークフローです。** PR や別のブランチの実行、スキップやキャンセルされた実行は数えません。全体が成功した実行があれば、それより前の失敗は終わりです。runner をもらえなかったジョブは、落ちたと見なしません。前の失敗が直ったことも示さないので、そのときは1つ前の実行を見ます。見るのは失敗した実行の新しい方から30件までで、runner がなかっただけの実行が30件続くと、その前の失敗は聞きません。失敗より後の実行が終わっていない間は、聞かず、答えも待たせます。1時間は、その間も数えます。
 
 落ち始めた後に変わった次の issue が開いていれば、知らせがあると見なして聞きません。
 
@@ -344,6 +344,8 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 | `~/.dark-factory/factories/<名前>/jobs.json` | サーバー。持ち場が答えるか、答えずに終わるたびに、その内容を書く。`job next` は、遅い持ち場を Bot に伝えたことを書く |
 | `~/.dark-factory/factories/<名前>/stuck.json` | サーバー。[どの持ち場も進めていない物](#どの持ち場も進めていない物)と、その長さ、あなたが答えたアイテム |
 | `~/.dark-factory/factories/<名前>/main_ci.json` | サーバー。[落ちたままの CI](#デフォルトブランチで落ちたままの-ci) について、同じ内容 |
+| `~/.dark-factory/factories/<名前>/outside/github.json` | サーバーが、およそ1分ごと。リポジトリの開いている PR と issue の全部と、14日以内に閉じた物。まだどの持ち場も使っていません |
+| `~/.dark-factory/factories/<名前>/outside/github_failed.json` | サーバーが、それを読めなかったとき。その理由。`github.json` は前のまま残り、`status` に理由が出ます。次に読めたら消えます |
 | `~/.dark-factory/factories/<名前>/questions.json` | `job next`。この2つのことで何をどのアイテムで聞いたか |
 | `~/.dark-factory/factories/<名前>/resumed` | `resume`。`pause` が消す。これがない箱は止まっている |
 | `~/.dark-factory/factories/<名前>/log.jsonl` | `job next` とサーバー。渡した仕事と理由 |
@@ -378,11 +380,12 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 ./apps/dark-factory/tests/test-server.sh         # serve、serve --supervise、update
 ./apps/dark-factory/tests/test-dark-factory.sh   # 箱、持ち場、仕事
 ./apps/dark-factory/tests/test-stuck.sh          # 止まった物と落ちたままの CI を見つけ、聞き、答えのとおりに動かす
+./apps/dark-factory/tests/test-github-read.sh    # サーバーが持ち場のために GitHub から読む物。2分かかる
 ```
 
 `setup.sh` は、開発中に手元で試すためだけの物です。`install.sh` と同じ場所にコマンドを置き、版は `0.0.1-dev+1a2b3c4` のようにコミットを示します。`dark-factory update` で、公開されている最新版に戻ります。
 
-テストは一時的なホームと、`gh`、`orca`、持ち場の代役を使います。`test-stuck.sh` には `jq` も要ります。どの PR でも流れるテストのように Blood がない所では、できる分だけ確かめ、`SKIPPED` と出して通ります。PR がこのフォルダを変えるときは、[`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) が Blood を入れて同じテストを流します。
+テストは一時的なホームと、`gh`、`orca`、持ち場の代役を使います。`test-stuck.sh` と `test-github-read.sh` には `jq` も要ります。どの PR でも流れるテストのように Blood がない所では、できる分だけ確かめ、`SKIPPED` と出して通ります。PR がこのフォルダを変えるときは、[`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) が Blood を入れて同じテストを流します。
 
 `DARK_FACTORY_HOME` で、`~/.dark-factory` の代わりのフォルダを指定できます。本物のサーバーが動いている PC で変更を試すときに使います。このとき `install.sh` は `~/.local/bin` にリンクを作りません。`DARK_FACTORY_RELEASES` で、`install.sh` と `update` が GitHub Releases の代わりに見る場所を指定できます。`file:///tmp/releases` のように書き、中は同じ `latest/download/` と `download/v<版>/` にします。
 
@@ -391,3 +394,30 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 版を書く場所は、ファイル [`VERSION`](./VERSION) だけです。当面は、リリースのたびに最後の数字だけを1つ上げます。
 
 `main` にある物をリリースするときは、`VERSION` の番号を上げる PR をマージします。workflow が [`build.sh`](./build.sh) で Linux 用と macOS 用を組み立て、`v0.0.2` のようなタグと Release を作り、前の版から入った PR の一覧を載せます。ほかの変更ではリリースしません。番号を下げる PR は CI で落ちます。もうリリースした番号は上書きせず、workflow が失敗します。
+
+### workflow が 403 か 404 で失敗したときのリリース
+
+マージしてから workflow が終わるまで、10分ほどかかります。その間に別の PR が `main` の `.github/workflows/` を変えると、`Publish dark-factory` の job が 403 か 404 で失敗することがあります。workflow のファイルが `main` と違うコミットをリリースするには、workflow を変える権限を持つトークンが要り、workflow のトークンにはこの権限を付けられません。GitHub の REST API の文書の「Create a release」に書いてあります。違いが残る間は、job をやり直しても失敗します。
+
+`VERSION` は上げません。失敗した実行が組み立ててテストしたファイルを、自分の `gh` のログインでリリースします。GitHub がこのファイルを残すのは 90 日間です。
+
+1. 失敗した実行で、`Build dark-factory (...)` の2つの job が両方とも通っていることを確かめます。実行の番号は、アドレス `.../actions/runs/<番号>` から取ります。
+2. 自分の `gh` に、workflow を変える権限を付けます。
+
+   ```bash
+   gh auth refresh -h github.com -s workflow
+   ```
+
+3. このリポジトリのクローンで、1行目に番号を入れて実行します。失敗した実行が組み立てたコミットからリリースします。
+
+   ```bash
+   run=<番号>
+   repo=kousaku-maron/dark-factory
+   work="$(mktemp -d)"
+   git fetch --tags origin main
+   git worktree add --detach "$work/source" "$(gh run view "$run" --repo "$repo" --json headSha --jq .headSha)"
+   gh run download "$run" --repo "$repo" --name dark-factory-ubuntu-24.04 --dir "$work/release"
+   gh run download "$run" --repo "$repo" --name dark-factory-macos-15 --dir "$work/release"
+   GH_REPO="$repo" RUNNER_TEMP="$work" "$work/source/.github/scripts/release-dark-factory.sh" publish "$work/release"
+   git worktree remove "$work/source"
+   ```

@@ -4,12 +4,16 @@ Runs the real scripts against tests/fake_gh.py and tests/fake_orca.py, as test_s
 """
 import json
 import os
+import sys
 import unittest
 
 import test_stack_order
 from test_moody_blues import OTHER_REPO, REPO, make_finding, pr_node
 from test_stack_order import CI_FAILED, CI_RUNS, SETTLED, TurnCase, ago, key, sha, stack
 from verification_artifacts import finding_fingerprint
+
+sys.path.insert(0, os.path.join(test_stack_order.HERE, "..", "..", "..", "lib", "tests"))
+import fake_items  # noqa: E402
 
 
 def verify(number):
@@ -180,9 +184,10 @@ class Stops(JobCase):
         self.take(tell("stop"))
         self.assertFalse(self.pending())
         self.assertEqual(self.states(), {tell("stop"): "running"})
-        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_json("stop.json")["since"]).returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_json("stop.json")["since"], "7").returncode, 0)
         self.assertEqual(self.states(), {tell("stop"): "asking"})
         self.assertIn("HTTP 502", self.take(tell("stop"), code=3))
+        self.assert_comes_back_each_day("stop", "HTTP 502")
 
     def test_a_worker_still_runs_while_moody_blues_cannot_look(self):
         self.tick(pr_node(1, sha=sha(1)))
@@ -205,8 +210,30 @@ class Stops(JobCase):
         self.take(tell("missing-skills"))
         r = self.run_script("state.py", "next")
         self.assertEqual(json.loads(r.stdout)["missing_skills"]["skills"], ["interrogate"])
-        self.assertEqual(self.run_script("state.py", "ack-missing-skills").returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-missing-skills", "7").returncode, 0)
         self.assertEqual(self.states(), {tell("missing-skills"): "asking"})
+        self.assert_comes_back_each_day("missing-skills", "interrogate")
+        fake_items.a_day_passes(os.path.join(self.home, "state", "moody-blues"))
+        self.config()
+        self.assertEqual(self.states(), {verify(1): "ready"})
+        self.assertEqual(self.run_script("state.py", "reminder-due").returncode, 1)
+
+    def assert_comes_back_each_day(self, what, says):
+        """The owner was told of it on item 7, and it is still so."""
+        items = fake_items.Items(self.orca_file)
+        items.asks(7, "直りましたか？")
+        for day in (1, 2):
+            self.assertEqual(self.run_script("automation-precheck.sh").returncode, 1)
+            fake_items.a_day_passes(os.path.join(self.home, "state", "moody-blues"))
+            self.assertEqual(self.run_script("automation-precheck.sh").returncode, 0)
+            self.assertEqual(self.states(), {tell(what): "ready"})
+            self.take(tell(what))
+            self.assertFalse(self.pending())
+            self.assertEqual(self.states(), {tell(what): "running"})
+            self.assertEqual(self.run_script("state.py", "remind").returncode, 0)
+            self.assertEqual(self.states(), {tell(what): "asking"})
+            self.assertEqual(len(items.reminders(7)), day)
+            self.assertIn(says, items.reminders(7)[-1])
 
 
 if __name__ == "__main__":

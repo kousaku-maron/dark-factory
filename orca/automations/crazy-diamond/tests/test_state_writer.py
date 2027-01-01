@@ -78,7 +78,7 @@ class Stops(Race):
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.save("stop.json", stop("the old stop"))
-                self.race(("state.py", "ack-stop", LONG_AGO), before, PRECHECK)
+                self.race(("state.py", "ack-stop", LONG_AGO, "7"), before, PRECHECK)
                 found = self.state_file("stop.json")
                 self.assertIn("the new stop", found["message"])
                 self.assertIs(found["reported"], False)
@@ -87,22 +87,23 @@ class Stops(Race):
         self.save("stop.json", stop("the old stop"))
         self.github_fails("the new stop")
         self.assertEqual(self.precheck().returncode, 12)
-        ack = self.run_script("state.py", "ack-stop", LONG_AGO)  # the agent read and told the old stop
+        ack = self.run_script("state.py", "ack-stop", LONG_AGO, "7")  # the agent read and told the old stop
         found = self.state_file("stop.json")
         self.assertIn("the new stop", found["message"])
         self.assertIs(found["reported"], False)
         self.assertEqual((ack.returncode, ack.stdout, ack.stderr), (
             1, "", f"stop.json is about another stop, since {found['since']}: {found['message']}; nothing was "
                    "acknowledged\n"))
-        self.assertEqual(self.run_script("state.py", "ack-stop", found["since"]).returncode, 0)
-        self.assertEqual(self.state_file("stop.json"), dict(found, reported=True))
+        self.assertEqual(self.run_script("state.py", "ack-stop", found["since"], "7").returncode, 0)
+        told = self.state_file("stop.json")
+        self.assertEqual(told, dict(found, reported=True, told={"item": 7, "at": told["told"]["at"]}))
 
     def test_a_precheck_that_stops_again_does_not_undo_ack_stop(self):
         self.github_fails("down")
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.edit_stop(reported=False)
-                self.race(PRECHECK, before, ("state.py", "ack-stop", self.state_file("stop.json")["since"]))
+                self.race(PRECHECK, before, ("state.py", "ack-stop", self.state_file("stop.json")["since"], "7"))
                 self.assertIs(self.state_file("stop.json")["reported"], True)
 
     def edit_stop(self, **changes):
@@ -113,7 +114,7 @@ class Stops(Race):
         for before in BEFORE_THE_LOCK_AND_THE_WRITE:
             with self.subTest(before=before):
                 self.save("stop.json", stop("over"))
-                self.race(("state.py", "ack-stop", LONG_AGO), before, PRECHECK)
+                self.race(("state.py", "ack-stop", LONG_AGO, "7"), before, PRECHECK)
                 self.assertIsNone(self.state_file("stop.json"))
 
 
@@ -313,8 +314,8 @@ class Waiting(QuestionHome):
                     (state_command, "started", KEY, "--run", "r", "--dispatch", "d"),
                     (state_command, "done", KEY, "--run", "r"), (state_command, "reset-rounds", KEY),
                     (state_command, "hold", REPO, "1", "--for", "1h"), (state_command, "release", REPO, "1"),
-                    (state_command, "finish", "x"), (state_command, "ack-stop", LONG_AGO),
-                    (state_command, "ack-columns", LONG_AGO), (state_command, "recheck-columns"),
+                    (state_command, "finish", "x"), (state_command, "ack-stop", LONG_AGO, "7"),
+                    (state_command, "ack-columns", LONG_AGO, "7"), (state_command, "recheck-columns"),
                     (state_command, "record-round", *pr, "--target-sha", SHA1, "--input-file", round_file),
                     (state_command, "answer-question", *pr, "--question", "Q1", "--answer", "a")):
                 with self.subTest(command=(script.__name__, *args)):

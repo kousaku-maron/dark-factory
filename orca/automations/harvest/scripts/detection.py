@@ -150,7 +150,7 @@ def detect(home, cfg, state, mode, seen, told, waiting=()):
                                                               and (d.ticket, d.items[0].lower()) in appended)]
         new = [d for d in new if d in drifts]
         new_keys = {d.key for d in new}
-    events = []
+    events, asked = [], set()
     for d in drifts:
         fix = fixes.get(d.key)
         if fix and (fix.done or fix.deferred or fix.mode == harvest.IGNORE or (fix.write and not fix.not_fixed)):
@@ -165,7 +165,9 @@ def detect(home, cfg, state, mode, seen, told, waiting=()):
             events.append(ev)
             if fix and ev["action"] == harvest.ASK:
                 fix.asked, fix.since = True, read_by
+                asked.add(d.key)
     new_observed["statuses"] = status_fixes.next_statuses(found, observed.get("statuses") or {}, records, read_at)
+    new_observed["known_merges"] = status_fixes.next_known_merges(cfg, found, observed, fixes, asked)
     new_observed["outdated"] = status_fixes.told_outdated(fixes, observed, decisions)
     new_seen = {"baseline_at": (seen or {}).get("baseline_at") or now, "saved_at": read_at,
                 "drifts": {d.key: dict({"occurrence": occurrence(previous, new_keys, d.key),
@@ -258,14 +260,12 @@ def save_baseline(state, writer, result):
 
 
 def stop_entry(state, stop):
-    """stop.json for this Stop. A stop for the same reason as the one there is that stop, and keeps its since, and when
-    jobs.py handed it to an agent."""
+    """stop.json for this Stop. A stop for the same reason as the one there is that stop, and keeps its since, and what
+    state.py and jobs.py noted in it."""
     previous = harvest.read_json(state.stop) or {}
     same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    taken = {"taken_at": previous["taken_at"]} if same and "taken_at" in previous else {}
-    return {"code": stop.code, "kind": stop.kind, "message": stop.message,
-            "since": previous["since"] if same else harvest.now_iso(),
-            "reported": bool(previous.get("reported")) if same else False, **taken}
+    return {"since": harvest.now_iso(), "reported": False, **(previous if same else {}),
+            "code": stop.code, "kind": stop.kind, "message": stop.message}
 
 
 def record_stop(state, stop):

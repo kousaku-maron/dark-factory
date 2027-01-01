@@ -17,7 +17,7 @@ trap 'touch "$SANDBOX/go"; rm -rf "$SANDBOX"' EXIT
 export HOME="$SANDBOX/home"
 mkdir -p "$HOME"
 # This test itself runs in CI and inside a run that has its turn.
-unset DARK_FACTORY_GATE GITHUB_ACTIONS
+unset DARK_FACTORY_GATE GITHUB_ACTIONS DARK_FACTORY_BLOOD
 export DARK_FACTORY_GATE_DIR="$SANDBOX/gate"
 FAILURES=0
 
@@ -365,6 +365,14 @@ turns() {
 }
 check "--shard, --parallel, and a costly part take one turn each" "1 1 1" \
   "$(turns "$REPO/dev/run-all.sh" --shard 1/1) $(turns "$REPO/dev/run-all.sh" --parallel) $(TEST_PART=1/4 turns "$REPO/$HEAVY")"
+# The tests of dark-factory do most of their work only where Blood is installed.
+mkdir -p "$REPO/apps/dark-factory/tests" "$SANDBOX/with-blood/.blood/toolchains"
+for t in test-stuck test-dark-factory test-server; do
+  sed 's|/lib/system-bash|/../../../dev&|' "$REPO/$LIGHT_TEST" > "$REPO/apps/dark-factory/tests/$t.sh"
+  chmod +x "$REPO/apps/dark-factory/tests/$t.sh"
+  check "$t.sh takes a turn with Blood, and none without it" "1 1 " \
+    "$(HOME="$SANDBOX/with-blood" turns "$REPO/apps/dark-factory/tests/$t.sh") $(DARK_FACTORY_BLOOD=/blood turns "$REPO/apps/dark-factory/tests/$t.sh") $(turns "$REPO/apps/dark-factory/tests/$t.sh")"
+done
 # --changed takes its turn for what dev/select-tests.sh picks.
 printf '#!/bin/sh\nprintf "%%s\\tbecause\\n" $PICK\n' > "$REPO/dev/select-tests.sh"
 i=0 many=""

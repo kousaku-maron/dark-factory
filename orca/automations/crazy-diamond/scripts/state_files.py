@@ -17,6 +17,7 @@ FILE_NAMES = {
     "processing": "processing.json",
     "chosen": "chosen.json",
     "stop": "stop.json",
+    "owner_questions": "owner-questions.json",
     "asked": "asked.json",
     "verifier_triage": "verifier-triage.jsonl",
     "verifier_questions": "verifier-questions.jsonl",
@@ -27,6 +28,7 @@ FILE_NAMES = {
     "replies": "replies.json",
     "reply_notices": "reply-notices.json",
     "issues": "issues.json",
+    "reruns": "reruns.json",
 }
 FILES = tuple(FILE_NAMES)
 

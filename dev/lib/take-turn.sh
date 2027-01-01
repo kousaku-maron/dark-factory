@@ -16,6 +16,14 @@
 # more than the default: shards are balanced by these numbers, and a costly test
 # that is missing here does not wait for a turn.
 cost_of() {
+  # Without Blood, as on the machines of check.yml, these skip what costs much.
+  if has_blood; then
+    case "$1" in
+      apps/dark-factory/tests/test-stuck.sh) echo 300 1; return ;;
+      apps/dark-factory/tests/test-dark-factory.sh) echo 80 1; return ;;
+      apps/dark-factory/tests/test-server.sh) echo 65 1; return ;;
+    esac
+  fi
   case "$1" in
     orca/automations/crazy-diamond/tests/test-crazy-diamond.sh) echo 1200 5 ;;
     orca/automations/aerosmith/tests/test-aerosmith.sh) echo 900 2 ;;
@@ -43,6 +51,11 @@ cost_of() {
     plugins/mstack/tests/test-add-pr-supplements.sh) echo 10 1 ;;
     *) echo 5 1 ;;
   esac
+}
+
+# has_blood: whether the compiler Blood is where the tests look for it.
+has_blood() {
+  [[ -n "${DARK_FACTORY_BLOOD:-}" || -d "${HOME:-}/.blood/toolchains" ]]
 }
 
 # cost_of_part <entry point> <part>: prints the cost of the part <k>/<n>, or of

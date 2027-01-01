@@ -31,6 +31,9 @@ A reply that is decided and still not on GitHub becomes a replies_left event, on
 was merged or closed (reply_leftovers.py). It is looked up in the call that asks what became of a PR the search no longer
 returns; only when there is no such PR does the lookup cost a call, one for all replies that turned up in that run.
 
+With `ci_reruns`, a run of GitHub Actions in which only the setup failed is started again once, and its failures wait for
+the result (ci_reruns.py). That takes a call for each run with a new failure.
+
 It asks Orca about the workers that workers.json says run (worker_runs.py). The PR of a worker that ended without its
 report handled is queued again, and after too many of them it goes to the owner as a worker_lost event. The PR of a
 worker that stopped because someone else pushed is queued again too, with the changes that are still there.
@@ -61,6 +64,7 @@ import sys
 import time
 from collections.abc import Callable
 
+import ci_reruns
 import cli_args
 import crazy_diamond
 import github
@@ -249,7 +253,7 @@ class Read:
 
 
 def read_all(cfg, state, *, dry_run=False):
-    """The Read of now, or raises Stop. It saves nothing."""
+    """The Read of now, or raises Stop. It saves nothing but which CI runs it started again, and with dry_run it starts none."""
     now = state_files.utcnow()
     # Read before GitHub: a head it gives may be from before the push of a worker whose end is recorded after this.
     workers_before = state_files.read_json(state.workers, {}) or {}
@@ -290,6 +294,8 @@ def read_all(cfg, state, *, dry_run=False):
                      if pr.key in old_reads and pr.mergeable == "CONFLICTING" else pr for pr in prs]
         heads = pr_heads.track_heads(prev_heads, known_prs, now)
         ci_waits = pr_events.ci_failures_wait(cfg, prs, heads, workers_now, answers, now) | old_reads
+        ci_waits |= ci_reruns.rerun(cfg, state, [pr for pr in prs if pr.key not in ci_waits | blocked],
+                                    seen.get("prs") or {}, now, dry_run=dry_run)
         known_artifacts = {key: found for key, found in verifier_artifacts.items() if key not in old_reads}
 
         def planned(blocked):
@@ -554,14 +560,12 @@ def write_heads(writer, heads, new_seen):
 
 
 def stop_record(state, stop):
-    """What stop.json says about the Stop. One that goes on keeps its time, whether the owner has heard of it, and when
-    jobs.py handed it to an agent."""
+    """What stop.json says about the Stop. One that goes on keeps its time, and what state.py and jobs.py noted
+    in it."""
     previous = state_files.read_json(state.stop) or {}
     same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    return {"code": stop.code, "kind": stop.kind, "message": stop.message,
-            "since": previous["since"] if same else state_files.now_iso(),
-            "reported": bool(previous.get("reported")) if same else False,
-            **({"taken_at": previous["taken_at"]} if same and "taken_at" in previous else {})}
+    return {"since": state_files.now_iso(), "reported": False, **(previous if same else {}),
+            "code": stop.code, "kind": stop.kind, "message": stop.message}
 
 
 def record_stop(state, stop):

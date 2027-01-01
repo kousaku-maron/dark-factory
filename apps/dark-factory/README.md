@@ -308,7 +308,7 @@ CI on the default branch can fail without an open issue that says so, as when th
 | Open an issue | The repository has issues | Opens one as the user of `gh`, assigned to them, with the failed jobs and a link to the run. An aerosmith that [takes the issues](../../orca/automations/aerosmith/README.md#take-issues-from-github) of `@me` starts to fix it |
 | Leave it | Always | Nothing |
 
-**A workflow is red when its newest run on the default branch that is over has failed.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run whose bad jobs all never got a runner did not fail. While a newer run is not over, you are not asked and your answer waits, but the hour goes on.
+**A workflow is red when a job failed on the default branch and has passed in no later run.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run that passed ends every failure before it. A job that never got a runner did not fail, and it does not show that an earlier failure is fixed either, so `dark-factory` then looks at the run before. It looks at the newest 30 runs that failed, and a failure behind 30 runs that only lacked runners is not asked about. While a run after the failure is not over, you are not asked and your answer waits, but the hour goes on.
 
 You are not asked when an open issue already tells of it. It has to have changed since CI began to fail, and to be one of these:
 
@@ -342,6 +342,8 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/factories/<name>/jobs.json` | The server, each time a station answers or fails to: what it said. `job next`: that the bot was told of a late station |
 | `~/.dark-factory/factories/<name>/stuck.json` | The server: what [no station goes on with](#what-no-station-goes-on-with), for how long, and which items you answered |
 | `~/.dark-factory/factories/<name>/main_ci.json` | The server: the same for [CI that stays red](#ci-that-stays-red-on-the-default-branch) |
+| `~/.dark-factory/factories/<name>/outside/github.json` | The server, about once a minute: every open pull request and issue of the repository, and those that closed within 14 days. No station uses it yet |
+| `~/.dark-factory/factories/<name>/outside/github_failed.json` | The server, when it could not read those: why. `github.json` then stays as it was, and `status` shows the reason. It is gone after the next read that works |
 | `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about these two, and on which item |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
@@ -376,11 +378,12 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-server.sh         # serve, serve --supervise, and update
 ./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
+./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes two minutes
 ```
 
 `setup.sh` is only for this. It puts the command in the same place as `install.sh` does, with a version such as `0.0.1-dev+1a2b3c4` that names the commit. `dark-factory update` changes back to the newest release.
 
-The tests use a temporary home and stand-ins for `gh`, `orca`, and the stations. `test-stuck.sh` also needs `jq`. Without Blood, as in the tests of every pull request, they check what they can, say `SKIPPED`, and pass. [`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) runs them with Blood when a pull request changes this folder.
+The tests use a temporary home and stand-ins for `gh`, `orca`, and the stations. `test-stuck.sh` and `test-github-read.sh` also need `jq`. Without Blood, as in the tests of every pull request, they check what they can, say `SKIPPED`, and pass. [`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) runs them with Blood when a pull request changes this folder.
 
 `DARK_FACTORY_HOME` names another folder than `~/.dark-factory`. Set it to try a change on a PC where the real server runs. `install.sh` then makes no link in `~/.local/bin`. `DARK_FACTORY_RELEASES` names another place than GitHub Releases for `install.sh` and `update`, such as `file:///tmp/releases`. It needs the same folders, `latest/download/` and `download/v<version>/`.
 
@@ -389,3 +392,30 @@ The tests use a temporary home and stand-ins for `gh`, `orca`, and the stations.
 The file [`VERSION`](./VERSION) is the only place that says the version. For now only its last number goes up, by one for each release.
 
 To release what is in `main`, merge a pull request that raises `VERSION`. The workflow then builds it for Linux and for macOS with [`build.sh`](./build.sh) and makes the tag and the release, such as `v0.0.2`, with a list of the pull requests since the one before. Other changes release nothing. A pull request that lowers the version fails in CI, and a version that is released already is never replaced: the workflow fails.
+
+### Release a version when the workflow fails with 403 or 404
+
+The workflow needs about 10 minutes after the merge. When another pull request changes `.github/workflows/` on `main` in that time, the job `Publish dark-factory` can fail with 403 or 404. GitHub lets a token release a commit whose workflow files differ from those on `main` only when the token may change workflows, and the token of a workflow never may. "Create a release" in GitHub's REST API documentation says so. While the files differ, a new try of the job fails too.
+
+Do not raise `VERSION`. Release the files that the failed run built and tested, with your own login of `gh`. GitHub keeps them for 90 days.
+
+1. Check in the failed run that both jobs `Build dark-factory (...)` passed. Take the number of the run from its address, `.../actions/runs/<number>`.
+2. Let your `gh` change workflows:
+
+   ```bash
+   gh auth refresh -h github.com -s workflow
+   ```
+
+3. In a clone of this repository, put the number in the first line and run this. It releases from the commit that the failed run built:
+
+   ```bash
+   run=<number>
+   repo=kousaku-maron/dark-factory
+   work="$(mktemp -d)"
+   git fetch --tags origin main
+   git worktree add --detach "$work/source" "$(gh run view "$run" --repo "$repo" --json headSha --jq .headSha)"
+   gh run download "$run" --repo "$repo" --name dark-factory-ubuntu-24.04 --dir "$work/release"
+   gh run download "$run" --repo "$repo" --name dark-factory-macos-15 --dir "$work/release"
+   GH_REPO="$repo" RUNNER_TEMP="$work" "$work/source/.github/scripts/release-dark-factory.sh" publish "$work/release"
+   git worktree remove "$work/source"
+   ```

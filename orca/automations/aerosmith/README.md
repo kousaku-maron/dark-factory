@@ -122,7 +122,7 @@ Put the API key in `jev.api_key_file` (default `~/.config/typesafe/api-key`). If
 - Python 3 (standard library only)
 - Codex CLI, logged in under the `CODEX_HOME` the bot uses, with Notion connected.
 - The Orca CLI (`orca`) and the GitHub CLI (`gh`), logged in as you. The precheck reads issues, their comments and timelines, PRs, and branches with `gh`, and treats a PR whose author is the `gh` user as yours. The workers push, open PRs, and edit their descriptions as you, and with `post_fix_comments` on, `state.py done` comments on PRs as you.
-- A "Last edited time" property (type `last_edited_time`) on the ticket database. It may stay hidden in every view. Without it the precheck stops with exit code 16, and the agent asks you once to add it.
+- A "Last edited time" property (type `last_edited_time`) on the ticket database. It may stay hidden in every view. Without it the precheck stops with exit code 16, and the agent asks you to add it.
 
 ## Install
 
@@ -335,7 +335,7 @@ Once the precheck runs by hand as [Configuration](#configuration) shows, enable 
 orca automations edit <id> --enabled
 ```
 
-`automation-precheck.sh` wakes the agent only when there is work to do or when it has newly stopped. The agent puts the stop reason once on an item linked to `state/aerosmith/stop.json`. For exit code 14 (no baseline yet) it asks whether to record the baseline; for exit code 16 it asks you to add the last edited time property. While it stays stopped for the same reason, it does not wake the agent.
+`automation-precheck.sh` wakes the agent only when there is work to do, when it has newly stopped, or when [a reminder is due](../../README.md#what-still-waits-for-you-comes-back-each-day). The agent puts the stop reason on an item linked to `state/aerosmith/stop.json`. For exit code 14 (no baseline yet) it asks whether to record the baseline; for exit code 16 it asks you to add the last edited time property. While it stays stopped for the same reason, it wakes the agent once a day. So it does for the question about tasks that stopped at a limit, until you answer or open the task again. `owner-questions.json` has those questions.
 
 `--results-to none` keeps run results out of the bot's home and chat, so the agent's final message reaches no one and it ends every run with `NO_REPLY`. It writes to you only on Orca items, one per ticket. It finds a ticket's item again with `orca bot item list --link <ticket URL>` before it adds one, so a new run on the same ticket writes to the same item. A worker's result, with its PR link, is a comment on the ticket's item. When you have something to check or decide (a question a worker could not settle, a stop), the item turns Needs you with a question and options. A run with nothing for you writes nothing.
 
@@ -352,7 +352,7 @@ python3 scripts/aerosmith/jobs.py --home . retry <id>    # opens an issue of `st
 
 - `scan` never writes `pending.json` and does not look at the load of the machine. Changes and events that it finds once stay in `state.json` (`untold`) until `take` hands them to an agent, or until the precheck does when you turn the Automation back on.
 - `take` exits 3, says why, and changes nothing when one of the jobs cannot start any more: an agent is at work, no worker slot is free, or the job is gone.
-- A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent puts `stop.json` on its Orca item.
+- A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent puts `stop.json` on its Orca item. The daily reminder of questions is a job as well. Taken together with other jobs, it goes out at the start of the same run.
 - `take` writes the ids of the bundles of the chosen repairs in `first` of `pending.json`, also of a bundle that the agent has yet to make. `state.py next` starts these first. After them, the agent also starts the other queued bundles, oldest first, as long as a slot is free and the machine has room. The precheck leaves `first` empty.
 - With `source: github`, `scan` also prints `stuck`: the issues that are still to be worked on, but that the bot stopped without asking you, or whose PR merged and fixed only a part. Each has an `id`, the `reason`, and a `version` that changes when the issue gets stuck again after a `retry`, or when somebody closes the issue and opens it again. An issue that the bot asks you about itself and an issue that it only recorded are not there. To keep the list true, a stopped issue is read from GitHub again every 10 minutes at most. While the precheck is stopped, `stuck` is missing.
 - `retry` does what `state.py reopen-task` does, also for an issue whose PR merged, and also while an agent is at work. The next `scan` then shows the issue as a job. It exits 3 and changes nothing when the issue is not in `stuck` any more.

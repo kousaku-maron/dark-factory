@@ -13,6 +13,7 @@ class State:
         self.pending = os.path.join(state_dir, "pending.json")
         self.processing = os.path.join(state_dir, "processing.json")
         self.stop = os.path.join(state_dir, "stop.json")
+        self.owner_questions = os.path.join(state_dir, "owner-questions.json")
         self.lock = os.path.join(state_dir, "state.lock")
 
 

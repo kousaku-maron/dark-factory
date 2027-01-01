@@ -5,7 +5,7 @@ pub fn status(name: Option<str>) -> str needs { std.sys.Stdio, std.sys.Env, std.
     let last = home.read_state()?
     let all = home.config_files()?
     let files: Vec<ConfigFile> = if name is .Some(one) { [home.config_file(one)?] } else { all.clone() }
-    let seen = Seen { boxes: home.boxes(all, last), handed: home.read_handed()?, turn: look_at_turn(), machine: read_machine() }
+    let seen = Seen { boxes: home.boxes(all, last), handed: home.read_handed()?, turn: look_at_turn(), machine: read_machine(), failed_reads: home.github_failures(files) }
     let now = std.sys.Clock.wall()
     let zone_seconds = std.sys.Clock.zone_offset(now)?
     let server = Server { runs: home.running()? != .Nothing, last, gave_up: home.read_gave_up()?, installed: home.installed_version() }

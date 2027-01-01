@@ -31,7 +31,7 @@ hold 中の PR では、どの変化も待つ。CI がまだ動いている間�
 | 種類 | 既定のアクション | 動き |
 |---|---|---|
 | `conflict` | `fix` | worker がベースブランチを PR にマージし（rebase ではなく merge）、チェックを走らせて push する。そのあと、上に積み上がった自分の open なスタック PR へ下から 1 本ずつ連鎖取り込みし、push ごとに CI を確認する。分岐、循環、hold、ほかの作業との重なり、新しい実装コードや設計の判断が要る衝突に当たったら止めて報告する |
-| `ci_failed` | `fix` | worker が、落ちたジョブを PR とベースブランチの前の実行と比べる。PR の差分とつながる原因だけを直して push する（コミットを積んだ場合は上のスタック PR にも連鎖取り込みする）。ベースでも出ている失敗と、原因が分からない失敗は、比べた実行のリンクを付けて報告だけする |
+| `ci_failed` | `fix` | worker が、落ちたジョブを PR とベースブランチの前の実行と比べる。PR の差分とつながる原因だけを直して push する（コミットを積んだ場合は上のスタック PR にも連鎖取り込みする）。ベースでも出ている失敗と、原因が分からない失敗は、比べた実行のリンクを付けて報告だけする。[`ci_reruns`](#準備の失敗を流し直す) を設定すると、準備の失敗は先に流し直し、報告だけになるテストの失敗では、issue を立てて直すことをオーナーにすすめる |
 | `comment` | `triage_fix` | worker が小さくはっきりした指摘を直し、各コメントに [返信](#返信) の設定どおりに答える（既定では pending レビューへの下書きで、同意だけのコメントには thumbs-up のリアクションを付ける）。コミットを積んだ場合は上のスタック PR にも連鎖取り込みする |
 | `verifier` | `triage_fix` | `verifier_artifacts_dir` が設定され、`<owner>__<repo>__<number>__<head_sha>.json` が `schema_version: 1`、`repo`/`pr_number`/`target_sha` 一致、対応の残る指摘 1 件以上を満たすとき、1 つの worker がその指摘をまとめて受け取る。対応の残る指摘とは、`verdict: "fail"` で `failure_path` が空でなく抑制もされていない `severity: "blocking"` 指摘と、`verdict` を問わず、まだ誰も判断していないか、[直した後か、worker が質問を閉じた後にまた見つかった](#verifier-のトリアージ) `severity: "suggestion"` 指摘のこと。worker は `blocking` 指摘を直す。`suggestion` 指摘は、直す・[証拠](#suggestion-指摘の見送り)を付けて見送る・オーナーに聞くのどれにするかを worker が 1 件ずつ決める。チェックを走らせ、force-push や PR コメント投稿をせずに 1 回で push し、判断結果を `verifier-triage.jsonl` に記録する（コミットを積んだ場合は上のスタック PR にも連鎖取り込みする）。オーナーの判断が要る指摘は、Needs you の[質問](#オーナーへの質問)にする。[`only_suggestions: issue`](#提案を-issue-に残す) にすると、残りが `suggestion` 指摘だけで `blocking` 指摘のない証跡では、PR がマージされるまで worker を始めない |
 
@@ -41,7 +41,35 @@ hold 中の PR では、どの変化も待つ。CI がまだ動いている間�
 - `ignore`: precheck が変化を記録するだけで、誰も起こさない。
 - `skill:<name>`: worker が、[返信](#返信) を含む同じ決まりの下で、そのプロジェクトのスキルを変化に対して動かす。`ci_failed` では、`fix` と同じく先に前の実行と比べる。
 
-AI レビュアーのコメントの扱い、CI の再実行、レビュアーの割り当てのような、プロジェクト固有の動きは、プロジェクトのスキルに書いてアクションを `skill:<name>` にする。プロジェクト固有の動きは組み込んでいない。
+AI レビュアーのコメントの扱い、落ちたテストの流し直し、レビュアーの割り当てのような、プロジェクト固有の動きは、プロジェクトのスキルに書いてアクションを `skill:<name>` にする。プロジェクト固有の動きは組み込んでいない。
+
+### 準備の失敗を流し直す
+
+CI は PR と関係なく落ちることもある。GitHub がジョブに機械を割り当てられなかったときや、ダウンロードに失敗したときなど。`ci_reruns` を設定すると、precheck は、worker を始めたりオーナーに聞いたりする前に、その実行の落ちたジョブを自分で流し直す。落ちたテストは流し直さず、今までどおり `ci_failed` のアクションに渡す。
+
+```yaml
+ci_reruns:
+  example-org/example-app:
+    setup_steps:             # 機械を用意するだけの手順
+      - "Set up job"         # GitHub が最初に行う手順。action をダウンロードする
+      - "Run actions/checkout@*"
+      - "Install example-tool *"
+    summary_jobs:            # ほかのジョブの結果をまとめるだけのジョブ
+      - "all tests passed"
+```
+
+どちらのリストにも、GitHub に出る名前に合う glob を書く。リポジトリは `repositories` と同じ書き方にする。`ci_reruns` にないリポジトリでは流し直さない。リストが空なら、機械を割り当てられなかったジョブだけを流し直す。
+
+precheck は GitHub Actions の実行ごとに、落ちた手順だけを見て決める。ログは見ない。落ちたジョブのどれもが、機械を割り当てられなかったか、`setup_steps` の手順だけで落ちていれば、落ちたジョブを流し直す。`summary_jobs` のジョブは数えない。次のときは流し直さず、`ci_failed` のアクションに渡す。
+
+- その実行のどれかのジョブで、`setup_steps` にない手順が落ちたか、キャンセルされた。
+- その実行を、precheck かほかの誰かがもう流し直している。
+- precheck が見た範囲で、同じ準備の手順が、そのリポジトリで7日のうちに3回落ちた。手順そのものが壊れているかもしれないため。
+- どの手順で落ちたかを GitHub から読めないか、その実行のジョブが 100 件を超える。
+
+流し直している間、その PR の CI の失敗は全部待つ。GitHub が流し直しを始めないときは、10 分後にアクションに渡す。hold 中の PR と、`exclude` に当たる PR では流し直さない。`ci_failed: ignore` のときは何も流し直さない。
+
+`ci_reruns` に書いたリポジトリでは、PR が原因ではないか、原因が分からないテストや検査の失敗の聞き方も変わる。エージェントは issue を立てて直すことをすすめ、オーナーがそれを選ぶと issue を立てる。書いていないリポジトリでは、issue をすすめない。
 
 ## 返信
 
@@ -160,7 +188,7 @@ round_limits:
 
 - **数え方:** PR の head コミットが動いた worker 実行（`end_head_sha != start_head_sha`）だけを数える。push せずに終わった実行はどのバケットも増やさず、`last_worker_head_sha` が空のときだけそれを記録する。1 つの worker が複数種類のイベントをまとめて処理した場合、重複を除いた各バケットを +1 し、`total` を +1 する。`state.py done` に `--head-sha` を渡さなかった場合は `pending_round` として保存し、次の precheck で確定する。
 - **独立した author 別の上限:** `comment.overrides` に書いた書き手のコメントは `comment.override:<login>` だけに数え、`comment.human` や `comment.machine` には数えない。同じ実行で、上限に達した書き手のコメントと別の書き手のコメント（や CI 失敗）が重なると、上限に達した書き手のコメントだけを保留して `limit_reached` で知らせ、残りのイベントはそのまま worker を起動する。
-- **上限到達時の動き:** 止められたイベントは `seen.json` に記録しないまま残し、リセットされるまでバケットごとに 1 回だけ `limit_reached` イベント（`action: "notify"`、`worker_model` と `worker_start_args` なし）を出す。`total` に達するとその PR の worker を起動する全イベントを止め、`state.py next` でもスキップする。すでに待ち行列に入っていた変化はそのまま残り、同じイベントで知らせる。`notify` と `ignore` のアクションには上限をかけず、除外・hold 中の PR には `limit_reached` を出さない。
+- **上限到達時の動き:** 止められたイベントは `seen.json` に記録しないまま残し、リセットされるまでバケットごとに 1 回だけ `limit_reached` イベント（`action: "notify"`、`worker_model` と `worker_start_args` なし）を出す。答えるまで、質問は[1日に1回](../../README.ja.md#まだ待っていることは1日に1回もう一度知らせる)もう一度届く。worker が続けて失われた PR の質問も同じ。`total` に達するとその PR の worker を起動する全イベントを止め、`state.py next` でもスキップする。すでに待ち行列に入っていた変化はそのまま残り、同じイベントで知らせる。`notify` と `ignore` のアクションには上限をかけず、除外・hold 中の PR には `limit_reached` を出さない。
 - **verifier の `suggestion` 指摘:** `suggestion` だけを扱った回も、[また見つかった](#verifier-のトリアージ)ものを扱った回も、`blocking` を直した回と同じ `verifier` の上限に数える。`verifier` か `total` の上限で待っているのが `suggestion` だけのときは、自分に知らせず、`limit_reached` も出さない。precheck が 1 件につき 1 回だけ `verifier-triage.jsonl` に `not_triaged` と記録する。PR がそのコミットのままなら、手動でリセットすると worker を起こす。コミットが進んだあとは、検証が同じ指摘をもう一度出したときだけ起こす。上限で `blocking` 指摘が出たときは、これまでどおり知らせる。
 - **外部 push による自動リセット:** その PR で worker が実行中でないときに、precheck が `last_worker_head_sha` と違う `head_sha` を見つけたら、全カウント・`limit_notified`・`last_worker_head_sha` を自動でリセットする。コメントだけではリセットしない。worker が終わる途中で precheck が読んだ head では判断せず、次の precheck が決める。GitHub の反映は遅れることがあるので、worker の push から 5 分間は、GitHub がその push を一度示すまで、worker が始めた時点の head でも判断しない。そうした head と一緒に読んだコンフリクト、CI の失敗、verifier の指摘も次の precheck に回し、まだ残っているときだけ worker を起こす。また、precheck がその push を読むまで（長くて 5 分）、`state.py next` はその PR で次の worker を始めない。[ほかの人の push](#crazy-diamond-を-pr-から遠ざける)で worker が止まった回数は、ラウンドとは別に数え、push ではリセットしない。
 - **手動リセット:**
@@ -391,6 +419,7 @@ orca/automations/crazy-diamond/install.sh ~/.orca/bots/<bot> --bot "<ボット�
 | `comment_authors` | 自分以外の全員 | このログインのコメントだけを数える。`name[bot]` は `name` と同じで、大文字小文字は区別しない。自分のコメントは数えない |
 | `replies` | 下書き。人の同意だけのコメントには thumbs-up | どのコメントを数え、worker がどう答えるか。[返信](#返信) を見る |
 | `actions` | [アクション](#アクション)のとおり | 変化の種類ごとのアクション |
+| `ci_reruns` | なし | リポジトリごとの、落ちたら1回だけ流し直す準備の手順と、ほかをまとめるだけのジョブ。[準備の失敗を流し直す](#準備の失敗を流し直す) を見る |
 | `verifier_artifacts_dir` | 未設定（無効） | verifier の証跡 Artifact JSON（`<owner>__<repo>__<number>__<head_sha>.json`）を読むディレクトリ（ボットのホームからの相対パス。例: `state/verifications`） |
 | `only_suggestions` | `fix` | 検証に残ったのが提案だけの PR の扱い。`fix`（`verifier` のアクションのとおり）か `issue`（マージまでは worker を始めず、マージの後に、直すべき提案を worker が1件ずつ GitHub の issue にする）。[提案を issue に残す](#提案を-issue-に残す) を見る |
 | `report_to` | `none` | 指摘の[レポート](#公開するレポート)を書く場所。`none`（書かない）、`github`（PR の Artifacts。`repositories` に public のリポジトリがあると precheck が止まる）、`notion` のどれか |
@@ -541,7 +570,7 @@ python3 scripts/crazy-diamond/state.py --home . release example-org/example-app 
 
 ## 1回の呼び出しで読むもの
 
-1回の実行は GraphQL の呼び出し1回で、レート制限のポイントを約 7 使う。毎分動かすと、1時間 5000 ポイントのうち約 420 を使う。検索に出なくなった PR があると、その回だけ、閉じたかどうかを確かめる小さな呼び出しを1回足す。閉じた PR やマージした PR は状態から消し、誰も起こさない。ただし[返信が残っていれば](#オーナーが決めた後)知らせる。それも同じ呼び出しで読む。決まった返信が open な PR で書かれないままのときは、小さな呼び出しを1回だけ足す。`report_to: github` のときは、リポジトリの公開範囲を聞く小さな呼び出しを毎回1回足す。
+1回の実行は GraphQL の呼び出し1回で、レート制限のポイントを約 7 使う。毎分動かすと、1時間 5000 ポイントのうち約 420 を使う。検索に出なくなった PR があると、その回だけ、閉じたかどうかを確かめる小さな呼び出しを1回足す。閉じた PR やマージした PR は状態から消し、誰も起こさない。ただし[返信が残っていれば](#オーナーが決めた後)知らせる。それも同じ呼び出しで読む。決まった返信が open な PR で書かれないままのときは、小さな呼び出しを1回だけ足す。`ci_reruns` を設定すると、まだ伝えていない失敗のある GitHub Actions の実行ごとに REST の呼び出しを1回足し、流し直すときにもう1回足す。`report_to: github` のときは、リポジトリの公開範囲を聞く小さな呼び出しを毎回1回足す。
 
 | 対象 | 上限 |
 |---|---|
@@ -561,7 +590,7 @@ python3 scripts/crazy-diamond/state.py --home . release example-org/example-app 
 orca automations edit <id> --enabled
 ```
 
-`automation-precheck.sh` がエージェントを起こすのは、変化があるとき、待っている PR に worker の枠とマシンの空きがあるとき、hold の期限が切れたとき、返信が残っていたとき、precheck が新しく止まったとき、Notion の列に新しく違うところが見つかったときだけ。エージェントは止まった理由を一度だけ、`state/crazy-diamond/stop.json` にリンクした item に書く。同じ理由で止まっている間は起こさない。列の違うところは一度だけ、`state/crazy-diamond/columns.json` にリンクした item に書く。
+`automation-precheck.sh` がエージェントを起こすのは、変化があるとき、待っている PR に worker の枠とマシンの空きがあるとき、hold の期限が切れたとき、返信が残っていたとき、precheck が新しく止まったとき、Notion の列に新しく違うところが見つかったとき、[もう一度知らせるとき](../../README.ja.md#まだ待っていることは1日に1回もう一度知らせる)だけ。エージェントは止まった理由を、`state/crazy-diamond/stop.json` にリンクした item に書く。同じ理由で止まっている間は、1日に1回だけ起こす。列の違うところも同じように、`state/crazy-diamond/columns.json` にリンクした item に書く。
 
 `--results-to none` で実行結果を bot の home にもチャットにも残さないので、エージェントの最後のメッセージは誰にも届かない。エージェントはどの実行も `NO_REPLY` で終える。オーナーに伝えることは Orca の item にだけ書き、item はPRごとに1つにする。item を足す前に `orca bot item list --link <PR の URL>` で同じものの item を探すので、同じPRについての次の実行も同じ item に書く。worker の結果は PR の item へのコメントにし、PR が open の間 item は Waiting のまま残す。オーナーの確認や判断が要るとき（下書きした返信を送る、設計の判断が要るマージ、`notify` の変化、precheck の停止）は、item を質問と選択肢つきの Needs you にする。オーナーにすることがない実行は何も書かない。
 
@@ -575,10 +604,10 @@ python3 scripts/crazy-diamond/jobs.py --home . scan --look   # 同じ JSON を�
 python3 scripts/crazy-diamond/jobs.py --home . take <id>...  # この仕事の pending.json を、エージェントの次の実行のために書く
 ```
 
-- `scan` は precheck と同じものを読んで保存する。コミットステータスも書く。仕事になる変化は、hold の間と同じように、`take` まで記録しない。そのため、`scan` のたびにまた見つかる。
+- `scan` は precheck と同じものを読んで保存する。コミットステータスも書く。仕事になる変化は、hold の間と同じように、`take` まで記録しない。そのため、`scan` のたびにまた見つかる。`scan` が読んでいる間に PR の `take` が来ると、その `scan` は何も保存しない。`take` が保存したもののほうが新しいため。
 - `take` は、もう始められない仕事が1つでもあれば、何も書かずに 3 で終わる。1つの PR の変化は全部まとめて渡す。PR の `tell` の仕事を渡すと、worker を待つ変化も一緒に渡る。その worker は、`fix` の仕事を渡すまで始まらない。
 - `chosen.json` は、`state.py next` が始めてよい PR を並べる。`next` は、worker を始めるときにその PR を外す。その worker が失われるか、ほかの人の push で止まると、PR はまた `ready` になり、次の `take` を待つ。次に動いた precheck が消すので、Automation を有効に戻せば、基盤が止まったところから続く。
-- precheck の停止と、Notion の列の間違いも仕事になる。それだけを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` と `columns.json` を見る。ほかの仕事と一緒に渡したときは、後の実行まで残る。
+- precheck の停止と、Notion の列の間違いも仕事になる。それだけを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` と `columns.json` を見る。質問を1日に1回もう一度知らせるのも仕事になる。ほかの仕事と一緒に渡したときは、後の実行まで残る。
 - 停止か列の間違いだけの `take` は GitHub を読まないので、precheck が GitHub のせいで止まっている間も使える。前の実行が残したイベントは、次の `take` まで `processing.json` で待つ。
 - オーナーの返事を待っていて、ほかに仕事のない PR は、`asking` の `fix` の仕事になる。そのため、基盤が同じ PR について重ねて聞くことはない。スクリプトが書く質問（verifier の指摘と返信について）も、エージェントが自分で書く質問（失敗した CI を再実行するかなど）も同じ。自分で書いた質問は、エージェントが `state.py asked` で記録する。この仕事は、オーナーが答えるか PR が閉じると終わる。エージェントが自分で書いた質問は、PR に新しいコミットが来たときも終わる。
 - `automation-precheck.sh` が残すクラッシュの記録は、仕事にならない。`jobs.py` 自体がクラッシュすると、終了コード 1 で終わり、stderr に traceback が出る。
@@ -626,19 +655,21 @@ Automation が書いたコミットステータス（[moody-blues](../moody-blue
 | `holds.json` | `state.py hold` と `release`。期限が切れた hold は、オーナーに知らせたあと `ack-event` が外す | hold と、それぞれの終わりの時刻 |
 | `workers.json` | `state.py`。失われた worker と、ほかの人の push で止まった worker の PR は、precheck が待ち行列に戻す | worker のある PR ごとに1件。提案が残ったままマージされた PR も入る。`queued`、`running`、`moved`（ほかの人が push し、新しい head をまだどの precheck も読んでいない）のどれか、そのイベント、item、`run` と dispatch、`start_head_sha`、Orca に聞いた時刻、失われた worker、`moved` に続けて push で止まった worker |
 | `rounds.json` | `state.py` と precheck | PR ごとのバケット別 push 回数、`total`、`last_worker_head_sha`、`limit_notified`、未確定の `pending_round`、GitHub がまだ示していない push の `worker_push` |
-| `chosen.json` | `jobs.py`。`state.py next` が、始めた PR を外す。precheck が消す | [基盤が決める](#仕事を始める時を基盤に任せる)間、`state.py next` が1回ずつ始めてよい PR。このファイルがなければ、始められる PR はどれも始めてよい |
+| `chosen.json` | `jobs.py`。`state.py next` が、始めた PR を外す。precheck が消す | [基盤が決める](#仕事を始める時を基盤に任せる)間、`state.py next` が1回ずつ始めてよい PR と、最後の PR の `take` の ID。`scan` は、読んでいる間に `take` が来たことをこの ID で知る。このファイルがなければ、始められる PR はどれも始めてよい |
 | `pending.json` | precheck | 1回分のイベント。エージェントを待つ |
 | `processing.json` | `state.py claim`。残っているものは上書きしない。停止か列の間違いだけを渡す `jobs.py take` も、落ちた実行が残したイベントを、だれも作業していない古さのファイルとして書く。消すのは `state.py finish <generated_at>` で、受け取ったエージェントのものだけを消す。まだ終わっていないイベントがあれば消さない | エージェントが扱っているイベント。PR の待ち行列に入ったもの、または `state.py ack-event` でオーナーか実行中の worker に伝え終えたと記録したものに、`routed` が付く。worker が起動の途中でまだ伝えられないイベントは、伝えられるまで残る。落ちた実行の残りは、precheck が次の実行に渡す。そのため、伝えた直後に実行が落ちると、同じ知らせが2回届くことがある |
 | `asked.json` | `state.py asked` と `answered` | エージェントが自分で書いた質問に、まだ返事のない open な PR ごとに、Orca の item、質問が指す head コミット、聞いた時刻。`jobs.py` が読む |
-| `stop.json` | precheck。伝えた印は `state.py ack-stop <since>` が、その `since` の停止だけに付ける | 止まった理由と、エージェントが伝えたかどうか |
+| `stop.json` | precheck。伝えた印は `state.py ack-stop <since>` が、その `since` の停止だけに付ける。そのあとは1日ごとに `state.py remind` | 止まった理由、エージェントが伝えたかどうか、最後に伝えた時刻と item |
 | `verifier-questions.jsonl` | `state.py` の `record-round`・`record-merged`・`answer-question` | オーナーへの質問と答え（追記専用） |
 | `verifier-triage.jsonl` | `state.py` の `record-round`・`record-merged`・`answer-question`・`record-triage`。`not_triaged` の行は precheck | verifier 指摘の判断結果（追記専用）。`precheck.py` では、オーナー承認済みの `wontfix`、`false_positive`、`follow_up` が該当する `blocking` 指摘を抑制し、`not_triaged` 以外のどの行も該当する `suggestion` 指摘を止める（`fixed` の指摘と、worker が質問を閉じた指摘は、また見つかるまで） |
 | `triage-reports.json` | precheck と `state.py publish-triage` | PR ごとに、worker なしで最後に公開したレポートのコミットと出し先と、もとにしたログのハッシュ。リポジトリが private でないと GitHub が答えた日も |
 | `reports.json` | ページを書く対象にするのは `state.py` と precheck。ページを書くのは `send_reports.py`。ステータスにリンクを付けるのは precheck | `report_to: notion` のとき、PR とコミットごとに、Notion のページ、書いた文のハッシュ、書く必要があるか、最後のエラー、コミットステータスにページへのリンクがまだないかもしれないこと（`unlinked`） |
-| `columns.json` | `send_reports.py`。伝えた印は `state.py ack-columns <since>` が、その `since` のものだけに付ける。消すのは `state.py recheck-columns` と、レポートの出し先が変わったときの precheck | `report_to: notion` で、Notion の列が必要な構成と違う間だけある。違うところ、オーナーに見せる文、いつからか、最後に見た時刻、エージェントが伝えたかどうか |
+| `columns.json` | `send_reports.py`。伝えた印は `state.py ack-columns <since>` が、その `since` のものだけに付ける。そのあとは1日ごとに `state.py remind`。消すのは `state.py recheck-columns` と、レポートの出し先が変わったときの precheck | `report_to: notion` で、Notion の列が必要な構成と違う間だけある。違うところ、オーナーに見せる文、いつからか、最後に見た時刻、エージェントが伝えたかどうか |
 | `replies.json` | `replies.py` | PR とコメントごとの、指摘と返信の文面、それについてのオーナーの答えと元の Orca のイベント、GitHub にあるもの |
 | `reply-notices.json` | precheck と `state.py ack-event` | 残っていないかを調べた返信と、オーナーに知らせた返信 |
+| `owner-questions.json` | `limit_reached` と `worker_lost` の `state.py ack-event`、`state.py remind`、`jobs.py take`。`reset-rounds` と、その PR の新しい worker は質問を消す | 回数の上限と、失われた worker についての、まだ答えのない質問。それぞれの item と、最後に伝えた時刻 |
 | `issues.json` | `suggestion_issues.py`。`state.py record-merged` もこれを動かす | `issue` と記録した指摘ごとに、issue を最後に書き始めた時刻、issue の URL、最後のエラー |
+| `reruns.json` | precheck と `jobs.py` | [`ci_reruns`](#準備の失敗を流し直す) を設定したときに、7日間残す。準備の手順が落ちたか、流し直した GitHub Actions の実行の attempt ごとに、見つけた時刻、その手順、流し直したか。GitHub に頼む前に書くので、途中で落ちても2回は流し直さない |
 | `outlook.json` | precheck。ほかのファイルを変える `state.py` のコマンドも書き直す | [moody-blues](../moody-blues/README.ja.md) が読む。このファイルのために最後に GitHub を読んだ precheck の開始時刻（`written_at`）、open な PR ごとの head コミットと、crazy-diamond がこのあと自分で行うこと（`work`。なければ `null`）と、実行中のチェックが失敗したら worker を始めるか（`ci`）、今は仕事がなくても後で始まる PR だけ、その時刻（`work_from`）、PR ごとの、見送ったかオーナーに質問した指摘（`decided`） |
 | `state.lock` | `state.py` と precheck | `replies.json` を除く、ここにあるすべてのファイルのロック |
 | `replies.lock` | `replies.py` | `replies.json` のロック。返信を GitHub に書く間も持ち続ける |

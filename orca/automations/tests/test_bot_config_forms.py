@@ -38,6 +38,7 @@ KEYS_WITHOUT_FORM = {
             ("machine", "fixed"), ("machine", "wont_fix"), ("machine", "needs_owner"), ("machine", "agree"),
             ("human", "fixed"), ("human", "agree"))},
         "replies.overrides": NESTED,
+        "ci_reruns": NESTED,
     },
     "harvest": {
         "repositories": NESTED,

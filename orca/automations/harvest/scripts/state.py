@@ -6,9 +6,12 @@
                                                    Saves in observed.json which items the agent now looks for a ticket for
     state.py [--home DIR] release <generated_at>   deletes the processing.json that claim printed with this
                                                    generated_at; exit 1 when another claim replaced it
-    state.py [--home DIR] ack-stop <since>         the owner has been told about the stop.json with this since; exit 1
-                                                   when it is about another stop by now
+    state.py [--home DIR] ack-stop <since> <item>  the owner has been told about the stop.json with this since, on the
+                                                   Orca item with this number; exit 1 when it is about another stop by
+                                                   now
     state.py [--home DIR] unreported-stop          exit 0 when stop.json is not reported yet
+    state.py [--home DIR] reminder-due             exit 0 when the owner was told of stop.json a day ago or more
+    state.py [--home DIR] remind                   then tells them again, on the same Orca item
     state.py [--home DIR] show
 """
 import json
@@ -17,6 +20,7 @@ import sys
 
 import drift_events
 import harvest
+import reminders
 import state_writer
 
 USAGE = __doc__.split("\n\n", 1)[1]
@@ -53,7 +57,7 @@ def release(state, generated_at):
     return 0
 
 
-def ack_stop(state, since):
+def ack_stop(state, since, item):
     with state_writer.locked(state) as writer:
         stop = harvest.read_json(state.stop)
         if not stop:
@@ -63,7 +67,7 @@ def ack_stop(state, since):
             print(f"stop.json is about another stop, since {stop.get('since')}: {stop.get('message')}; nothing was "
                   "acknowledged", file=sys.stderr)
             return 1
-        writer.write_stop(dict(stop, reported=True))
+        writer.write_stop(dict(stop, reported=True, told=reminders.told_on(item)))
     print(f"acknowledged: {stop.get('message')}")
     return 0
 
@@ -83,11 +87,14 @@ def run_command(argv):
         return claim(state)
     if rest[:1] == ["release"] and len(rest) == 2:
         return release(state, rest[1])
-    if rest[:1] == ["ack-stop"] and len(rest) == 2:
-        return ack_stop(state, rest[1])
+    if rest[:1] == ["ack-stop"] and len(rest) == 3 and rest[2].isdigit():
+        return ack_stop(state, *rest[1:])
     if rest == ["unreported-stop"]:
         stop = harvest.read_json(state.stop)
         return 0 if stop and not stop.get("reported") else 1
+    if rest in (["reminder-due"], ["remind"]):
+        told = reminders.Reminders(state, state_writer.locked, ("stop",))
+        return told.send() if rest == ["remind"] else 0 if told.due() else 1
     if rest == ["show"]:
         print(json.dumps({name: harvest.read_json(getattr(state, name.replace("-", "_")))
                           for name in ("pending", "processing", "stop", "last-run")}, ensure_ascii=False, indent=2))

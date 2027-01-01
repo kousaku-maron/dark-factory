@@ -1,0 +1,117 @@
+---
+name: dark-factory-jobs
+description: dark-factory が仕事を渡して報告を受け取る決まりで、仕事が消えないか、古い回の報告が新しい回を終わらせないか、同じ PR に2人が入らないかを、落ちた worker・二重や遅れた報告・質問と答え・途中で増えた inputs・重なった scan との全部の順番について、TLA+ のモデルと TLC で確かめる。apps/dark-factory/ の job next、job report、work.json、質問の記録、scan の答えの保存、落ちた仕事の戻し方を作るときと変えたときに使う。
+---
+
+# dark-factory jobs
+
+`DarkFactoryJobs.tla` models how dark-factory hands out jobs (`job next`), takes reports about them (`job report`), and gives the results to the `scan` of a station. Workers die, reports come twice or late, live workers are taken for dead, questions wait for the owner, and inputs arrive at any time. TLC checks every order of these steps within the bounds of each config in `configs/`.
+
+The model came before the code. Until `job report` is in `apps/dark-factory/`, the table "What the code has to do" is the specification.
+
+## Run
+
+```bash
+./dev/remote-run.sh tla dark-factory-jobs                        # every config, on GitHub, for pushed commits
+.agents/skills/dark-factory-jobs/check.sh                        # every config, here
+.agents/skills/dark-factory-jobs/check.sh Base TakesBackBlind    # some configs
+```
+
+`check.sh` works as the one in `harvest-status-writes` does: it prints the shortest path of each broken rule and compares every verdict with `expected.tsv`. TLC gets one worker, 1 GB, and `nice`. Read a result with the `/statechart` skill.
+
+## Rules
+
+| Rule | In one sentence | The harm when it breaks |
+|---|---|---|
+| `NoWorkLost` | Every input, and every answer of the owner, ends with a worker that did it and a station that knows, or with an open question to the owner | A job disappears, and nobody hears of it |
+| `OnlyOwnReport` | A report changes only the record of its own run | A late `done` of an old run ends a new run that has not finished |
+| `OneOnPr` | At most one run is `handed` or `working` on a pull request | Two workers get the same pull request |
+| `WritesAlone` | A worker that gets exit code 0 right before a push has the only run on the pull request | Two workers push over each other |
+| `ResultReaches` | A `done` that was taken stays in `work.json` until a scan was given it | The result is thrown away, and the work is done again |
+| `ResultOnce` | The station counts the result of a run once | One failure counts as two |
+| `AnswerKept` | The record of an answered question goes only after a `done` with the answer | The owner's answer is thrown away |
+| `StopsAtLimit` | The same inputs go out at most 3 times before the owner is asked | A job that always fails runs for ever |
+| `RunsSuffice` | The config has enough run numbers | None: it shows that the bound on runs hides no path |
+
+`NoWorkLost` assumes weak fairness for the server, for `job next`, and for a live worker: each does a step that it can do. Inputs, questions, answers, and faults never have to happen.
+
+## Configs and bounds
+
+`Limit` is 3 everywhere, as in the design.
+
+| Config | Jobs | Inputs for each job | Dead or failed runs | Live runs taken for lost | Late reports | Questions | Dead scans |
+|---|---|---|---|---|---|---|---|
+| `Base` | 1 | 2 | 1 | 1 | 1 | 1 | 1 |
+| `Longer` | 1 | 2 | 2 | 1 | 2 | 2 | 1 |
+| `TwoJobs` | 2 on one pull request | 1 | 1 | 1 | 1 | 1 | 0 |
+| `TwoJobsLonger` | 2 on one pull request | 2 | 0 | 1 | 0 | 1 | 0 |
+| `Stops` | 1 | 2 | 4 | 0 | 1 | 0 | 0 |
+
+Every rule holds in these. The largest is `Longer`, with 4,542,170 states and about 9 minutes on GitHub. `TwoJobsLonger` has 2,057,817 states and takes about 4 minutes. With a dead run as well, it did not finish in 12 minutes. Each other config takes less than a minute.
+
+Each of the others takes one rule out of the design, to prove that the model notices.
+
+| Config | The rule taken out | Breaks |
+|---|---|---|
+| `SettlesAtHandOut` | The station settles an input only when it gets a `done` with it. The stations of today settle it when they hand it out | `NoWorkLost` |
+| `CountsFromOne` | No run number is used twice | `OnlyOwnReport`, `WritesAlone` |
+| `NoPrCheck` | `job next` starts no job on a pull request where another one is at work | `OneOnPr`, `WritesAlone` |
+| `TakesBackBlind` | A run that was taken for lost goes on only while no other job has its pull request | `OneOnPr`, `WritesAlone` |
+| `AskedLeftOut` | A run that starts while a question is open also gets the inputs of that question | `NoWorkLost` |
+| `DropsAllResults` | A scan removes only the results and the questions that it was given | `ResultReaches`, `AnswerKept`, `StopsAtLimit` |
+| `CountsTwice` | The station remembers the runs whose result it has | `ResultOnce` |
+| `NoLimit` | `job next` stops after 3 lost or failed runs | `StopsAtLimit` |
+
+`DropsAllResults` leaves out `NoWorkLost` and `RunsSuffice`: work that is done again and again uses up the run numbers.
+
+## What the model found in the design
+
+- **A lost run could come back beside another job.** The design took a late `started` or `working` of a lost run as long as the same job had no newer run. Job A is taken for lost, job B gets the pull request, and then A reports `working`. Both are at work and both may push (`TakesBackBlind`). Such a report now gets exit code 3 while another job is at work on the pull request.
+- **Inputs of an open question could stay for ever.** The design did not say which inputs a new run gets while a question about the same job is open. Suppose that it gets only the new ones, closes the old question, and reports `done`. The old inputs stay hidden behind a question that nobody can answer (`AskedLeftOut`). The new run now gets all inputs of the job.
+
+## What the code has to do
+
+Each row is one action of the model. `job next` and `job report` each read and write `work.json` under one lock, and so does the server when it saves the answer of a scan.
+
+| Action | What it stands for |
+|---|---|
+| `ScanWrites` | A scan starts: it gets the `done` records and the questions as they are now. The station settles the inputs of each `done` and answers with the inputs of each job that are not settled. While a question is open, a job is in the answer only when it has an input that is not in the question |
+| `ScanSaved` | The server saves the answer. It removes the `done` records that this scan was given, the questions whose answer is settled, and the unanswered questions whose inputs are all settled. A question that was answered during the scan stays |
+| `ScanDies` | The station wrote its memory, and the answer was never saved. The same results come again |
+| `HandOut` | `job next` hands out a job, with a new run number. It looks at the records, because the answer of the scan may be older: no `handed`, `working`, or `done` record of the job, no other job at work on the pull request, and an input that is in no question of the job, answered or not. An input that no earlier run of the record had sets the count of failures to 0 |
+| `More`, `Ack` | `more` of `job next`: the worker gets the new inputs, and a later `working --inputs` writes them down and sets the count to 0. In between, `more` shows them again. `done` names the inputs that the worker handled, so one that it never got comes back |
+| `Start`, `Write` | `started`, and `working` right before a push or a reply. They bring a lost run back, and take its failure off the count, when the record is still that of the run and no other job is at work on the pull request |
+| `Done`, `Ask`, `Fail` | `done`, `asking`, `failed`. A lost run may still report each of them |
+| `Again` | A report of a run that is over. The same one again gets 0 and changes nothing. Any other one gets 3, so the first end of a run stays. After a run was taken for lost, its first report counts |
+| `Close` | A run closes the item of an older question of its job |
+| `LostDead`, `LostAlive` | The server takes a run for lost, rightly or wrongly |
+| `TellOwner` | After 3 lost or failed runs, the owner gets one question |
+
+A worker that gets a 3 stops and writes nothing.
+
+## Code map and coverage
+
+`job report` has no code yet. The first line of `sync.txt` is the commit on `main` at which the model was written, and the other lines are the folders that the code goes into. The pull request that adds `work.json` and `job report` changes them, so the weekly check ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)) then opens an issue. In the pull request for that issue:
+
+1. Compare each row of "What the code has to do" with the code.
+2. Name the functions in that table.
+3. Replace the folders in `sync.txt` with the files that the model covers.
+4. Move the sync commit forward.
+
+```bash
+sync=.agents/skills/dark-factory-jobs/sync.txt
+git log --oneline "$(head -n 1 $sync)..HEAD" -- $(tail -n +2 $sync)
+```
+
+When a verdict changes, replay the path with the real commands before you trust it. Change the model when the code changes, and never weaken a rule or a bound to make a rule hold. A new guard gets a constant and a config that sets it to `FALSE`.
+
+## Left out
+
+- **The seconds between the last `working` and the push.** `Write` takes both as one step. In the code, the server can take the run for lost and hand out the next one in between, and then two workers push. What is left is the push itself: it must be refused when the head of the pull request has moved. A reply has no such check, so it can come twice.
+- The item of a question. The worker makes the item first and reports `asking` with its number after that. When it dies in between, or gets a 3, the item is open and no record knows it, so an answer there reaches nobody. The job itself comes back.
+- Time: 15 minutes to start, 10 minutes of grace, 10 minutes after `failed`, and the age at which an answer is too old. In the model each may pass at any moment.
+- What the owner chooses after 3 lost or failed runs.
+- Inputs that go away by themselves, such as a check of an old commit.
+- The order of jobs, `below`, jobs that only read a pull request, the limit on workers, paused boxes, settings, notes, and `hold`.
+- Two scans of one station at once. The server starts the next one after the last one ended.
+- Bounds: 2 jobs, 2 inputs for each job, and the faults in the table. A rule that holds under a config holds only within its bounds.

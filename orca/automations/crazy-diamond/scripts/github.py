@@ -12,6 +12,7 @@ import pr_checks
 from crazy_diamond import HUMAN, norm_login
 from model import nodes
 
+REST_TIMEOUT_SECONDS = 60
 AUTH_MARKS = ("gh auth login", "HTTP 401", "Bad credentials")  # read on stderr only: stdout carries review bodies
 
 
@@ -58,6 +59,29 @@ def graphql(query, variables=None, repo_aliases=None, missing_ok=False, timeout=
     except (OSError, subprocess.TimeoutExpired) as e:
         raise GhError("api", f"cannot run gh: {e}") from None
     return classify(p.returncode, p.stdout, p.stderr, repo_aliases, missing_ok)
+
+
+def rest(*args, timeout=REST_TIMEOUT_SECONDS):
+    """The JSON values that `gh api` prints for these arguments, one per page, or raises GhError."""
+    gh = shutil.which("gh")
+    if not gh:
+        raise GhError("api", "gh is not on PATH; install the GitHub CLI")
+    try:
+        p = subprocess.run([gh, "api", *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise GhError("api", f"cannot run gh: {e}") from None
+    if p.returncode != 0:
+        lines = (p.stderr or p.stdout or "").strip().splitlines()
+        raise GhError("api", f"gh exited {p.returncode}: {lines[-1] if lines else 'no output'}")
+    values, text, at = [], p.stdout, 0  # gh --paginate may print one JSON value per page
+    try:
+        while text[at:].strip():
+            at += len(text[at:]) - len(text[at:].lstrip())
+            value, at = json.JSONDecoder().raw_decode(text, at)
+            values.append(value)
+    except ValueError:
+        raise GhError("api", "gh printed no JSON") from None
+    return values
 
 
 def complete_contexts(pr_nodes):

@@ -46,8 +46,8 @@ priv fn is_failure(conclusion: Option<str>) -> bool { conclusion == .Some("failu
 
 /// What the runs of one workflow say since the last one that passed.
 pub struct Streak {
-    /// A run is not over that is newer than every one that failed.
-    pub runs_now: bool
+    /// Those that are not over.
+    pub running: Vec<i64>
     /// The newest first.
     pub failed: Vec<BranchRun>
     pub passed: Option<i64>
@@ -70,10 +70,10 @@ pub fn with_older(runs: Vec<BranchRun>, more: Vec<BranchRun>) -> Vec<BranchRun> 
 
 /// `runs` has the newest first.
 pub fn Streak.of(runs: Vec<BranchRun>) -> Streak {
-    let streak = Streak { runs_now: false, failed: [], passed: .None }
+    let streak = Streak { running: [], failed: [], passed: .None }
     for r in runs {
         match r.result() {
-            .Runs => if streak.failed.is_empty() { streak.runs_now = true },
+            .Runs => streak.running.push(r.id),
             .Failed => streak.failed.push(r.clone()),
             .Passed => {
                 streak.passed = .Some(r.id)
@@ -102,13 +102,19 @@ pub struct RunJob {
     pub runner: i64
 }
 
-pub fn failed_jobs(jobs: Vec<RunJob>) -> Vec<RunJob> {
-    [j.clone() for j in jobs if j.conclusion != .Some("success") && j.conclusion != .Some("skipped") && j.conclusion != .Some("neutral")]
+priv fn RunJob.is_bad(j: RunJob) -> bool { j.conclusion != .Some("success") && j.conclusion != .Some("skipped") && j.conclusion != .Some("neutral") }
+
+/// Without those that passed in a newer run.
+pub fn failed_jobs(jobs: Vec<RunJob>, passed_since: Vec<str>) -> Vec<RunJob> { [j.clone() for j in jobs if j.is_bad() && !passed_since.contains(j.name)] }
+
+/// Several jobs of a run can have one name, and then all of them have to pass.
+pub fn passed_jobs(jobs: Vec<RunJob>) -> Vec<str> {
+    [j.name.clone() for j in jobs if j.conclusion == .Some("success") && !(jobs.any { other => other.name == j.name && other.is_bad() })]
 }
 
 /// Whether the run failed only because GitHub had no runner for some of its jobs. That says nothing about the code.
 pub fn only_lacked_runners(jobs: Vec<RunJob>) -> bool {
-    let failed = failed_jobs(jobs)
+    let failed = failed_jobs(jobs, [])
     !failed.is_empty() && !(failed.any { j => j.runner != 0 })
 }
 
@@ -133,8 +139,14 @@ pub fn LinkedRun.failed_on(r: LinkedRun, workflow: i64, branch: str) -> bool {
     r.workflow == workflow && !r.of_pull && (r.branch ?? "") == branch && is_failure(r.conclusion)
 }
 
-/// What the owner is asked about: the last run that failed, with its jobs.
-pub fn stuck_workflow(repository: Repository, branch: Branch, workflow: WorkflowFile, streak: Streak, jobs: Vec<RunJob>, now_seconds: i64) -> Stuck {
+/// A run that failed, and its jobs that did not pass since.
+pub struct RedRun {
+    pub run: BranchRun
+    pub jobs: Vec<RunJob>
+}
+
+/// What the owner is asked about. The run that is started again is the newest one, because it has the code of now.
+pub fn stuck_workflow(repository: Repository, branch: Branch, workflow: WorkflowFile, streak: Streak, red: RedRun, now_seconds: i64) -> Stuck {
     let last = streak.failed[0]
     let choices: Vec<Choice> = []
     if last.conclusion != .Some("startup_failure") && now_seconds - last.created_at_seconds < RERUN_WITHIN { choices.push(.Rerun) }
@@ -147,10 +159,11 @@ pub fn stuck_workflow(repository: Repository, branch: Branch, workflow: Workflow
         given_up: .None
         version: streak.version()
         title: "${workflow.path.replace(".github/workflows/", "")} (${branch.name})"
-        why: why_of_workflow(repository, last, streak.passed, failed_jobs(jobs))
+        why: why_of_workflow(repository, red, last.id, streak.passed)
         choices
         runs: [last.id]
-        waits_for_run: streak.runs_now
+        failed_run: if red.run.id == last.id { .None } else { .Some(red.run.id) }
+        waits_for_run: streak.running.any { r => r > red.run.id }
     }
 }
 
