@@ -91,14 +91,21 @@ class Work:
 
 @dataclasses.dataclass(frozen=True)
 class Question:
-    """A job that ended with a question to the owner. Show its answer as the input `answer:<item>`, also when the item is closed:
-    only a new input starts the job again, and the base deletes the question once a result has that one."""
+    """A job that ended with a question to the owner. Show its answer() among the inputs, also when the item is closed: only a new
+    input starts the job again, and the base deletes the question once a result has the newest one."""
     id: str
     run: str
     item: int
     inputs: tuple
     open: bool
-    events: list  # what the owner wrote below the question, and empty without an answer
+    events: list  # what the owner wrote below the question, the oldest first, and empty without an answer
+
+    def answer(self):
+        """The Input `answer:<item>:<newest event>`, or None without an answer. What the owner adds later makes a new one, with
+        everything they wrote."""
+        if not self.events:
+            return None
+        return Input(f"answer:{self.item}:{self.events[-1]['event']}", "answer", {"item": self.item, "events": self.events})
 
 
 @dataclasses.dataclass(frozen=True)

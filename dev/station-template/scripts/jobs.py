@@ -119,9 +119,7 @@ def inputs_of(pull, snapshot):
     if any(f["severity"] == "blocking" for f in findings) or (findings and snapshot.settings.fix_suggestions):
         inputs.append(Input(station.input_id("verification", sha[:7]), "verification", {"findings": findings}))
     job_id = station.pr_job_id(STATION, FIX, snapshot.repository, pull["number"])
-    inputs += [Input(station.input_id("answer", q.item), "answer", {"item": q.item, "events": q.events})
-               for q in snapshot.questions if q.id == job_id and q.events]
-    return inputs
+    return inputs + [q.answer() for q in snapshot.questions if q.id == job_id and q.events]
 
 
 def since(pull, github):

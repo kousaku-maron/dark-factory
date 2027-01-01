@@ -14,9 +14,9 @@ pub fn Work.heard_by(w: Work, station: Station) -> Heard {
     }
 }
 
-/// After the answer of that scan was saved: its results go, and so does a question once its answer was dealt with, or
-/// all of its inputs while it has no answer. One that changed since stays, because the owner may have answered it. True when
-/// something changed.
+/// After the answer of that scan was saved: its results go, and so does a question once the newest answer in the record was
+/// dealt with, or all of its inputs while it has no answer. One that changed since stays, because the owner may have answered
+/// it. True when something changed.
 pub fn Work.let_go(mut w: Work, heard: Heard) -> bool {
     let changed = false
     let questions: Vec<JobQuestion> = []
@@ -24,7 +24,9 @@ pub fn Work.let_go(mut w: Work, heard: Heard) -> bool {
         let dealt_with = w.dealt_with(q.id, heard)
         let left = q.clone()
         left.inputs.retain { i => !dealt_with.contains(i) }
-        if dealt_with.contains("answer:${q.item}") || (left.inputs.is_empty() && q.said.is_empty() && heard.questions.contains(q)) { changed = true; continue }
+        let answers = q.answers()
+        let is_over = if answers.is_empty() { left.inputs.is_empty() && heard.questions.contains(q) } else { dealt_with.contains(answers[answers.len() - 1]) }
+        if is_over { changed = true; continue }
         if left != q { changed = true }
         questions.push(left)
     }
@@ -34,10 +36,24 @@ pub fn Work.let_go(mut w: Work, heard: Heard) -> bool {
     changed || w.runs.len() != before
 }
 
+/// An answer counts with everything that the owner wrote before it, because its input holds all of that.
 priv fn Work.dealt_with(w: Work, id: str, heard: Heard) -> Vec<str> {
-    for r in w.runs { if r.id == id && heard.runs.contains(r.run) && r.state is .Done { inputs, .. } { return inputs.clone() } }
-    []
+    let dealt_with: Vec<str> = []
+    for r in w.runs { if r.id == id && heard.runs.contains(r.run) && r.state is .Done { inputs, .. } { dealt_with = inputs.clone() } }
+    for q in w.questions {
+        if q.id != id { continue }
+        let older: Vec<str> = []
+        for answer in q.answers() {
+            if dealt_with.contains(answer) { for o in older { dealt_with.push(o.clone()) } }
+            older.push(answer.clone())
+        }
+    }
+    dealt_with
 }
+
+/// The input that a station makes of each thing the owner wrote, the oldest first. Question.answer in lib/station.py makes the
+/// same of the newest one.
+priv fn JobQuestion.answers(q: JobQuestion) -> Vec<str> { ["answer:${q.item}:${s.event}" for s in q.said] }
 
 /// The record of a box, or why it cannot be read.
 pub struct BoxRecord {
