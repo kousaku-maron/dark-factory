@@ -29,25 +29,26 @@ The model came before the code. `job report`, the rules for `work.json`, the sca
 | `WritesAlone` | A worker that gets exit code 0 right before a push has the only run on the pull request | Two workers push over each other |
 | `ResultReaches` | A `done` that was taken stays in `work.json` until a scan was given it | The result is thrown away, and the work is done again |
 | `ResultOnce` | The station counts the result of a run once | One failure counts as two |
-| `AnswerKept` | The record of an answered question goes only after a `done` with the answer | The owner's answer is thrown away |
+| `AnswerKept` | The record of an answered question goes only after a `done` with the newest thing that the owner wrote | The owner's answer, or what they added to it, is thrown away |
 | `OpenHasRecord` | An item that waits for the owner has a record in `work.json` | The owner answers, nobody reads it, and nobody can tell |
-| `OverEnds` | A question whose inputs are all settled ends, unless the owner answered it | The owner is asked about work that is over |
+| `OverEnds` | A question whose inputs are all settled ends, unless the owner answered it. An answer is settled with a newer one | The owner is asked about work that is over |
 | `StopsAtLimit` | The same inputs go out at most 3 times before the owner is asked | A job that always fails runs for ever |
 | `RunsSuffice` | The config has enough run numbers | None: it shows that the bound on runs hides no path |
 
-`NoWorkLost` and `OverEnds` assume weak fairness for the server, for `job next`, and for a live worker: each does a step that it can do. Inputs, questions, answers, and faults never have to happen. An input that goes away by itself, such as a check of an old commit, needs nobody any more.
+`NoWorkLost` and `OverEnds` assume weak fairness for the server, for `job next`, and for a live worker: each does a step that it can do. Inputs, questions, answers, what the owner adds to them, and faults never have to happen. An input that goes away by itself, such as a check of an old commit, needs nobody any more.
 
 ## Configs and bounds
 
 `Limit` is 3 everywhere, as in the design.
 
-| Config | Jobs | Inputs for each job | Dead or failed runs | Live runs taken for lost | Late reports | Questions | Dead scans | Inputs that go away |
-|---|---|---|---|---|---|---|---|---|
-| `Base` | 1 | 2 | 1 | 1 | 1 | 1 | 1 | 1 |
-| `Longer` | 1 | 2 | 2 | 1 | 2 | 2 | 1 | 0 |
-| `TwoJobs` | 2 on one pull request | 1 | 1 | 1 | 1 | 1 | 0 | 1 |
-| `TwoJobsLonger` | 2 on one pull request | 2 | 0 | 1 | 0 | 1 | 0 | 0 |
-| `Stops` | 1 | 2 | 4 | 0 | 1 | 0 | 0 | 0 |
+| Config | Jobs | Inputs for each job | Dead or failed runs | Live runs taken for lost | Late reports | Questions | Added to an answer | Dead scans | Inputs that go away |
+|---|---|---|---|---|---|---|---|---|---|
+| `Base` | 1 | 2 | 1 | 1 | 1 | 1 | 0 | 1 | 1 |
+| `Longer` | 1 | 2 | 2 | 1 | 2 | 2 | 0 | 1 | 0 |
+| `TwoJobs` | 2 on one pull request | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
+| `TwoJobsLonger` | 2 on one pull request | 2 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
+| `Stops` | 1 | 2 | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `SaysMore` | 1 | 1 | 1 | 1 | 1 | 2 | 1 | 1 | 0 |
 
 Every rule holds in these. The largest is `Longer`, with 5,247,880 states and about 48 minutes on GitHub. `TwoJobsLonger` has 2,412,643 states and takes about 17 minutes. With a dead run as well, it did not finish in 12 minutes. `Base` has 908,448 states and takes about 6 minutes, and `TwoJobs` has 599,605 and takes about 4. Each other config takes less than a minute.
 
@@ -67,6 +68,8 @@ Each of the others takes one rule out of the design, to prove that the model not
 | `ClosesBlind` | `job next` keeps the record when the owner answered before the item was closed | `AnswerKept`, `NoWorkLost` |
 | `CountsTwice` | The station remembers the runs whose result it has | `ResultOnce` |
 | `NoLimit` | `job next` stops after 3 lost or failed runs | `StopsAtLimit` |
+| `AnyAnswerEnds` | An answered question ends only with the newest thing that the owner wrote | `AnswerKept`, `NoWorkLost` |
+| `OlderStaysAsked` | The newest answer also settles the older ones, which a later question may have among its inputs | `OverEnds` |
 
 `DropsAllResults` leaves out `NoWorkLost`, `OverEnds`, and `RunsSuffice`: work that is done again and again uses up the run numbers.
 
@@ -84,10 +87,11 @@ Each row is one action of the model. `job next` and `job report` each read and w
 
 | Action | What it stands for |
 |---|---|
-| `ScanWrites` | A scan starts: it gets the `done` records and the questions as they are now. The station settles the inputs of each `done` and answers with the inputs of each job that are not settled. While a question is open, a job is in the answer only when it has an input that is not in the question. A closed question keeps nothing back. Whether a question is open, closed, or answered is what its record says |
-| `ScanSaved` | The server saves the answer. It removes the `done` records that this scan was given, and the questions whose answer is settled. It only reads Orca, so it marks an unanswered question whose inputs are all settled as over, and leaves its record and its item to `job next`. A question that was answered during the scan stays, and one that `job next` removed during the scan does not come back |
+| `ScanWrites` | A scan starts: it gets the `done` records and the questions as they are now. The station settles the inputs of each `done` and answers with the inputs of each job that are not settled. While a question is open, a job is in the answer only when it has an input that is not in the question. A closed question keeps nothing back. Whether a question is open, closed, or answered is what its record says. All that the owner wrote on an item is one input, which has its name from the newest thing they wrote. So what they add makes a new input, and that one settles the older ones too |
+| `ScanSaved` | The server saves the answer. It removes the `done` records that this scan was given, and the questions whose newest answer in the record is settled. It only reads Orca, so it marks an unanswered question whose inputs are all settled as over, and leaves its record and its item to `job next`. A question that was answered during the scan, or whose answer got longer, stays, and one that `job next` removed during the scan does not come back |
 | `ScanDies` | The station wrote its memory, and the answer was never saved. The same results come again |
 | `ReadItem` | The server reads the item of each question in Orca, and corrects the record. An item with an answer makes the question answered, also one that is marked as over. An item that was closed without an answer makes it closed. The server does this whether or not the run that closed the item still lives |
+| `SaysMore` | The owner writes again below an answer, and the server adds that to the record |
 | `HandOut` | `job next` hands out a job, with a new run number. It looks at the records, because the answer of the scan may be older: no `handed`, `working`, or `done` record of the job, no other job at work on the pull request, and an input that is in no open question of the job and in no answered one whose answer is not settled. A closed question does not count. An input that no earlier run of the record had sets the count of failures to 0 |
 | `CloseItem` | `job next` takes a question that is marked as over and reads its item again. With an answer, the item and the record stay, and the next scan after `ReadItem` gets the answer. Without one, it writes the reason on the item and closes it. When that fails, the record stays, and the next `job next` tries again |
 | `DropRecord` | `job next` reads the item once more after it closed it, because an answer may have come in between. It removes the record only when the item is closed without an answer. An answer from before the item was closed still counts, and the record stays for it. When `job next` dies between the two actions, the next one starts here: the reason on the item tells it that the owner did not close it |
@@ -111,12 +115,12 @@ The code of the three scan actions is for the stations that are called for each 
 | Action | Code |
 |---|---|
 | `Start`, `Write`, `Ack`, `Done`, `Ask`, `Fail`, `Again` | `Work.report` in `core/work.blood`. `ReportOrder.parse` in `core/report.blood` reads the arguments. `job_report` in `commands/report.blood` holds the lock and returns the exit code. For a lost run that comes back, `Work.report` looks for another job on the pull request only in `work.json`, so it does not see a job of the stations of today |
-| `ScanWrites` | `Home.tell` in `outside/calls.blood` reads `work.json` once. From that, `Station.call` in `core/calls.blood` makes what the station is told, and `Work.heard_by` in `core/record.blood` notes what may go afterward. `Home.scan_box` in `outside/calls.blood` runs the scan. `Finished.new` in `lib/station.py` gives the station the runs that it has not counted yet. The station is told whether the item of a question is open and what the owner said, and shows an answer as the input `answer:<item>`. It also names a job whose inputs are all in an open question: `Work.standing` keeps that one back, and not the answer of the scan |
-| `ScanSaved` | `save_scan` in `commands/visit.blood`, under the lock. `BoxJobs.with` in `core/job.blood` takes in the answer, and `Work.let_go` in `core/record.blood` removes the results and questions that the scan was given. A question with an answer in the record stays until a `done` has the answer. `Work.let_go` breaks the rule for a question without one whose inputs are all settled: it removes the record at once and does not mark it as over. Nothing closes the item or looks at it again. So an open item stays open and an answer there reaches nobody, as in the config `LeavesItemOpen`, and an answer that the server had not read yet is lost, as in `ClosesBlind`. This has to change before `job next` uses `Work.hand_out` |
+| `ScanWrites` | `Home.tell` in `outside/calls.blood` reads `work.json` once. From that, `Station.call` in `core/calls.blood` makes what the station is told, and `Work.heard_by` in `core/record.blood` notes what may go afterward. `Home.scan_box` in `outside/calls.blood` runs the scan. `Finished.new` in `lib/station.py` gives the station the runs that it has not counted yet. The station is told whether the item of a question is open and what the owner said, and `Question.answer` there makes the input `answer:<item>:<event>` of what the owner wrote, with the event of the newest thing. It also names a job whose inputs are all in an open question: `Work.standing` keeps that one back, and not the answer of the scan |
+| `ScanSaved` | `save_scan` in `commands/visit.blood`, under the lock. `BoxJobs.with` in `core/job.blood` takes in the answer, and `Work.let_go` in `core/record.blood` removes the results and questions that the scan was given. A question with an answer in the record stays until a `done` has the newest one, and `Work.dealt_with` there counts the older ones as settled with it. `Work.let_go` breaks the rule for a question without one whose inputs are all settled: it removes the record at once and does not mark it as over. Nothing closes the item or looks at it again. So an open item stays open and an answer there reaches nobody, as in the config `LeavesItemOpen`, and an answer that the server had not read yet is lost, as in `ClosesBlind`. This has to change before `job next` uses `Work.hand_out` |
 | `ScanDies` | `scan_once` in `commands/visit.blood`. After a scan that failed it saves only the failure, and `work.json` stays as it is. `save_scan` writes the answer before `work.json`. When the server dies in between, the answer is saved and the same results still come again. `Work.standing` holds their jobs back until then |
 | `HandOut` | Only in parts. Each time the boxes are read, `Job.with_record` in `core/record.blood` looks whether the job is at work in any box, and asks `Work.standing` in `core/work.blood` whether it may go out. `Pass.pr_obstacle` in `core/plan.blood` looks for another job on the pull request, also among the runs in `work.json`. Then `takable` in `commands/job.blood` leaves out every job of a station that is called for each box. Only tests call `Work.hand_out` in `core/work.blood`, which does not look at the pull request itself, and `new_run` in `outside/work_files.blood`. For the jobs of today, `job_next` in `commands/job.blood` works with `handed.json` (`settle` in `core/handed.blood`) |
 | `LostDead`, `LostAlive` | `JobRun.state_at` in `core/work.blood` for a run that did not start in 15 minutes. For one that did, `watch_work` in `commands/watch_work.blood` asks Orca about its worker or chat, `signs_after` in `core/lost.blood` keeps since when it ended or Orca says nothing, and `Work.learn` there writes that it is lost. `record_news` in `commands/watch_work.blood` holds the lock |
-| `ReadItem` | `watch_work` in `commands/watch_work.blood` reads the item of each question in Orca, and `Work.learn` in `core/lost.blood` writes down whether it is open and what the owner said, also on a closed item. `Work.standing` then keeps the inputs of a question back only while it is open or has an answer. No question is marked as over yet |
+| `ReadItem`, `SaysMore` | `watch_work` in `commands/watch_work.blood` reads the item of each question in Orca, and `Work.learn` in `core/lost.blood` writes down whether it is open and what the owner said, also on a closed item. What the owner adds later comes in the same way (`SaysMore`). `Work.standing` then keeps the inputs of a question back only while it is open or has an answer. No question is marked as over yet |
 | `Close` | None. The run closes the item in Orca itself, and the record says so after `ReadItem` |
 | `CloseItem`, `DropRecord`, `More`, `TellOwner` | None. For the first two, see `ScanSaved`. After 3 lost or failed runs, `Job.with_record` shows the job as blocked, and nobody asks the owner |
 
@@ -143,6 +147,7 @@ When a verdict changes, replay the path with the real commands before you trust 
 - **The seconds between the last `working` and the push.** `Write` takes both as one step. In the code, the server can take the run for lost and hand out the next one in between, and then two workers push. What is left is the push itself: it must be refused when the head of the pull request has moved. A reply has no such check, so it can come twice.
 - The item of a question. The worker makes the item first and reports `asking` with its number after that. When it dies in between, or gets a 3, the item is open and no record knows it, so an answer there reaches nobody. The job itself comes back. `OpenHasRecord` does not see this, because the model makes the item and the record in one step.
 - Whether an item that the owner answered is closed after a run handled the answer. In the model it waits for nobody from the answer on.
+- What the owner adds to an answer and the server has not read when the record goes, or writes after that. `SaysMore` takes the writing and the reading as one step. In the code, `Work.let_go` goes by the record and does not read the item again, so such words reach nobody. `CloseItem` and `DropRecord` close this gap only for a question without an answer.
 - A `work.json` that cannot be read. In the model a command always knows who is at work. In the code, `Pass.pr_obstacle` then starts no job that changes a pull request of the repository of that box, from any station or box, until the file can be read.
 - An item that the owner closes without an answer. By the rule of `ReadItem`, its inputs go out again.
 - Time: 15 minutes to start, 10 minutes of grace, 60 minutes until a quiet chat counts as ended, 6 hours in which Orca says nothing, 10 minutes after `failed`, and the age at which an answer is too old. In the model each may pass at any moment.
