@@ -17,12 +17,12 @@ Run it when a change touches a function in the coverage record below, the order 
 ## Run
 
 ```bash
-.agents/skills/crazy-diamond-dispatch/check.sh             # every config, about 40 minutes with TLC_WORKERS=5
+.agents/skills/crazy-diamond-dispatch/check.sh             # every config, far over an hour
 .agents/skills/crazy-diamond-dispatch/check.sh Base NoLock # some configs
 TLC_WORKERS=1 .agents/skills/crazy-diamond-dispatch/check.sh NoRefuse   # shortest paths, slower
 ```
 
-`./dev/remote-run.sh tla crazy-diamond-dispatch` runs every config on GitHub in about 18 minutes, which is what `LiveCrash` alone takes. `Crash` has the most states, 53,807,732.
+`./dev/remote-run.sh tla crazy-diamond-dispatch` runs every config on GitHub in a little over an hour, which is what `LiveFactory` alone takes. `LiveCrash` takes 20 minutes, `Crash` 13, and each other config at most 5. `Crash` has the most states, 53,807,732.
 
 `check.sh` downloads `tla2tools.jar` 1.7.4 once into `.cache/tla/` (gitignored), checks its SHA-256, and runs TLC. When a rule breaks, `check.sh` prints the path as TLC action names, drops the rule, and reruns until every rule left holds. It then compares every verdict with `expected.tsv`, and exits 0 only when every verdict is the expected one. It needs `java` (JDK 11 or later) and, on the first run, network access. With more than one TLC worker a path is short but not always the shortest; `TLC_WORKERS=1` gives the shortest.
 
