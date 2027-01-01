@@ -23,12 +23,14 @@ CONSTANTS
     MaxLate,        \* reports that arrive once more, or late, after their worker ended
     MaxAsks,        \* questions to the owner
     MaxScanDies,    \* scans that die after the station wrote its memory
+    MaxGone,        \* inputs that go away by themselves
     \* Rules of the design. Each FALSE removes one.
     DoneSettles,    \* the station settles an input when it gets a `done` with it. FALSE: when it is handed out
     FreshRun,       \* no run number is used twice. FALSE: a job whose record is gone counts from 1 again
     OnePerPr,       \* job next looks whether another job is at work on the pull request
     TakeBackLooks,  \* so does `started` or `working` of a run that was taken for lost
     RunTakesAsked,  \* a run that starts while a question is open also gets the inputs of that question
+    ClosedGoesOut,  \* the inputs of a closed question go out again. FALSE: they count as asked, as those of an open one
     KeepNew,        \* a scan removes only the results and questions that it was given. FALSE: all that are over
     RunSeen,        \* the station remembers the runs whose result it has
     Stops,          \* job next stops at Limit
@@ -37,6 +39,7 @@ CONSTANTS
 
 VARIABLES
     arrived,        \* inputs that exist outside, such as a failed check
+    gone,           \* inputs that existed, and went away before the station settled them
     settled,        \* the memory of the station: inputs that are over
     counted,        \* the memory of the station: runs whose result it has
     offer,          \* the saved answer of the last scan: the inputs of each job, {} when the job is not in it
@@ -48,7 +51,7 @@ VARIABLES
     nrun, faults, wrong, late, asks, dies,
     bad             \* what went wrong, for the rules below
 
-vars == <<arrived, settled, counted, offer, scan, rec, q, item, w, nrun, faults, wrong, late, asks, dies, bad>>
+vars == <<arrived, gone, settled, counted, offer, scan, rec, q, item, w, nrun, faults, wrong, late, asks, dies, bad>>
 
 Runs == 1..MaxRuns
 \* An input is <<job, number>>. The answer to the question of run r is the input <<job, 100 + r>>, `answer:<item>`.
@@ -67,9 +70,12 @@ PrFree(j) == \A k \in Jobs \ {j} : SamePr => ~AtWork(rec[k])
 HasRecord(r) == q[r] \in {"open", "over"}
 \* The inputs in the questions of job j whose items are in one of these states.
 Asked(j, items) == UNION {w[r].has : r \in {s \in Runs : w[s].j = j /\ HasRecord(s) /\ item[s] \in items}}
+\* The states of an item without an answer whose inputs wait for the owner. A run that closes an item takes the inputs of
+\* its question over, and they go out again when that run does not settle them.
+Waiting == IF ClosedGoesOut THEN {"open"} ELSE {"open", "closed"}
 
 Init ==
-    /\ arrived = {} /\ settled = {} /\ counted = {}
+    /\ arrived = {} /\ gone = {} /\ settled = {} /\ counted = {}
     /\ offer = [j \in Jobs |-> {}] /\ scan = NoScan
     /\ rec = [j \in Jobs |-> NoRec] /\ q = [r \in Runs |-> "none"]
     /\ item = [r \in Runs |-> "none"] /\ w = [r \in Runs |-> NoWorker]
@@ -77,7 +83,14 @@ Init ==
 
 \* A check fails, someone comments, a new commit comes.
 Arrive(i) ==
-    /\ i \notin arrived /\ arrived' = arrived \cup {i}
+    /\ i \notin arrived \cup gone /\ arrived' = arrived \cup {i}
+    /\ UNCHANGED <<gone, settled, counted, offer, scan, rec, q, item, w, nrun, faults, wrong, late, asks, dies, bad>>
+
+\* An input goes away by itself, such as a check of a commit that is no longer the head. It does not come back. After
+\* the station settled it, this changes nothing.
+GoAway(i) ==
+    /\ i \in arrived \ settled /\ Cardinality(gone) < MaxGone
+    /\ arrived' = arrived \ {i} /\ gone' = gone \cup {i}
     /\ UNCHANGED <<settled, counted, offer, scan, rec, q, item, w, nrun, faults, wrong, late, asks, dies, bad>>
 
 -----------------------------------------------------------------------------
@@ -92,9 +105,9 @@ ScanWrites ==
     /\ settled' = known /\ counted' = counted \cup runs
     /\ bad' = IF ~RunSeen /\ runs \cap counted # {} THEN bad \cup {"twice"} ELSE bad
     /\ scan' = [on |-> TRUE, fin |-> runs,
-                offers |-> [j \in Jobs |-> IF open(j) \subseteq Asked(j, {"open", "closed"}) THEN {} ELSE open(j)],
+                offers |-> [j \in Jobs |-> IF open(j) \subseteq Asked(j, Waiting) THEN {} ELSE open(j)],
                 over |-> {r \in Runs : HasRecord(r) /\ IF item[r] = "answered" THEN Ans(r) \in known ELSE w[r].has \subseteq known}]
-    /\ UNCHANGED <<arrived, offer, rec, q, item, w, nrun, faults, wrong, late, asks, dies>>
+    /\ UNCHANGED <<arrived, gone, offer, rec, q, item, w, nrun, faults, wrong, late, asks, dies>>
 
 \* The server saves the answer, and removes what the scan was given, under the lock. It only reads Orca, so it marks an
 \* unanswered question as over, and job next closes the item. A question that got its answer meanwhile stays. One that
@@ -107,22 +120,22 @@ ScanSaved ==
     /\ rec' = [j \in Jobs |-> IF goes(j) THEN NoRec ELSE rec[j]]
     /\ q' = [r \in Runs |-> IF r \in scan.over /\ HasRecord(r) THEN after(r) ELSE q[r]]
     /\ bad' = IF \E j \in Jobs : goes(j) /\ rec[j].run \notin scan.fin THEN bad \cup {"dropped"} ELSE bad
-    /\ UNCHANGED <<arrived, settled, counted, item, w, nrun, faults, wrong, late, asks, dies>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, item, w, nrun, faults, wrong, late, asks, dies>>
 
 ScanDies ==
     /\ scan.on /\ dies < MaxScanDies
     /\ dies' = dies + 1 /\ scan' = NoScan
-    /\ UNCHANGED <<arrived, settled, counted, offer, rec, q, item, w, nrun, faults, wrong, late, asks, bad>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, rec, q, item, w, nrun, faults, wrong, late, asks, bad>>
 
 -----------------------------------------------------------------------------
 \* job next. The saved answer may be older than the records, so the records decide.
 IsNew(j) == ~(offer[j] \subseteq rec[j].tried)
 CanHand(j) ==
-    /\ offer[j] # {} /\ ~(offer[j] \subseteq Asked(j, {"open", "closed", "answered"}))
+    /\ offer[j] # {} /\ ~(offer[j] \subseteq Asked(j, Waiting \cup {"answered"}))
     /\ rec[j].st \in {"none", "lost", "failed"}
     /\ Stops => rec[j].fails < Limit \/ IsNew(j)
     /\ OnePerPr => PrFree(j)
-ForRun(j) == IF RunTakesAsked THEN offer[j] ELSE offer[j] \ Asked(j, {"open", "closed"})
+ForRun(j) == IF RunTakesAsked THEN offer[j] ELSE offer[j] \ Asked(j, Waiting)
 HandOut(j) ==
     LET r == nrun + 1
         lab == IF FreshRun THEN r ELSE rec[j].lab + 1
@@ -135,20 +148,20 @@ HandOut(j) ==
                                   fails |-> kept.fails, told |-> kept.told]]
     /\ w' = [w EXCEPT ![r] = [j |-> j, lab |-> lab, st |-> "given", got |-> ins, has |-> ins]]
     /\ settled' = IF DoneSettles THEN settled ELSE settled \cup ins
-    /\ UNCHANGED <<arrived, counted, offer, scan, q, item, faults, wrong, late, asks, dies, bad>>
+    /\ UNCHANGED <<arrived, gone, counted, offer, scan, q, item, faults, wrong, late, asks, dies, bad>>
 
 \* job next writes the reason on the item of a question that is over, and closes it. When that fails, or job next dies
 \* before DropRecord, the record is still there and the next job next goes on. An answer may come right before the item is
 \* closed: it stays an answer.
 CloseItem(r) ==
     /\ ClosesItem /\ q[r] = "over" /\ item[r] = "open" /\ item' = [item EXCEPT ![r] = "closed"]
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, rec, q, w, nrun, faults, wrong, late, asks, dies, bad>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, rec, q, w, nrun, faults, wrong, late, asks, dies, bad>>
 
 \* Then it reads the item once more, and removes the record when the item is closed without an answer.
 DropRecord(r) ==
     /\ q[r] = "over" /\ (ClosesItem => item[r] # "open") /\ (LooksAgain => item[r] # "answered")
     /\ q' = [q EXCEPT ![r] = "gone"]
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, rec, item, w, nrun, faults, wrong, late, asks, dies, bad>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, rec, item, w, nrun, faults, wrong, late, asks, dies, bad>>
 EndQuestion == \E r \in Runs : CloseItem(r) \/ DropRecord(r)
 
 \* `more` of job next: the bot sends the new inputs to the worker. It reports them in a later step, Ack.
@@ -157,7 +170,7 @@ More(r) ==
     /\ w[r].st = "works" /\ rec[j].run = r /\ rec[j].st = "working"
     /\ ~(ForRun(j) \subseteq w[r].has)
     /\ w' = [w EXCEPT ![r].has = @ \cup ForRun(j)]
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, rec, q, item, nrun, faults, wrong, late, asks, dies, bad>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, rec, q, item, nrun, faults, wrong, late, asks, dies, bad>>
 
 -----------------------------------------------------------------------------
 \* job report: what `kind` from run r does. ok is exit code 0, otherwise it is 3. `more` is `working --inputs`.
@@ -197,20 +210,20 @@ Says(r, kind, then) ==
 \* `started`
 Start(r) ==
     /\ w[r].st = "given" /\ Says(r, "working", "works")
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, item, nrun, faults, wrong, late, asks, dies>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, item, nrun, faults, wrong, late, asks, dies>>
 
 \* The run closes the item of an older question of its job. It may also leave it open: once all inputs of the question are
 \* settled, job next closes it.
 Close(r, s) ==
     /\ w[r].st = "works" /\ rec[w[r].j].run = r /\ rec[w[r].j].st = "working"
     /\ s # r /\ w[s].j = w[r].j /\ HasRecord(s) /\ item[s] = "open" /\ item' = [item EXCEPT ![s] = "closed"]
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, rec, q, w, nrun, faults, wrong, late, asks, dies, bad>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, rec, q, w, nrun, faults, wrong, late, asks, dies, bad>>
 
 \* `working --inputs`, after the worker got what `more` had.
 Ack(r) ==
     /\ w[r].st = "works" /\ ~(w[r].has \subseteq rec[w[r].j].ins)
     /\ Says(r, "more", "works")
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, item, nrun, faults, wrong, late, asks, dies>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, item, nrun, faults, wrong, late, asks, dies>>
 
 \* `working` right before a push or a reply, and then the push. Both are one step: see "Left out" in SKILL.md.
 Write(r) ==
@@ -222,27 +235,27 @@ Write(r) ==
     /\ w' = [w EXCEPT ![r].st = IF a.ok THEN "works" ELSE "refused"]
     /\ bad' = bad \cup (IF a.ok /\ (rec[j].run # r \/ ~PrFree(j)) THEN {"clash"} ELSE {})
                   \cup (IF a.c # rec[j] /\ rec[j].run # r THEN {"stale"} ELSE {})
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, q, item, nrun, faults, wrong, late, asks, dies>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, q, item, nrun, faults, wrong, late, asks, dies>>
 
 Done(r) ==
     /\ w[r].st = "works" /\ Says(r, "done", "done")
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, item, nrun, faults, wrong, late, asks, dies>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, item, nrun, faults, wrong, late, asks, dies>>
 
 Ask(r) ==
     /\ w[r].st = "works" /\ asks < MaxAsks /\ asks' = asks + 1
     /\ Says(r, "asking", "asked") /\ item' = [item EXCEPT ![r] = q'[r]]
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, nrun, faults, wrong, late, dies>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, nrun, faults, wrong, late, dies>>
 
 Fail(r) ==
     /\ w[r].st = "works" /\ faults < MaxFaults /\ faults' = faults + 1
     /\ Says(r, "failed", "failed")
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, item, nrun, wrong, late, asks, dies>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, item, nrun, wrong, late, asks, dies>>
 
 \* A worker or its chat dies, or job next dies before the bot hears of the job.
 Die(r) ==
     /\ Alive(r) /\ faults < MaxFaults /\ faults' = faults + 1
     /\ w' = [w EXCEPT ![r].st = "dead"]
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, rec, q, item, nrun, wrong, late, asks, dies, bad>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, rec, q, item, nrun, wrong, late, asks, dies, bad>>
 
 \* A report of a run that is over arrives once more, or its chat reports for it: a second `done`, a `failed` after
 \* `done`, an old `working`.
@@ -251,14 +264,14 @@ Again(r) ==
     /\ \E kind \in {"working", "failed"} \cup (IF w[r].st = "done" THEN {"done"} ELSE IF w[r].st = "asked" THEN {"asking"} ELSE {}) :
           /\ Report(r, kind).c # rec[w[r].j] \/ Report(r, kind).q # q[r]
           /\ Says(r, kind, w[r].st)
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, item, nrun, faults, wrong, asks, dies>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, item, nrun, faults, wrong, asks, dies>>
 
 -----------------------------------------------------------------------------
 \* The server finds no life in a run: 15 minutes without `started`, or what Orca says of the worker or the chat.
 Lost(j) ==
     /\ AtWork(rec[j])
     /\ rec' = [rec EXCEPT ![j].st = "lost", ![j].fails = @ + 1]
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, q, item, w, nrun, faults, late, asks, dies, bad>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, q, item, w, nrun, faults, late, asks, dies, bad>>
 LostDead(j) == rec[j].run # 0 /\ ~Alive(rec[j].run) /\ Lost(j) /\ UNCHANGED wrong
 LostAlive(j) == rec[j].run # 0 /\ Alive(rec[j].run) /\ wrong < MaxWrong /\ Lost(j) /\ wrong' = wrong + 1
 
@@ -267,17 +280,17 @@ TellOwner(j) ==
     /\ rec[j].st \in {"lost", "failed"} /\ rec[j].fails >= Limit /\ ~rec[j].told
     /\ offer[j] # {} /\ ~IsNew(j)
     /\ rec' = [rec EXCEPT ![j].told = TRUE]
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, q, item, w, nrun, faults, wrong, late, asks, dies, bad>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, q, item, w, nrun, faults, wrong, late, asks, dies, bad>>
 
 \* The owner answers an item that they see open, whether or not a record knows it. They never have to.
 Answer(r) ==
     /\ item[r] = "open" /\ item' = [item EXCEPT ![r] = "answered"]
-    /\ UNCHANGED <<arrived, settled, counted, offer, scan, rec, q, w, nrun, faults, wrong, late, asks, dies, bad>>
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, rec, q, w, nrun, faults, wrong, late, asks, dies, bad>>
 
 Next ==
     \/ ScanWrites \/ ScanSaved \/ ScanDies
     \/ EndQuestion
-    \/ \E i \in Inputs : Arrive(i)
+    \/ \E i \in Inputs : Arrive(i) \/ GoAway(i)
     \/ \E j \in Jobs : HandOut(j) \/ LostDead(j) \/ LostAlive(j) \/ TellOwner(j)
     \/ \E r \in Runs : \/ More(r) \/ Start(r) \/ Ack(r) \/ Write(r) \/ Done(r) \/ Ask(r) \/ Fail(r)
                        \/ Die(r) \/ Again(r) \/ Answer(r) \/ \E s \in Runs : Close(r, s)

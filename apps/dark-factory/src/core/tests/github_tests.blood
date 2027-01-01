@@ -1,0 +1,75 @@
+namespace dark_factory
+
+priv const READ_AT: i64 = 1_767_225_600
+
+priv fn my_app() -> Repository { Repository { owner: "OWNER", name: "my-app" } }
+
+priv fn pull_in(number: i64, state: str, changed: i64) -> GithubPull {
+    let at = github_time(READ_AT + changed)
+    GithubPull {
+        number, url: "", title: "", body: "", state: state.clone(), author: .None, head: Tip { ref: "a", sha: .Some("1e85") }, base: Tip { ref: "main", sha: .None }
+        draft: false, fork: false, created_at: "", updated_at: at.clone(), closed_at: if state == "OPEN" { .None } else { .Some(at) }, merged_at: .None
+        merge_commit: .None, mergeable: "UNKNOWN", merge_state: "UNKNOWN", review: .None, auto_merge: false, reopened_at: .None, assignees: [], labels: [], files: []
+        files_total: 0, closes: [], drafts: [], checks: .None, comments: .None, reviews: .None, threads: .None, complete: true
+    }
+}
+
+priv fn kept_before(pulls: Vec<GithubPull>, read_at: i64) -> Closed {
+    Closed { repository: "OWNER/my-app", pulls: pulls.clone(), issues: [], through: github_time(READ_AT - 60), all_read_at_seconds: read_at }
+}
+
+priv fn states_of(pulls: Vec<GithubPull>) -> str { std.text.join(["${p.number} ${p.state}" for p in pulls], ", ") }
+
+priv fn after_read(kept: Option<Closed>, open: Vec<GithubPull>, closed: Vec<GithubPull>) -> (str, str) {
+    let found = FoundOnGithub { open_pulls: open.clone(), open_issues: [], closed_pulls: closed.clone(), closed_issues: [] }
+    let (pulls, _, stays) = found.with(kept, my_app(), READ_AT)
+    (states_of(pulls), states_of(stays.pulls))
+}
+
+test "one that closes between the two questions is there once, and closed" {
+    let (file, closed) = after_read(.None, [pull_in(2, "OPEN", -50), pull_in(1, "OPEN", -90)], [pull_in(1, "MERGED", -5)])
+    assert file == "1 MERGED, 2 OPEN"
+    assert closed == "1 MERGED"
+}
+
+test "one that closed before stays there, and is open again when it was opened again" {
+    let before = Option.Some(kept_before([pull_in(1, "CLOSED", -600), pull_in(2, "MERGED", -700)], READ_AT - 120))
+    let (file, closed) = after_read(before, [pull_in(1, "OPEN", -30)], [])
+    assert file == "1 OPEN, 2 MERGED"
+    assert closed == "2 MERGED"
+}
+
+test "one that closed more than 14 days ago is not there, also when it changed since" {
+    let old = GithubPull { closed_at: .Some(github_time(READ_AT - 14 * 24 * 3600 - 1)), ..pull_in(1, "MERGED", -5) }
+    let last = GithubPull { closed_at: .Some(github_time(READ_AT - 14 * 24 * 3600)), ..pull_in(2, "MERGED", -5) }
+    let (file, _) = after_read(.None, [], [old, last])
+    assert file == "2 MERGED"
+}
+
+test "the next read goes on from the last change, and all are read once an hour and for another repository" {
+    let found = FoundOnGithub { open_pulls: [], open_issues: [], closed_pulls: [pull_in(1, "MERGED", -5)], closed_issues: [] }
+    let (_, _, closed) = found.with(.Some(kept_before([], READ_AT - 120)), my_app(), READ_AT)
+    assert closed.changes_from() == github_time(READ_AT - 5 - 120)
+    assert closed.is_usable(my_app(), READ_AT - 120 + 3599)
+    assert !closed.is_usable(my_app(), READ_AT - 120 + 3600)
+    assert !closed.is_usable(Repository { owner: "OWNER", name: "other" }, READ_AT)
+}
+
+test "a change that came during the read does not hide one from before it" {
+    let found = FoundOnGithub { open_pulls: [], open_issues: [], closed_pulls: [pull_in(1, "MERGED", 130)], closed_issues: [] }
+    let (_, _, closed) = found.with(.Some(kept_before([], READ_AT - 120)), my_app(), READ_AT)
+    assert closed.changes_from() == github_time(READ_AT - 120)
+}
+
+test "the reads take at most half of the points of an hour" {
+    assert read_again_after(0) == 60
+    assert read_again_after(41) == 60
+    for points in [42i64, 100, 1000, 2500] { assert points * 3600 <= 2500 * read_again_after(points) }
+}
+
+test "a read that failed is a problem that says since when nothing is new" {
+    let failed = FailedRead { at_seconds: READ_AT - 10, why: "gh: no network", last_read_at: .Some(github_time(READ_AT - 600)) }
+    let now = Now { seconds: READ_AT, zone_seconds: 0 }
+    assert failed.problem("my-app", now).what == "my-app: the pull requests and issues on GitHub could not be read 10 s ago, and what was read 10 min ago stays: gh: no network."
+    assert FailedRead { last_read_at: .None, ..failed }.problem("my-app", now).what.contains("nothing was read before: gh: no network.")
+}
