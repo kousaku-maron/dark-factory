@@ -98,10 +98,11 @@ The header of `HarvestStatus.tla` maps each action to the code. Code that the mo
 - `orca/automations/harvest/scripts/notion_adapter.py`: `Notion.history`, `Notion.status_changed`, `Notion.set_status`
 - `orca/lib/notion_codex.py`: `NotionSession.version_changes`
 
-Sync commit: `35ac39e`. The model describes the covered code at this commit. Move it forward in each change to the model, and otherwise only after you confirm that the model still describes the code at the new commit.
+The first line of `sync.txt` is the sync commit: the model describes the covered code at it. Move it forward in each change to the model, and otherwise only after you confirm that the model still describes the code at the new commit. The other lines are the files and folders that `.github/scripts/model-drift.sh` compares each week ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)); change them when covered code moves.
 
 ```bash
-git log --oneline 35ac39e..HEAD -- orca/automations/harvest/scripts/ orca/lib/notion_codex.py orca/lib/locked_files.py
+sync=.agents/skills/harvest-status-writes/sync.txt
+git log --oneline "$(head -n 1 $sync)..HEAD" -- $(tail -n +2 $sync)
 ```
 
 Every commit this prints may need the model updated.
