@@ -49,7 +49,7 @@ The model came before the code. Until `job report` is in `apps/dark-factory/`, t
 | `TwoJobsLonger` | 2 on one pull request | 2 | 0 | 1 | 0 | 1 | 0 |
 | `Stops` | 1 | 2 | 4 | 0 | 1 | 0 | 0 |
 
-Every rule holds in these. The largest is `Longer`, with 4,542,170 states and about 9 minutes on GitHub. `TwoJobsLonger` has 2,057,817 states and takes about 4 minutes. With a dead run as well, it did not finish in 12 minutes. Each other config takes less than a minute.
+Every rule holds in these. The largest is `Longer`, with 5,077,046 states and about 26 minutes on GitHub. `TwoJobsLonger` has 2,223,597 states and takes about 13 minutes. With a dead run as well, it did not finish in 12 minutes. Each other config takes less than a minute.
 
 Each of the others takes one rule out of the design, to prove that the model notices.
 
