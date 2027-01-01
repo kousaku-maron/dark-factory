@@ -5,6 +5,7 @@ pub struct Seen {
     pub handed: Vec<Handed>
     pub turn: Turn
     pub machine: Machine
+    pub failed_reads: Vec<BoxFailure> = []
 }
 
 /// The jobs of one box. A paused one is shown as if it were resumed.

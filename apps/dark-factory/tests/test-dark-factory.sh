@@ -58,8 +58,10 @@ export SANDBOX PATH="$SANDBOX/bin:$PATH"
 CALLS="$SANDBOX/calls"
 cat >"$SANDBOX/bin/gh" <<'FAKE'
 #!/bin/sh
-# What looks for stuck pull requests and for CI that stays red asks at any time, and finds none here. test-stuck.sh tests it.
-case "$*" in "api graphql"*) echo '{"page": {"more": false, "cursor": null}, "nodes": []}'; exit ;;
+# What looks for stuck pull requests and for CI that stays red, and what reads GitHub for the stations, asks at any time and
+# finds nothing here. test-stuck.sh and test-github-read.sh test them.
+case "$*" in *"viewer { login }"*) echo '{"cost": 1, "page": {"more": false}, "nodes": [{"viewer": "owner", "default_branch": "main", "visibility": "PRIVATE"}]}'; exit ;;
+  "api graphql"*) echo '{"cost": 1, "page": {"more": false, "cursor": null}, "nodes": []}'; exit ;;
   *default_branch*) echo '{"name": "main", "has_issues": true}'; exit ;;
   *actions/workflows*) exit ;;
 esac

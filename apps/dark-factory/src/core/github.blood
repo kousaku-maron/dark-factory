@@ -1,0 +1,299 @@
+/// What the server reads of a repository on GitHub, as outside/github.json has it: every open pull request and issue, and
+/// those that closed within CLOSED_WITHIN. outside/github_query.blood asks for the fields by the names they have here.
+/// Everything that the stations read of these is in it, so that they need not ask GitHub themselves.
+namespace dark_factory
+
+const CLOSED_WITHIN: i64 = 14 * 24 * 3600
+const READ_EVERY: i64 = 60
+/// How often all closed ones are read again. In between, only those that changed are.
+const CLOSED_EVERY: i64 = 3600
+/// GitHub gives a login 5,000 points an hour. The other half is for the stations and for what the bots do.
+const MOST_POINTS_PER_HOUR: i64 = 2500
+/// Two changes can become visible in another order than they happened in.
+const OVERLAP: i64 = 120
+
+@derive(std.Json)
+pub struct GithubFile {
+    pub repository: str
+    pub read_at: str
+    /// The login of `gh`.
+    pub viewer: str
+    pub default_branch: str
+    pub visibility: str
+    pub pulls: Vec<GithubPull>
+    pub issues: Vec<GithubIssue>
+}
+
+/// None for a deleted account.
+@derive(std.Json, Eq)
+pub struct Account {
+    pub login: str
+    /// What GitHub calls it: User, Bot, Organization, or Mannequin.
+    pub kind: str
+}
+
+@derive(std.Json, Eq)
+pub struct Tip {
+    pub ref: str
+    /// None for the base when its branch is gone.
+    pub sha: Option<str>
+}
+
+@derive(std.Json)
+pub struct GithubPull {
+    pub number: i64
+    pub url: str
+    pub title: str
+    pub body: str
+    pub state: str
+    pub author: Option<Account>
+    pub head: Tip
+    pub base: Tip
+    pub draft: bool
+    /// From another repository, also one that is gone.
+    pub fork: bool
+    pub created_at: str
+    pub updated_at: str
+    pub closed_at: Option<str>
+    pub merged_at: Option<str>
+    pub merge_commit: Option<str>
+    pub mergeable: str
+    pub merge_state: str
+    pub review: Option<str>
+    pub auto_merge: bool
+    /// The last time.
+    pub reopened_at: Option<str>
+    pub labels: Vec<str>
+    pub files: Vec<str>
+    pub files_total: i64
+    pub closes: Vec<Reference>
+    /// The texts of the comments that the viewer wrote and did not send yet.
+    pub drafts: Vec<str>
+    /// These four are None when it is not open, because nobody reads them then.
+    pub checks: Option<Vec<GithubCheck>>
+    pub comments: Option<Vec<Remark>>
+    pub reviews: Option<Vec<Remark>>
+    pub threads: Option<Vec<Thread>>
+    /// Whether all of it is here. When it is not, nothing may be judged from what is missing.
+    pub complete: bool
+}
+
+@derive(std.Json)
+pub struct GithubIssue {
+    pub number: i64
+    pub url: str
+    pub title: str
+    pub body: str
+    pub state: str
+    pub state_reason: Option<str>
+    pub author: Option<Account>
+    pub created_at: str
+    pub updated_at: str
+    pub closed_at: Option<str>
+    pub reopened_at: Option<str>
+    pub assignees: Vec<Account>
+    pub labels: Vec<str>
+    /// The pull requests that close it, also those that are closed themselves.
+    pub closed_by: Vec<LinkedPull>
+    pub mentioned_by: Vec<LinkedPull>
+    /// Each time it was closed or opened again.
+    pub events: Vec<IssueEvent>
+    pub comments: Vec<Remark>
+    pub complete: bool
+}
+
+@derive(std.Json, Eq)
+pub struct Reference {
+    pub repository: str
+    pub number: i64
+}
+
+/// It can be of another repository, and then it is not among the pulls.
+@derive(std.Json)
+pub struct LinkedPull {
+    pub repository: str
+    pub number: i64
+    pub url: str
+    pub state: str
+    pub author: Option<Account>
+    pub fork: bool
+    /// Only of an open one.
+    pub body: Option<str>
+}
+
+@derive(std.Json)
+pub struct IssueEvent {
+    /// closed or reopened
+    pub kind: str
+    pub at: str
+    pub reason: Option<str>
+    pub actor: Option<str>
+}
+
+/// A comment or a review.
+@derive(std.Json)
+pub struct Remark {
+    pub id: str
+    pub author: Option<Account>
+    pub body: str
+    pub created_at: str
+    pub updated_at: str
+    pub url: str
+    pub hidden: bool
+    /// Of a review, and of a comment in a thread. PENDING when it is not sent yet.
+    pub state: Option<str>
+    /// The ID of the review that a comment in a thread belongs to.
+    pub review: Option<str>
+}
+
+@derive(std.Json)
+pub struct Thread {
+    pub id: str
+    pub resolved: bool
+    pub path: str
+    pub comments: Vec<Remark>
+}
+
+/// A check run has a status and a conclusion, and a status of a commit has a state and a description.
+@derive(std.Json)
+pub struct GithubCheck {
+    /// check_run or status
+    pub kind: str
+    pub id: Option<i64>
+    pub name: str
+    pub url: Option<str>
+    pub required: bool
+    pub status: Option<str>
+    pub conclusion: Option<str>
+    pub started_at: Option<str>
+    pub state: Option<str>
+    pub description: Option<str>
+    pub app: Option<str>
+    pub workflow: Option<str>
+    pub event: Option<str>
+    /// The run of GitHub Actions, and how the run as a whole stands.
+    pub run: Option<i64>
+    pub suite_status: Option<str>
+    pub suite_conclusion: Option<str>
+}
+
+pub trait Numbered {
+    fn number_of(x: Self) -> i64
+    fn changed_at(x: Self) -> str
+    fn closed_since(x: Self, since: str) -> bool
+}
+
+impl Numbered for GithubPull {
+    fn number_of(p: GithubPull) -> i64 { p.number }
+    fn changed_at(p: GithubPull) -> str { p.updated_at.clone() }
+    fn closed_since(p: GithubPull, since: str) -> bool { p.state != "OPEN" && (p.closed_at ?? "") >= since }
+}
+
+impl Numbered for GithubIssue {
+    fn number_of(i: GithubIssue) -> i64 { i.number }
+    fn changed_at(i: GithubIssue) -> str { i.updated_at.clone() }
+    fn closed_since(i: GithubIssue, since: str) -> bool { i.state != "OPEN" && (i.closed_at ?? "") >= since }
+}
+
+/// Each number once, as the one that changed last has it, and of two that changed at once the later argument. Sorted.
+pub fn newest_of<T: Numbered + std.Clone>(before: Vec<T>, after: Vec<T>) -> Vec<T> {
+    let all = after.clone()
+    let at: Map<i64, u64> = Map.new()
+    for i in 0..all.len() { at.insert(all[i].number_of(), i) }
+    for b in before {
+        if at.lookup(b.number_of()) is .Some(i) {
+            if b.changed_at() > all[i].changed_at() { all[i] = b.clone() }
+        } else {
+            all.push(b.clone())
+        }
+    }
+    all.sort_by { x, y => x.number_of().cmp(y.number_of()) }
+    all
+}
+
+/// The closed ones that the server keeps of one repository between two reads.
+pub struct Closed {
+    pub repository: str
+    pub pulls: Vec<GithubPull>
+    pub issues: Vec<GithubIssue>
+    /// Every change of a closed one until then is in them.
+    pub through: str
+    pub all_read_at_seconds: i64
+}
+
+/// Whether only what changed since has to be read, and not all closed ones.
+pub fn Closed.is_usable(c: Closed, repository: Repository, now_seconds: i64) -> bool {
+    c.repository == repository.full_name() && now_seconds >= c.all_read_at_seconds && now_seconds - c.all_read_at_seconds < CLOSED_EVERY
+}
+
+/// What a read of GitHub found.
+pub struct FoundOnGithub {
+    pub open_pulls: Vec<GithubPull>
+    pub open_issues: Vec<GithubIssue>
+    /// Read after the open ones, so that one that closes in between is in both and not in neither.
+    pub closed_pulls: Vec<GithubPull>
+    pub closed_issues: Vec<GithubIssue>
+}
+
+/// The pull requests and issues for the file, and the closed ones to keep.
+pub fn FoundOnGithub.with(found: FoundOnGithub, kept: Option<Closed>, repository: Repository, now_seconds: i64) -> (Vec<GithubPull>, Vec<GithubIssue>, Closed) {
+    let old = if kept is .Some(k) {
+        k.clone()
+    } else {
+        Closed { repository: repository.full_name(), pulls: [], issues: [], through: "", all_read_at_seconds: now_seconds }
+    }
+    let since = closed_since_time(now_seconds)
+    let pulls = newest_of(newest_of(old.pulls, found.open_pulls), found.closed_pulls)
+    let issues = newest_of(newest_of(old.issues, found.open_issues), found.closed_issues)
+    let through = old.through.clone()
+    for p in found.closed_pulls { through = std.num.max(through, p.updated_at.clone()) }
+    for i in found.closed_issues { through = std.num.max(through, i.updated_at.clone()) }
+    pulls.retain { p => p.state == "OPEN" || p.closed_since(since) }
+    issues.retain { i => i.state == "OPEN" || i.closed_since(since) }
+    let closed = Closed {
+        pulls: pulls.filter { p => p.state != "OPEN" }
+        issues: issues.filter { i => i.state != "OPEN" }
+        through
+        ..old
+    }
+    (pulls, issues, closed)
+}
+
+pub fn closed_since_time(now_seconds: i64) -> str { github_time(now_seconds - CLOSED_WITHIN) }
+
+/// From when on the changes of the closed ones have to be read.
+pub fn Closed.changes_from(c: Closed) -> str {
+    let through = std.time.parse_rfc3339(c.through) catch { std.Malformed { .. } => return "" }
+    github_time(seconds_of(through) - OVERLAP)
+}
+
+/// As GitHub writes a time, so that the two can be compared as text.
+pub fn github_time(seconds: i64) -> str {
+    std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: seconds * 1_000_000_000 }, 0), "%FT%TZ")
+}
+
+/// How long after the start of the last read of all boxes the next one starts, when that one took so many points.
+pub fn read_again_after(points: i64) -> i64 { std.num.max(READ_EVERY, (points * 3600 + MOST_POINTS_PER_HOUR - 1) / MOST_POINTS_PER_HOUR) }
+
+/// That the last read of a box failed. The file with what was read before stays.
+@derive(std.Json)
+pub struct FailedRead {
+    pub at_seconds: i64
+    pub why: str
+    /// When the file was read that is still there.
+    pub last_read_at: Option<str>
+}
+
+pub struct BoxFailure {
+    pub box_name: str
+    pub failed: FailedRead
+}
+
+pub fn FailedRead.problem(f: FailedRead, box_name: str, now: Now) -> Problem {
+    let before = "nothing was read before"
+    if f.last_read_at is .Some(text) && (try std.time.parse_rfc3339(text)) is .Ok(at) { before = "what was read ${ago(now, seconds_of(at))} stays" }
+    Problem {
+        what: "$box_name: the pull requests and issues on GitHub could not be read ${ago(now, f.at_seconds)}, and $before: ${f.why}."
+        fix: "check the network, and see what this says: gh auth status. The server reads again by itself"
+    }
+}

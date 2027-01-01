@@ -1,0 +1,272 @@
+/// The questions to GitHub about what core/github.blood has, and the jq that gives the answers its shape. A list of a pull
+/// request or an issue is asked for in the same way with it and, when it has more pages, alone.
+namespace dark_factory
+
+const PAGE: str = "page: pageInfo { more: hasNextPage cursor: endCursor }"
+const WHO: str = "{ login kind: __typename }"
+/// As many as GitHub gives at once. Its points count the lists that are asked for and not what is in them.
+const MOST: i64 = 100
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum ListName {
+    Labels
+    Files
+    Closes
+    Drafts
+    DraftComments
+    Comments
+    Reviews
+    Threads
+    ThreadComments
+    Assignees
+    ClosedBy
+    MentionedBy
+    Events
+    Checks
+}
+
+/// A list that has more pages.
+@derive(std.Json)
+pub struct Unread {
+    /// Of the pull request or issue that it belongs to.
+    pub number: i64
+    pub list: ListName
+    /// What has the list, and its type.
+    pub id: str
+    pub on: str
+    pub cursor: Option<str>
+}
+
+struct ListQuery {
+    name: str
+    /// Up to the number of entries.
+    field: str
+    first: i64 = MOST
+    fields: str
+    /// The jq for one entry.
+    shape: str = "."
+    /// The name and the type of what has a list `comments` of its own.
+    inner: Option<(str, str)> = .None
+}
+
+fn remark_fields() -> str { "id author $WHO body created_at: createdAt updated_at: updatedAt url hidden: isMinimized" }
+fn inner_remark_fields() -> str { "${remark_fields()} state review: pullRequestReview { id }" }
+const INNER_REMARK: str = ".review |= .id"
+
+fn link_fields() -> str { "number url state body author $WHO repository { nameWithOwner } headRepository { nameWithOwner }" }
+const LINK: str = """
+{number, url, state, author, repository: .repository.nameWithOwner, fork: (.headRepository.nameWithOwner != .repository.nameWithOwner), body: (if .state == "OPEN" then .body else null end)}
+"""
+
+/// `number` is that of the pull request, which GitHub needs to say whether it requires a check.
+fn list_query(list: ListName, number: i64) -> ListQuery {
+    match list {
+        .Labels => ListQuery { name: "labels", field: "labels(", fields: "name", shape: ".name" },
+        .Files => ListQuery { name: "files", field: "files(", fields: "path", shape: ".path" },
+        .Closes => ListQuery {
+            name: "closes"
+            field: "closingIssuesReferences("
+            fields: "number repository { nameWithOwner }"
+            shape: "{number, repository: .repository.nameWithOwner}"
+        },
+        // GitHub shows nobody the pending review of another, and one can have only one of them.
+        .Drafts => ListQuery {
+            name: "drafts"
+            field: "reviews(states: PENDING, "
+            first: 1
+            fields: "id comments(first: $MOST) { $PAGE nodes { body } }"
+            shape: ".comments.nodes[].body"
+            inner: .Some(("draft_comments", "PullRequestReview"))
+        },
+        .DraftComments => ListQuery { name: "draft_comments", field: "comments(", fields: "body", shape: ".body" },
+        .Comments => ListQuery { name: "comments", field: "comments(", fields: remark_fields() },
+        .Reviews => ListQuery { name: "reviews", field: "reviews(", fields: "${remark_fields()} state" },
+        // Each of them asks for a list of its own, so this number is most of what a pull request costs.
+        .Threads => ListQuery {
+            name: "threads"
+            field: "reviewThreads("
+            first: 30
+            fields: "id resolved: isResolved path comments(first: 50) { $PAGE nodes { ${inner_remark_fields()} } }"
+            shape: "{id, resolved, path, comments: [.comments.nodes[] | $INNER_REMARK]}"
+            inner: .Some(("thread_comments", "PullRequestReviewThread"))
+        },
+        .ThreadComments => ListQuery { name: "thread_comments", field: "comments(", fields: inner_remark_fields(), shape: INNER_REMARK },
+        .Assignees => ListQuery { name: "assignees", field: "assignedActors(", fields: "kind: __typename ... on Actor { login }" },
+        .ClosedBy => ListQuery {
+            name: "closed_by"
+            field: "closedByPullRequestsReferences(includeClosedPrs: true, "
+            fields: link_fields()
+            shape: LINK
+        },
+        .MentionedBy => ListQuery {
+            name: "mentioned_by"
+            field: "timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], "
+            fields: "... on CrossReferencedEvent { source { type: __typename ... on PullRequest { ${link_fields()} } } }"
+            shape: ".source | select(.type == \"PullRequest\") | $LINK"
+        },
+        .Events => ListQuery {
+            name: "events"
+            field: "timelineItems(itemTypes: [CLOSED_EVENT, REOPENED_EVENT], "
+            fields: "kind: __typename ... on ClosedEvent { at: createdAt reason: stateReason actor { login } } ... on ReopenedEvent { at: createdAt actor { login } }"
+            shape: "{kind: (if .kind == \"ClosedEvent\" then \"closed\" else \"reopened\" end), at, reason, actor: .actor.login}"
+        },
+        .Checks => ListQuery {
+            name: "checks"
+            field: "contexts("
+            fields: """
+kind: __typename
+... on CheckRun { id: databaseId name status conclusion started_at: startedAt url: detailsUrl required: isRequired(pullRequestNumber: $number)
+  suite: checkSuite { status conclusion app { slug } run: workflowRun { id: databaseId event workflow { name } } } }
+... on StatusContext { name: context state description url: targetUrl required: isRequired(pullRequestNumber: $number) }
+"""
+            shape: """
+{kind: (if .kind == "CheckRun" then "check_run" else "status" end), id, name, url, required, status, conclusion, started_at, state, description, app: .suite.app.slug, workflow: .suite.run.workflow.name, event: .suite.run.event, run: .suite.run.id, suite_status: .suite.status, suite_conclusion: .suite.conclusion}
+"""
+        },
+    }
+}
+
+/// The list as a field named `name`.
+fn ListQuery.ask(q: ListQuery, name: str, first: i64, after: Option<str>) -> str {
+    let from = if after is .Some(cursor) { ", after: ${std.json.encode(cursor)}" } else { "" }
+    let total = if q.name == "files" { "total: totalCount" } else { "" }
+    "$name: ${q.field}first: $first$from) { $total $PAGE nodes { ${q.fields} } }"
+}
+
+/// The entries of the list that is the input.
+fn ListQuery.entries(q: ListQuery) -> str { "[(.nodes // [])[] | select(. != null) | ${q.shape}]" }
+
+/// Whether GitHub gave every entry of the page.
+fn ListQuery.is_whole(q: ListQuery) -> str {
+    let each = if q.inner.is_some() { ". != null and (.comments.nodes | . != null and all(. != null))" } else { ". != null" }
+    "(.nodes != null and (.nodes | all($each)))"
+}
+
+/// The lists in the entries of this one that have more pages.
+fn ListQuery.inner_unread(q: ListQuery) -> str {
+    let .Some((name, on)) = q.inner else { return "empty" }
+    "((.nodes // [])[] | select(.comments.page.more) | {list: \"$name\", on: \"$on\", id, cursor: .comments.page.cursor})"
+}
+
+/// An item with lists: a pull request or an issue.
+pub struct ItemQuery {
+    /// The field of the repository that lists them, and its type.
+    field: str
+    on: str
+    fields: str
+    /// The jq of what is no list.
+    shape: str
+    lists: Vec<ListName>
+}
+
+const PULL_FIELDS_ALL: str = """
+id number url title body state created_at: createdAt updated_at: updatedAt closed_at: closedAt merged_at: mergedAt mergeCommit { oid }
+draft: isDraft isCrossRepository headRefName headRefOid headRepository { nameWithOwner } baseRefName baseRef { target { oid } }
+review: reviewDecision autoMergeRequest { enabledAt }
+reopened: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { nodes { ... on ReopenedEvent { at: createdAt } } }
+"""
+const PULL_SHAPE: str = """
+number, url, title, body, state, author, created_at, updated_at, closed_at, merged_at, draft, review,
+head: {ref: .headRefName, sha: .headRefOid}, base: {ref: .baseRefName, sha: .baseRef.target.oid},
+fork: (.isCrossRepository or .headRepository == null), merge_commit: .mergeCommit.oid, auto_merge: (.autoMergeRequest != null),
+mergeable: (.mergeable // "UNKNOWN"), merge_state: (.mergeStateStatus // "UNKNOWN"), reopened_at: .reopened.nodes[0].at, files_total: .files.total
+"""
+const ISSUE_SHAPE: str = "number, url, title, body, state, state_reason, author, created_at, updated_at, closed_at, reopened_at: .reopened.nodes[0].at"
+
+/// For one that is closed, GitHub computes nothing about the merge, and nobody reads what was said on it.
+pub fn pull_query(open: bool) -> ItemQuery {
+    let lists: Vec<ListName> = [.Labels, .Files, .Closes, .Drafts]
+    if open { for l in [ListName.Comments, .Reviews, .Threads] { lists.push(l) } }
+    let merge = if open { "mergeable mergeStateStatus" } else { "" }
+    ItemQuery { field: "pullRequests", on: "PullRequest", fields: "$PULL_FIELDS_ALL author $WHO $merge", shape: PULL_SHAPE, lists }
+}
+
+pub fn issue_query() -> ItemQuery {
+    let fields = """
+id number url title body state state_reason: stateReason author $WHO created_at: createdAt updated_at: updatedAt closed_at: closedAt
+reopened: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { nodes { ... on ReopenedEvent { at: createdAt } } }
+"""
+    ItemQuery { field: "issues", on: "Issue", fields, shape: ISSUE_SHAPE, lists: [.Assignees, .Labels, .ClosedBy, .MentionedBy, .Events, .Comments] }
+}
+
+/// Which of them. The closed ones come with the one first that changed last, so that a read can end at those from before `since`.
+pub enum Which {
+    Open
+    Closed { since: str }
+}
+
+pub struct GithubQuestion {
+    query: str
+    jq: str
+}
+
+/// Fails the whole answer when GitHub left out an entry of a list of items, because nobody could say which one.
+const GIVEN: str = "def given: if . == null or any(.[]; . == null) then error(\"GitHub did not give all of a list\") else . end;"
+
+fn on_repository(repository: Repository, found: str) -> str {
+    "query { rate: rateLimit { cost } repository(owner: ${std.json.encode(repository.owner)}, name: ${std.json.encode(repository.name)}) { $found } }"
+}
+
+/// One page of the pull requests or issues, each with the first page of its lists.
+fn items_question(repository: Repository, q: ItemQuery, which: Which, first: i64, after: Option<str>) -> GithubQuestion {
+    let (states, order) = match which {
+        .Open => ("OPEN", "{field: CREATED_AT, direction: ASC}"),
+        .Closed(_) => (if q.on == "Issue" { "CLOSED" } else { "[CLOSED, MERGED]" }, "{field: UPDATED_AT, direction: DESC}"),
+    }
+    let from = if after is .Some(cursor) { ", after: ${std.json.encode(cursor)}" } else { "" }
+    let asked: Vec<str> = []
+    let shape: Vec<str> = [q.shape.clone()]
+    let whole: Vec<str> = []
+    let unread: Vec<str> = []
+    for list in q.lists {
+        // No number is known yet. The one list that needs it is asked for alone.
+        let l = list_query(list, 0)
+        asked.push(l.ask(l.name, l.first, .None))
+        shape.push("${l.name}: (.${l.name} | ${l.entries()})")
+        whole.push("(.${l.name} | ${l.is_whole()})")
+        unread.push("(.id as $$id | .${l.name} | select(.page.more) | {list: \"${l.name}\", on: \"${q.on}\", id: $$id, cursor: .page.cursor})")
+        unread.push("(.${l.name} | ${l.inner_unread()})")
+    }
+    let fields = "${q.fields} ${std.text.join(asked, " ")}"
+    let found = "found: ${q.field}(states: $states, orderBy: $order, first: $first$from) { $PAGE nodes { $fields } }"
+    let item = "{${std.text.join(shape, ", ")}, complete: (${std.text.join(whole, " and ")})}"
+    let jq = "$GIVEN .data.rate.cost as $$cost | .data.repository.found | (.nodes | given) as $$items | {cost: $$cost, page, nodes: [$$items[] | $item], unread: [$$items[] | .number as $$number | (${std.text.join(unread, ", ")}) | . + {number: $$number}]}"
+    GithubQuestion { query: on_repository(repository, found), jq }
+}
+
+/// The next page of one list.
+fn rest_question(repository: Repository, u: Unread) -> GithubQuestion {
+    let l = list_query(u.list, u.number)
+    let asked = l.ask("found", MOST, u.cursor)
+    let (query, at) = if u.list == .Checks {
+        (on_repository(repository, "object(oid: ${std.json.encode(u.id)}) { ... on Commit { statusCheckRollup { $asked } } }"), ".data.repository.object.statusCheckRollup.found")
+    } else {
+        ("query { rate: rateLimit { cost } node(id: ${std.json.encode(u.id)}) { ... on ${u.on} { $asked } } }", ".data.node.found")
+    }
+    let jq = ".data.rate.cost as $$cost | $at | {cost: $$cost, page: (.page // {more: false}), nodes: ${l.entries()}, whole: ${l.is_whole()}, unread: [${l.inner_unread()} | . + {number: ${u.number}}]}"
+    GithubQuestion { query, jq }
+}
+
+/// The checks of these commits, each the head of the pull request with that number. They are asked for apart from the
+/// pull requests, because GitHub says only to one who names the number whether a check is required.
+fn checks_question(repository: Repository, heads: Vec<(i64, str)>) -> GithubQuestion {
+    let asked: Vec<str> = []
+    for (number, sha) in heads {
+        let l = list_query(.Checks, number)
+        asked.push("c$number: object(oid: ${std.json.encode(sha)}) { oid ... on Commit { statusCheckRollup { ${l.ask("found", l.first, .None)} } } }")
+    }
+    let l = list_query(.Checks, 0)
+    let one = "{number: (.key[1:] | tonumber), checks: (.value.statusCheckRollup.found | ${l.entries()}), whole: (.value != null and (.value.statusCheckRollup == null or (.value.statusCheckRollup.found | ${l.is_whole()})))}"
+    let unread = "select(.value.statusCheckRollup.found.page.more) | {number: (.key[1:] | tonumber), list: \"checks\", on: \"Commit\", id: .value.oid, cursor: .value.statusCheckRollup.found.page.cursor}"
+    let jq = ".data.rate.cost as $$cost | [.data.repository | to_entries[]] as $$all | {cost: $$cost, page: {more: false}, nodes: [$$all[] | $one], unread: [$$all[] | $unread]}"
+    GithubQuestion { query: on_repository(repository, std.text.join(asked, " ")), jq }
+}
+
+fn repository_question(repository: Repository) -> GithubQuestion {
+    let found = "viewer { login } repository(owner: ${std.json.encode(repository.owner)}, name: ${std.json.encode(repository.name)}) { defaultBranchRef { name } visibility }"
+    GithubQuestion {
+        query: "query { rate: rateLimit { cost } $found }"
+        jq: "{cost: .data.rate.cost, page: {more: false}, nodes: [{viewer: .data.viewer.login, default_branch: (.data.repository.defaultBranchRef.name // \"\"), visibility: .data.repository.visibility}]}"
+    }
+}

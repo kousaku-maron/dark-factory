@@ -110,6 +110,10 @@ def act(world, argv):
 
 
 def main(argv):
+    # What reads GitHub for the stations asks at any time, and no test here is about it. test-github-read.sh tests it.
+    if any("rateLimit" in a for a in argv):
+        about = [{"viewer": "owner", "default_branch": "main", "visibility": "PRIVATE"}] if "viewer {" in " ".join(argv) else []
+        return print(json.dumps({"cost": 1, "page": {"more": False}, "nodes": about}))
     try:
         print(fake_world.answered(os.environ["WORLD"], "gh " + " ".join(argv), lambda world: act(world, argv)))
     except Error as e:
