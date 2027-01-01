@@ -56,8 +56,7 @@ priv fn bot_findings(home: Home, duties: Vec<Duty>) -> Vec<Finding> needs { std.
             }
         }
         for station in duty.stations {
-            if duty.script_finding(station, bot, look_for_script(bot, station)) is .Some(one) { findings.push(one) }
-            if duty.skill_finding(station, bot, look_for_skill(bot, station)) is .Some(one) { findings.push(one) }
+            if duty.files_finding(station, bot, look_for_script(bot, station), look_for_skill(bot, station)) is .Some(one) { findings.push(one) }
         }
         if automations is .Some(all) { for one in duty.automation_findings(bot, all, home.program()) { findings.push(one.clone()) } }
     }

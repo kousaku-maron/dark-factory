@@ -162,22 +162,36 @@ pub enum FileState {
     Broken { at: str, target: str }
 }
 
-pub fn Duty.script_finding(d: Duty, station: Station, home: BotHome, found: FileState) -> Option<Finding> {
-    d.file_finding(station, home, station.jobs_script(), found, .ScriptMissing, .ScriptLinkBroken)
-}
-
-pub fn Duty.skill_finding(d: Duty, station: Station, home: BotHome, found: FileState) -> Option<Finding> {
-    d.file_finding(station, home, station.skill(), found, .SkillMissing, .SkillLinkBroken)
-}
-
-priv fn Duty.file_finding(d: Duty, station: Station, home: BotHome, file: str, found: FileState, missing: Trouble, broken: Trouble) -> Option<Finding> {
-    let install = station.install_step(home)
-    let (name, what, fix) = match found {
-        .There => return .None,
-        .Missing => (missing, "${home.path}/$file is not there or cannot be read, and ${d.bot} runs ${station.name} with it.", install),
-        .Broken { at, target } => (broken, "$at leads to $target, which is not there, and ${d.bot} runs ${station.name} with it.", "delete ${quoted(at)}. Then $install"),
+/// One finding for both files, because install.sh stops at any broken one that is still there.
+pub fn Duty.files_finding(d: Duty, station: Station, home: BotHome, script: FileState, skill: FileState) -> Option<Finding> {
+    let name: Trouble = match (script, skill) {
+        (.There, .There) => return .None,
+        (.Broken { .. }, _) => .ScriptLinkBroken,
+        (_, .Broken { .. }) => .SkillLinkBroken,
+        (.Missing, _) => .ScriptMissing,
+        (_, .Missing) => .SkillMissing,
     }
-    .Some(Finding { name, boxes: names_of(d.boxes_with(station)), stations: [station.name.clone()], bot: .Some(d.bot.clone()), what, fix })
+    let wrong: Vec<str> = []
+    let to_delete: Vec<str> = []
+    for (file, found) in [(station.jobs_script(), script.clone()), (station.skill(), skill.clone())] {
+        match found {
+            .There => {},
+            .Missing => wrong.push("${home.path}/$file is not there or cannot be read"),
+            .Broken { at, target } => {
+                wrong.push("$at leads to $target, which is not there")
+                to_delete.push(quoted(at))
+            },
+        }
+    }
+    let install = station.install_step(home)
+    .Some(Finding {
+        name
+        boxes: names_of(d.boxes_with(station))
+        stations: [station.name.clone()]
+        bot: .Some(d.bot.clone())
+        what: "${std.text.join(wrong, ", ")}, and ${d.bot} runs ${station.name} with ${if wrong.len() == 1 { "it" } else { "them" }}."
+        fix: if to_delete.is_empty() { install } else { "delete ${std.text.join(to_delete, " and ")}. Then $install" }
+    })
 }
 
 /// The one that gets the jobs has to be there and on, and no old one may start the same station in a box that runs.
