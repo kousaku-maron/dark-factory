@@ -95,7 +95,7 @@ An alert, of the tests or of another workflow, opens an issue only while CI has 
 | `CI_ISSUES_PER_HOUR` | hour | 1 |
 | `CI_ISSUES_PER_DAY` | 24 hours | 3 |
 
-When one of the limits is reached, the alert comments on the newest of those issues instead, open or closed. The comment says which limit it is, which issue was held back, and what failed. It is written once for each limit and title, and later runs say it only in their log. The next run on `main` that fails after the count is below the limit opens the issue. Comments on an issue that is already open have no limit.
+When one of the limits is reached, the alert comments on the newest of those issues instead, open or closed. The comment says which limit it is, which issue was held back, and what failed. For the tests, it is written once for each limit and title, and later runs say it only in their log. For another workflow, each failed run gets a comment of its own, with its commit and a link to it, because a later run does not always report that commit. The next run on `main` that fails after the count is below the limit opens the issue. Comments on an issue that is already open have no limit.
 
 To change a limit, set its variable. To return to the default, delete it.
 
