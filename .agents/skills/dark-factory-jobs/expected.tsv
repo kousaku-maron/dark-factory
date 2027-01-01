@@ -19,6 +19,16 @@ Base	RunsSuffice	holds
 Base	StopsAtLimit	holds
 Base	TypeOK	holds
 Base	WritesAlone	holds
+ClosedStaysAsked	AnswerKept	holds
+ClosedStaysAsked	NoWorkLost	breaks
+ClosedStaysAsked	OneOnPr	holds
+ClosedStaysAsked	OnlyOwnReport	holds
+ClosedStaysAsked	ResultOnce	holds
+ClosedStaysAsked	ResultReaches	holds
+ClosedStaysAsked	RunsSuffice	holds
+ClosedStaysAsked	StopsAtLimit	holds
+ClosedStaysAsked	TypeOK	holds
+ClosedStaysAsked	WritesAlone	holds
 CountsFromOne	AnswerKept	holds
 CountsFromOne	NoWorkLost	holds
 CountsFromOne	OneOnPr	holds
