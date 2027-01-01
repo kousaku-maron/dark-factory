@@ -7,7 +7,7 @@ description: dark-factory が仕事を渡して報告を受け取る決まりで
 
 `DarkFactoryJobs.tla` models how dark-factory hands out jobs (`job next`), takes reports about them (`job report`), and gives the results to the `scan` of a station. Workers die, reports come twice or late, live workers are taken for dead, questions wait for the owner, and inputs arrive at any time. TLC checks every order of these steps within the bounds of each config in `configs/`.
 
-The model came before the code. `job report` and the rules for `work.json` are in `apps/dark-factory/` now. For the rest, the table "What the code has to do" is the specification. "Code map and coverage" says which part has code.
+The model came before the code. `job report`, the rules for `work.json`, and the scan that gets the results are in `apps/dark-factory/` now. For the rest, the table "What the code has to do" is the specification. "Code map and coverage" says which part has code.
 
 ## Run
 
@@ -104,15 +104,20 @@ A worker that gets a 3 stops and writes nothing.
 
 ## Code map and coverage
 
-The table shows which functions in `apps/dark-factory/src/` stand for which actions, as of the commit on the first line of `sync.txt`.
+The table shows which functions stand for which actions, as of the commit on the first line of `sync.txt`. The paths start in `apps/dark-factory/src/`, and `lib/station.py` is in `apps/dark-factory/`.
+
+The code of the three scan actions is for the stations that are called for each box (`per_box` in their traits). No station in `commands/stations.blood` is one yet, so only tests run this code.
 
 | Action | Code |
 |---|---|
 | `Start`, `Write`, `Ack`, `Done`, `Ask`, `Fail`, `Again` | `Work.report` in `core/work.blood`. `ReportOrder.parse` in `core/report.blood` reads the arguments. `job_report` in `commands/report.blood` holds the lock and returns the exit code |
-| `HandOut` | `Work.standing` and `Work.hand_out` in `core/work.blood`, and `new_run` in `outside/work_files.blood`. Only tests call them. `job_next` in `commands/job.blood` still works with `handed.json` (`settle` in `core/handed.blood`) and not with `work.json`. `Work.hand_out` does not look for another job on the pull request. For the jobs of today, `Pass.pr_obstacle` in `core/plan.blood` does |
+| `ScanWrites` | `Home.tell` in `outside/calls.blood` reads `work.json` once. From that, `Station.call` in `core/calls.blood` makes what the station is told, and `Work.heard_by` in `core/record.blood` notes what may go afterward. `Home.scan_box` in `outside/calls.blood` runs the scan. `Finished.new` in `lib/station.py` gives the station the runs that it has not counted yet. `Station.call` says of every question that it is open and has no answer, so no station hears of an answer |
+| `ScanSaved` | `save_scan` in `commands/visit.blood`, under the lock. `BoxJobs.with` in `core/job.blood` takes in the answer, and `Work.let_go` in `core/record.blood` removes the results and questions that the scan was given. `Work.let_go` breaks the rule for a question whose inputs are all settled: it removes the record at once and does not mark it as over. Nothing closes the item or looks at it again. So the item stays open and an answer there reaches nobody, as in the config `LeavesItemOpen`, and an answer from before is lost, as in `ClosesBlind`. This has to change before `job next` uses `Work.hand_out` |
+| `ScanDies` | `scan_once` in `commands/visit.blood`. After a scan that failed it saves only the failure, and `work.json` stays as it is. `save_scan` writes the answer before `work.json`. When the server dies in between, the answer is saved and the same results still come again. `Work.standing` holds their jobs back until then |
+| `HandOut` | Only in parts. Each time the boxes are read, `Job.with_record` in `core/record.blood` asks `Work.standing` in `core/work.blood` whether a job may go out, and `Pass.pr_obstacle` in `core/plan.blood` looks for another job on the pull request, also among the runs in `work.json`. Then `takable` in `commands/job.blood` leaves out every job of a station that is called for each box. Only tests call `Work.hand_out` in `core/work.blood`, which does not look at the pull request itself, and `new_run` in `outside/work_files.blood`. For the jobs of today, `job_next` in `commands/job.blood` works with `handed.json` (`settle` in `core/handed.blood`) |
 | `LostDead`, `LostAlive` | `JobRun.state_at` in `core/work.blood`, and only for a run that did not start in 15 minutes |
-| `Close`, `ReadItem` | None. A question in `work.json` cannot say that its item is closed, so `Work.standing` keeps the inputs of a closed question back, as the config `ClosedStaysAsked` does. This has to change before `job next` uses `Work.hand_out` |
-| `ScanWrites`, `ScanSaved`, `ScanDies`, `CloseItem`, `DropRecord`, `More`, `TellOwner`, and the answer of the owner | None |
+| `Close`, `ReadItem` | None. A question in `work.json` cannot say that its item is closed or has an answer, so `Work.standing` keeps the inputs of a closed question back, as the config `ClosedStaysAsked` does. This has to change before `job next` uses `Work.hand_out` |
+| `CloseItem`, `DropRecord`, `More`, `TellOwner`, and the answer of the owner | None. After 3 lost or failed runs, `Job.with_record` shows the job as blocked, and nobody asks the owner |
 
 The other lines of `sync.txt` are the files that hold this code. When one of them changes, the weekly check ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)) opens an issue. A change to any other file opens none, so `sync.txt` names no folder: most files in those folders have nothing to do with the jobs, such as the watch over CI.
 

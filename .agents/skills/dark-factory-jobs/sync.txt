@@ -1,8 +1,14 @@
-7e630c3f26766cd508287c37f1de5246a075651d
+4c07152d7ecdc589661c9f00555ed60904263298
+apps/dark-factory/lib/station.py
+apps/dark-factory/src/core/calls.blood
 apps/dark-factory/src/core/handed.blood
+apps/dark-factory/src/core/job.blood
 apps/dark-factory/src/core/plan.blood
+apps/dark-factory/src/core/record.blood
 apps/dark-factory/src/core/report.blood
 apps/dark-factory/src/core/work.blood
 apps/dark-factory/src/commands/job.blood
 apps/dark-factory/src/commands/report.blood
+apps/dark-factory/src/commands/visit.blood
+apps/dark-factory/src/outside/calls.blood
 apps/dark-factory/src/outside/work_files.blood
