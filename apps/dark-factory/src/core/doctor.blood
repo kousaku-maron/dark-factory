@@ -102,6 +102,11 @@ pub fn server_finding(server: Server, now: Now, program: str) -> Option<Finding>
     .Some(Finding { name: .ServerNotRunning, what: "The server does not run.", fix: start_server(program) })
 }
 
+pub fn sources_finding(sources: SourcesFile) -> Option<Finding> {
+    let .Some(problem) = sources_problem(sources) else { return .None }
+    .Some(Finding { name: .ConfigWrong, what: problem.what.clone(), fix: problem.fix.clone() })
+}
+
 pub fn config_finding(file: ConfigFile, reading: Reading) -> Option<Finding> {
     let .Some(problem) = config_problem(file, reading) else { return .None }
     .Some(Finding { name: .ConfigWrong, boxes: [file.name.clone()], what: problem.what.clone(), fix: problem.fix.clone() })

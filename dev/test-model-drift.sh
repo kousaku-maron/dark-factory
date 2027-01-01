@@ -132,6 +132,7 @@ Compared with: $HEAD_SHA
 git log --oneline $SYNC..HEAD -- code/alpha.sh
 \`pstack:maintain-formal-verification-skill\`. Change only the model and its files
 Set line 1 of \`.agents/skills/alpha/sync.txt\`
+Otherwise this issue opens again next week
 correct the paths
 do not fix the code. Report
 \`./dev/remote-run.sh tla alpha\`

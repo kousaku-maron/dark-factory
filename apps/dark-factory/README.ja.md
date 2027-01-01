@@ -55,7 +55,7 @@ my-app
   jobs, read 3 s ago: none
 
 Problems:
-- ~/.dark-factory/factories/my-app/config.yaml:7:3: there is no station "harvset". Write below `stations:`, indented, one or more of aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers, each with a colon.
+- ~/.dark-factory/factories/my-app/config.yaml:8:3: there is no station "harvset". Write below `stations:`, indented, one or more of aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers, each with a colon.
   Fix: write it right and save the file. Until then the server goes on with the last right config.
 ```
 
@@ -116,7 +116,7 @@ systemd では、次のようにします。
 
 | コマンド | すること |
 |---|---|
-| `factory add <OWNER/REPO> --bot <ID>` | リポジトリの名前で箱を作り、5つの持ち場を全部入れる。今ある箱は上書きしない |
+| `factory add <OWNER/REPO> --bot <ID>` | リポジトリの名前で箱を作り、5つの持ち場を全部入れる。[外部の接続](#外部の接続)の設定がなければ、それも作る。今ある箱は上書きしない |
 | `factory remove <名前>` | 箱のフォルダを、設定ごと消す |
 | `status [名前]` | サーバーの版と最後に動いた時刻、箱ごとの担当の Bot、リポジトリを読めたか、箱の仕事、問題と直し方を出す |
 | `resume <名前>` | 箱が仕事を渡すようにする |
@@ -126,8 +126,9 @@ systemd では、次のようにします。
 | `serve --supervise` | systemd などから動かすときに使う。落ちたら起動し直し、更新の後は新しい版に替わる |
 | `update [版]` | 最新版か、番号を付けた版に入れ替える |
 | `version` | 入っている版を出す |
+| `context <名前> <持ち場>` | 人ではなく持ち場が使う。箱の設定のうちその持ち場に渡す物と、担当の Bot のどのフォルダに持ち場の記憶があるかを、JSON で出す |
 | `doctor [--json]` | [正しくつながっているか](#正しくつながっているかを調べる)を調べ、問題ごとに直し方を出す。何も変えず、何も聞かない。`--json` を付けると、同じ結果をプログラム向けに出す |
-| `check` | 読めない箱の設定を出す。`update` は、入れ替える前に新しい版でこれを確かめる |
+| `check` | 箱と外部の接続の設定のうち、読めない物を出す。`update` は、入れ替える前に新しい版でこれを確かめる |
 
 終了コードは、できたら 0、できなかったら 1、使い方が違えば 2 です。`job next` は、今 Bot がすることがないときも 1 で終わります。そのため、`job next --peek` を Automation の事前チェックに使えます。`doctor` は、問題を見つけたら 1 で終わります。`serve` は、もうサーバーが動いているときは 3 で終わります。
 
@@ -139,7 +140,7 @@ systemd では、次のようにします。
 |---|---|
 | コマンドと、`gh` のログイン | `gh_missing`、`git_missing`、`python_missing`、`orca_missing`、`gh_not_logged_in`、`github_timed_out`、`github_failed` |
 | サーバー | `server_never_ran`、`server_gave_up`、`server_not_running`、`server_old_version` |
-| 箱ごとの設定と、`gh` がそのリポジトリを読めるか | `config_wrong`、`repository_not_found` |
+| [外部の接続](#外部の接続)と箱ごとの設定と、`gh` がそのリポジトリを読めるか | `config_wrong`、`repository_not_found` |
 | 箱の Bot と、そのホームにある持ち場ごとのスクリプトとスキル | `bot_missing`、`script_missing`、`script_link_broken`、`skill_missing`、`skill_link_broken` |
 | Bot ごとの[仕事を取りに行く Automation](#箱を切り替える) と、動いている箱では持ち場の前の Automation | `automation_missing`、`automation_off`、`old_automation_on`、`orca_failed` |
 
@@ -155,6 +156,7 @@ systemd では、次のようにします。
 
 ```yaml
 repository: OWNER/my-app
+source: github
 bot: "bot:abc"
 stations:
   aerosmith:
@@ -166,15 +168,57 @@ stations:
 | 項目 | 意味 |
 |---|---|
 | `repository` | GitHub のリポジトリ |
+| `source` | リポジトリを読む[接続](#外部の接続)の名前。`kind` が `github` の物を書く |
 | `bot` | 担当の Bot。持ち場に別の Bot を書かなければ、全部の持ち場を担当する |
 | `stations` | 箱の持ち場。`aerosmith`、`moody-blues`、`crazy-diamond`、`harvest`、`sticky-fingers` から選ぶ。書かなかった持ち場は動かない |
 | 持ち場の下の `bot` | その持ち場だけを担当する別の Bot |
 | 持ち場の下の `every` | サーバーが仕事を聞く間隔。書かなければ `1m` |
 | 持ち場の下の `timeout` | サーバーが答えを待つ長さ。書かなければ、harvest は `5m`、aerosmith は `2m`、ほかは `1m` |
 
-`every` と `timeout` には、整数に `s`、`m`、`h` のどれかを付けて、`1s` から `24h` までを書きます。項目はまだこれだけです。サーバーが知らない項目は、書き間違いとして扱います。
+`every` と `timeout` には、整数に `s`、`m`、`h` のどれかを付けて、`1s` から `24h` までを書きます。`authors`、`max_workers`、`tickets`、`reports` と、持ち場の下のそのほかの項目は、[書いてもまだ動きは変わりません](#外部の接続)。いちばん外側にほかの項目を書くと、書き間違いとして扱います。
 
 サーバーは1分ごとにこのファイルを読み直します。**書き間違いがあれば、直前の正しい設定で動き続けます。** 起動し直しても同じです。`status` には、ファイル、行、正しい書き方が出ます。正しい設定が一度もない箱は動きません。
+
+### 外部の接続
+
+`~/.dark-factory/config.yaml` で、外部の接続に名前を付けます。この PC の全部の箱で使います。なければ、`factory add` が `github` だけの物を作ります。鍵とトークンは書かないでください。
+
+```yaml
+sources:
+  github:
+    kind: github
+    connection: my-login
+  team-notion:
+    kind: notion
+    connection: "Team Notion"
+    every: 30m
+    timeout: 5m
+```
+
+| 項目 | 意味 |
+|---|---|
+| `kind` | `github` か `notion` |
+| `connection` | `gh` にログインしているアカウントの名前か、Codex の Notion の接続の名前。`github` では省ける |
+| `every`、`timeout` | 読む間隔と、読み終わるのを待つ長さ。書かなければ、`github` は `1m` と `1m`、`notion` は `30m` と `5m` |
+
+このファイルに書き間違いがあっても、箱は止まりません。直前の正しい接続で動き続けます。
+
+**今効くのは、名前と `kind` だけです。** サーバーは今も、`gh` が使っているアカウントで GitHub を読みます。持ち場も、担当の Bot のホームにある設定を読みます。次の項目は、先に書いておけます。サーバーは `authors`、`max_workers`、`tickets`、`reports` を確かめ、持ち場の下のそのほかの項目は、確かめずにそのまま渡します。どう読んだかは `dark-factory context my-app harvest` で見られます。
+
+```yaml
+authors: ["@me", "dependabot[bot]"]     # 自分の authors がない持ち場の全部に効く
+max_workers: 4                          # 同じ
+tickets:                                # {source: github} なら、リポジトリの issue がチケットになる
+  source: team-notion
+  database: "00000000-0000-0000-0000-000000000000"
+  mapping: {title: Name, status: Status, assignee: Assignee, urls: [PR URL]}
+reports:                                # {source: github} なら、PR に添える
+  source: team-notion
+  database: "11111111-1111-1111-1111-111111111111"
+stations:
+  aerosmith: {max_workers: 1, authors: ["@me", "github-actions[bot]"]}
+  sticky-fingers: {wait_minutes: 10}
+```
 
 ## 箱の仕事
 
@@ -304,8 +348,8 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 | `~/.dark-factory/versions/<版>/` | `install.sh` と `update`。入れた版の物が全部入る。前の版は消す |
 | `~/.dark-factory/bin/dark-factory` | `install.sh` と `update`。その版のコマンドへのリンク |
 | `~/.local/bin/dark-factory` | `install.sh` と `update`。1つ上のリンクへのリンク |
-| `~/.dark-factory/factories/<名前>/config.yaml` | あなた |
-| `~/.dark-factory/state.json` | サーバー。版、最後に動いた時刻、箱ごとの直前の正しい設定、リポジトリを読めたかを、1つ答えが来るたびに書く |
+| `~/.dark-factory/config.yaml`、`~/.dark-factory/factories/<名前>/config.yaml` | あなた。最初の物は `factory add` が作る |
+| `~/.dark-factory/state.json` | サーバー。版、最後に動いた時刻、箱ごとの直前の正しい設定と接続、リポジトリを読めたかを、1つ答えが来るたびに書く |
 | `~/.dark-factory/factories/<名前>/jobs.json` | サーバー。持ち場が答えるか、答えずに終わるたびに、その内容を書く。`job next` は、遅い持ち場を Bot に伝えたことを書く |
 | `~/.dark-factory/factories/<名前>/stuck.json` | サーバー。[どの持ち場も進めていない物](#どの持ち場も進めていない物)と、その長さ、あなたが答えたアイテム |
 | `~/.dark-factory/factories/<名前>/main_ci.json` | サーバー。[落ちたままの CI](#デフォルトブランチで落ちたままの-ci) について、同じ内容 |

@@ -1,0 +1,152 @@
+/// Reads the YAML of a config.yaml, and says for each mistake where it is.
+namespace dark_factory
+
+@derive(Copy)
+pub struct Place {
+    pub line: u64
+    pub column: u64
+}
+
+pub struct Mistake {
+    pub at: Option<Place>
+    pub what: str
+}
+
+pub fn Mistake.text(m: Mistake, path: str) -> str {
+    let place = if m.at is .Some(at) { ":${at.line}:${at.column}" } else { "" }
+    "$path$place: ${m.what}."
+}
+
+struct SettingsText {
+    text: str
+    doc: yaml.Doc
+}
+
+struct Pair {
+    name: str
+    key: yaml.NodeId
+    value: yaml.NodeId
+}
+
+priv fn options() -> yaml.Options { yaml.Options { allow_duplicate_keys: false, validate_aliases: true, ..yaml.Options.default() } }
+
+fn SettingsText.parse(text: str) -> SettingsText fails { Mistake } {
+    let doc = yaml.parse_with(text, options()) catch {
+        yaml.Error { line, col, msg, .. } => fail Mistake {
+            at: .Some(Place { line, column: col })
+            what: "this is not YAML: $msg. Write each item as `key: value`, indented with spaces"
+        }
+    }
+    SettingsText { text: text.clone(), doc }
+}
+
+/// yaml.Doc does not keep where a node is. A parse that may only read the nodes before this one stops exactly at it.
+fn SettingsText.mistake(s: SettingsText, node: yaml.NodeId, what: str) -> Mistake {
+    let only_before = yaml.Options { max_nodes: node.idx.to_u64(), ..options() }
+    let at: Option<Place> = try { yaml.parse_with(s.text, only_before)?; .None } catch {
+        yaml.Error { line, col, .. } => .Some(Place { line, column: col })
+    }
+    Mistake { at, what: what.clone() }
+}
+
+/// The items of the whole file, or none when it is empty.
+fn SettingsText.items(s: SettingsText, shape: str) -> Vec<Pair> fails { Mistake } {
+    let .Some(root) = s.doc.root_id() else { return [] }
+    s.pairs_of(root, root, shape)?
+}
+
+/// The items below this one.
+fn SettingsText.pairs(s: SettingsText, pair: Pair, shape: str) -> Vec<Pair> fails { Mistake } { s.pairs_of(pair.key, pair.value, shape)? }
+
+/// `place` is where a mistake is shown, because an empty value has no place of its own.
+priv fn SettingsText.pairs_of(s: SettingsText, place: yaml.NodeId, node: yaml.NodeId, shape: str) -> Vec<Pair> fails { Mistake } {
+    let map = s.doc.resolve(node) ?? node
+    if s.doc.kind(map) != .Map { fail s.mistake(place, "this is not a list of `key: value`. $shape") }
+    let pairs: Vec<Pair> = []
+    for i in 0..s.doc.pair_count(map) {
+        if s.doc.at(map, i * 2) is .Some(key) && s.doc.at(map, i * 2 + 1) is .Some(value) {
+            let .Some(name) = s.doc.as_str(s.doc.resolve(key) ?? key) else { fail s.mistake(key, "this key is not a name. $shape") }
+            pairs.push(Pair { name, key, value })
+        }
+    }
+    pairs
+}
+
+fn SettingsText.is_empty(s: SettingsText, pair: Pair) -> bool { s.doc.is_null(s.doc.resolve(pair.value) ?? pair.value) }
+
+fn SettingsText.value(s: SettingsText, pair: Pair) -> str fails { Mistake } {
+    if s.is_empty(pair) { fail s.mistake(pair.key, "${pair.name} has no value. Write one behind the colon") }
+    let .Some(text) = s.doc.as_str(s.doc.resolve(pair.value) ?? pair.value) else {
+        fail s.mistake(pair.value, "${pair.name} takes one text, no list and no mapping")
+    }
+    text
+}
+
+fn SettingsText.seconds(s: SettingsText, pair: Pair) -> i64 fails { Mistake } {
+    let text = s.value(pair)?
+    seconds_of_text(text) catch { BadValue { why } => fail s.mistake(pair.value, why) }
+}
+
+/// A whole number from 1.
+fn SettingsText.count(s: SettingsText, pair: Pair) -> i64 fails { Mistake } {
+    let text = s.value(pair)?
+    let count = s.doc.as_i64(s.doc.resolve(pair.value) ?? pair.value) ?? 0
+    if count < 1 { fail s.mistake(pair.value, "\"$text\" is not a number for ${pair.name}. Write a whole number from 1, as in `${pair.name}: 4`") }
+    count
+}
+
+struct Entry {
+    text: str
+    node: yaml.NodeId
+}
+
+/// A list of one or more texts. `example` is how one is written.
+fn SettingsText.entries(s: SettingsText, pair: Pair, example: str) -> Vec<Entry> fails { Mistake } {
+    let list = s.doc.resolve(pair.value) ?? pair.value
+    let how = "Write a list of one or more, as in `${pair.name}: $example`"
+    if s.doc.kind(list) != .Seq || s.doc.child_count(list) == 0 { fail s.mistake(pair.key, "${pair.name} is not a list with something in it. $how") }
+    let entries: Vec<Entry> = []
+    for i in 0..s.doc.child_count(list) {
+        let .Some(node) = s.doc.at(list, i) else { continue }
+        let found = s.doc.resolve(node) ?? node
+        let .Some(text) = s.doc.as_str(found) else { fail s.mistake(node, "${pair.name} takes only texts. $how") }
+        if text.is_empty() { fail s.mistake(pair.key, "${pair.name} has an empty text in it. $how") }
+        entries.push(Entry { text, node })
+    }
+    entries
+}
+
+/// The value as JSON, for somebody who knows what it means.
+fn SettingsText.json(s: SettingsText, pair: Pair) -> std.json.Value fails { Mistake } { s.json_of(pair.value, pair)? }
+
+/// An alias is refused, because one that stands for what it is in, or for many others, has no end.
+priv fn SettingsText.json_of(s: SettingsText, node: yaml.NodeId, pair: Pair) -> std.json.Value fails { Mistake } {
+    match s.doc.kind(node) {
+        .Map => {
+            let object = std.json.object()
+            for below in s.pairs_of(node, node, "Write each item below ${pair.name} as `key: value`")? { object.push(below.name, s.json_of(below.value, below)?) }
+            object.finish()
+        }
+        .Seq => {
+            let items: buf<std.json.Value> = std.buf.new()
+            for i in 0..s.doc.child_count(node) { if s.doc.at(node, i) is .Some(item) { items.push(s.json_of(item, pair)?) } }
+            .List(items)
+        }
+        .Alias => fail s.mistake(node, "${pair.name} has an alias (`*name`), which cannot be passed to a station. Write the value itself"),
+        _ => {
+            if s.doc.is_null(node) { return .Null }
+            if s.doc.as_bool(node) is .Some(yes) { return .Bool(yes) }
+            if s.doc.as_i64(node) is .Some(number) { return std.json.Value.from_i64(number) }
+            let text = s.doc.as_str(node) ?? ""
+            if s.doc.as_f64(node) is .Some(number) {
+                // Without a dot and an exponent it is a whole number too long for 64 bits, which would lose digits.
+                let broken = text.contains(".") || text.contains("e") || text.contains("E")
+                if !broken || !std.f64.is_finite(number) {
+                    fail s.mistake(node, "$text in ${pair.name} is no number that JSON can hold. Put it in quotes when it is a text")
+                }
+                return std.json.Value.from_f64(number)
+            }
+            .Str(text)
+        }
+    }
+}

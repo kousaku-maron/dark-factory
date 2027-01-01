@@ -3,6 +3,7 @@ namespace dark_factory
 priv const RIGHT: str = """
 # A comment, and 日本語
 repository: OWNER/my-app
+source: github
 bot: "bot:abc"
 stations:
   aerosmith:
@@ -16,15 +17,15 @@ priv fn paced(station: Station, every_seconds: i64, timeout_seconds: i64) -> Ass
 }
 
 priv fn place_of(text: str) -> str {
-    try { Config.parse(text, SAMPLES)?; "right" } catch {
+    try { config_of(text)?; "right" } catch {
         Mistake { at, .. } => if at is .Some(p) { "${p.line}:${p.column}" } else { "-" }
     }
 }
 
-priv fn what_of(text: str) -> str { try { Config.parse(text, SAMPLES)?; "right" } catch { Mistake { what, .. } => what } }
+priv fn what_of(text: str) -> str { try { config_of(text)?; "right" } catch { Mistake { what, .. } => what } }
 
 test "a station has its own bot or the one of the box, and a station that is not there does not run" {
-    let config = Config.parse(RIGHT, SAMPLES)?
+    let config = config_of(RIGHT)?
     assert config.repository.full_name() == "OWNER/my-app"
     assert config.assignments == [
         Assignment { station: AEROSMITH, bot: bot_of("bot:abc"), pace: usual_pace_of(AEROSMITH) },
@@ -34,13 +35,13 @@ test "a station has its own bot or the one of the box, and a station that is not
 
 test "what factory add writes is right and has every station" {
     let repository = Repository.parse("OWNER/my-app")?
-    let config = Config.parse(Config.text(repository, bot_of("bot:abc"), SAMPLES), SAMPLES)?
+    let config = config_of(Config.text(repository, "github", bot_of("bot:abc"), SAMPLES))?
     assert config.repository == repository
     assert config.assignments == [Assignment { station: t.station.clone(), bot: bot_of("bot:abc"), pace: t.usual_pace() } for t in SAMPLES]
 }
 
 test "a mistake is shown where it is" {
-    let head = "repository: OWNER/my-app\nbot: bot:abc\n"
+    let head = "repository: OWNER/my-app\nsource: github\nbot: bot:abc\n"
     assert place_of("${head}stations:\n  aerosmith:\n") == "right"
     assert place_of("") == "-"
     assert place_of("stations:\n  aerosmith:\nbot: bot:abc\n") == "-"
@@ -52,22 +53,22 @@ test "a mistake is shown where it is" {
     assert place_of("bot: bot:abc\nbots: x\n") == "2:1"
     assert place_of("bot: bot:abc\nbot: bot:abc\n") == "2:1"
     assert place_of("bot: \"bot:abc\nstations:\n") != "right"
-    assert place_of("${head}stations:\n") == "3:1"
-    assert place_of("${head}stations: {}\n") == "3:1"
-    assert place_of("${head}stations: [harvest]\n") == "3:1"
-    assert place_of("${head}stations:\n  harvest:\n  aero-smith:\n") == "5:3"
-    assert place_of("${head}stations:\n  harvest: bot:abc\n") == "4:3"
-    assert place_of("${head}stations:\n  harvest: {bot: bot:abc, often: 5m}\n") == "4:27"
-    assert place_of("${head}stations:\n  harvest: {every: 5}\n") == "4:20"
-    assert place_of("${head}stations:\n  harvest: {every: 5m, timeout: }\n") == "4:24"
-    assert place_of("${head}stations:\n  harvest: {bot: }\n") == "4:13"
+    assert place_of("${head}stations:\n") == "4:1"
+    assert place_of("${head}stations: {}\n") == "4:1"
+    assert place_of("${head}stations: [harvest]\n") == "4:1"
+    assert place_of("${head}stations:\n  harvest:\n  aero-smith:\n") == "6:3"
+    assert place_of("${head}stations:\n  harvest: bot:abc\n") == "5:3"
+    assert place_of("${head}stations:\n  harvest: {bot: bot:abc, max_workers: 0}\n") == "5:40"
+    assert place_of("${head}stations:\n  harvest: {every: 5}\n") == "5:20"
+    assert place_of("${head}stations:\n  harvest: {every: 5m, timeout: }\n") == "5:24"
+    assert place_of("${head}stations:\n  harvest: {bot: }\n") == "5:13"
 }
 
 test "each station has its own interval and time to answer" {
-    let head = "repository: OWNER/my-app\nbot: bot:abc\nstations:\n"
-    assert Config.parse("${head}  aerosmith:\n  moody-blues:\n  crazy-diamond:\n  harvest:\n", SAMPLES)?.assignments ==
+    let head = "repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations:\n"
+    assert config_of("${head}  aerosmith:\n  moody-blues:\n  crazy-diamond:\n  harvest:\n")?.assignments ==
         [paced(AEROSMITH, 60, 120), paced(MOODY_BLUES, 60, 60), paced(CRAZY_DIAMOND, 60, 60), paced(HARVEST, 60, 300)]
-    assert Config.parse("${head}  harvest: {every: 15m, timeout: 90s}\n  aerosmith: {every: 24h}\n", SAMPLES)?.assignments ==
+    assert config_of("${head}  harvest: {every: 15m, timeout: 90s}\n  aerosmith: {every: 24h}\n")?.assignments ==
         [paced(HARVEST, 900, 90), paced(AEROSMITH, 86400, 120)]
     for time in ["5", "0m", "-5m", "1.5h", "5 m", "5min", "m", "25h", "86401s", "99999999999999999999s", "分"] {
         assert what_of("${head}  harvest: {timeout: \"$time\"}\n") ==
@@ -78,7 +79,7 @@ test "each station has its own interval and time to answer" {
 
 test "a mistake says how to write it right" {
     assert what_of("bot: bot:abc\nstations: {harvest: }\n") == "the item repository is missing. Write repository: OWNER/my-app"
-    assert what_of("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvst: }\n").contains("aerosmith, moody-blues, crazy-diamond, harvest")
+    assert what_of("repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations: {harvst: }\n").contains("aerosmith, moody-blues, crazy-diamond, harvest")
 }
 
 test "a repository is OWNER/REPO in the characters of GitHub" {

@@ -76,14 +76,14 @@ class Factory:
                         PYTHONPATH=HERE, DARK_FACTORY_HOME=f"{folder}/dark-factory",
                         DARK_FACTORY_GATE_DIR=f"{folder}/gate", DARK_FACTORY_GATE_PROC=f"{folder}/proc")
         self.run("factory", "add", "OWNER/my-app", "--bot", "bot:abc")
-        write(f"{self.box}/config.yaml", 'repository: OWNER/my-app\nbot: "bot:abc"\nstations:\n  aerosmith:\n  moody-blues:\n')
+        write(f"{self.box}/config.yaml", 'repository: OWNER/my-app\nsource: github\nbot: "bot:abc"\nstations:\n  aerosmith:\n  moody-blues:\n')
         self.run("resume", "my-app")
 
     def add_box_of_other(self):
         """A box for OWNER/other with the same station of the same bot, which has the answers that the first box has."""
         self.run("factory", "add", "OWNER/other", "--bot", "bot:abc")
         box = f"{self.folder}/dark-factory/factories/other"
-        write(f"{box}/config.yaml", 'repository: OWNER/other\nbot: "bot:abc"\nstations:\n  moody-blues:\n')
+        write(f"{box}/config.yaml", 'repository: OWNER/other\nsource: github\nbot: "bot:abc"\nstations:\n  moody-blues:\n')
         self.run("resume", "other")
         self.serve_until(lambda: os.path.exists(f"{box}/jobs.json") and all(s["read_at_seconds"] for s in read(f"{box}/jobs.json")["stations"]))
 

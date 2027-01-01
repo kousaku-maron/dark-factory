@@ -25,6 +25,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 }
                 line
             }
+            .Context { box_name, station } => context(box_name, station)?,
             .JobReport(report) => return job_report(report)?,
             .JobShow(id) => job_show(id)?,
             .Doctor(json) => return doctor(json)?,

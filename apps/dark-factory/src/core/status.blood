@@ -22,9 +22,10 @@ pub struct Server {
     pub installed: Option<str>
 }
 
-pub fn status_text(files: Vec<ConfigFile>, server: Server, seen: Seen, now: Now, program: str, known: [Traits]) -> str {
+pub fn status_text(files: Vec<ConfigFile>, sources: SourcesFile, server: Server, seen: Seen, now: Now, program: str, known: [Traits]) -> str {
     let problems: Vec<Problem> = []
     let text = server_text(server, now, program, mut problems)
+    if sources_problem(sources) is .Some(problem) { problems.push(problem) }
     if files.is_empty() { text.push("\nThere is no box yet. Add one: $program factory add OWNER/REPO --bot ID\n") }
     for file in files {
         let reading = Reading.of(file, server.last, known)
@@ -75,6 +76,12 @@ pub fn duration(seconds: i64) -> str {
     if seconds < 120 { return "$seconds s" }
     if seconds < 2 * 3600 { return "${seconds / 60} min" }
     if seconds < 48 * 3600 { "${seconds / 3600} h" } else { "${seconds / 86400} days" }
+}
+
+pub fn sources_problem(sources: SourcesFile) -> Option<Problem> {
+    let .Some(mistake) = sources.mistake() else { return .None }
+    let fix = "write it right and save the file. Until then each box goes on with the last right sources, and one that never had any does not run."
+    .Some(Problem { what: mistake.text(sources.path), fix })
 }
 
 pub fn config_problem(file: ConfigFile, reading: Reading) -> Option<Problem> {

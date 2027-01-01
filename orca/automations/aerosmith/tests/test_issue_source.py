@@ -362,6 +362,14 @@ class Manual(unittest.TestCase):
         self.assertIn("close the issue on GitHub, because while it stays open, the next failure is not fixed", without_pr)
         self.assertIn("When a bot opened the issue, this question too says what step 2 says about closing it", stopped)
 
+    def test_the_owner_is_not_told_to_close_an_issue_that_opens_again(self):
+        report = self.read("SKILL.md").split("## 7. When a worker reports")[1].split("\n## ")[0]
+        without_pr = next(line for line in report.splitlines() if line.startswith("2. "))
+        self.assertIn("When the issue itself says that it opens again until something in the repository has changed", without_pr)
+        self.assertIn("do not say to close it", without_pr)
+        self.assertIn("until that has changed, the next check opens the same issue again", without_pr)
+        self.assertIn("To leave it as it is, leave the issue open, because while it is open, no new one opens", without_pr)
+
 
 if __name__ == "__main__":
     unittest.main()

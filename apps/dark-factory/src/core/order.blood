@@ -8,6 +8,7 @@ Usage: dark-factory COMMAND
   status [NAME]                     show how the server and the boxes go, and how to fix what is wrong
   pause NAME                        hand out no job of a box, and only show the order it would choose
   resume NAME                       hand out the jobs of a box to its bots
+  context NAME STATION              show as JSON what the settings of a box say to a station (the stations read this)
   job next --bot ID [--peek]        give a bot the jobs that it may start now, or only show them (the bots run this)
   job report JOB STATE --run N ...  say how a job goes: started, working, asking, done, or failed (the bots run this)
   job show JOB                      show what is recorded about a job
@@ -27,6 +28,7 @@ pub enum Order {
     Pause { name: str }
     Resume { name: str }
     JobNext { bot: Bot, peek: bool }
+    Context { box_name: str, station: str }
     JobReport { report: ReportOrder }
     JobShow { id: str }
     Doctor { json: bool }
@@ -51,6 +53,7 @@ pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
     if first == "job" && (count == 4 || (count == 5 && args[4] == "--peek")) && args[1] == "next" && args[2] == "--bot" {
         return .JobNext { bot: Bot.parse(args[3])?, peek: count == 5 }
     }
+    if first == "context" && count == 3 { return .Context { box_name: args[1].clone(), station: args[2].clone() } }
     if first == "job" && count >= 2 && args[1] == "report" { return .JobReport(ReportOrder.parse(args.slice(2, count))?) }
     if first == "job" && count >= 2 && args[1] == "show" { return .JobShow(shown_job(args.slice(2, count))?) }
     if first == "doctor" && (count == 1 || (count == 2 && args[1] == "--json")) { return .Doctor(count == 2) }

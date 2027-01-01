@@ -69,6 +69,7 @@ class Doctor(unittest.TestCase):
         self.automations(self.getting, dict(self.old, enabled=False), dict(self.old, id="a3", bot={"botId": "other"}))
         self.env = {"HOME": f"{self.folder}/home", "PATH": f"{self.folder}/bin", "DARK_FACTORY_HOME": self.home, "FAKES": self.folder,
                     "DARK_FACTORY_GATE_DIR": f"{self.folder}/gate"}
+        self.sources("sources:\n  github:\n    kind: github\n")
         self.config("OWNER/my-app")
         self.run_command("resume", "my-app")
 
@@ -86,8 +87,11 @@ class Doctor(unittest.TestCase):
     def automations(self, *all_of_them):
         write(f"{self.folder}/automations.json", json.dumps(all_of_them))
 
+    def sources(self, text):
+        write(f"{self.home}/config.yaml", text)
+
     def config(self, repository, bot="bot:abc"):
-        write(f"{self.home}/factories/my-app/config.yaml", f'repository: {repository}\nbot: "{bot}"\nstations:\n  aerosmith:\n  harvest:\n')
+        write(f"{self.home}/factories/my-app/config.yaml", f'repository: {repository}\nsource: github\nbot: "{bot}"\nstations:\n  aerosmith:\n  harvest:\n')
 
     def run_command(self, *args):
         return subprocess.run([self.program, *args], env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
@@ -167,6 +171,13 @@ class Doctor(unittest.TestCase):
         problem = self.finds("config_wrong")[0]
         self.assertEqual(problem["boxes"], ["my-app"])
         self.assertIn('config.yaml:2:1: there is no item "bots"', problem["what"])
+
+    def test_wrong_sources(self):
+        self.serve()
+        self.sources("sources:\n  github:\n    knd: github\n")
+        problem = self.finds("config_wrong")[0]
+        self.assertEqual(problem["boxes"], [])
+        self.assertIn(f'{self.home}/config.yaml:3:5: a source has no item "knd"', problem["what"])
 
     def test_the_home_of_the_bot(self):
         self.serve()
