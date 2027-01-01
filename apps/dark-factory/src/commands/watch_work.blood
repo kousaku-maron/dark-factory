@@ -3,8 +3,9 @@
 namespace dark_factory
 
 const LIVES_EVERY_TURNS: i64 = 5
-/// A pause that took this much longer than it should: the PC slept, and Orca has to find its workers again.
-const SLEPT: i64 = 5 * 60
+/// Nothing that the loop waits for takes this long: a pause takes a minute, and a question to Orca at most 20 seconds. When
+/// this much time passed between two looks at the clock, the PC slept, and Orca has to find its workers again.
+const SLEPT_NS: i64 = 5 * 60 * 1_000_000_000
 
 pub fn watch_work(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let watch = WorkWatch {}
@@ -15,17 +16,34 @@ pub fn watch_work(home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process
 pub struct WorkWatch {
     signs: Vec<Sign> = []
     turn: i64 = 0
+    looked_at_ns: i64 = 0
+}
+
+/// Gives the time in seconds, and forgets the signs when the PC slept since the last look. Call it after each thing that the
+/// loop waits for, and not only once in a turn, because a turn with many questions to Orca can take longer than a sleep.
+priv fn WorkWatch.look_at_clock(mut w: WorkWatch) -> i64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    if now.ns - w.looked_at_ns >= SLEPT_NS { w.signs = [] }
+    w.looked_at_ns = now.ns
+    seconds_of(now)
 }
 
 /// One turn of the loop, with the pause at its end.
 pub fn WorkWatch.take_turn(mut w: WorkWatch, home: Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let now = seconds_of(std.sys.Clock.wall())
+    let now = w.look_at_clock()
     let boxes = boxes_with_work(home)
     let has_asked = w.turn % LIVES_EVERY_TURNS == 0
-    if has_asked { w.signs = signs_after(w.signs, lives_in(boxes, now), now) }
+    if has_asked {
+        let lives = w.lives_in(boxes)
+        // An answer counts from when it came, because the PC may have slept since the question.
+        now = w.look_at_clock()
+        w.signs = signs_after(w.signs, lives, now)
+    }
     for box in boxes {
+        let items = w.items_of(box.work)
+        let _ = w.look_at_clock()
         // Only a new answer of Orca may say that a run is lost, because by now it can have found the worker again.
-        let news = News { signs: if has_asked { w.signs.clone() } else { [] }, items: items_of(box.work) }
+        let news = News { signs: if has_asked { w.signs.clone() } else { [] }, items }
         let seen = box.work.clone()
         if !seen.learn(news, now) { continue }
         try { record_news(home, box.name, news, now)? } catch {
@@ -34,9 +52,7 @@ pub fn WorkWatch.take_turn(mut w: WorkWatch, home: Home) needs { std.sys.Stdio, 
         }
     }
     w.turn = w.turn + 1
-    let before = std.sys.Clock.wall().ns
     std.sys.Clock.sleep(WATCH_PAUSE)
-    if std.sys.Clock.wall().ns - before - WATCH_PAUSE.ns >= SLEPT * 1_000_000_000 { w.signs = [] }
 }
 
 /// Reads the record again under the lock, because a bot may have reported while Orca was asked.
@@ -67,7 +83,7 @@ priv fn boxes_with_work(home: Home) -> Vec<BoxWork> needs { std.sys.Stdio, std.s
 }
 
 /// Asks Orca once about each worker, and once about the chats of each bot.
-priv fn lives_in(boxes: Vec<BoxWork>, now_seconds: i64) -> Vec<(str, Life)> needs { std.sys.Stdio, std.sys.Process } {
+priv fn WorkWatch.lives_in(mut w: WorkWatch, boxes: Vec<BoxWork>) -> Vec<(str, Life)> needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let lives: Vec<(str, Life)> = []
     let workers: Map<str, Life> = Map.new()
     let chats: Map<str, Option<Vec<Chat>>> = Map.new()
@@ -80,8 +96,9 @@ priv fn lives_in(boxes: Vec<BoxWork>, now_seconds: i64) -> Vec<(str, Life)> need
                 life = workers.lookup(dispatch) ?? .Unknown
             } else if r.chat.is_some() {
                 if !chats.contains(r.bot) { chats.insert(r.bot.clone(), chats_if_known(r.bot)) }
-                if chats.lookup(r.bot) is .Some(.Some(known)) { life = r.life_in(known, now_seconds) }
+                if chats.lookup(r.bot) is .Some(.Some(known)) { life = r.life_in(known, w.look_at_clock()) }
             }
+            let _ = w.look_at_clock()
             lives.push((r.run.clone(), life))
         }
     }
@@ -108,13 +125,14 @@ priv fn chats_if_known(bot: str) -> Option<Vec<Chat>> needs { std.sys.Stdio, std
     .Some(chats)
 }
 
-priv fn items_of(work: Work) -> Vec<ItemNews> needs { std.sys.Stdio, std.sys.Process } {
+priv fn WorkWatch.items_of(mut w: WorkWatch, work: Work) -> Vec<ItemNews> needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let items: Vec<ItemNews> = []
     for q in work.questions {
         try {
             let item = show_item(q.item)?
             items.push(ItemNews { item: q.item, is_open: item.is_open, said: said_below_question(item.events) })
         } catch { NoOrca { why, .. } => std.sys.Stdio.eprintln("dark-factory: the item ${q.item}: $why") }
+        let _ = w.look_at_clock()
     }
     items
 }
