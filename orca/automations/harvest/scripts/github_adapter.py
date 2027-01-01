@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The harvest tracker adapter for GitHub issues, through gh, as the GitHub account gh is logged in with (the owner).
 
-    github_adapter.py --home DIR accounts|schema|list|get|body|find_by_url|search|self|history|set_status|append
-                                                                                            (JSON in, JSON out)
+    github_adapter.py --home DIR [--config FILE] <op>   (JSON in, JSON out)
+    <op>: accounts|schema|list|get|body|find_by_url|search|self|history|set_status|append
+
+It reads the config at FILE, by default the home's config/automations/harvest.yaml.
 
 It answers the ops of notion_adapter.py, whose docstring has their shapes, for a config with tracker.adapter github-issues.
 Exit 0 with the result; exit 1 with {"error": {"kind", "message"}}. There are two writes, each to one issue of a configured
@@ -220,10 +222,11 @@ OPS = {
 
 def main(argv):
     home, rest = harvest.home_arg(argv)
+    config, rest = harvest.config_arg(rest)
     if len(rest) != 1 or rest[0] not in OPS:
-        return harvest.usage_exit(f"usage: github_adapter.py --home DIR {'|'.join(OPS)}")
+        return harvest.usage_exit(f"usage: github_adapter.py --home DIR [--config FILE] {'|'.join(OPS)}")
     try:
-        cfg = harvest.load_config(home)
+        cfg = harvest.load_config(home, config)
     except harvest.ConfigError as e:
         return emit_error("config", str(e))
     if not cfg.issue_tickets:

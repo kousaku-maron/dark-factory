@@ -1,5 +1,5 @@
 /// The server does three things side by side: once a minute it looks at the boxes, it asks each station when it is due, and
-/// it looks for what no station goes on with (watch.blood).
+/// it looks for what is stuck (watch.blood).
 namespace dark_factory
 
 const TURN_NS: i64 = 60_000_000_000

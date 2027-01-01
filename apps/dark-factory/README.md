@@ -119,7 +119,7 @@ With systemd:
 | `status [name]` | Shows the version of the server and when it last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
 | `resume <name>` | Lets the box hand out jobs |
 | `pause <name>` | Stops that. Jobs that a bot already has go on |
-| `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). It also [asks you about what is stuck](#what-no-station-goes-on-with) and does what you answer. With `--peek` it only looks and changes nothing |
+| `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). It also asks you about [what is stuck](#what-no-station-goes-on-with) and about [CI that stays red](#ci-that-stays-red-on-the-default-branch), and does what you answer. With `--peek` it only looks and changes nothing |
 | `serve` | Runs the server in this terminal. Ctrl+C stops it. It does not start when another one runs already |
 | `serve --supervise` | The same for systemd and the like: starts the server again when it dies, and changes to the new version after an update |
 | `update [version]` | Changes to the newest version, or to the one you name |
@@ -244,6 +244,28 @@ The server looks every 5 minutes. The hour counts only while every station of th
 
 A station names what it gave up in `stuck` of its `scan`, with a `version` that changes when it gives the same thing up again, and takes it up again with `jobs.py retry <id>`. One without these two gives nothing up.
 
+## CI that stays red on the default branch
+
+CI on the default branch can fail without an open issue that says so, as when the job that opens it failed, or somebody closed it without a fix. **When that lasts for an hour, `dark-factory` asks you once, on an Orca item for each workflow.** It asks and acts [in the same way as above](#what-no-station-goes-on-with): through the same bot, only on the exact words of a choice, and after it looked at GitHub again. It needs no station for this, so one that has stopped holds up neither the question nor your answer.
+
+| You can choose | When it is offered | What `job next` does |
+|---|---|---|
+| Run the CI again | The run is less than 30 days old, and its workflow could start | Starts the newest failed run again |
+| Open an issue | The repository has issues | Opens one as the user of `gh`, assigned to them, with the failed jobs and a link to the run. An aerosmith that [takes the issues](../../orca/automations/aerosmith/README.md#take-issues-from-github) of `@me` starts to fix it |
+| Leave it | Always | Nothing |
+
+**A workflow is red when its newest run on the default branch that is over has failed.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run whose bad jobs all never got a runner did not fail. While a newer run is not over, you are not asked and your answer waits, but the hour goes on.
+
+You are not asked when an open issue already tells of it. It has to have changed since CI began to fail, and to be one of these:
+
+- An issue by a bot account that links a failed run of the same workflow on the default branch, also one from before CI last passed.
+- An issue by a bot account that links no run at all. Nothing shows that it is about something else, so an issue that a bot changes all the time, such as a dashboard, stops these questions.
+- An issue by somebody who may write to the repository, or by `dark-factory`, that links a failed run since CI last passed.
+
+Everything until the next run that passes is the same failure, also when more commits fail. When you leave it, you are asked again only after CI passed and failed anew. When you chose to run it again or to open an issue, and it is red without an issue an hour later, you are asked again. When CI passes or an issue is there, the item closes by itself.
+
+`dark-factory` knows nothing about the names of workflows or the titles of issues, and the workflows need to know nothing about it.
+
 ## Switch a box over
 
 1. Look at `status` for a while. The box is paused, so its order is only what it would do.
@@ -264,7 +286,8 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/state.json` | The server, after each answer: its version, when it last ran, the last right settings of each box, and whether it could read the repository |
 | `~/.dark-factory/factories/<name>/jobs.json` | The server, each time a station answers or fails to: what it said. `job next`: that the bot was told of a late station |
 | `~/.dark-factory/factories/<name>/stuck.json` | The server: what [no station goes on with](#what-no-station-goes-on-with), for how long, and which items you answered |
-| `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about that, and on which item |
+| `~/.dark-factory/factories/<name>/main_ci.json` | The server: the same for [CI that stays red](#ci-that-stays-red-on-the-default-branch) |
+| `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about these two, and on which item |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
 | `~/.dark-factory/handed.json` | `job next` and the server: the jobs that went out and do not show at their station yet |
@@ -273,7 +296,7 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.config/systemd/user/dark-factory.service` | You, when you want it |
 
 - The server keeps in memory only when it asked which station, and asks them all after a start, so you can stop it at any time.
-- It opens no port. The server only reads from GitHub, through `gh`, and from Orca. `job next` closes a pull request or an issue, or runs CI again, only when you [chose that](#what-no-station-goes-on-with). In the homes of the bots, only the `jobs.py` of the stations writes.
+- It opens no port. The server only reads from GitHub, through `gh`, and from Orca. `job next` closes a pull request or an issue, opens an issue, or runs CI again, only when you [chose](#what-no-station-goes-on-with) [that](#ci-that-stays-red-on-the-default-branch). In the homes of the bots, only the `jobs.py` of the stations writes.
 
 To remove it all, stop the server. If you registered it, run `systemctl --user disable --now dark-factory` and delete `~/.config/systemd/user/dark-factory.service`. Then delete `~/.local/bin/dark-factory` and `~/.dark-factory`. That deletes the settings of every box.
 
@@ -288,12 +311,12 @@ You need the version of Blood that [`package.blood`](./package.blood) names, in 
 ./apps/dark-factory/tests/test-install.sh        # install.sh, with a stand-in for the program
 ./apps/dark-factory/tests/test-server.sh         # serve, serve --supervise, and update
 ./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
-./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck, asks, and does what the owner answers
+./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
 ```
 
 `setup.sh` is only for this. It puts the command in the same place as `install.sh` does, with a version such as `0.0.1-dev+1a2b3c4` that names the commit. `dark-factory update` changes back to the newest release.
 
-The tests use a temporary home and stand-ins for `gh`, `orca`, and the stations. Without Blood, as in the tests of every pull request, they check what they can, say `SKIPPED`, and pass. [`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) runs them with Blood when a pull request changes this folder.
+The tests use a temporary home and stand-ins for `gh`, `orca`, and the stations. `test-stuck.sh` also needs `jq`. Without Blood, as in the tests of every pull request, they check what they can, say `SKIPPED`, and pass. [`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) runs them with Blood when a pull request changes this folder.
 
 `DARK_FACTORY_HOME` names another folder than `~/.dark-factory`. Set it to try a change on a PC where the real server runs. `install.sh` then makes no link in `~/.local/bin`. `DARK_FACTORY_RELEASES` names another place than GitHub Releases for `install.sh` and `update`, such as `file:///tmp/releases`. It needs the same folders, `latest/download/` and `download/v<version>/`.
 

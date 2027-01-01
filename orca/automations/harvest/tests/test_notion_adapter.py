@@ -1,9 +1,12 @@
 """scripts/notion_adapter.py against an in-memory stand-in for Codex's app-server, never the real Notion."""
+import contextlib
 import dataclasses
+import io
 import json
 import os
 import re
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -406,6 +409,22 @@ class AdapterTest(unittest.TestCase):
                           notion_adapter.SELF, notion_adapter.UPDATE_PAGE})
         with self.assertRaises(Refused):
             self.n.call("notion.notion-create-comment", {"page_id": P1})
+
+class CommandTest(unittest.TestCase):
+    def test_it_reads_the_config_it_is_given_instead_of_the_homes(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, "notion.yaml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(f'repositories:\n  {REPO}:\n    issues: ""\ntracker:\n  adapter: notion-codex\n'
+                        '  title_property: Name\n  status_property: Status\n  codex:\n    link_name: Example\n'
+                        f'  scope:\n    view_url: "{VIEW}"\n')
+            codex, out = mock.MagicMock(), io.StringIO()
+            codex.return_value.__enter__.return_value = FakeServer()
+            with mock.patch.object(notion_adapter, "AppServer", codex), mock.patch("sys.stdin", io.StringIO("{}")), \
+                    contextlib.redirect_stdout(out):
+                code = notion_adapter.main(["--home", home, "--config", path, "schema"])
+        self.assertEqual((code, json.loads(out.getvalue())["status_options"]), (0, ["Not started", "Done"]))
+
 
 if __name__ == "__main__":
     unittest.main()

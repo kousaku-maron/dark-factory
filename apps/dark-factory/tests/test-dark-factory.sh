@@ -58,8 +58,11 @@ export SANDBOX PATH="$SANDBOX/bin:$PATH"
 CALLS="$SANDBOX/calls"
 cat >"$SANDBOX/bin/gh" <<'FAKE'
 #!/bin/sh
-# What looks for stuck pull requests asks at any time, and finds none here. test-stuck.sh tests it.
-case "$*" in "api graphql"*) echo '{"page": {"more": false, "cursor": null}, "nodes": []}'; exit ;; esac
+# What looks for stuck pull requests and for CI that stays red asks at any time, and finds none here. test-stuck.sh tests it.
+case "$*" in "api graphql"*) echo '{"page": {"more": false, "cursor": null}, "nodes": []}'; exit ;;
+  *default_branch*) echo '{"name": "main", "has_issues": true}'; exit ;;
+  *actions/workflows*) exit ;;
+esac
 echo "gh $*" >>"$SANDBOX/calls"
 if [ -e "$SANDBOX/logged-out" ]; then echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4; fi
 if [ -e "$SANDBOX/remove-gone" ]; then mv "$HOME/.dark-factory/factories/gone" "$SANDBOX/removed"; rm "$SANDBOX/remove-gone"; fi
