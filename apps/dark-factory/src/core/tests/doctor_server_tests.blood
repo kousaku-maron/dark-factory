@@ -84,6 +84,16 @@ test "a station that fails is one problem for all its boxes, unless the cause is
     }
 }
 
+test "boxes whose station fails for another reason or needs another fix are problems of their own, and each says its boxes" {
+    let wrong = Failure { why: "the settings are wrong", fix: "correct them" }
+    let late = Failure { why: "no answer in time", fix: "look at its log" }
+    let apart = findings_of([], [failing_box("a", wrong), failing_box("b", late), failing_box("c", wrong)], [])
+    assert names_in_order(apart) == [.JobsNotRead, .JobsNotRead]
+    assert apart[0].boxes == ["a", "c"] && apart[0].what.starts_with("a, c: ") && apart[0].what.contains(wrong.why) && apart[0].fix.contains(wrong.fix)
+    assert apart[1].boxes == ["b"] && apart[1].what.starts_with("b: ") && apart[1].what.contains(late.why) && apart[1].fix.contains(late.fix)
+    assert findings_of([], [failing_box("a", wrong), failing_box("b", Failure { fix: "ask", ..wrong })], []).len() == 2
+}
+
 test "python3 that only the server lacks is one problem" {
     let boxes: Vec<BoxView> = [failing_box("a", Failure { why: "x", fix: "y", no_python: true }), failing_box("b", Failure { why: "x", fix: "y", no_python: true })]
     let one = findings_of([], boxes, [])
