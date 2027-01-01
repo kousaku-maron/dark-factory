@@ -1,4 +1,5 @@
-/// The server does two things side by side: once a minute it looks at the boxes, and it asks each station when it is due.
+/// The server does three things side by side: once a minute it looks at the boxes, it asks each station when it is due, and
+/// it looks for what no station goes on with (watch.blood).
 namespace dark_factory
 
 const TURN_NS: i64 = 60_000_000_000
@@ -17,7 +18,15 @@ pub fn serve() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, 
     defer std.sync.Channel.release(move saves)
     scope {
         let asking = fork {
-            std.tasks.parallel_for(ASKERS + 1) { i => if i == 0 { ask_when_due(home, asks, answered) } else { answer_asks(home, bots, asks, answered, saves) } }
+            std.tasks.parallel_for(ASKERS + 2) { i =>
+                if i == 0 {
+                    ask_when_due(home, asks, answered)
+                } else if i == 1 {
+                    watch_boxes(home)
+                } else {
+                    answer_asks(home, bots, asks, answered, saves)
+                }
+            }
         }
         while true {
             let timer = std.time.Timer.start()

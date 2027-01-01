@@ -1,0 +1,142 @@
+/// A pull request and its checks as outside/pulls.blood reads them. The query names the fields as they are named here.
+namespace dark_factory
+
+@derive(std.Json)
+pub struct Pull {
+    pub number: i64
+    pub title: str
+    pub state: str
+    pub is_draft: bool
+    pub is_fork: bool
+    pub sha: str
+    pub mergeable: str
+    pub review: Option<str>
+    pub auto_merge: Option<Happened>
+    pub reopened: Events
+}
+
+@derive(std.Json)
+pub struct Happened { pub at: str }
+
+@derive(std.Json)
+pub struct Events { pub nodes: Vec<Happened> }
+
+@derive(std.Json)
+pub struct Page {
+    pub more: bool
+    pub cursor: Option<str>
+}
+
+@derive(std.Json)
+pub struct Pulls {
+    pub page: Page
+    pub nodes: Vec<Pull>
+}
+
+/// What tells one state of the pull request from another, before its checks: a new commit, or a reopening.
+pub fn Pull.head(p: Pull) -> str { "${p.sha} ${if p.reopened.nodes.is_empty() { "-" } else { p.reopened.nodes[0].at.clone() }}" }
+
+/// A CheckRun, which has a name, or a StatusContext, which has a context.
+@derive(std.Json)
+pub struct Check {
+    pub id: Option<i64>
+    pub name: Option<str>
+    pub status: Option<str>
+    pub conclusion: Option<str>
+    pub started: Option<str>
+    pub suite: Option<Suite>
+    pub context: Option<str>
+    pub state: Option<str>
+    pub target: Option<str>
+}
+
+@derive(std.Json)
+pub struct Suite {
+    pub app: Option<App>
+    pub run: Option<Run>
+}
+
+@derive(std.Json, Eq)
+pub struct App { pub slug: str }
+
+/// A run of a workflow of GitHub Actions.
+@derive(std.Json)
+pub struct Run {
+    pub id: i64
+    pub event: str
+    pub workflow: Workflow
+}
+
+@derive(std.Json, Eq)
+pub struct Workflow { pub name: str }
+
+@derive(std.Json)
+pub struct Checks {
+    pub page: Page
+    pub nodes: Vec<Check>
+}
+
+/// What the checks of one commit say. The rules are those of orca/lib/pr_checks.py, which the stations read CI with.
+pub struct Ci {
+    pub running: bool
+    pub cancelled: Vec<str>
+    pub failed: Vec<str>
+    /// The workflow runs of those two, which GitHub can start again.
+    pub runs: Vec<i64>
+    /// Tells these two apart from those of another run.
+    pub mark: str
+}
+
+/// The end of the target URL of a status that a station wrote itself (orca/lib/commit_status.py). That is no CI.
+const STATION_MARK: str = "#automation-status="
+
+pub fn Ci.of(checks: Vec<Check>) -> Ci {
+    let ci = Ci { running: false, cancelled: [], failed: [], runs: [], mark: "" }
+    let marks: Vec<str> = []
+    for c in checks {
+        if (c.target ?? "").contains(STATION_MARK) || c.is_replaced(checks) { continue }
+        if c.is_running() {
+            ci.running = true
+            continue
+        }
+        if c.is_good() { continue }
+        let name = (c.name ?? c.context ?? "?").clone()
+        if c.conclusion == .Some("CANCELLED") { ci.cancelled.push(name.clone()) } else { ci.failed.push(name.clone()) }
+        marks.push(if c.id is .Some(id) { "$id" } else { "$name=${c.state ?? ""}" })
+        if c.suite is .Some(suite) && suite.run is .Some(run) && !ci.runs.contains(run.id) { ci.runs.push(run.id) }
+    }
+    ci.cancelled.sort()
+    ci.failed.sort()
+    marks.sort()
+    ci.mark = std.text.join(marks, ",")
+    ci
+}
+
+priv fn Check.is_running(c: Check) -> bool {
+    if c.name.is_some() { c.status != .Some("COMPLETED") } else { c.state == .Some("PENDING") || c.state == .Some("EXPECTED") }
+}
+
+priv fn Check.is_good(c: Check) -> bool {
+    if c.name.is_none() { return c.state == .Some("SUCCESS") }
+    c.conclusion == .Some("SUCCESS") || c.conclusion == .Some("NEUTRAL") || c.conclusion == .Some("SKIPPED")
+}
+
+/// Whether a later run of the same check is there, as GitHub's own page shows it.
+priv fn Check.is_replaced(c: Check, checks: Vec<Check>) -> bool {
+    if c.name.is_none() { return false }
+    for other in checks { if other.what() == c.what() && (other.started ?? "") > (c.started ?? "") { return true } }
+    false
+}
+
+/// A check run is the same check as another one of this name, app, workflow, and event.
+priv fn Check.what(c: Check) -> Vec<str> {
+    let what: Vec<str> = [(c.name ?? "").clone(), "", "", ""]
+    if c.suite is .Some(suite) {
+        if suite.app is .Some(app) { what[1] = app.slug.clone() }
+        if suite.run is .Some(run) {
+            what[2] = run.workflow.name.clone()
+            what[3] = run.event.clone()
+        }
+    }
+    what
+}

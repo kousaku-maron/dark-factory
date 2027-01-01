@@ -6,10 +6,15 @@
     jobs.py [--home DIR] take <id>...    writes the pending.json that precheck.py would write for these jobs alone, and names
                                          the bundles that start before older ones; exit 3 and no change when one of them
                                          cannot start any more
+    jobs.py [--home DIR] retry <id>      opens an issue of `stuck` again, as state.py reopen-task does, also while an agent
+                                         is at work; exit 3 and no change when it is not stuck any more
 
 The jobs: label, a ticket whose tasks need a label or a goal; repair, a goal whose tasks need a worker; tell, everything
 that the owner or a running worker has to hear of, as one job, and a stop as another. An agent does one batch at a time,
 so nothing else can start while one is at work.
+
+`stuck` in the output of scan: the issues from GitHub with which nothing goes on though nobody told the owner so
+(work_ledger.is_stuck). It is missing while aerosmith is stopped.
 """
 import contextlib
 import dataclasses
@@ -18,6 +23,7 @@ import sys
 
 import aerosmith
 import github
+import issues
 import pr_stack
 import routing
 import state_files
@@ -141,6 +147,19 @@ def tell_work(cfg, state, ledger):
                  route=tuple(p["goal"] for p in route))]
 
 
+def stuck_issues(cfg, ledger):
+    """{the id of an issue's task: its Stuck}"""
+    out = {}
+    for tid, task in sorted(ledger["tasks"].items()):
+        if work_ledger.is_stuck(ledger, tid):
+            subject, name = goal_subject(cfg, tid)
+            # Only work_ledger.retry ends a stop, with a new asked_until, and a merge is the end of a bundle of its own.
+            version = "/".join((task["state"], task["bundle"] or "", task.get("asked_until") or ""))
+            out[tid] = station_jobs.Stuck(f"{STATION}.stuck/{cfg.repository}/{name}", subject, version,
+                                          issues.stuck_text(ledger, tid))
+    return out
+
+
 def added(ledger, tasks):
     return min(ledger["tasks"][t]["added_at"] for t in tasks)
 
@@ -193,6 +212,10 @@ def with_pulls(cfg, found):
 
 
 def read(home, cfg, state, look):
+    """([Job], [Stuck])"""
+    def found(ledger):
+        return with_pulls(cfg, open_work(cfg, state, ledger)), list(stuck_issues(cfg, ledger).values())
+
     setup = survey.check_setup(home, cfg)
     with contextlib.nullcontext() if look else state_writer.locked(state):
         saved, is_busy = survey.saved_ledger(cfg, state), survey.busy(state)
@@ -201,22 +224,22 @@ def read(home, cfg, state, look):
         ledger, changed, events, given_up = survey.survey(home, cfg, setup, saved, now)
         kept = ledger.get(survey.UNTOLD, {})
         survey.keep_untold(ledger, kept.get("changed", []) + changed, kept.get("events", []) + events, now)
-        jobs = with_pulls(cfg, open_work(cfg, state, ledger))
+        said = found(ledger)
         if look:
-            return jobs
+            return said
         with state_writer.locked(state) as writer:
             if not survey.overtaken(state, saved):
                 writer.write_ledger(ledger)
                 for line in given_up:
                     print(line)
-                return jobs
+                return said
         saved = work_ledger.read_ledger(state)
-    return with_pulls(cfg, open_work(cfg, state, saved)) if saved else []
+    return found(saved) if saved else ([], [])
 
 
 def scan(home, look):
     try:
-        return survey.recorded(home, lambda cfg, state: (cfg.max_parallel_workers, read(home, cfg, state, look)), look)
+        return survey.recorded(home, lambda cfg, state: (cfg.max_parallel_workers, *read(home, cfg, state, look)), look)
     except Stop as e:
         cfg, state = survey.settings(home)
         jobs = [stop_job(cfg, state, survey.stop_entry(state, e))]
@@ -294,9 +317,23 @@ def take_stop(cfg, state, ids):
         writer.write_stop(dict(stop, taken_at=state_files.now_iso()))
 
 
+def retry(home, wanted):
+    cfg, state = survey.settings(home)
+    if cfg is None:
+        raise Refused("the config cannot be read")
+    with state_writer.locked(state) as writer:
+        ledger = work_ledger.read_ledger(state)
+        stuck = stuck_issues(cfg, ledger) if ledger and ledger["source"] == cfg.source else {}
+        tid = next((tid for tid, s in stuck.items() if s.id == wanted), None)
+        if tid is None:
+            raise Refused(f"{wanted} is not stuck any more")
+        work_ledger.retry(ledger, tid, state_files.now_iso("microseconds"))
+        writer.write_ledger(ledger)
+
+
 def main(argv):
     try:
-        return station_jobs.main(argv, __doc__.split("\n\n")[1], aerosmith.home_arg, scan, take)
+        return station_jobs.main(argv, __doc__.split("\n\n")[1], aerosmith.home_arg, scan, take, retry)
     except state_writer.LockBusy as e:
         print(f"busy: {e}", file=sys.stderr)
         return 1

@@ -8,6 +8,7 @@ authors wrote gets into the ledger. Python standard library only.
 from __future__ import annotations
 
 import concurrent.futures
+import datetime
 import glob
 import os
 
@@ -20,6 +21,7 @@ import work_ledger
 from stops import Stop
 from yaml_subset import YamlError, parse_yaml
 
+JUDGE_STOPPED_EVERY = datetime.timedelta(minutes=10)
 READERS = 8  # issues read at once, so that a long list fits in the time that Orca gives a precheck
 
 
@@ -57,8 +59,10 @@ def _take_in(cfg, ledger, now):
     listed = {work_ledger.issue_id(cfg.repository, i["number"]): i["number"]
               for i in reader.open_issues() if issue_trust.is_listed(i["author"], names)}
     was_active = {tid for tid, ticket in ledger["tickets"].items() if ticket["active"]}
-    # Nothing goes on with one that is put aside until the owner says so, so it need not be read each time.
-    to_judge = [tid for tid in listed if not work_ledger.is_put_aside(ledger, tid)]
+    # Nothing goes on with one that is put aside until the owner says so, so it need not be read each time. One that stopped
+    # without a question to the owner is read now and then, because jobs.py says which of them are still to be worked on.
+    to_judge = [tid for tid in listed
+                if not work_ledger.is_put_aside(ledger, tid) or _is_due(ledger["tasks"][tid], now)]
 
     def judge(tid):
         return issues.judged(reader, listed[tid], names, assignee, issues.own_pulls(reader, ledger, tid, viewer))
@@ -67,10 +71,20 @@ def _take_in(cfg, ledger, now):
         found = dict(zip(to_judge, pool.map(judge, to_judge)))
     for tid, (issue, verdict) in sorted(found.items(), key=lambda kv: listed[kv[0]]):
         _record(cfg, ledger, tid, issue, verdict, now)
+        if work_ledger.is_put_aside(ledger, tid):
+            ledger["tasks"][tid]["judged_at"] = now
     for tid, ticket in ledger["tickets"].items():
         if tid not in listed:
             ticket["active"] = False
     return _changed(cfg, ledger, was_active, {tid: verdict for tid, (_, verdict) in found.items()})
+
+
+def _is_due(task, now):
+    def time(text):
+        return datetime.datetime.fromisoformat(text)
+
+    return work_ledger.stopped_untold(task) and (
+        "judged_at" not in task or time(now) - time(task["judged_at"]) >= JUDGE_STOPPED_EVERY)
 
 
 def _record(cfg, ledger, tid, issue, verdict, now):

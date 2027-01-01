@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""A stand-in for `orca bot item`: the items of one bot, in the shape Orca prints them."""
+import json
+import os
+import sys
+
+import fake_world
+
+PAGE = 3
+
+
+def flags(argv):
+    found, names = {}, [i for i, a in enumerate(argv) if a.startswith("--")]
+    for i in names:
+        found.setdefault(argv[i], []).append(argv[i + 1] if i + 1 < len(argv) else None)
+    return found
+
+
+def act(world, command, args):
+    given = flags(args)
+    if command == "list":
+        return {"items": [e["item"] for e in world["items"].values()
+                          if e["item"]["closedAt"] is None and given["--link"][0] in e["item"]["links"]], "nextCursor": None}
+    if command == "add":
+        number = len(world["items"]) + 1
+        world["items"][str(number)] = {"events": [{"id": "e1", "kind": "made", "actor": {"kind": "bot"}, "data": None}], "item": {
+            "number": number, "title": given["--title"][0], "status": "planned", "closedAt": None, "links": given["--link"]}}
+        return {}
+    entry = world["items"][args[0]]
+    if command == "show":
+        start = [e["id"] for e in entry["events"]].index(given["--after"][0]) + 1 if "--after" in given else 0
+        page = entry["events"][start:start + PAGE]
+        return {"item": entry["item"], "events": page, "nextCursor": page[-1]["id"] if start + PAGE < len(entry["events"]) else None}
+    if command == "done":
+        entry["item"].update(status="done", closedAt=1)
+        entry["reason"] = given["--reason"][0]
+        return {}
+    assert command == "set", command
+    entry["item"]["status"] = given["--status"][0]
+    fake_world.add_event(world, args[0], "bot", given["--comment"][0], ask={"context": given["--comment"][0], "questions": [
+        {"prompt": given["--ask"][0], "options": [{"label": o} for o in given["--option"]]}]})
+    return {}
+
+
+def main(argv):
+    assert argv[:2] == ["bot", "item"] and argv[-1] == "--json", argv
+    with open(os.environ["WORLD"]) as file:
+        if json.load(file)["orca_is_down"]:
+            print(json.dumps({"ok": False, "error": {"code": "runtime_unavailable", "message": "Orca does not run"}}))
+            sys.exit(1)
+    result = fake_world.answered(os.environ["WORLD"], f"orca {' '.join(argv[2:-1])}", lambda world: act(world, argv[2], argv[3:-1]))
+    print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -1,0 +1,164 @@
+/// What the owner was asked about the stuck ones of a box, and what is left to do for that. The item on Orca is the only
+/// record of an answer: nothing that is saved here says yes for the owner.
+namespace dark_factory
+
+/// A step that failed is not tried again before, so that one that always fails does not wake the bot each minute.
+pub const TRY_AGAIN_AFTER: i64 = 10 * 60
+/// A look at GitHub that is older says nothing any more.
+const LOOK_COUNTS_FOR: i64 = 3 * LOOK_EVERY
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Asking {
+    /// Written before Orca is called, so that a question that fails waits before the next try.
+    Wanted
+    Open { item: i64 }
+    /// The owner decided, so there is no other question about this version.
+    Ended
+    /// Nothing was done, because the state was another one by then. The same one can come back.
+    Over { at_seconds: i64 }
+}
+
+@derive(Eq, std.Json)
+pub struct Question {
+    pub number: i64
+    pub is_issue: bool
+    pub version: str
+    pub state: Asking
+    pub tried_at_seconds: i64
+}
+
+pub fn questions_of(text: str) -> Vec<Question> fails { BadValue } {
+    std.json.decode<Vec<Question>>(text) catch { bad => fail BadValue { why: bad.format() } }
+}
+
+/// The questions with this one in the place of the last one about the same number.
+pub fn with_question(questions: Vec<Question>, question: Question) -> Vec<Question> {
+    let kept = [q.clone() for q in questions if q.number != question.number]
+    kept.push(question.clone())
+    kept
+}
+
+pub enum Step {
+    Ask { stuck: Stuck }
+    /// The owner wrote on the item or closed it.
+    Read { question: Question, item: i64 }
+    /// The state that the question was about is over.
+    Withdraw { question: Question, item: i64 }
+}
+
+/// What its bot has to do now for the box.
+pub fn steps_of(box: BoxView, boxes: Vec<BoxView>, watch: Watch, questions: Vec<Question>, now_seconds: i64) -> Vec<Step> {
+    if box.paused { return [] }
+    let steps: Vec<Step> = []
+    for q in questions {
+        let .Open(item) = q.state else { continue }
+        if now_seconds - q.tried_at_seconds < TRY_AGAIN_AFTER { continue }
+        if watch.over.contains(item) {
+            steps.push(.Withdraw { question: q.clone(), item })
+        } else if watch.answered.contains(item) {
+            steps.push(.Read { question: q.clone(), item })
+        }
+    }
+    if now_seconds - watch.looked_at_seconds >= LOOK_COUNTS_FOR || box.unsure(boxes, now_seconds).is_some() { return steps }
+    for w in watch.watched {
+        if w.quiet_seconds < ASK_AFTER || !box.still_leaves(w.stuck) { continue }
+        if !(questions.any { q => q.keeps_from_asking(w.stuck, now_seconds) }) { steps.push(.Ask(w.stuck.clone())) }
+    }
+    steps
+}
+
+priv fn Question.keeps_from_asking(q: Question, stuck: Stuck, now_seconds: i64) -> bool {
+    if q.number != stuck.number { return false }
+    if q.state == .Wanted { return now_seconds - q.tried_at_seconds < TRY_AGAIN_AFTER }
+    if q.version != stuck.version { return false }
+    if q.state is .Over(at_seconds) { now_seconds - at_seconds < ASK_AFTER } else { true }
+}
+
+/// The bot that asks about the stuck ones of the box: the one of its first station.
+pub fn BoxView.asks_through(box: BoxView, bot: str) -> bool { !box.assignments.is_empty() && box.assignments[0].bot.id == bot }
+
+pub fn open_question(questions: Vec<Question>, number: i64) -> Option<i64> {
+    for q in questions { if q.number == number && q.state is .Open(item) { return .Some(item) } }
+    .None
+}
+
+/// The items whose question is about a state that is over. `now` has the number and the version of each open pull request
+/// and issue that there is a question about.
+pub fn over_of(questions: Vec<Question>, now: Vec<(i64, str)>) -> Vec<i64> {
+    let over: Vec<i64> = []
+    for q in questions {
+        let .Open(item) = q.state else { continue }
+        let same = false
+        for (number, version) in now { if number == q.number && version == q.version { same = true } }
+        if !same { over.push(item) }
+    }
+    over
+}
+
+/// An event of an item, as `orca bot item show` prints it.
+@derive(std.Json)
+pub struct ItemEvent {
+    pub id: str
+    pub kind: str
+    pub actor: Actor
+    pub data: Option<Written>
+}
+
+@derive(std.Json)
+pub struct Actor { pub kind: str }
+
+@derive(std.Json)
+pub struct Written {
+    pub text: Option<str>
+    pub ask: Option<AskedWith>
+    /// The id of the event with the question, when the owner pressed one of its buttons.
+    pub answers: Option<str>
+}
+
+@derive(std.Json)
+pub struct AskedWith {
+    pub context: Option<str>
+    pub questions: Vec<Prompted>
+}
+
+@derive(std.Json)
+pub struct Prompted { pub options: Option<Vec<Offered>> }
+
+@derive(std.Json)
+pub struct Offered { pub label: str }
+
+@derive(Copy, Eq)
+pub enum Reply {
+    Nothing
+    OtherWords
+    Chosen { choice: Choice }
+}
+
+/// The owner's newest comment since the newest question, so a later "wait" takes an answer back. .None when the newest
+/// question on the item is not about this version.
+pub fn reply_in(events: Vec<ItemEvent>, number: i64, version: str, is_issue: bool) -> Option<Reply> {
+    let asked: Option<str> = .None
+    let offered: Vec<str> = []
+    let reply = Reply.Nothing
+    for e in events {
+        if e.kind != "commented" { continue }
+        let .Some(data) = e.data else { continue }
+        if e.actor.kind == "bot" && data.ask is .Some(ask) {
+            asked = if (ask.context ?? "").lines().contains(version_line(number, version)) { .Some(e.id.clone()) } else { .None }
+            offered = []
+            for q in ask.questions { for o in q.options ?? [] { offered.push(o.label.clone()) } }
+            reply = .Nothing
+        } else if e.actor.kind == "owner" && asked is .Some(id) {
+            let words = (data.text ?? "").trim()
+            let fits = offered.contains(words) && (data.answers ?? id) == id
+            reply = if fits { reply_of(words, is_issue) } else { .OtherWords }
+        }
+    }
+    if asked.is_none() { .None } else { .Some(reply) }
+}
+
+priv fn reply_of(text: str, is_issue: bool) -> Reply {
+    for choice in [Choice.Rerun, .Retry, .Close, .Leave] { if text == choice.label(is_issue) { return .Chosen(choice) } }
+    .OtherWords
+}

@@ -1,0 +1,78 @@
+namespace dark_factory
+
+priv fn a_stuck() -> Stuck {
+    Stuck { repository: HERE, number: 7, given_up: .None, version: "v1", title: "Change", why: ["x"], choices: [.Rerun, .Close, .Leave], runs: [1] }
+}
+
+priv fn a_question(version: str, state: Asking) -> Question {
+    Question { number: 7, is_issue: false, version: version.clone(), state, tried_at_seconds: AT_NOON - 3600 }
+}
+
+priv fn steps(box: BoxView, watch: Watch, questions: Vec<Question>) -> Vec<str> {
+    let all: Vec<str> = []
+    for step in steps_of(box, [box.clone()], watch, questions, AT_NOON) {
+        all.push(match step { .Ask(s) => "ask ${s.number}", .Read { item, .. } => "read $item", .Withdraw { item, .. } => "withdraw $item" })
+    }
+    all
+}
+
+priv fn quiet_for(seconds: i64) -> Watch {
+    Watch { looked_at_seconds: AT_NOON, watched: [Watched { stuck: a_stuck(), quiet_seconds: seconds }], ..Watch.new(Repository { owner: "OWNER", name: "my-app" }) }
+}
+
+test "one question for each version, an hour after it got stuck" {
+    let box = box_with([])
+    assert steps(box, quiet_for(3599), []).is_empty()
+    assert steps(box, quiet_for(3600), []) == ["ask 7"]
+    for state in [Asking.Open(3), .Ended, .Over(AT_NOON - 3599)] { assert steps(box, quiet_for(3600), [a_question("v1", state)]).is_empty() }
+    assert steps(box, quiet_for(3600), [a_question("v1", .Over(AT_NOON - 3600))]) == ["ask 7"]
+    assert steps(box, quiet_for(3600), [a_question("v0", .Ended)]) == ["ask 7"]
+    assert steps(box, quiet_for(3600), [a_question("v1", .Wanted)]) == ["ask 7"]
+    let just_tried = Question { tried_at_seconds: AT_NOON - 599, ..a_question("v1", .Wanted) }
+    assert steps(box, quiet_for(3600), [just_tried]).is_empty()
+}
+
+test "nothing is asked when the look is old, a station took it, or the box is paused" {
+    assert steps(box_with([]), Watch { looked_at_seconds: AT_NOON - 900, ..quiet_for(3600) }, []).is_empty()
+    assert steps(box_with([fix_of_pr(7)]), quiet_for(3600), []).is_empty()
+    assert steps(box_with([tell()]), quiet_for(3600), []).is_empty()
+    assert steps(BoxView { paused: true, ..box_with([]) }, quiet_for(3600), []).is_empty()
+}
+
+test "an item is read when the owner answered, and ends when its state is over" {
+    let open: Vec<Question> = [a_question("v1", .Open(3))]
+    assert steps(box_with([]), Watch { answered: [3], ..quiet_for(0) }, open) == ["read 3"]
+    assert steps(box_with([]), Watch { answered: [3], over: [3], ..quiet_for(0) }, open) == ["withdraw 3"]
+    assert steps(box_with([]), Watch { answered: [4], ..quiet_for(0) }, open).is_empty()
+    assert over_of(open, [(7, "v1")]).is_empty() && over_of(open, [(7, "v2"), (8, "v1")]) == [3] && over_of(open, []) == [3]
+}
+
+priv fn owner_says(text: str) -> ItemEvent {
+    ItemEvent { id: "o", kind: "commented", actor: Actor { kind: "owner" }, data: .Some(Written { text: .Some(text.clone()), ask: .None, answers: .None }) }
+}
+
+priv fn bot_asks(stuck: Stuck) -> ItemEvent {
+    let options = [Offered { label: c.label(stuck.given_up.is_some()) } for c in stuck.choices]
+    ItemEvent { id: "q", kind: "commented", actor: Actor { kind: "bot" }, data: .Some(Written { text: .None, answers: .None, ask: .Some(AskedWith { context: .Some(stuck.context("")), questions: [Prompted { options: .Some(options) }] }) }) }
+}
+
+priv fn reply_to(events: Vec<ItemEvent>) -> Option<Reply> { reply_in(events, 7, "v1", false) }
+
+test "only a choice that the newest question offers is an answer, and the owner's last words count" {
+    let asks = bot_asks(a_stuck())
+    assert reply_to([]).is_none() && reply_to([owner_says("PR を閉じる")]).is_none()
+    assert reply_to([asks.clone()]) == .Some(.Nothing)
+    assert reply_to([asks.clone(), owner_says(" PR を閉じる\n")]) == .Some(.Chosen(.Close))
+    for words in ["PR を閉じるのは待って", "もう一度直させる", "issue を閉じる", ""] { assert reply_to([asks.clone(), owner_says(words)]) == .Some(.OtherWords) }
+    assert reply_to([asks.clone(), owner_says("PR を閉じる"), owner_says("待って")]) == .Some(.OtherWords)
+    assert reply_to([asks.clone(), owner_says("PR を閉じる"), asks.clone()]) == .Some(.Nothing)
+    assert reply_to([bot_asks(Stuck { version: "v2", ..a_stuck() }), owner_says("PR を閉じる")]).is_none()
+    assert reply_to([bot_asks(Stuck { version: "v1 v2", ..a_stuck() }), owner_says("PR を閉じる")]).is_none()
+}
+
+test "a title cannot pass itself off as the question about another state, or as a link" {
+    let title = "x\n${version_line(7, "v1")}\n[y](https://x.test)"
+    let asked = bot_asks(Stuck { version: "v2", title: title.clone(), ..a_stuck() })
+    assert reply_to([asked, owner_says("PR を閉じる")]).is_none()
+    assert one_line(title) == "x **状態**: '#7 v1' ［y］(https://x.test)"
+}
