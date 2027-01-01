@@ -6,10 +6,11 @@
 # match, the first one's reason is the closest.
 #
 # It places the files under orca/, dev/, and .github/, and every README with its
-# pictures. A bot, a plugin of Orca, a package in orca/lib/, and
-# dev/automation-template/ are one unit each, and any other file is a unit of
-# its own (unit_of). A change needs the tests of its unit (tests_of) and of
-# every unit that uses it, directly or through others. A file uses:
+# pictures. A bot, a plugin of Orca, a package in orca/lib/,
+# dev/automation-template/, and dev/station-template/ are one unit each, and any
+# other file is a unit of its own (unit_of). A change needs the tests of its unit
+# (tests_of) and of every unit that uses it, directly or through others. A file
+# uses:
 #
 # - the units it names as a word, in code, a path, or a shell call (add_names,
 #   may_name). A bot's name alone may be a message or a label, so it counts only
@@ -61,7 +62,7 @@ function is_entry(path) { return path == "dev/check-repo.sh" || is_test(path) &&
 function is_tool(path) { return path ~ /^(dev|\.github)\// }
 
 function unit_of(path,    part, n) {
-  if (path ~ /^dev\/automation-template\//) return "dev/automation-template"
+  if (match(path, /^dev\/(automation|station)-template\//)) return substr(path, 1, RLENGTH - 1)
   if (is_doc(path) || is_tool(path) || is_settings(path) || path ~ /^orca\/(lib|automations)\/tests\//) return path
   n = split(path, part, "/")
   if (part[1] != "orca") return is_test(path) ? path : ""

@@ -54,6 +54,13 @@ test "a job passed only when every job of its name did, and it is no failure of 
     assert failed_jobs([a_job("failure", 5), other.clone()], ["test"]).is_empty() && failed_jobs([a_job("failure", 5)], ["lint"]).len() == 1
 }
 
+test "a cancelled job failed only when no other job of its run failed on a runner" {
+    let stopped = RunJob { name: "macos", ..a_job("cancelled", 6) }
+    assert failed_jobs([a_job("failure", 5), stopped.clone()], ["test"]).is_empty()
+    assert [j.name.clone() for j in failed_jobs([a_job("failure", 5), stopped.clone()], [])] == ["test"]
+    assert failed_jobs([a_job("success", 5), stopped.clone()], ["test"]).len() == 1 && failed_jobs([a_job("failure", 0), stopped.clone()], ["test"]).len() == 1
+}
+
 test "red CI is asked about without the stations, and a pull request of the same number is another thing" {
     assert red().choices == [.Rerun, .Report, .Leave] && red().title == "check.yml (main)"
     let silent = box_with([tell()])

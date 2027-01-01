@@ -122,7 +122,7 @@ test "what was read of another repository, bot, or station does not count" {
 }
 
 test "an answer changes the jobs of its own station and bot only" {
-    let config = Config.parse("repository: OWNER/my-app\nbot: \"bot:abc\"\nstations:\n  crazy-diamond:\n  harvest: {every: 2m}\n", SAMPLES)?
+    let config = config_of("repository: OWNER/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond:\n  harvest: {every: 2m}\n")?
     let harvest = assigned(HARVEST, "bot:abc")
     let saved: Option<BoxJobs> = .Some(BoxJobs { repository: HERE, stations: [read_of(CRAZY_DIAMOND, [fix_of_pr(41)]), read_of(HARVEST, [tell()])] })
     let other = fix_of_pr(7)
@@ -139,7 +139,7 @@ test "an answer changes the jobs of its own station and bot only" {
 }
 
 test "a station that failed keeps its last jobs, with the reason" {
-    let config = Config.parse("repository: OWNER/my-app\nbot: \"bot:abc\"\nstations:\n  harvest:\n", SAMPLES)?
+    let config = config_of("repository: OWNER/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  harvest:\n")?
     let harvest = assigned(HARVEST, "bot:abc")
     let saved: Option<BoxJobs> = .Some(BoxJobs { repository: HERE, stations: [read_of(HARVEST, [tell()])] })
     let failure = a_failure(.None)

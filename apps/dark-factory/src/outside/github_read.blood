@@ -239,7 +239,7 @@ priv fn finish_issue(repository: Repository, mut i: GithubIssue, u: Unread, time
 }
 
 priv fn Home.outside_folder(h: Home, name: str) -> str { "${h.box_folder(name)}/outside" }
-priv fn Home.github_path(h: Home, name: str) -> str { "${h.outside_folder(name)}/github.json" }
+fn Home.github_path(h: Home, name: str) -> str { "${h.outside_folder(name)}/github.json" }
 priv fn Home.github_failed_path(h: Home, name: str) -> str { "${h.outside_folder(name)}/github_failed.json" }
 
 /// Writes nothing when the folder of the box is gone, because then somebody removed the box a moment ago.
@@ -269,6 +269,14 @@ pub fn Home.write_github_failed(h: Home, name: str, repository: Repository, why:
     }
     let failed = FailedRead { at_seconds: now_seconds, why: why.clone(), last_read_at }
     std.sys.Fs.write_durable(h.github_failed_path(name), std.bytes.of_str(std.json.encode(failed)), .Ordered)?
+}
+
+/// When the file was read, if that was for this repository.
+fn Home.github_read_at(h: Home, name: str, repository: Repository) -> Option<i64> needs { std.sys.Fs } {
+    let last = std.json.decode<ReadTime>(std.sys.Fs.read_text(h.github_path(name)) ?? "") catch { std.json.Bad { .. } => return .None }
+    if last.repository != repository.full_name() { return .None }
+    let at = std.time.parse_rfc3339(last.read_at) catch { std.Malformed { .. } => return .None }
+    .Some(seconds_of(at))
 }
 
 pub fn Home.github_failures(h: Home, files: Vec<ConfigFile>) -> Vec<BoxFailure> needs { std.sys.Fs } {

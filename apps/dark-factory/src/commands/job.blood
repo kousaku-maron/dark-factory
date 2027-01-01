@@ -26,8 +26,13 @@ priv fn stuck_text(said: Vec<str>) -> str {
 priv fn peek_at(home: Home, bot: Bot) -> Todo needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let now = seconds_of(std.sys.Clock.wall())
     let boxes = home.boxes(home.config_files()?, home.read_state()?)
-    let stations = stations_of(starting(plan_in_line(.Look, boxes, home.read_handed()?, .Some(bot.id.clone()), now)))
+    let stations = stations_of(takable(home, plan_in_line(.Look, boxes, home.read_handed()?, .Some(bot.id.clone()), now)))
     Todo { late: late_of(boxes, bot.id), stations }
+}
+
+/// Those that start, of the stations with a `take`. The jobs of a station that is called for each box are only shown so far.
+priv fn takable(home: Home, planned: Vec<Planned>) -> Vec<Planned> {
+    [p.clone() for p in starting(planned) if !(home.known.any { t => t.per_box && t.station == p.station })]
 }
 
 /// Writes down each step before the next one starts. When this dies before `Taken`, the next call offers the job again.
@@ -40,7 +45,7 @@ priv fn hand_out(home: Home, bot: Bot) -> Todo
     let now = seconds_of(std.sys.Clock.wall())
     let boxes = home.boxes(home.config_files()?, home.read_state()?)
     let settled = settle(home.read_handed()?, boxes, now)
-    let chosen = starting(plan_in_line(.Bot, boxes, settled.stays, .Some(bot.id.clone()), now))
+    let chosen = takable(home, plan_in_line(.Bot, boxes, settled.stays, .Some(bot.id.clone()), now))
 
     let handed = settled.stays.clone()
     for p in chosen { handed.push(Handed.taking(p, now)) }

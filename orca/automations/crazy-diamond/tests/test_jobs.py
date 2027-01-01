@@ -14,7 +14,7 @@ from unittest import mock
 
 from die_before import KILLED
 from test_crazy_diamond import HERE, OTHER_REPO, REPO, base_config, check, comment, minutes_ago, pr_node, running
-from test_commit_statuses import HEAD, StatusCase
+from test_commit_statuses import HEAD, NEXT_HEAD, ONE_COMMENT, WAITS, StatusCase
 from test_merged_suggestions import MergedHome
 from test_stack_order import CONFLICT, StackCase, key, stack
 from test_suggestion_issues import IDEAS
@@ -255,6 +255,20 @@ class AfterTheMerge(JobCase, MergedHome):
         self.assertEqual(self.states(), {name: "running"})
 
 
+def scan_while(case, act, where):
+    """The states that a scan answers in which act runs right after the function of pr_search with the name where."""
+    real, out = getattr(pr_search, where), io.StringIO()
+
+    def slow(*args):
+        found = real(*args)
+        act()
+        return found
+    with mock.patch.object(pr_search, where, slow), mock.patch.dict(os.environ, case.script_env()), \
+            contextlib.redirect_stdout(out):
+        case.assertEqual(jobs.main(["--home", case.home, "scan"]), 0)
+    return {j["id"]: j["state"] for j in json.loads(out.getvalue())["jobs"]}
+
+
 class CommitStatuses(JobCase, StatusCase):
     def test_a_scan_writes_them_and_a_look_does_not(self):
         self.set_prs(pr_node(1, sha=HEAD, **CONFLICT), pr_node(2, sha=SHA1))
@@ -266,6 +280,21 @@ class CommitStatuses(JobCase, StatusCase):
         self.assertEqual(sorted(by_scan), [1, 2])
         self.precheck()
         self.assertEqual(self.statuses(), by_scan, "the precheck says the same")
+
+    def test_a_pr_that_a_take_found_closed_after_the_save_stops_no_other(self):
+        conflict, talked = pr_node(1, sha=HEAD, **CONFLICT), pr_node(2, sha=SHA1, comments=[comment("C2")])
+        self.baseline(conflict, talked, pr_node(3, sha=NEXT_HEAD))
+        self.set_prs(pr_node(1, sha=HEAD, comments=[comment("C1")], **CONFLICT), talked, pr_node(3, sha=NEXT_HEAD))
+
+        def close_and_take():
+            self.assertIn(key(3), self.state_file("seen.json")["prs"], "the scan has saved")
+            self.set_prs(*self.nodes()[:2], states={key(3): "CLOSED"})
+            self.take(fix(1))
+            self.assertEqual(sorted(self.state_file("seen.json")["prs"]), [key(1), key(2)])
+        self.assertEqual(scan_while(self, close_and_take, "complete_talk"), {fix(1): "ready"})
+        saved = self.state_file("seen.json")["prs"]
+        self.assertEqual({k: list(entry["open_comments"]) for k, entry in saved.items()}, {key(1): ["C1"], key(2): ["C2"]})
+        self.assertEqual(self.statuses(), {1: WAITS, 2: ONE_COMMENT})
 
 
 class Take(JobCase):
@@ -416,17 +445,8 @@ class ATakeWhileAScanReads(JobCase):
         self.scan()
 
     def scan_while(self, act):
-        """The states that a scan answers in which act runs once it has read GitHub and the files, and before it saves."""
-        real, out = pr_search.confirm_missing, io.StringIO()
-
-        def slow(*args):
-            found = real(*args)
-            act()
-            return found
-        with mock.patch.object(pr_search, "confirm_missing", slow), mock.patch.dict(os.environ, self.script_env()), \
-                contextlib.redirect_stdout(out):
-            self.assertEqual(jobs.main(["--home", self.home, "scan"]), 0)
-        return {j["id"]: j["state"] for j in json.loads(out.getvalue())["jobs"]}
+        """scan_while, once the scan has read GitHub and the files, and before it saves."""
+        return scan_while(self, act, "confirm_missing")
 
     def test_work_that_was_handed_over_is_no_job_again(self):
         def take():

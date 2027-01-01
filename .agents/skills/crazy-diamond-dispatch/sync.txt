@@ -2,5 +2,6 @@ f557d6f33d11bd07bdc79e8f4585a9ecde26dbf5
 orca/automations/crazy-diamond/scripts/
 orca/automations/crazy-diamond/skills/
 orca/lib/locked_files.py
+orca/lib/machine_gate.py
 orca/lib/pr_stack.py
 orca/lib/worker_runs.py
