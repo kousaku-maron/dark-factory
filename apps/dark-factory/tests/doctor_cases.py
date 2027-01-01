@@ -267,8 +267,7 @@ class Doctor(unittest.TestCase):
         self.assertIn("usually within 1m, or at once when the server starts again", aerosmith["what"])
         self.assertIn("usually within 15m, or at once when the server starts again", harvest["what"])
         os.unlink(f"{self.folder}/station-fails")
-        server.kill()
-        server.wait()
+        server.end()
         self.serve()
         until = time.monotonic() + 20
         while self.run_command("doctor").returncode:
