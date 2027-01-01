@@ -27,6 +27,8 @@ The fixture holds:
   It answers only the entries of "issues" that have an "author" [type, login]. Of those it also knows the state,
   "title", "body", "assigned" [[type, login]], "reopened" [time],
   and the comments "said" [[type, login, time, text]]. A PR whose body has "Closes #N" closes issue N, and one that names #N mentions it.
+- `updatedAt` is a time made of what is in the entry, so each edit changes it. Only what changes none on GitHub leaves it as
+  it is: a PR that names the issue. An entry's own "updatedAt" goes before that.
 - `pr list` without --head answers the open "prs", with their "headRefOid".
 - `pr view` gives a merged PR a "mergedAt" when its entry has none.
 Each call is appended to FAKE_GH_LOG as one JSON line.
@@ -35,6 +37,7 @@ import json
 import os
 import re
 import sys
+import zlib
 
 import fake_gh_graphql
 
@@ -67,15 +70,25 @@ def pull(fx, url):
     return dict(out, stack={"base": {"ref": pr["stack"]}}) if "stack" in pr else out
 
 
-def issue_node(url, issue, repository, prs):
+def updated_at(entry):
+    minutes, second = divmod(zlib.crc32(json.dumps(entry, sort_keys=True).encode()) % 86400, 60)
+    return entry.get("updatedAt", f"2026-12-20T{minutes // 60:02}:{minutes % 60:02}:{second:02}Z")
+
+
+def names(pr, repository, number):
+    return re.search(rf"(?<![\w/]){re.escape(repository)}#{number}\b", pr["body"]) or (
+        pr["repository"]["nameWithOwner"] == repository and re.search(rf"#{number}\b", pr["body"]))
+
+
+def issue_node(url, issue, repository, prs, everywhere):
     def actor(kind, login):
         return {"__typename": kind, "login": login}
 
     number = int(url.rsplit("/", 1)[1])
     reopened = [{"__typename": "ReopenedEvent", "createdAt": at} for at in issue.get("reopened", [])]
     mentions = [{"__typename": "CrossReferencedEvent", "source": dict(p, __typename="PullRequest")}
-                for p in prs if re.search(rf"#{number}\b", p["body"])]
-    return {"number": number, "state": issue["state"], "author": actor(*issue["author"]),
+                for p in everywhere if names(p, repository, number)]
+    return {"number": number, "state": issue["state"], "updatedAt": updated_at(issue), "author": actor(*issue["author"]),
             "title": issue.get("title", "a title"), "body": issue.get("body", ""),
             "repository": {"nameWithOwner": repository},
             "assignedActors": [actor(*who) for who in issue.get("assigned", [])],
@@ -86,21 +99,24 @@ def issue_node(url, issue, repository, prs):
 
 
 def graphql(fx, argv):
-    repository = dict(p.partition("=")[::2] for p in argv[3::2])
-    repository = f"{repository['owner']}/{repository['name']}"
-    prs = []
+    given = dict(p.partition("=")[::2] for p in argv[3::2])
+    repository = f"{given['owner']}/{given['name']}" if "owner" in given else None
+    prs, everywhere = [], []
     for url, pr in fx.get("prs", {}).items():
         where = {"nameWithOwner": re.search(r"github\.com/([^/]+/[^/]+)/pull/", url).group(1)}
+        everywhere.append({"__typename": "PullRequest", "number": int(url.rsplit("/", 1)[1]), "url": url,
+                           "state": pr.get("state", "OPEN"), "isDraft": pr.get("isDraft", False),
+                           "updatedAt": updated_at(pr), "reviewDecision": pr.get("reviewDecision"),
+                           "body": pr.get("body", ""), "headRefName": pr.get("headRefName"), "repository": where,
+                           "author": {"__typename": pr.get("author_type", "User"), "login": pr.get("author", "owner")},
+                           "headRepository": pr["headRepository"] and {"nameWithOwner": pr["headRepository"]}
+                           if "headRepository" in pr else where})
         if where["nameWithOwner"] == repository:
-            prs.append({"url": url, "state": pr.get("state", "OPEN"), "isDraft": pr.get("isDraft", False),
-                        "reviewDecision": pr.get("reviewDecision"), "body": pr.get("body", ""),
-                        "headRefName": pr.get("headRefName"), "repository": where,
-                        "author": {"__typename": pr.get("author_type", "User"), "login": pr.get("author", "owner")},
-                        "headRepository": pr["headRepository"] and {"nameWithOwner": pr["headRepository"]}
-                        if "headRepository" in pr else where})
-    listed = [issue_node(url, i, repository, prs) for url, i in fx.get("issues", {}).items() if isinstance(i, dict) and "author" in i]
+            prs.append(everywhere[-1])
+    listed = [issue_node(url, i, repository, prs, everywhere) for url, i in fx.get("issues", {}).items()
+              if repository and isinstance(i, dict) and "author" in i]
     said, errors = fake_gh_graphql.graphql({"repository": {"nameWithOwner": repository, "pullRequests": prs,
-                                                           "issues": listed}}, argv)
+                                                           "issues": listed}, "pulls": everywhere}, argv)
     if errors:
         raise ValueError(errors)
     return said
