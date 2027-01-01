@@ -1,0 +1,110 @@
+/// Calls the jobs.py of a station that is called for each box. It is one of the installed version, and not of a bot.
+namespace dark_factory
+
+/// The box has nothing to tell the station yet, or no such station any more.
+pub struct NothingToTell {}
+
+/// What a station is told about its box at one moment.
+pub struct Told {
+    pub call: Call
+    pub heard: Heard
+    pub config: Config
+    /// When GitHub was read for it.
+    pub read_at_seconds: i64
+}
+
+/// Another text after each change of what Home.tell reads. A box whose repository was never read has none.
+pub fn Home.news(h: Home, boxes: Vec<BoxView>) -> Map<str, str> needs { std.sys.Fs } {
+    let news: Map<str, str> = Map.new()
+    for box in boxes {
+        if !(box.assignments.any { a => a.per_box }) || h.changed_at(h.github_path(box.name)) == 0 { continue }
+        let files: Vec<str> = [h.github_path(box.name), h.work_path(box.name), h.config_path(box.name)]
+        news.insert(box.name.clone(), std.text.join(["${h.changed_at(path)}" for path in files], " "))
+    }
+    news
+}
+
+/// 0 when there is no such file.
+priv fn Home.changed_at(h: Home, path: str) -> i64 needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
+    stat.modified.ns
+}
+
+/// Uses what is on GitHub only when it was read for the repository that the box has now: for a station, a pull request that
+/// is not there is closed.
+pub fn Home.tell(h: Home, bots: str, ask: Ask) -> Told needs { std.sys.Fs, std.sys.Clock } fails { Failure, NothingToTell } {
+    let name = ask.box_names[0]
+    let (station, now) = (ask.assignment.station.clone(), seconds_of(std.sys.Clock.wall()))
+    try {
+        let .Some(right) = Reading.of(h.config_file(name)?, h.read_state()?, h.known).in_force else { fail NothingToTell {} }
+        if !right.config.has(ask.assignment) { fail NothingToTell {} }
+        let .Some(read_at) = h.github_read_at(name, right.config.repository) else { fail NothingToTell {} }
+        let context = right.config.context(name, ask.assignment, memory_of(bots, ask.assignment)?)
+        let work = h.read_work(name)?
+        Told { call: station.call(context, h.github_path(name), work, ask.look, now), heard: work.heard_by(station), config: right.config.clone(), read_at_seconds: read_at }
+    } catch {
+        CouldNot { why } => fail failure_of(why),
+        std.sys.IoError { kind, path } => fail Failure { why: "$path: ${kind.message()}", fix: "see why dark-factory cannot read it" },
+        Failure { why, fix, waited_seconds } => fail Failure { why, fix, waited_seconds },
+        NothingToTell {} => fail NothingToTell {},
+    }
+}
+
+/// The jobs, when the settings are right.
+pub fn Home.scan_box(h: Home, ask: Ask, told: Told) -> Scan needs { std.sys.Process } fails { Failure } {
+    let station = ask.assignment.station.clone()
+    let input = std.json.encode(told.call)
+    let said = h.call_station(ask.assignment, "settings", input)?
+    let mistakes = parse_mistakes(said) catch { BadValue { why } => fail h.no_sense(station, "settings", why) }
+    if !mistakes.is_empty() { fail Failure { why: "its settings are wrong: ${std.text.join(mistakes, "; ")}", fix: "correct them in ${h.config_path(ask.box_names[0])}" } }
+    let jobs = h.call_station(ask.assignment, "scan", input)?
+    station.parse_scan(jobs, told.config.max_workers_of(station)) catch { BadValue { why } => fail h.no_sense(station, "scan", why) }
+}
+
+/// Whether the next scan will say something else now.
+pub fn Home.publish_box(h: Home, ask: Ask, told: Told) -> bool needs { std.sys.Process } fails { Failure } {
+    let said = h.call_station(ask.assignment, "publish", std.json.encode(told.call.for_publish()))?
+    parse_again(said) catch { BadValue { why } => fail h.no_sense(ask.assignment.station, "publish", why) }
+}
+
+priv fn Home.script_of(h: Home, station: Station) -> str { "${h.path}/current/stations/${station.name}/scripts/jobs.py" }
+
+const MAKERS: str = "run `dark-factory update`. If that does not help, tell those who make dark-factory what this says"
+
+priv fn Home.no_sense(h: Home, station: Station, command: str, why: str) -> Failure { Failure { why: "${h.script_of(station)} $command: $why", fix: MAKERS } }
+
+priv fn Home.call_station(h: Home, assignment: Assignment, command: str, input: str) -> str needs { std.sys.Process } fails { Failure } {
+    let script = h.script_of(assignment.station)
+    let what = "$script $command"
+    let waited = assignment.pace.timeout_seconds
+    let python = std.sys.command("python3")
+    std.sys.arg(mut python, script)
+    std.sys.arg(mut python, command)
+    std.sys.timeout(mut python, waited.to_u64() * 1_000_000_000)
+    let output = run_with_input(python, input) catch {
+        std.sys.IoError { kind, .. } if kind is .TimedOut => fail with_longer_timeout(
+            Failure { why: "$what did not end within ${duration(waited)}", fix: MAKERS, waited_seconds: .Some(waited) }, assignment.station),
+        std.sys.IoError { kind, .. } => fail Failure { why: "python3 $what could not be run (${kind.message()})", fix: "install Python 3.9 or newer" },
+    }
+    match output.status {
+        .Code(0) => output.stdout.clone(),
+        .Code(code) => {
+            if code == 1 && stop_in(output.stdout) is .Some(stop) { fail stop }
+            fail Failure { why: "$what ended with exit code $code: ${last_line(output.stderr)}", fix: MAKERS }
+        }
+        _ => fail Failure { why: "$what was killed", fix: MAKERS },
+    }
+}
+
+/// A program that ends without reading all of it says itself what is wrong.
+priv fn run_with_input(command: std.sys.Command, input: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_stdin(command)?
+    try { child.write_all(std.bytes.of_str(input))? } catch {
+        std.sys.IoError { kind, .. } if kind is .BrokenPipe => {}
+        e => {
+            std.sys.PipeChild.abort(move child)
+            fail e
+        }
+    }
+    std.sys.PipeChild.close(move child)?
+}

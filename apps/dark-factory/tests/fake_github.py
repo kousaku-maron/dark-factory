@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """A stand-in for gh that answers the GraphQL questions of github_read.blood from the world of fake_world.py, whose objects
-have the fields of GitHub's schema, and gives the answer to the jq of the call. A list of the world is a connection."""
+have the fields of GitHub's schema, and gives the answer to the jq of the call. A list of the world is a connection. The world
+also has the token of each login of gh, the logins that GitHub hides the repository from, and the call that is slow."""
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 
 import fake_world
 
@@ -122,8 +124,33 @@ def answer(world, thing, fields):
     return said
 
 
+def login_of(world):
+    """As gh does, the token of the environment goes before the login that gh uses by itself."""
+    if "GH_TOKEN" not in os.environ:
+        return "owner"
+    return next((login for login, token in world["tokens"].items() if token == os.environ["GH_TOKEN"]), None)
+
+
+def give_token(world, argv):
+    assert argv[2:4] == ["--hostname", "github.com"] and argv[4].startswith("--user="), argv
+    login = argv[4][len("--user="):]
+    if login not in world["tokens"]:
+        sys.exit(f"no oauth token found for github.com account {login}")
+    print(world["tokens"][login])
+
+
 def main(argv):
     line = " ".join(argv)
+    world = json.loads(fake_world.answered(os.environ["WORLD"], line, json.dumps))
+    if world["slow"] and world["slow"] in line:
+        time.sleep(30)
+    if argv[:2] == ["auth", "token"]:
+        return give_token(world, argv)
+    login = login_of(world)
+    if login is None:
+        sys.exit("gh: Bad credentials (HTTP 401)")
+    if login in world["hidden_from"]:
+        sys.exit("gh: Not Found (HTTP 404)")
     if "rateLimit" not in line:  # what else the server asks finds nothing
         if "graphql" in argv:
             print('{"page": {"more": false, "cursor": null}, "nodes": []}')
@@ -131,7 +158,7 @@ def main(argv):
             print('{"name": "main", "has_issues": true}' if "default_branch" in line else "OWNER/my-app")
         return
     query = next(a for a in argv if a.startswith("query="))[len("query="):]
-    world = json.loads(fake_world.answered(os.environ["WORLD"], query, json.dumps))
+    world["github"]["viewer"] = {"login": login}
     for failure in world["gh_fails"]:
         if failure in query:
             sys.exit("gh: API rate limit exceeded")

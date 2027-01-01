@@ -17,6 +17,7 @@ set -euo pipefail
 #   tests=<the entry points, each once>
 #   shards=["1/<n>",...], as run-all.sh --shard takes them, or [] for tla
 #   configs=["<skill>/<config>",...], each once, or [] for tests
+#   blood=<yes when one of the entry points uses the compiler Blood, or no>
 #
 # A name it does not know, or no name, exits 2 and prints nothing on stdout.
 
@@ -73,7 +74,8 @@ json_list() {
 # shards <entry point>...: prints one "<k>/<n>" line per shard.
 shards() {
   local cost parts n k=1
-  cost="$(./dev/run-all.sh --cost "$@")" || return 1
+  # The jobs have Blood when a test uses it, and a test costs more with it.
+  cost="$(DARK_FACTORY_BLOOD=installed ./dev/run-all.sh --cost "$@")" || return 1
   read -r cost parts <<<"$cost"
   n=$(((cost + BUDGET - 1) / BUDGET))
   if [[ "$n" -gt "$MAX_SHARDS" ]]; then n="$MAX_SHARDS"; fi
@@ -83,6 +85,12 @@ shards() {
     echo "$k/$n"
     k=$((k + 1))
   done
+}
+
+# blood <entry point>...: prints yes when one of them uses the compiler Blood, or
+# no. Each test that does has a line that sets where it is.
+blood() {
+  if grep -q '^BLOOD=' -- "$@"; then echo yes; else echo no; fi
 }
 
 kind="${1:-}"
@@ -117,13 +125,15 @@ if [[ "$kind" == tests ]]; then
   # shellcheck disable=SC2086
   plan="tests=$(paste -sd ' ' - <<<"$picked")
 shards=$(json_list $list)
-configs=[]"
+configs=[]
+blood=$(blood $picked)"
 else
   count="$(grep -c . <<<"$picked")"
   [[ "$count" -le "$MAX_CONFIGS" ]] || refuse "$count configs are more than the $MAX_CONFIGS jobs one run can have. Name fewer."
   # shellcheck disable=SC2086
   plan="tests=
 shards=[]
-configs=$(json_list $picked)"
+configs=$(json_list $picked)
+blood=no"
 fi
 echo "$plan"

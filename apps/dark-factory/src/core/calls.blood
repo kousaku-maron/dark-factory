@@ -1,0 +1,147 @@
+/// What the server and a station that is called for each box tell each other, as lib/station.py reads and writes it.
+namespace dark_factory
+
+/// How many workers such a station gets when nobody set max_workers.
+const USUAL_MAX_WORKERS: i64 = 4
+
+/// The input of its jobs.py. `publish` writes outside, so the connections of the context are in it too.
+@derive(std.Json)
+pub struct Call {
+    @std.Json(flatten)
+    context: Context
+    outside: Outside
+    work: Vec<RunTold>
+    questions: Vec<QuestionTold>
+    notes: Vec<std.json.Value>
+    /// Only for `scan`, as is `finished`.
+    @std.Json(omit_empty)
+    look: Option<bool>
+    @std.Json(omit_empty)
+    finished: Option<Vec<ResultTold>>
+}
+
+@derive(std.Json)
+priv struct Outside {
+    github: FileTold
+    tickets: Option<FileTold>
+}
+
+@derive(std.Json)
+priv struct FileTold { path: str }
+
+@derive(std.Json)
+priv struct RunTold {
+    id: str
+    run: str
+    state: str
+    inputs: Vec<str>
+}
+
+@derive(std.Json)
+priv struct QuestionTold {
+    id: str
+    run: str
+    item: i64
+    inputs: Vec<str>
+    open: bool
+    events: Vec<std.json.Value>
+}
+
+@derive(std.Json)
+priv struct ResultTold {
+    id: str
+    run: str
+    state: str
+    inputs: Vec<str>
+    result: Option<std.json.Value>
+}
+
+/// The record does not say yet what the owner did on the item, so the question counts as open.
+priv fn JobQuestion.told(q: JobQuestion) -> QuestionTold {
+    QuestionTold { id: q.id.clone(), run: q.run.clone(), item: q.item, inputs: q.inputs.clone(), open: true, events: [] }
+}
+
+/// For `scan`. `work` is the record of the box, and with `look` the station may write nothing.
+pub fn Station.call(s: Station, context: Context, github_path: str, work: Work, look: bool, now_seconds: i64) -> Call {
+    let runs: Vec<RunTold> = []
+    let finished: Vec<ResultTold> = []
+    for r in work.runs {
+        if r.station != s { continue }
+        if r.state is .Done { inputs, result, .. } {
+            finished.push(ResultTold { id: r.id.clone(), run: r.run.clone(), state: "done", inputs: inputs.clone(), result: result.clone() })
+        } else if r.is_at_work(now_seconds) {
+            runs.push(RunTold { id: r.id.clone(), run: r.run.clone(), state: if r.state is .Handed { "handed" } else { "working" }, inputs: r.inputs.clone() })
+        }
+    }
+    Call {
+        context: context.clone()
+        outside: Outside { github: FileTold { path: github_path.clone() }, tickets: .None }
+        work: runs
+        questions: [q.told() for q in work.questions if s.has_job(q.id)]
+        notes: []
+        look: .Some(look)
+        finished: .Some(finished)
+    }
+}
+
+pub fn Call.for_publish(c: Call) -> Call { Call { look: .None, finished: .None, ..c.clone() } }
+
+/// The record of a box finds a job by its id alone, so each station begins its ids with its name.
+fn Station.has_job(s: Station, id: str) -> bool { id.starts_with("${s.name}.") }
+
+@derive(std.Json)
+priv struct ScanAnswer {
+    jobs: Vec<Job>
+    stuck: Vec<StuckIssue>
+}
+
+/// What `scan` prints. How many workers there may be says the owner, and how many run says the record.
+pub fn Station.parse_scan(s: Station, text: str, max_workers: i64) -> Scan fails { BadValue } {
+    let answer = std.json.decode<ScanAnswer>(text) catch { bad => fail BadValue { why: "what it prints is not a list of jobs: ${bad.format()}" } }
+    for j in answer.jobs { if !s.has_job(j.id) { fail BadValue { why: "the id of its job ${j.id} does not begin with \"${s.name}.\"" } } }
+    Scan { max_workers, jobs: answer.jobs.clone(), stuck: answer.stuck.clone() }
+}
+
+@derive(std.Json)
+priv struct MistakeTold {
+    at: Vec<std.json.Value>
+    what: str
+}
+
+@derive(std.Json)
+priv struct SettingsAnswer { mistakes: Vec<MistakeTold> }
+
+/// What `settings` prints: each mistake with its path below the station.
+pub fn parse_mistakes(text: str) -> Vec<str> fails { BadValue } {
+    let answer = std.json.decode<SettingsAnswer>(text) catch { bad => fail BadValue { why: "what it prints is no list of mistakes: ${bad.format()}" } }
+    ["${std.text.join([part.as_str() ?? part.encode() for part in m.at], ".")}: ${m.what}" for m in answer.mistakes]
+}
+
+@derive(std.Json)
+priv struct PublishAnswer { again: bool }
+
+/// What `publish` prints: whether it changed what the next `scan` will say.
+pub fn parse_again(text: str) -> bool fails { BadValue } {
+    let answer = std.json.decode<PublishAnswer>(text) catch { bad => fail BadValue { why: "what it prints does not say whether to scan again: ${bad.format()}" } }
+    answer.again
+}
+
+@derive(std.Json)
+priv struct Stop {
+    why: str
+    fix: str
+}
+
+@derive(std.Json)
+priv struct StopAnswer { stop: Stop }
+
+/// What a command prints that ends with 1, because the owner has to put something right. .None: it crashed.
+pub fn stop_in(text: str) -> Option<Failure> {
+    let answer = std.json.decode<StopAnswer>(text) catch { std.json.Bad { .. } => return .None }
+    .Some(Failure { why: answer.stop.why.clone(), fix: answer.stop.fix.clone() })
+}
+
+pub fn Config.max_workers_of(config: Config, station: Station) -> i64 {
+    for s in config.settings { if s.station == station { return s.max_workers ?? USUAL_MAX_WORKERS } }
+    USUAL_MAX_WORKERS
+}

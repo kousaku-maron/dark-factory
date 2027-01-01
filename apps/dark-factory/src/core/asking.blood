@@ -8,9 +8,11 @@ pub struct Ask {
     /// The station writes nothing, because all of its boxes are paused.
     pub look: bool
     pub box_names: Vec<str>
+    /// For a station that is called for each box, which then is the only name: what Home.news said of the box.
+    pub news: Option<str> = .None
 }
 
-pub fn Ask.is_same(x: Ask, y: Ask) -> bool { x.assignment.is_same(y.assignment) }
+pub fn Ask.is_same(x: Ask, y: Ask) -> bool { x.assignment.is_same(y.assignment) && (!x.assignment.per_box || x.box_names == y.box_names) }
 
 /// The last question to a station of a bot. The seconds are those of a clock that nobody sets.
 pub struct Asked {
@@ -24,9 +26,27 @@ pub fn due(boxes: Vec<BoxView>, asked: Vec<Asked>, now_seconds: i64) -> Vec<Ask>
     let asks: Vec<Ask> = []
     for box in boxes {
         for a in box.assignments {
+            if a.per_box { continue }
             let ask = Ask.of(boxes, a)
             if ![x.look for x in asks if x.is_same(ask)].is_empty() { continue }
             if ask.is_due(asked, now_seconds) { asks.push(ask) }
+        }
+    }
+    asks
+}
+
+/// The same for the stations that are called for each box. They know only what they are told, so one is due when that may have
+/// changed. `news` has a text for each box that the server has read, and another one after each change.
+pub fn due_in_boxes(boxes: Vec<BoxView>, news: Map<str, str>, asked: Vec<Asked>) -> Vec<Ask> {
+    let asks: Vec<Ask> = []
+    for box in boxes {
+        let .Some(now) = news.lookup(box.name) else { continue }
+        for a in box.assignments {
+            if !a.per_box { continue }
+            let ask = Ask { assignment: a.clone(), look: box.paused, box_names: [box.name.clone()], news: .Some(now.clone()) }
+            let last = asked.find_index { l => l.ask.is_same(ask) }
+            if last is .Some(i) && (!asked[i].answered || asked[i].ask == ask) { continue }
+            asks.push(ask)
         }
     }
     asks

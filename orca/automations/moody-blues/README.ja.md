@@ -198,7 +198,7 @@ crazy-diamond の状態は、`crazy_diamond_outlook` に書いたファイルか
 - 下に open な PR がある PR は、ファイルが読めるようになるまで待つ。理由は `waiting` に出る。ほかの PR はいつもどおり検証する。
 - 前の指摘について誰かの判断があるときだけ[引き継げる](#結果の引き継ぎ) PR も待つ。worker も始めない。
 - 少しの間読めなかっただけなら、待つ時間の 6 時間は数え直さない。30 分読めなかったら、crazy-diamond を待つ時間は最初から数え直す。
-- 続けて 30 分読めなければ、エージェントが `state/moody-blues/outlook_unreadable.json` に紐づく item を Needs you にする。知らせるのは、読めなくなるたびに 1 回だけ。crazy-diamond をまた動かすか、設定を消して moody-blues だけで動かす。
+- 続けて 30 分読めなければ、エージェントが `state/moody-blues/outlook_unreadable.json` に紐づく item を Needs you にし、`state.py ack-outlook-unreadable <item>` を実行する。読めるようになるまで、[1日に1回](../../README.ja.md#まだ待っていることは1日に1回もう一度知らせる)もう一度知らせる。crazy-diamond をまた動かすか、設定を消して moody-blues だけで動かす。
 
 ### 結果を出さずに終わった worker
 
@@ -464,7 +464,7 @@ python3 scripts/moody-blues/state.py --home . recheck-columns
 python3 scripts/moody-blues/state.py --home . ack-missing-skills <item>
 python3 scripts/moody-blues/state.py --home . reminder-due
 python3 scripts/moody-blues/state.py --home . remind
-python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable
+python3 scripts/moody-blues/state.py --home . ack-outlook-unreadable <item>
 python3 scripts/moody-blues/state.py --home . show
 python3 scripts/moody-blues/state.py --home . blood-trial
 python3 scripts/moody-blues/state.py --home . write-original <OWNER/REPO> <PR_NUMBER> <SHA> <review> [--run R] [--input-file PATH]

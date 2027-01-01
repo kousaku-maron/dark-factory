@@ -34,7 +34,7 @@ stations:
 priv fn context_of(text: str, station: str) -> str {
     try {
         let config = config_of(text)?
-        config.context("my-app", config.assignment_of("my-app", station)?, "/b/a/state/$station")
+        std.json.encode(config.context("my-app", config.assignment_of("my-app", station)?, "/b/a/state/$station"))
     } catch { Mistake { what, .. } => what, BadValue { why } => why }
 }
 

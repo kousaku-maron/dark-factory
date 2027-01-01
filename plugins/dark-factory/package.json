@@ -1,0 +1,10 @@
+{
+  "name": "dark-factory",
+  "private": true,
+  "description": "OpenCode 2 package for the dark-factory skills",
+  "repository": "https://github.com/kousaku-maron/dark-factory",
+  "license": "MIT",
+  "exports": {
+    "./server": "./opencode/index.js"
+  }
+}

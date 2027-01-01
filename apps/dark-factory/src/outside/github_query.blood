@@ -171,7 +171,7 @@ const PULL_SHAPE: str = """
 number, url, title, body, state, author, created_at, updated_at, closed_at, merged_at, draft, review,
 head: {ref: .headRefName, sha: .headRefOid}, base: {ref: .baseRefName, sha: .baseRef.target.oid},
 fork: (.isCrossRepository or .headRepository == null), merge_commit: .mergeCommit.oid, auto_merge: (.autoMergeRequest != null),
-mergeable: (.mergeable // "UNKNOWN"), merge_state: (.mergeStateStatus // "UNKNOWN"), reopened_at: .reopened.nodes[0].at, files_total: .files.total
+mergeable: (.mergeable // "UNKNOWN"), merge_state: (.mergeStateStatus // "UNKNOWN"), reopened_at: .reopened.nodes[0].at, files_total: (.files.total // 0)
 """
 const ISSUE_SHAPE: str = "id, number, url, title, body, state, state_reason, author, created_at, updated_at, closed_at, reopened_at: .reopened.nodes[0].at"
 

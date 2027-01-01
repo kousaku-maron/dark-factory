@@ -43,35 +43,72 @@ priv struct HeadChecks {
 /// What a question counts for that failed, because GitHub does not say what it cost.
 const FAILED_POINTS: i64 = 10
 
-/// `points` counts what the questions cost, also those of a read that fails later.
-pub fn read_github(repository: Repository, kept: Option<Closed>, mut points: i64) -> (GithubFile, Closed) needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
+/// One read of a repository through a source.
+pub struct Reader {
+    source: Source
+    repository: Repository
+    /// That of this process, until read_all puts the token of the connection in it. So nothing may show it.
+    environment: Vec<str>
+    timer: std.time.Timer
+    /// What the questions cost, also those of a read that fails.
+    pub points: i64
+}
+
+pub fn Reader.start(source: Source, repository: Repository, environment: Vec<str>) -> Reader needs { std.sys.Clock } {
+    Reader { source: source.clone(), repository: repository.clone(), environment: environment.clone(), timer: std.time.Timer.start(), points: 0 }
+}
+
+priv fn Reader.left_ns(r: Reader) -> u64 needs { std.sys.Clock } {
+    std.num.max(r.source.pace.timeout_seconds * 1_000_000_000 - r.timer.elapsed_ns().to_i64(), 0).to_u64()
+}
+
+pub fn Reader.read(mut r: Reader, kept: Option<Closed>) -> (GithubFile, Closed) needs { std.sys.Process, std.sys.Clock } fails { NotRead } {
+    let found: Result<(GithubFile, Closed), str> = try { .Ok(read_all(mut r, kept)?) } catch {
+        NoAnswer { why } => .Err(why),
+        NoLogin { why } => .Err(why),
+        std.sys.IoError { kind, .. } => .Err("gh: ${kind.message()}"),
+    }
+    match move found {
+        .Ok(all) => all,
+        .Err(why) => fail if r.left_ns() == 0 { NotRead.too_slow(r.source) } else { NotRead.because(why) },
+    }
+}
+
+priv fn read_all(mut r: Reader, kept: Option<Closed>) -> (GithubFile, Closed) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, NoAnswer, NoLogin } {
+    // The token costs no points. But without it the next read would come after a second.
+    r.points += FAILED_POINTS
+    r.environment = environment_as(r.source.connection, r.environment, std.num.min(GH_TIMEOUT_NS, r.left_ns()))?
+    r.points -= FAILED_POINTS
     let now = seconds_of(std.sys.Clock.wall())
-    let usable = if kept is .Some(k) && k.is_usable(repository, now) { kept.clone() } else { Option<Closed>.None }
+    let usable = if kept is .Some(k) && k.is_usable(r.repository, now) { kept.clone() } else { Option<Closed>.None }
     let (first, since) = if usable is .Some(k) { (CHANGED_PER_PAGE, k.changes_from()) } else { (CLOSED_PER_PAGE, closed_since_time(now)) }
-    let about = ask<AboutRepository>(repository_question(repository), mut points)?.nodes.get_cloned(0)
+    let about = ask<AboutRepository>(mut r, repository_question(r.repository))?.nodes.get_cloned(0)
     let .Some(about) = about else { fail NoAnswer { why: "GitHub's answer does not say whose login it is" } }
-    let open_pulls = read_pulls(repository, .Open, OPEN_PULLS_PER_PAGE, mut points)?
-    let closed_pulls = read_pulls(repository, .Closed(since.clone()), first, mut points)?
-    let open_issues = read_issues(repository, .Open, OPEN_ISSUES_PER_PAGE, mut points)?
-    let closed_issues = read_issues(repository, .Closed(since), first, mut points)?
+    let open_pulls = read_pulls(mut r, .Open, OPEN_PULLS_PER_PAGE)?
+    let closed_pulls = read_pulls(mut r, .Closed(since.clone()), first)?
+    let open_issues = read_issues(mut r, .Open, OPEN_ISSUES_PER_PAGE)?
+    let closed_issues = read_issues(mut r, .Closed(since), first)?
+    // Looked at here once, because a list for which no time was left does not fail the read by itself. What follows only adds to
+    // a read that is whole, so it may use up the time.
+    if r.left_ns() == 0 { fail NoAnswer { why: "no time is left" } }
     if usable is .Some(k) {
         let timer = std.time.Timer.start()
         for number in to_read_again(k.pulls, closed_pulls) {
             if timer.elapsed_ns() > REST_NS { break }
-            if (try read_pulls(repository, .One(number), 1, mut points)) is .Ok(read) { closed_pulls.append_cloned(read) }
+            if (try read_pulls(mut r, .One(number), 1)) is .Ok(read) { closed_pulls.append_cloned(read) }
         }
         timer = std.time.Timer.start()
         for number in to_read_again(k.issues, closed_issues) {
             if timer.elapsed_ns() > REST_NS { break }
-            if (try read_issues(repository, .One(number), 1, mut points)) is .Ok(read) { closed_issues.append_cloned(read) }
+            if (try read_issues(mut r, .One(number), 1)) is .Ok(read) { closed_issues.append_cloned(read) }
         }
         // One that is open again by now was read without what only an open one has. The next read finds it among the open ones.
         closed_pulls.retain { p => p.state != "OPEN" }
         closed_issues.retain { i => i.state != "OPEN" }
     }
-    let (pulls, issues, closed) = FoundOnGithub { open_pulls, open_issues, closed_pulls, closed_issues }.with(usable, repository, now)
+    let (pulls, issues, closed) = FoundOnGithub { open_pulls, open_issues, closed_pulls, closed_issues }.with(usable, r.repository, now)
     let file = GithubFile {
-        repository: repository.full_name()
+        repository: r.repository.full_name()
         read_at: github_time(now)
         viewer: about.viewer.clone()
         default_branch: about.default_branch.clone()
@@ -82,12 +119,16 @@ pub fn read_github(repository: Repository, kept: Option<Closed>, mut points: i64
     (file, closed)
 }
 
-priv fn ask<T: std.Json>(q: GithubQuestion, mut points: i64) -> GithubPage<T> needs { std.sys.Process } fails { NoAnswer } {
-    points += FAILED_POINTS
-    let output = gh(["api", "graphql", "-f", "query=${q.query}", "--jq", q.jq.clone()])?
+priv fn ask<T: std.Json>(mut r: Reader, q: GithubQuestion) -> GithubPage<T> needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
+    let left = r.left_ns()
+    if left == 0 { fail NoAnswer { why: "no time is left" } }
+    r.points += FAILED_POINTS
+    let output = run_gh(["api", "graphql", "-f", "query=${q.query}", "--jq", q.jq.clone()], r.environment, std.num.min(GH_TIMEOUT_NS, left)) catch {
+        std.sys.IoError { kind, .. } => fail NoAnswer { why: "gh: ${kind.message()}" }
+    }
     if !(output.status is .Code(0)) { fail NoAnswer { why: "gh: ${first_line(output.stderr)}" } }
     let found = std.json.decode<GithubPage<T>>(output.stdout) catch { bad => fail NoAnswer { why: "GitHub's answer: ${bad.format()}" } }
-    points += found.cost - FAILED_POINTS
+    r.points += found.cost - FAILED_POINTS
     found
 }
 
@@ -100,13 +141,13 @@ priv fn is_too_much(why: str) -> bool {
 }
 
 /// Every page of the pull requests or issues, but of the closed ones none after the first one that did not change since then.
-priv fn items<T: std.Json + Numbered + std.Clone>(repository: Repository, q: ItemQuery, which: Which, first: i64, mut unread: Vec<Unread>, mut points: i64) -> Vec<T>
-    needs { std.sys.Process } fails { NoAnswer } {
+priv fn items<T: std.Json + Numbered + std.Clone>(mut r: Reader, q: ItemQuery, which: Which, first: i64, mut unread: Vec<Unread>) -> Vec<T>
+    needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
     let all: Vec<T> = []
     let after: Option<str> = .None
     let size = first
     while true {
-        let found = ask<T>(items_question(repository, q, which, size, after), mut points) catch {
+        let found = ask<T>(mut r, items_question(r.repository, q, which, size, after)) catch {
             NoAnswer { why } if size > 1 && is_too_much(why) => {
                 size = size / 2
                 continue
@@ -127,13 +168,13 @@ priv fn cursor_after(before: Option<str>, page: NextPage) -> Option<str> fails {
     page.cursor.clone()
 }
 
-priv fn add_checks(repository: Repository, mut pulls: Vec<GithubPull>, mut unread: Vec<Unread>, mut points: i64) needs { std.sys.Process } fails { NoAnswer } {
+priv fn add_checks(mut r: Reader, mut pulls: Vec<GithubPull>, mut unread: Vec<Unread>) needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
     let start = 0u64
     let size = OPEN_PULLS_PER_PAGE.to_u64()
     while start < pulls.len() {
         let end = std.num.min(start + size, pulls.len())
         let heads = [(pulls[i].number, (pulls[i].head.sha ?? "").clone()) for i in start..end]
-        let found = ask<HeadChecks>(checks_question(repository, heads), mut points) catch {
+        let found = ask<HeadChecks>(mut r, checks_question(r.repository, heads)) catch {
             NoAnswer { why } if size > 1 && is_too_much(why) => {
                 size = size / 2
                 continue
@@ -153,14 +194,14 @@ priv fn add_checks(repository: Repository, mut pulls: Vec<GithubPull>, mut unrea
 }
 
 /// The rest of one list. Fails when GitHub does not give all of it, or not in time.
-priv fn rest<T: std.Json + std.Clone>(repository: Repository, u: Unread, timer: std.time.Timer, mut unread: Vec<Unread>, mut points: i64) -> Vec<T>
+priv fn rest<T: std.Json + std.Clone>(mut r: Reader, u: Unread, timer: std.time.Timer, mut unread: Vec<Unread>) -> Vec<T>
     needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
     let all: Vec<T> = []
     let next = u.clone()
     let size = MOST
     while true {
         if timer.elapsed_ns() > REST_NS { fail NoAnswer { why: "no time is left" } }
-        let found = ask<T>(rest_question(repository, next, size), mut points) catch {
+        let found = ask<T>(mut r, rest_question(r.repository, next, size)) catch {
             NoAnswer { why } if size > 1 && is_too_much(why) => {
                 size = size / 2
                 continue
@@ -177,42 +218,42 @@ priv fn rest<T: std.Json + std.Clone>(repository: Repository, u: Unread, timer: 
 }
 
 /// A pull request with a list that cannot be read to its end is not complete.
-priv fn read_pulls(repository: Repository, which: Which, first: i64, mut points: i64) -> Vec<GithubPull>
+priv fn read_pulls(mut r: Reader, which: Which, first: i64) -> Vec<GithubPull>
     needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
     let unread: Vec<Unread> = []
-    let pulls = items<GithubPull>(repository, pull_query(which is .Open), which, first, mut unread, mut points)?
-    if which is .Open { add_checks(repository, mut pulls, mut unread, mut points)? }
+    let pulls = items<GithubPull>(mut r, pull_query(which is .Open), which, first, mut unread)?
+    if which is .Open { add_checks(mut r, mut pulls, mut unread)? }
     let timer = std.time.Timer.start()
     let next = 0u64
     while next < unread.len() {
         let u = unread[next].clone()
         next += 1
-        for p in mut pulls { if p.number == u.number { finish_pull(repository, mut p, u, timer, mut unread, mut points) } }
+        for p in mut pulls { if p.number == u.number { finish_pull(mut r, mut p, u, timer, mut unread) } }
     }
     // GitHub lists MOST_FILES of them at most.
     for p in mut pulls { p.complete = p.complete && p.files.len().to_i64() == p.files_total }
     pulls
 }
 
-priv fn finish_pull(repository: Repository, mut p: GithubPull, u: Unread, timer: std.time.Timer, mut unread: Vec<Unread>, mut points: i64)
+priv fn finish_pull(mut r: Reader, mut p: GithubPull, u: Unread, timer: std.time.Timer, mut unread: Vec<Unread>)
     needs { std.sys.Process, std.sys.Clock } {
     try {
         match u.list {
-            .Labels => p.labels.append_move(rest<str>(repository, u, timer, mut unread, mut points)?),
-            .Assignees => p.assignees.append_move(rest<Account>(repository, u, timer, mut unread, mut points)?),
-            .Files => p.files.append_move(rest<str>(repository, u, timer, mut unread, mut points)?),
-            .Closes => p.closes.append_move(rest<Reference>(repository, u, timer, mut unread, mut points)?),
-            .Drafts | .DraftComments => p.drafts.append_move(rest<str>(repository, u, timer, mut unread, mut points)?),
-            .Comments => p.comments = .Some(joined(p.comments, rest<Remark>(repository, u, timer, mut unread, mut points)?)),
-            .Reviews => p.reviews = .Some(joined(p.reviews, rest<Remark>(repository, u, timer, mut unread, mut points)?)),
-            .Threads => p.threads = .Some(joined(p.threads, rest<Thread>(repository, u, timer, mut unread, mut points)?)),
+            .Labels => p.labels.append_move(rest<str>(mut r, u, timer, mut unread)?),
+            .Assignees => p.assignees.append_move(rest<Account>(mut r, u, timer, mut unread)?),
+            .Files => p.files.append_move(rest<str>(mut r, u, timer, mut unread)?),
+            .Closes => p.closes.append_move(rest<Reference>(mut r, u, timer, mut unread)?),
+            .Drafts | .DraftComments => p.drafts.append_move(rest<str>(mut r, u, timer, mut unread)?),
+            .Comments => p.comments = .Some(joined(p.comments, rest<Remark>(mut r, u, timer, mut unread)?)),
+            .Reviews => p.reviews = .Some(joined(p.reviews, rest<Remark>(mut r, u, timer, mut unread)?)),
+            .Threads => p.threads = .Some(joined(p.threads, rest<Thread>(mut r, u, timer, mut unread)?)),
             .ThreadComments => {
-                let more = rest<Remark>(repository, u, timer, mut unread, mut points)?
+                let more = rest<Remark>(mut r, u, timer, mut unread)?
                 let threads = p.threads.clone() ?? []
                 for t in mut threads { if t.id == u.id { t.comments.append_cloned(more) } }
                 p.threads = .Some(threads)
             }
-            .Checks => p.checks = .Some(joined(p.checks, rest<GithubCheck>(repository, u, timer, mut unread, mut points)?)),
+            .Checks => p.checks = .Some(joined(p.checks, rest<GithubCheck>(mut r, u, timer, mut unread)?)),
             .ClosedBy | .MentionedBy | .Events => p.complete = false,
         }
     } catch { NoAnswer { .. } => p.complete = false }
@@ -224,37 +265,37 @@ priv fn joined<T: std.Clone>(before: Option<Vec<T>>, move more: Vec<T>) -> Vec<T
     all
 }
 
-priv fn read_issues(repository: Repository, which: Which, first: i64, mut points: i64) -> Vec<GithubIssue>
+priv fn read_issues(mut r: Reader, which: Which, first: i64) -> Vec<GithubIssue>
     needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
     let unread: Vec<Unread> = []
-    let issues = items<GithubIssue>(repository, issue_query(), which, first, mut unread, mut points)?
+    let issues = items<GithubIssue>(mut r, issue_query(), which, first, mut unread)?
     let timer = std.time.Timer.start()
     let next = 0u64
     while next < unread.len() {
         let u = unread[next].clone()
         next += 1
-        for i in mut issues { if i.number == u.number { finish_issue(repository, mut i, u, timer, mut unread, mut points) } }
+        for i in mut issues { if i.number == u.number { finish_issue(mut r, mut i, u, timer, mut unread) } }
     }
     issues
 }
 
-priv fn finish_issue(repository: Repository, mut i: GithubIssue, u: Unread, timer: std.time.Timer, mut unread: Vec<Unread>, mut points: i64)
+priv fn finish_issue(mut r: Reader, mut i: GithubIssue, u: Unread, timer: std.time.Timer, mut unread: Vec<Unread>)
     needs { std.sys.Process, std.sys.Clock } {
     try {
         match u.list {
-            .Labels => i.labels.append_move(rest<str>(repository, u, timer, mut unread, mut points)?),
-            .Assignees => i.assignees.append_move(rest<Account>(repository, u, timer, mut unread, mut points)?),
-            .ClosedBy => i.closed_by.append_move(rest<LinkedPull>(repository, u, timer, mut unread, mut points)?),
-            .MentionedBy => i.mentioned_by.append_move(rest<LinkedPull>(repository, u, timer, mut unread, mut points)?),
-            .Events => i.events.append_move(rest<IssueEvent>(repository, u, timer, mut unread, mut points)?),
-            .Comments => i.comments.append_move(rest<Remark>(repository, u, timer, mut unread, mut points)?),
+            .Labels => i.labels.append_move(rest<str>(mut r, u, timer, mut unread)?),
+            .Assignees => i.assignees.append_move(rest<Account>(mut r, u, timer, mut unread)?),
+            .ClosedBy => i.closed_by.append_move(rest<LinkedPull>(mut r, u, timer, mut unread)?),
+            .MentionedBy => i.mentioned_by.append_move(rest<LinkedPull>(mut r, u, timer, mut unread)?),
+            .Events => i.events.append_move(rest<IssueEvent>(mut r, u, timer, mut unread)?),
+            .Comments => i.comments.append_move(rest<Remark>(mut r, u, timer, mut unread)?),
             .Files | .Closes | .Drafts | .DraftComments | .Reviews | .Threads | .ThreadComments | .Checks => i.complete = false,
         }
     } catch { NoAnswer { .. } => i.complete = false }
 }
 
 priv fn Home.outside_folder(h: Home, name: str) -> str { "${h.box_folder(name)}/outside" }
-priv fn Home.github_path(h: Home, name: str) -> str { "${h.outside_folder(name)}/github.json" }
+fn Home.github_path(h: Home, name: str) -> str { "${h.outside_folder(name)}/github.json" }
 priv fn Home.github_failed_path(h: Home, name: str) -> str { "${h.outside_folder(name)}/github_failed.json" }
 
 /// Writes nothing when the folder of the box is gone, because then somebody removed the box a moment ago.
@@ -275,15 +316,23 @@ priv struct ReadTime {
 }
 
 /// Keeps what was read before.
-pub fn Home.write_github_failed(h: Home, name: str, repository: Repository, why: str, now_seconds: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn Home.write_github_failed(h: Home, name: str, repository: Repository, failure: NotRead, now_seconds: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(h.box_folder(name))? { return }
     std.sys.Fs.make_dir_all(h.outside_folder(name))?
     let last_read_at: Option<str> = .None
-    if (try std.json.decode<ReadTime>(std.sys.Fs.read_text(h.github_path(name)) ?? "")) is .Ok(last) && last.repository == repository.full_name() {
+    if (try std.json.decode<ReadTime>(std.sys.Fs.read_text(h.github_path(name)) ?? "")) is .Ok(last) && repository.is_named(last.repository) {
         last_read_at = .Some(last.read_at)
     }
-    let failed = FailedRead { at_seconds: now_seconds, why: why.clone(), last_read_at }
+    let failed = FailedRead { at_seconds: now_seconds, why: failure.why.clone(), fix: failure.fix.clone(), last_read_at }
     std.sys.Fs.write_durable(h.github_failed_path(name), std.bytes.of_str(std.json.encode(failed)), .Ordered)?
+}
+
+/// When the file was read, if that was for this repository.
+fn Home.github_read_at(h: Home, name: str, repository: Repository) -> Option<i64> needs { std.sys.Fs } {
+    let last = std.json.decode<ReadTime>(std.sys.Fs.read_text(h.github_path(name)) ?? "") catch { std.json.Bad { .. } => return .None }
+    if last.repository != repository.full_name() { return .None }
+    let at = std.time.parse_rfc3339(last.read_at) catch { std.Malformed { .. } => return .None }
+    .Some(seconds_of(at))
 }
 
 pub fn Home.github_failures(h: Home, files: Vec<ConfigFile>) -> Vec<BoxFailure> needs { std.sys.Fs } {

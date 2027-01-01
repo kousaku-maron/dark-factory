@@ -14,6 +14,8 @@ You need:
 - [`gh`](https://cli.github.com/), logged in with `gh auth login`.
 - `python3`, `git`, and `orca`, which the [Automations](../../orca/README.md) need too.
 
+To be led through these steps and [the switch](#switch-a-box-over) in the chat of a bot, type [`/dark-factory:setup`](../../plugins/README.md#set-up-dark-factory) there. To do them by hand:
+
 1. Install the command:
 
    ```bash
@@ -196,12 +198,19 @@ sources:
 | Item | What it is |
 |---|---|
 | `kind` | `github` or `notion` |
-| `connection` | The account that `gh` is logged in with, or the name of the connection to Notion in Codex. It may be left out for `github` |
-| `every`, `timeout` | How often it is read, and how long that may take. When you write none, `1m` and `1m` for `github`, and `30m` and `5m` for `notion` |
+| `connection` | One of the accounts that `gh` is logged in with (`gh auth status` lists them), or the name of the connection to Notion in Codex. When you leave it out for `github`, it is the account that `gh` uses now |
+| `every`, `timeout` | How often each repository is read through it, and how long one such read may take. When you write none, `1m` and `3m` for `github`, and `30m` and `5m` for `notion` |
 
 A mistake in this file stops no box either: each goes on with the last right sources.
 
-**Only the names and the kinds count so far.** The server still reads GitHub with the account that `gh` uses now, and the stations still read the settings in the home of their bot. You can already write the items for later. The server checks `authors`, `max_workers`, `tickets`, and `reports`, and passes all other items below a station on without a check. `dark-factory context my-app harvest` shows what it makes of them:
+The server reads GitHub through the sources of the kind `github`, to see whether it can read the repository and for [`outside/github.json`](#what-is-on-the-pc) of each box:
+
+- Boxes with the same source and the same repository share one read.
+- All reads together take at most 2,500 points an hour, half of what GitHub gives a login. When your `every` would take more, the server waits longer.
+- When a read takes longer than `timeout`, what was read before stays, and `status` tells you to write a longer one. A large repository can need more than `3m`.
+- The server asks `gh` for the token of the account at each read, and writes it nowhere.
+
+**Nothing reads through a source of the kind `notion` yet.** To find [what is stuck](#what-no-station-goes-on-with), and to do what you choose then, `dark-factory` still asks GitHub with the account that `gh` uses now. The stations still read the settings in the home of their bot. You can already write the items for later. The server checks `authors`, `max_workers`, `tickets`, and `reports`, and passes all other items below a station on without a check. `dark-factory context my-app harvest` shows what it makes of them:
 
 ```yaml
 authors: ["@me", "dependabot[bot]"]     # for each station that has none of its own
@@ -351,7 +360,7 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/factories/<name>/jobs.json` | The server, each time a station answers or fails to: what it said. `job next`: that the bot was told of a late station |
 | `~/.dark-factory/factories/<name>/stuck.json` | The server: what [no station goes on with](#what-no-station-goes-on-with), for how long, and which items you answered |
 | `~/.dark-factory/factories/<name>/main_ci.json` | The server: the same for [CI that stays red](#ci-that-stays-red-on-the-default-branch) |
-| `~/.dark-factory/factories/<name>/outside/github.json` | The server, about once a minute: every open pull request and issue of the repository, and those that closed within 14 days. No station uses it yet |
+| `~/.dark-factory/factories/<name>/outside/github.json` | The server, as often as the [source](#the-sources) says: every open pull request and issue of the repository, and those that closed within 14 days. No station uses it yet |
 | `~/.dark-factory/factories/<name>/outside/github_failed.json` | The server, when it could not read those: why. `github.json` then stays as it was, and `status` shows the reason. It is gone after the next read that works |
 | `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about these two, and on which item |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
@@ -378,6 +387,8 @@ The code is in [Blood](https://github.com/anomalyco/blood), in one package for e
 | `src/commands/` | Has the commands, and the only list of all stations, `stations.blood` | All of them |
 
 `blood check` fails when a package uses one that its `package.blood` does not list. `src/commands/tests/packages_tests.blood` fails when a `package.blood` lists more than this table allows, when `core` or a station gets a file, a command, or a clock from its caller, and when `core` or `outside` names a station.
+
+Put a test in the `tests/` folder of its package, such as `src/core/tests/`. Blood does not read a `.blood` file outside these packages, and says nothing of it, so `test-dark-factory.sh` fails when there is one. It needs no Blood for that.
 
 You need the version of Blood that [`workspace.blood`](./workspace.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer. The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
 
