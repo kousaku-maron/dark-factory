@@ -156,7 +156,19 @@ def put_aside_text(ledger, tid):
     task = ledger["tasks"][tid]
     if task["state"] == work_ledger.SKIPPED:
         return f"記録だけ: ラベル {task['label']}"
-    return f"止まっている: {' '.join(str(task['reason']).split())}"  # a reason may have lines, and the list has one per issue
+    return f"止まっている: {_one_line(task['reason'])}"
+
+
+def stuck_text(ledger, tid):
+    """Why nothing goes on with a stuck issue."""
+    task = ledger["tasks"][tid]
+    if task["state"] == work_ledger.MERGED:
+        return f"一部だけ直した PR がマージされ、issue は開いたまま: {ledger['bundles'][task['bundle']]['pr']['url']}"
+    return f"aerosmith が止めた: {_one_line(task['reason'])}"
+
+
+def _one_line(reason):
+    return " ".join(str(reason).split())
 
 
 def reasons_text(verdict):
