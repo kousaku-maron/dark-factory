@@ -32,7 +32,7 @@ The model came before the code. `job report`, the rules for `work.json`, the sca
 | `AnswerKept` | The record of an answered question goes only after a `done` with the answer | The owner's answer is thrown away |
 | `OpenHasRecord` | An item that waits for the owner has a record in `work.json`, or the record of its run is still there and leads to it | The owner answers, nobody reads it, and nobody can tell |
 | `LeftAlone` | Once the record says that the owner closed a question without an answer, no new run gets its inputs | The owner is asked the same thing again |
-| `OverEnds` | A question whose inputs are all settled ends, unless the owner answered it | The owner is asked about work that is over |
+| `OverEnds` | A question whose inputs are all settled ends, unless the owner answered it: its item closes, and its record goes | The owner is asked about work that is over |
 | `StopsAtLimit` | The same inputs go out at most 3 times before the owner is asked | A job that always fails runs for ever |
 | `RunsSuffice` | The config has enough run numbers | None: it shows that the bound on runs hides no path |
 
@@ -64,9 +64,9 @@ Each of the others takes one rule out of the design, to prove that the model not
 | `ClosedStaysAsked` | The inputs of a closed question go out again when the run that closed it does not settle them | `NoWorkLost` |
 | `WorkerCloses` | The server writes down that an item was closed. Without the rule, only a run of the job does, and it may die first | `NoWorkLost` |
 | `DropsAllResults` | A scan removes only the results and the questions that it was given | `ResultReaches`, `AnswerKept`, `StopsAtLimit` |
-| `HandsOutUnseen` | The job of a run that was lost or failed goes out again only after the server looked in Orca for a question of that run | `OpenHasRecord`, `AnswerKept`, `NoWorkLost` |
+| `HandsOutUnseen` | The job of a run that was lost or failed goes out again only after the server looked in Orca for a question of that run | `OpenHasRecord`, `AnswerKept`, `NoWorkLost`, `OverEnds` |
 | `AsksAgain` | The inputs of a question that the owner closed without an answer stay back | `LeftAlone` |
-| `LeavesItemOpen` | `job next` closes the item of a question that is over before it removes the record | `OpenHasRecord`, `AnswerKept`, `NoWorkLost` |
+| `LeavesItemOpen` | `job next` closes the item of a question that is over before it removes the record | `OpenHasRecord`, `AnswerKept`, `NoWorkLost`, `OverEnds` |
 | `ClosesBlind` | `job next` keeps the record when the owner answered before the item was closed | `AnswerKept`, `NoWorkLost` |
 | `CountsTwice` | The station remembers the runs whose result it has | `ResultOnce` |
 | `NoLimit` | `job next` stops after 3 lost or failed runs | `StopsAtLimit` |

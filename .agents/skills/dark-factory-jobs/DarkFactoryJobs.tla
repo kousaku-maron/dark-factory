@@ -380,6 +380,7 @@ CaredFor(i) ==
     \/ rec[i[1]].told /\ rec[i[1]].st \in {"lost", "failed"} /\ i \in rec[i[1]].tried
 \* No input and no answer stays without that for ever.
 NoWorkLost == []<>(\A i \in arrived \cup {Ans(r) : r \in {s \in Runs : item[s] = "answered"}} : CaredFor(i))
-\* A question whose inputs are all settled does not stay with the owner for ever.
-OverEnds == \A r \in Runs : []<>(q[r] = "over" => item[r] = "answered")
+\* A question whose inputs are all settled does not stay with the owner for ever: its item closes and its record goes. It
+\* looks at the inputs and not at the mark "over", so it also breaks when nobody sets the mark.
+OverEnds == \A r \in Runs : []<>(w[r].has \subseteq settled => item[r] = "answered" \/ (item[r] # "open" /\ ~HasRecord(r)))
 =============================================================================

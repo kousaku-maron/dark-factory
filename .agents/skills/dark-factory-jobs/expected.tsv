@@ -106,7 +106,7 @@ HandsOutUnseen	NoWorkLost	breaks
 HandsOutUnseen	OneOnPr	holds
 HandsOutUnseen	OnlyOwnReport	holds
 HandsOutUnseen	OpenHasRecord	breaks
-HandsOutUnseen	OverEnds	holds
+HandsOutUnseen	OverEnds	breaks
 HandsOutUnseen	ResultOnce	holds
 HandsOutUnseen	ResultReaches	holds
 HandsOutUnseen	RunsSuffice	holds
@@ -119,7 +119,7 @@ LeavesItemOpen	NoWorkLost	breaks
 LeavesItemOpen	OneOnPr	holds
 LeavesItemOpen	OnlyOwnReport	holds
 LeavesItemOpen	OpenHasRecord	breaks
-LeavesItemOpen	OverEnds	holds
+LeavesItemOpen	OverEnds	breaks
 LeavesItemOpen	ResultOnce	holds
 LeavesItemOpen	ResultReaches	holds
 LeavesItemOpen	RunsSuffice	holds
