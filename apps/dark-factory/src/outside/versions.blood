@@ -1,5 +1,5 @@
-/// What install.sh puts into the home: versions/<version>/ with everything of one version, and bin/dark-factory, a link to
-/// the program in it.
+/// What install.sh puts into the home: versions/<version>/ with everything of one version, current, a link to
+/// that folder, and bin/dark-factory, a link to the program in current.
 namespace dark_factory
 
 /// The file that runs when somebody calls the installed command, or "" when there is none.

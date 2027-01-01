@@ -334,6 +334,7 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | Path | Who writes it |
 |---|---|
 | `~/.dark-factory/versions/<version>/` | `install.sh` and `update`: everything that belongs to the installed version. It deletes the one before |
+| `~/.dark-factory/current` | `install.sh` and `update`: a link to the folder of the installed version |
 | `~/.dark-factory/bin/dark-factory` | `install.sh` and `update`: a link to the command in that version |
 | `~/.local/bin/dark-factory` | `install.sh` and `update`: a link to the one above |
 | `~/.dark-factory/factories/<name>/config.yaml` | You |

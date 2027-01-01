@@ -336,6 +336,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 | パス | 書く人 |
 |---|---|
 | `~/.dark-factory/versions/<版>/` | `install.sh` と `update`。入れた版の物が全部入る。前の版は消す |
+| `~/.dark-factory/current` | `install.sh` と `update`。入れた版のフォルダへのリンク |
 | `~/.dark-factory/bin/dark-factory` | `install.sh` と `update`。その版のコマンドへのリンク |
 | `~/.local/bin/dark-factory` | `install.sh` と `update`。1つ上のリンクへのリンク |
 | `~/.dark-factory/factories/<名前>/config.yaml` | あなた |
