@@ -22,7 +22,7 @@ class Handouts(StationBox):
         self.handed = self.box.parent.parent / "handed.json"
 
     def scanned(self):
-        """Until both stations answered a server that starts now, and nothing of it runs any more."""
+        """Until both stations answered a server that starts now."""
         at, before = int(time.time()), self.visits().count("publish")
         self.serve_until(lambda: self.visits().count("publish") > before and all(
             s["asked_at_seconds"] >= at and s["read_at_seconds"] for s in json.loads((self.box / "jobs.json").read_text())["stations"]))
@@ -37,7 +37,6 @@ class Handouts(StationBox):
         return ran.stdout
 
     def given(self, **env):
-        """What the JSON in the last line has."""
         return json.loads(self.next(**env).splitlines()[-1])
 
     def report(self, job, state, *more, code=0, **env):
@@ -48,7 +47,6 @@ class Handouts(StationBox):
         return json.loads(self.work.read_text())["runs"]
 
     def later(self, seconds):
-        """Moves every run into the past."""
         work = json.loads(self.work.read_text())
         for r in work["runs"]:
             r["handed_at_seconds"] -= seconds
@@ -116,7 +114,6 @@ class Handouts(StationBox):
         self.assertEqual(self.given(), new)
         self.report(first, "working", "--inputs", "ci:sha42:lint")
         self.assert_nothing()
-        # The chat that does a job without a worker is the only one that can go on with it.
         [own] = self.given(ORCA_AGENT_SESSION_ID="chat-1")["more"]
         self.assertEqual((own["id"], own["dispatch"], [i["id"] for i in own["inputs"]]), (second["id"], None, ["ci:sha41:lint"]))
 

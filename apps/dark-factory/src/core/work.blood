@@ -252,8 +252,7 @@ fn JobRun.state_at(r: JobRun, now_seconds: i64) -> RunState {
     r.state.clone()
 }
 
-/// Whether the free memory of the PC still counts what its worker is going to take.
-fn JobRun.worker_has_no_memory_yet(r: JobRun, now_seconds: i64) -> bool {
+fn JobRun.worker_memory_still_looks_free(r: JobRun, now_seconds: i64) -> bool {
     if r.started_at_seconds is .Some(at) { now_seconds - at < MEMORY_SHOWS_AFTER } else { true }
 }
 

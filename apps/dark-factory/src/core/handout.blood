@@ -1,5 +1,4 @@
-/// What `job next` gives a bot of the stations that are called for each box. `work.json` has the jobs, and no station is
-/// told, so a bot needs nothing else than this to do a job and to report it.
+/// What `job next` gives a bot of the stations that are called for each box.
 namespace dark_factory
 
 @derive(std.Json)
@@ -16,14 +15,13 @@ pub struct JobGiven {
     action: str
     subject: Subject
     skill: str
-    /// For the items with the questions of this run. It finds one that was never reported.
+    /// For the Orca items with the questions of this run.
     link: str
     needs_worker: bool
     inputs: Vec<JobInput>
     before: Vec<Before>
 }
 
-/// What came up for a job since a worker got it.
 @derive(std.Json)
 pub struct MoreInputs {
     pub id: str
@@ -32,8 +30,8 @@ pub struct MoreInputs {
     pub inputs: Vec<JobInput>
 }
 
-/// Hands the job out as `run`. Save the record before a bot hears of it: a run that nobody heard of is lost after
-/// START_WITHIN and goes out again, and a job that is in no record would go out twice.
+/// Save the record before a bot hears of the job: a run that nobody heard of is lost after START_WITHIN and goes out again,
+/// and a job that is in no record would go out twice.
 pub fn Work.give(mut w: Work, p: Planned, run: str, skill: str, link: str, now_seconds: i64) -> JobGiven fails { BadValue } {
     w.hand_out(p, [i.id.clone() for i in p.job.inputs], run, now_seconds)?
     JobGiven {
@@ -67,7 +65,6 @@ pub fn more_of(boxes: Vec<BoxView>, bot: str, chat: Option<str>, now_seconds: i6
     more
 }
 
-/// The inputs that the station shows for the job of this run, and none when its answer is too old to go by.
 priv fn BoxView.offered_now(box: BoxView, r: JobRun, now_seconds: i64) -> Vec<JobInput> {
     for i in 0..box.stations.len() {
         let read = box.stations[i]
@@ -77,7 +74,6 @@ priv fn BoxView.offered_now(box: BoxView, r: JobRun, now_seconds: i64) -> Vec<Jo
     []
 }
 
-/// What the bot reads, with the JSON in the last line. "" when there is nothing.
 pub fn Handout.text(h: Handout, program: str) -> str {
     let text = ""
     if !h.jobs.is_empty() {
@@ -98,7 +94,6 @@ In the JSON in the last line, `more` has new inputs for jobs that are at work. S
     if text.is_empty() { "" } else { "$text${std.json.encode(h)}\n" }
 }
 
-/// What `--peek` shows in its place: nothing is handed out, so no job has a run yet.
 pub fn peek_text(jobs: Vec<Planned>, more: Vec<MoreInputs>) -> str {
     let text = ""
     if !jobs.is_empty() { text.push("These jobs may start now: ${std.text.join([p.job.id.clone() for p in jobs], ", ")}\n") }

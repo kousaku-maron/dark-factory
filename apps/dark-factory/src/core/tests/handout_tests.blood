@@ -1,6 +1,5 @@
 namespace dark_factory
 
-/// The job for PR 41 at work since noon with the input `ci`, while its station shows `ci` and `comment`.
 priv fn at_work_on_41(chat: Option<str>, dispatch: Option<str>) -> Work fails { BadValue, NotCurrent } {
     let w = Work {}
     hand_out(mut w, 41, ["ci"], "r1", AT_NOON)?

@@ -8,7 +8,7 @@ pub struct Planned {
     pub bot: str
     pub job: Job
     pub verdict: Verdict
-    /// Its station is called for each box, so the job goes into work.json and not to a `take`.
+    /// As Traits has it, so the job goes into work.json and not to a `take`.
     pub per_box: bool = false
 }
 

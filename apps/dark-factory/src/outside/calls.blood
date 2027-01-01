@@ -79,7 +79,6 @@ pub fn Home.retry_in_box(h: Home, bots: str, ask: Ask, id: str) needs { std.sys.
 
 priv fn Home.station_folder(h: Home, station: Station) -> str { "${h.path}/current/stations/${station.name}" }
 priv fn Home.script_of(h: Home, station: Station) -> str { "${h.station_folder(station)}/scripts/jobs.py" }
-/// Where the skill of such a station is.
 pub fn Home.skill_of(h: Home, station: Station) -> str { "${h.station_folder(station)}/${station.skill()}" }
 
 const MAKERS: str = "run `dark-factory update`. If that does not help, tell those who make dark-factory what this says"
