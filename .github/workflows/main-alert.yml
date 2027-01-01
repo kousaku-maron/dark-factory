@@ -1,7 +1,7 @@
 name: main-alert
 
 # Opens an issue when one of the workflows below does not pass on main. check.yml
-# has an alert job of its own for the tests.
+# and main-macos.yml have an alert job of their own for the tests.
 on:
   # It runs main's copy of this file and of the script, and checks out nothing of
   # the run it reports.
