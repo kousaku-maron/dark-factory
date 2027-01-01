@@ -1,5 +1,6 @@
 """Behavior of harvest with GitHub issues as the tickets (tracker.adapter github-issues): the real github_adapter.py against
 tests/fake_gh.py."""
+import datetime
 import json
 import os
 import unittest
@@ -20,6 +21,11 @@ def timeline(*steps):
     """The events of these (kind, login) steps, all made now."""
     return [dict({"__typename": kind, "createdAt": stamp(), "actor": {"login": who}},
                  **({"stateReason": "COMPLETED"} if kind == "ClosedEvent" else {})) for kind, who in steps]
+
+
+def hours_ago(hours):
+    at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class IssuesHome(HookSteps, BotHome):
@@ -150,6 +156,44 @@ class PersonTest(IssuesHome):
         self.assertEqual((ev["action"], ev["cause"]), ("ask", "unknown"))
         self.assertIn(SOMEONE, ev["cause_detail"])
         self.assertEqual(self.mutations(), [])
+
+    def assert_a_pr_closed_without_merging_asks_again(self):
+        """A second PR that closes #9 opens, which ends the drift, and is closed without merging, which brings it back."""
+        self.gh["items"][0]["events"][0]["createdAt"] = hours_ago(2)
+        self.gh["items"].append(pr(11, body="Closes #9"))
+        self.assertEqual(self.events(), {})
+        self.gh["items"][2] = pr(11, state="CLOSED", body="Closes #9")
+        events = self.events()
+        self.assertEqual(self.mutations(), [])
+        [(key, ev)] = events.items()
+        self.assertEqual((key, ev["action"], ev["cause"]), (LANDED_OPEN, "ask", "unknown"))
+        self.assertIn(SOMEONE, ev["cause_detail"])
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.mutations(), [])
+
+    def test_a_reopened_issue_is_asked_about_again_after_a_pr_is_closed_without_merging(self):
+        self.reopened_by(SOMEONE)
+        self.assert_a_pr_closed_without_merging_asks_again()
+        self.assertEqual(self.ledger("fix", LANDED_OPEN).returncode, 0)
+        self.assertEqual(self.events(), {})
+        self.assert_closes(9)
+
+    def test_a_reopened_issue_that_the_owner_kept_open_is_asked_about_again_too(self):
+        self.reopened_by(SOMEONE)
+        self.assertEqual(self.ledger("keep", LANDED_OPEN).returncode, 0)
+        self.assert_a_pr_closed_without_merging_asks_again()
+
+    def test_a_reopened_issue_is_closed_without_asking_when_a_later_pr_lands(self):
+        self.reopened_by(SOMEONE)
+        self.gh["items"][0]["events"][0]["createdAt"] = hours_ago(2)
+        self.gh["items"] += [pr(11, body="Closes #9"), pr(12, body="Closes #9")]
+        self.assertEqual(self.events(), {})
+        self.gh["items"][2] = pr(11, state="MERGED", merged_at=hours_ago(1), body="Closes #9")
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.mutations(), [])
+        self.gh["items"][3] = pr(12, state="CLOSED", body="Closes #9")
+        self.assertEqual(self.events(), {})
+        self.assert_closes(9)
 
 
 class AiTest(IssuesHome):
