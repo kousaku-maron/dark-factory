@@ -398,9 +398,9 @@ class AskForWorker(Case):
         self.assert_starts(self.ask(START))
 
     def command(self, *arguments, free=8, cpu=0):
-        """Runs the command `worker` on a machine with this much memory (GB) and load of the CPU (percent)."""
-        proc = os.path.join(os.path.dirname(self.place.path), "proc")
-        os.makedirs(proc, exist_ok=True)
+        """Runs the command `worker` on a machine with this much memory (GB) and load of the CPU (percent). Each one
+        gets files of its own, so that none reads what is being written for the next."""
+        proc = tempfile.mkdtemp(prefix="proc.", dir=os.path.dirname(self.place.path))
         with open(os.path.join(proc, "meminfo"), "w", encoding="utf-8") as f:
             f.write(f"MemTotal: 16000000 kB\nMemAvailable: {free * 2 ** 20} kB\n")
         with open(os.path.join(proc, "loadavg"), "w", encoding="utf-8") as f:
