@@ -16,12 +16,12 @@ FILE=apps/dark-factory/VERSION
 stop() { echo "::error file=$FILE::$*"; exit 1; }
 is_version() { [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; }
 highest() { sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1; }
-# The pull requests that changed this folder since the tag $1, or all when it is empty. The body of the merge commit of a
-# pull request is its title.
+# The pull requests that changed what the archive is made of since the tag $1, or all when it is empty. The body of the
+# merge commit of a pull request is its title.
 notes() {
   echo "## Changes"
   echo
-  git log --first-parent --format='%x1e%s%x1f%b' "${1:+$1..}HEAD" -- apps/dark-factory | awk '
+  git log --first-parent --format='%x1e%s%x1f%b' "${1:+$1..}HEAD" -- apps/dark-factory orca/automations orca/lib | awk '
     BEGIN { RS = "\036"; FS = "\037" }
     NR > 1 {
       split($2, body, "\n")

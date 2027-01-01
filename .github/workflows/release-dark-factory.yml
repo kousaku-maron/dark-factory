@@ -56,6 +56,7 @@ jobs:
       - run: blood check
         working-directory: apps/dark-factory
       - run: ./apps/dark-factory/tests/test-install.sh
+      - run: ./apps/dark-factory/tests/test-stations.sh
       # Runs `blood test`, then builds the command and tests it.
       - run: ./apps/dark-factory/tests/test-dark-factory.sh
       - run: ./apps/dark-factory/tests/test-stuck.sh
@@ -68,9 +69,15 @@ jobs:
         run: |
           docker run --rm -v "$RUNNER_TEMP/releases:/releases:ro" \
             ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f sh -euc '
-              apt-get update -qq && apt-get install -qq --yes curl > /dev/null
+              apt-get update -qq && apt-get install -qq --yes curl python3 > /dev/null
               DARK_FACTORY_RELEASES=file:///releases sh /releases/latest/download/install.sh
-              cd / && PATH="$HOME/.local/bin:$PATH" dark-factory status'
+              cd / && PATH="$HOME/.local/bin:$PATH" dark-factory status
+              count=0
+              for jobs in "$HOME"/.dark-factory/current/stations/*/scripts/jobs.py; do
+                python3 "$jobs" --home "$(mktemp -d)" scan --look
+                count=$((count + 1))
+              done
+              [ "$count" -eq 5 ]'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dark-factory-${{ matrix.os }}
