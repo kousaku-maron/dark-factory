@@ -21,6 +21,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# A step named "Fetch ..." downloads what the job needs, and no other step
+# downloads anything, so the name of the failed step tells a failed download from
+# a failed test. What reruns failed jobs goes by these names, so keep them.
 jobs:
   # dev/select-tests.sh decides the entry points and the shards of each kind of
   # test job; its header says what each event runs. The macOS and Bash 3.2 jobs
@@ -38,11 +41,13 @@ jobs:
     steps:
       # A pull request checks out its merge commit, whose first parent is the
       # base, so two commits are enough to list what it changes.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
-      - id: select
+      - name: Choose the tests
+        id: select
         env:
           EVENT: ${{ github.event_name }}
         run: |
@@ -64,24 +69,38 @@ jobs:
     steps:
       # A pull request checks out its merge commit, whose first parent is the
       # base, so two commits are enough to list what it changes.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
-      - id: plan
+      - name: Choose the tests
+        id: plan
         env:
           EVENT: ${{ github.event_name }}
           K: ${{ matrix.k }}
         run: |
           set -o pipefail
           ./dev/select-tests.sh --event "$EVENT" --ubuntu-shard "$K" | tee -a "$GITHUB_OUTPUT"
-      - if: steps.plan.outputs.needs_shellcheck == 'yes'
+      - name: Fetch ShellCheck
+        if: contains(steps.plan.outputs.needs, 'shellcheck')
         run: .github/scripts/install-shellcheck.sh
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.plan.outputs.shard != ''
+      - name: Fetch Node.js
+        if: contains(steps.plan.outputs.needs, 'node')
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - if: steps.plan.outputs.shard != ''
+      - name: Fetch the bot-network packages
+        if: contains(steps.plan.outputs.needs, 'bot-network')
+        run: node apps/bot-network/tests/install-packages.ts
+      - name: Fetch gitleaks
+        if: contains(steps.plan.outputs.needs, 'gitleaks')
+        run: .github/scripts/install-gitleaks.sh .cache/gitleaks
+      - name: Fetch the TLA+ tools
+        if: contains(steps.plan.outputs.needs, 'tla2tools')
+        run: .agents/skills/harvest-status-writes/check.sh --jar
+      - name: Run the tests
+        if: steps.plan.outputs.shard != ''
         env:
           SHARD: ${{ steps.plan.outputs.shard }}
           TESTS: ${{ steps.plan.outputs.tests }}
@@ -100,14 +119,35 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Choose what to fetch
+        id: plan
+        env:
+          SHARD: ${{ matrix.shard }}
+          TESTS: ${{ needs.select.outputs.macos_tests }}
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086 # entry points hold no spaces
+          ./dev/select-tests.sh --needs "$SHARD" $TESTS | tee -a "$GITHUB_OUTPUT"
+      - name: Fetch ShellCheck
+        if: contains(steps.plan.outputs.needs, 'shellcheck')
+        run: .github/scripts/install-shellcheck.sh
+      - name: Fetch Node.js
+        if: contains(steps.plan.outputs.needs, 'node')
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - run: .github/scripts/install-shellcheck.sh
-      - env:
+      - name: Fetch the bot-network packages
+        if: contains(steps.plan.outputs.needs, 'bot-network')
+        run: node apps/bot-network/tests/install-packages.ts
+      - name: Fetch gitleaks
+        if: contains(steps.plan.outputs.needs, 'gitleaks')
+        run: .github/scripts/install-gitleaks.sh .cache/gitleaks
+      - name: Run the tests
+        env:
           SHARD: ${{ matrix.shard }}
           TESTS: ${{ needs.select.outputs.macos_tests }}
         run: |
@@ -129,11 +169,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: .github/scripts/install-shellcheck.sh
-      - env:
+      - name: Choose what to fetch
+        id: plan
+        env:
+          SHARD: ${{ matrix.shard }}
+          TESTS: ${{ needs.select.outputs.bash32_tests }}
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086 # entry points hold no spaces
+          ./dev/select-tests.sh --needs "$SHARD" $TESTS | tee -a "$GITHUB_OUTPUT"
+      - name: Fetch ShellCheck
+        if: contains(steps.plan.outputs.needs, 'shellcheck')
+        run: .github/scripts/install-shellcheck.sh
+      - name: Fetch gitleaks
+        if: contains(steps.plan.outputs.needs, 'gitleaks')
+        run: .github/scripts/install-gitleaks.sh .cache/gitleaks
+      - name: Fetch the Bash 3.2 container
+        run: .github/scripts/run-bash32.sh --build
+      - name: Run the tests
+        env:
           SHARD: ${{ matrix.shard }}
           TESTS: ${{ needs.select.outputs.bash32_tests }}
         run: |
@@ -181,7 +239,8 @@ jobs:
       cancel-in-progress: false
       queue: max
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
