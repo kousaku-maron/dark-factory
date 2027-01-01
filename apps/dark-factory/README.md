@@ -341,6 +341,8 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/factories/<name>/jobs.json` | The server, each time a station answers or fails to: what it said. `job next`: that the bot was told of a late station |
 | `~/.dark-factory/factories/<name>/stuck.json` | The server: what [no station goes on with](#what-no-station-goes-on-with), for how long, and which items you answered |
 | `~/.dark-factory/factories/<name>/main_ci.json` | The server: the same for [CI that stays red](#ci-that-stays-red-on-the-default-branch) |
+| `~/.dark-factory/factories/<name>/outside/github.json` | The server, about once a minute: every open pull request and issue of the repository, and those that closed within 14 days. No station uses it yet |
+| `~/.dark-factory/factories/<name>/outside/github_failed.json` | The server, when it could not read those: why. `github.json` then stays as it was, and `status` shows the reason. It is gone after the next read that works |
 | `~/.dark-factory/factories/<name>/questions.json` | `job next`: what it asked you about these two, and on which item |
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
@@ -375,11 +377,12 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-server.sh         # serve, serve --supervise, and update
 ./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
+./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes two minutes
 ```
 
 `setup.sh` is only for this. It puts the command in the same place as `install.sh` does, with a version such as `0.0.1-dev+1a2b3c4` that names the commit. `dark-factory update` changes back to the newest release.
 
-The tests use a temporary home and stand-ins for `gh`, `orca`, and the stations. `test-stuck.sh` also needs `jq`. Without Blood, as in the tests of every pull request, they check what they can, say `SKIPPED`, and pass. [`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) runs them with Blood when a pull request changes this folder.
+The tests use a temporary home and stand-ins for `gh`, `orca`, and the stations. `test-stuck.sh` and `test-github-read.sh` also need `jq`. Without Blood, as in the tests of every pull request, they check what they can, say `SKIPPED`, and pass. [`release-dark-factory.yml`](../../.github/workflows/release-dark-factory.yml) runs them with Blood when a pull request changes this folder.
 
 `DARK_FACTORY_HOME` names another folder than `~/.dark-factory`. Set it to try a change on a PC where the real server runs. `install.sh` then makes no link in `~/.local/bin`. `DARK_FACTORY_RELEASES` names another place than GitHub Releases for `install.sh` and `update`, such as `file:///tmp/releases`. It needs the same folders, `latest/download/` and `download/v<version>/`.
 
