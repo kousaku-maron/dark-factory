@@ -160,7 +160,12 @@ pub fn reason_line(failure: Failure) -> str { "**理由**: ${one_line(failure.wh
 
 pub fn outage_text(box: BoxView, station: Station, failure: Failure, stops_jobs: bool) -> str {
     let what = if stops_jobs { "が動けません。直るまで、この持ち場の仕事は始まりません" } else { "が、結果を GitHub などに書けません。仕事は続きます" }
-    let text = "箱 ${box.name} の ${station.name} $what。ほかの持ち場はそのまま動きます。\n\n"
+    let others = if box.record_unreadable {
+        "このリポジトリの PR を変える仕事は、ほかの持ち場でも、ほかの箱でも始まりません。それ以外の仕事はそのまま動きます"
+    } else {
+        "ほかの持ち場はそのまま動きます"
+    }
+    let text = "箱 ${box.name} の ${station.name} $what。$others。\n\n"
     text.push("${reason_line(failure)}\n\n**直し方**: ${one_line(failure.fix)}\n\n")
     text.push("直ると dark-factory がこのアイテムを閉じます。答えは要りません。Bot は、このアイテムについて何も操作しないでください。\n")
     text

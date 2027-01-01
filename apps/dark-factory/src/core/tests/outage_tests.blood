@@ -131,4 +131,6 @@ test "the owner reads what is wrong and how to put it right" {
 直ると dark-factory がこのアイテムを閉じます。答えは要りません。Bot は、このアイテムについて何も操作しないでください。
 
 """
+    box.record_unreadable = true
+    assert outage_text(box, CRAZY_DIAMOND, because("x"), true).starts_with("箱 my-app の crazy-diamond が動けません。直るまで、この持ち場の仕事は始まりません。このリポジトリの PR を変える仕事は、ほかの持ち場でも、ほかの箱でも始まりません。それ以外の仕事はそのまま動きます。\n\n")
 }
