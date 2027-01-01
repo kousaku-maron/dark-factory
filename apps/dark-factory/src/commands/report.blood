@@ -1,0 +1,77 @@
+namespace dark_factory
+
+const TAKEN: u8 = 0
+/// A worker that gets it stops, so it never stands for anything that merely went wrong.
+const NOT_CURRENT: u8 = 3
+
+priv struct BoxWork {
+    name: str
+    work: Work
+}
+
+priv struct Works {
+    boxes: Vec<BoxWork>
+    why_unreadable: Option<str>
+}
+
+pub fn job_report(order: ReportOrder) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find(STATIONS)?
+    let chat = std.sys.Env.var_non_empty("ORCA_AGENT_SESSION_ID")
+    let report = Report { id: order.id.clone(), run: order.run.clone(), said: order.said.clone() }
+    if order.result_path is .Some(path) { report.result = .Some(read_attached(path)?) }
+    for n in order.notes { report.notes.push(Note { kind: n.kind.clone(), data: read_attached(n.path)? }) }
+
+    let lock = home.lock()?
+    defer lock.release()
+    let works = works_of(home)?
+    let all = [box.work.clone() for box in works.boxes]
+    for box in works.boxes {
+        if !box.work.has_run(report.run) { continue }
+        let work = box.work.clone()
+        let changed = work.report(report, chat, all, seconds_of(std.sys.Clock.wall())) catch { NotCurrent { why } => return refuse(report, why) }
+        if changed { home.write_work(box.name, work)? }
+        return TAKEN
+    }
+    if works.why_unreadable is .Some(why) { fail CouldNot { why } }
+    refuse(report, "no box knows this run")
+}
+
+priv fn refuse(report: Report, why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("dark-factory: the run ${report.run} of ${report.id} is not the current one: $why. Write, push, and answer nothing more, and stop.")
+    NOT_CURRENT
+}
+
+@derive(std.Json)
+priv struct Shown {
+    box: str
+    runs: Vec<JobRun>
+    questions: Vec<JobQuestion>
+}
+
+pub fn job_show(id: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
+    let works = works_of(Home.find(STATIONS)?)?
+    let shown: Vec<Shown> = []
+    for box in works.boxes {
+        let about = box.work.about(id)
+        if about.is_empty() { continue }
+        about.lose_unstarted(seconds_of(std.sys.Clock.wall()))
+        shown.push(Shown { box: box.name.clone(), runs: about.runs.clone(), questions: about.questions.clone() })
+    }
+    if shown.is_empty() { fail CouldNot { why: works.why_unreadable ?? "no box knows the job $id" } }
+    std.json.encode(shown)
+}
+
+priv fn works_of(home: Home) -> Works needs { std.sys.Fs } fails { std.sys.IoError } {
+    let works = Works { boxes: [], why_unreadable: .None }
+    for file in home.config_files()? {
+        let why: str = try {
+            works.boxes.push(BoxWork { name: file.name.clone(), work: home.read_work(file.name)? })
+            continue
+        } catch {
+            CouldNot { why } => why,
+            std.sys.IoError { kind, path } => "$path: ${kind.message()}",
+        }
+        if works.why_unreadable.is_none() { works.why_unreadable = .Some(why) }
+    }
+    works
+}

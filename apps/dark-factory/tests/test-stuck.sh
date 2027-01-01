@@ -3,6 +3,7 @@ set -euo pipefail
 
 # Builds dark-factory and runs it against stand-ins for gh, orca, and two stations: it finds what no station goes on with
 # (stuck_cases.py) and CI that stays red on the default branch (main_ci_cases.py), asks the owner, and does what they answer.
+# It also takes the reports of the bots about their jobs (report_cases.py).
 #
 #   ./apps/dark-factory/tests/test-stuck.sh [NAME OF A TEST, as in main_ci_cases.Asking...]
 
@@ -25,6 +26,6 @@ export HOME="$SANDBOX/home" XDG_CACHE_HOME="$SANDBOX/cache" TMPDIR="$SANDBOX/tmp
 mkdir -p "$HOME" "$TMPDIR"
 "$PACKAGE/build.sh" "$SANDBOX/release"
 tar -xzf "$SANDBOX/release/dark-factory-linux-x86_64.tar.gz" -C "$SANDBOX" dark-factory
-if [[ $# -eq 0 ]]; then set -- stuck_cases main_ci_cases; fi
+if [[ $# -eq 0 ]]; then set -- stuck_cases main_ci_cases report_cases; fi
 DARK_FACTORY_BUILT="$SANDBOX/dark-factory" PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$SCRIPT_DIR" python3 -m unittest "$@"
 echo "test-stuck: all passed."
