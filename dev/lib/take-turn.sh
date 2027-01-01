@@ -21,6 +21,7 @@ cost_of() {
     case "$1" in
       apps/dark-factory/tests/test-stuck.sh) echo 300 1; return ;;
       apps/dark-factory/tests/test-dark-factory.sh) echo 80 1; return ;;
+      apps/dark-factory/tests/test-visit.sh) echo 100 1; return ;;
       apps/dark-factory/tests/test-server.sh) echo 65 1; return ;;
     esac
   fi
