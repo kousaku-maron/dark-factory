@@ -63,7 +63,8 @@ def run(home, cfg, state, take_baseline=False, agent=None):
     now = state_files.now_iso()
     if take_baseline:
         return baseline(home, cfg, state, saved, edited, now)
-    ledger, changed, events, given_up = survey.survey(home, cfg, setup, saved, now)
+    # What is found here goes to an agent at once, so nothing of it rests on an earlier read.
+    ledger, changed, events, given_up = survey.survey(home, cfg, setup, saved, now, anew=True)
 
     triage, idle = survey.triage_view(ledger), survey.idle_view(ledger)
     route = [p["goal"] for p in routing.route_plans(cfg, ledger) if p["to"] not in routing.QUIET_ROUTES]

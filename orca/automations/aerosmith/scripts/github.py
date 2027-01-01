@@ -93,6 +93,22 @@ def graphql(query, **variables):
     raise GhError(f"gh api graphql exited {p.returncode}: {'; '.join(said) or 'no complete answer'}")
 
 
+PULLS_IN_ONE_QUERY = 100
+
+
+def pulls_at(urls, fields):
+    """{URL: the fields} of the PRs at these URLs, in one query per PULLS_IN_ONE_QUERY. A URL at which GitHub shows no PR
+    is left out, and so is one from before its repository got another name."""
+    urls, out = sorted(urls), {}
+    for start in range(0, len(urls), PULLS_IN_ONE_QUERY):
+        asked = {f"u{n}": url for n, url in enumerate(urls[start:start + PULLS_IN_ONE_QUERY])}
+        declared = ", ".join(f"${name}: URI!" for name in asked)
+        parts = " ".join(f"{name}: resource(url: ${name}) {{ ... on PullRequest {{ {fields} }} }}" for name in asked)
+        answer = graphql(f"query({declared}) {{ {parts} }}", **asked)
+        out.update({url: answer[name] for name, url in asked.items() if answer.get(name)})
+    return out
+
+
 def pr_url(repository, number):
     return f"https://github.com/{repository}/pull/{int(number)}"
 

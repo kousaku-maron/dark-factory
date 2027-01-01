@@ -5,7 +5,7 @@
                                          writes no pending.json and does not ask machine_gate.py. --look writes nothing
     jobs.py [--home DIR] take <id>...    writes the pending.json that precheck.py would write for these jobs alone, and names
                                          the bundles that start before older ones; exit 3 and no change when one of them
-                                         cannot start any more
+                                         cannot start any more. It reads the issues of these jobs from GitHub for that
     jobs.py [--home DIR] retry <id>      opens an issue of `stuck` again, as state.py reopen-task does, also while an agent
                                          is at work; exit 3 and no change when it is not stuck any more
 
@@ -23,6 +23,8 @@ import sys
 
 import aerosmith
 import github
+import issue_source
+import issue_trust
 import issues
 import owner_questions
 import pr_stack
@@ -273,6 +275,7 @@ def take(home, ids):
         launch = aerosmith.resolve_worker_launch(cfg, home)
     except aerosmith.ConfigError as e:
         raise Refused(str(e)) from None
+    check_issues_anew(cfg, state, ids)
     with state_writer.locked(state) as writer:
         saved = work_ledger.read_ledger(state)
         if state_files.read_json(state.stop):
@@ -287,6 +290,23 @@ def take(home, ids):
         if sum(w.job.needs_worker for w in chosen) > cfg.max_parallel_workers - running:
             raise Refused(f"{running} of {cfg.max_parallel_workers} workers are at work")
         write_batch(writer, cfg, state, saved, launch, chosen)
+
+
+def check_issues_anew(cfg, state, ids):
+    """Raises Refused unless each issue from GitHub that these jobs start work on is still one to take. It is read here,
+    because `scan` may have gone by an earlier read."""
+    saved = work_ledger.read_ledger(state)
+    if cfg.source != aerosmith.GITHUB or saved is None or state_files.read_json(state.stop):
+        return
+    numbers = {w.job.subject["issue"] for w in open_work(cfg, state, saved)
+               if w.job.id in ids and w.job.state == READY and "issue" in w.job.subject}
+    try:
+        verdicts = issue_source.verdicts_now(cfg, saved, sorted(numbers))
+    except github.GhError as e:
+        raise Refused(f"GitHub gave no complete answer about the issues: {e}") from None
+    for number, verdict in verdicts.items():
+        if verdict.action != issue_trust.TAKE:
+            raise Refused(f"issue {number} is no longer one to work on: {issues.reasons_text(verdict)}")
 
 
 def write_batch(writer, cfg, state, ledger, launch, chosen):

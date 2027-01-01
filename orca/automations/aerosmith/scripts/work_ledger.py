@@ -41,8 +41,9 @@ MAX_UNSTARTED = 3
 def empty_ledger(source):
     """source: where the bot takes its work from, which never changes; tickets, tasks, and bundles; targets: the goal PRs
     as gh last read them, by number; questions: the owner's merge question per goal; refs: whether a number of the
-    repository is a PR, as gh answered."""
-    return {"source": source, "tickets": {}, "tasks": {}, "bundles": {}, "targets": {}, "questions": {}, "refs": {}}
+    repository is a PR, as gh answered; issue_reads: what the last read of each open issue found (issue_reads.py)."""
+    return {"source": source, "tickets": {}, "tasks": {}, "bundles": {}, "targets": {}, "questions": {}, "refs": {},
+            "issue_reads": {}}
 
 
 def read_ledger(state):

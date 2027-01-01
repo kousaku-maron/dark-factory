@@ -8,6 +8,7 @@ The fixture holds:
 - "me": the gh user's login.
 - "repository": the one repository there is, with the field names of GitHub's GraphQL. A list is a connection. A null in
   it is a null node. A timeline event has its "__typename". A field the fixture lacks fails the call.
+- "pulls": the pull requests that `resource(url:)` finds. One that is not there is null, without an error, as on GitHub.
 - "page_size" (default 100): the most nodes a page of any connection holds, whatever `first` says.
 - "broken" {"issue", "field", "exit", "stderr", "silent"}: that field of that issue is null in every answer that asks for
   it, and "errors" says so unless "silent" is true, with that exit code and stderr. The rest of the data is there all the
@@ -115,6 +116,9 @@ class Answer:
         if name == "repository" and "owner" in arguments:
             asked = f"{arguments['owner']}/{arguments['name']}"
             found = [node[name]] if node[name]["nameWithOwner"].lower() == asked.lower() else []
+        elif name == "resource":
+            found = [p for p in node.get("pulls", []) if p["url"] == arguments["url"]]
+            return self.select(found[0], inner) if found else None
         elif name == "issue":
             self.asked_issue = arguments["number"]
             found = [i for i in node["issues"] if i and i["number"] == arguments["number"]]
