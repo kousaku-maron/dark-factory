@@ -33,7 +33,7 @@ stations:
 
 priv fn context_of(text: str, station: str) -> str {
     try {
-        let config = parsed(text)?
+        let config = config_of(text)?
         config.context("my-app", config.assignment_of("my-app", station)?, "/b/a/state/$station")
     } catch { Mistake { what, .. } => what, BadValue { why } => why }
 }
@@ -45,7 +45,7 @@ priv fn settings_of(below: str) -> str {
 
 /// Without the item `source`, which the texts add.
 priv fn wrong(text: str) -> str {
-    try { parsed("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: }\n$text")?; "right" } catch {
+    try { config_of("repository: OWNER/my-app\nbot: bot:abc\nstations: {harvest: }\n$text")?; "right" } catch {
         Mistake { at, what } => "${if at is .Some(p) { "${p.line}:${p.column}" } else { "-" }} $what"
     }
 }

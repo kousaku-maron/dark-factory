@@ -433,19 +433,18 @@ changed "no change: dev/check-repo.sh, ubuntu only" dev/check-repo.sh ""
 
 # --ubuntu-shard <k>: what the k-th ubuntu job runs.
 shard_of() { printf '%s\n' "$2" | "$REPO/dev/select-tests.sh" --changed --ubuntu-shard "$1"; }
-# The first shard holds the relay's tests, which cost the most. It and the last
-# four hold no test that runs shellcheck.
-for k in 1 7 8 9 10; do
-  check "everything, ubuntu job $k of the 10 shards: its shard, without shellcheck" \
-    "$(printf 'shard=%s\ntests=%s\nneeds_shellcheck=no' "$k/10" "$ALL")" "$(shard_of "$k" newfolder/a)"
-done
-for k in 2 3 4 5 6; do
-  check "everything, ubuntu job $k of the 10 shards: its shard, with shellcheck for dev/check-repo.sh or its part of dev/test-check-repo.sh" \
-    "$(printf 'shard=%s\ntests=%s\nneeds_shellcheck=yes' "$k/10" "$ALL")" "$(shard_of "$k" newfolder/a)"
+# The first shard holds the relay's tests, which cost the most, and the next ones
+# dev/check-repo.sh or a part of dev/test-check-repo.sh. Of the rest, the tests of
+# the plugins need Node and the others nothing.
+k=0
+for needs in "node bot-network" shellcheck shellcheck shellcheck shellcheck shellcheck "" node node node; do
+  k=$((k + 1))
+  check "everything, ubuntu job $k of the 10 shards: its shard, and what it fetches" \
+    "$(printf 'shard=%s\ntests=%s\nneeds=%s' "$k/10" "$ALL" "$needs")" "$(shard_of "$k" newfolder/a)"
 done
 check "one bot, ubuntu job 1: the one shard, with shellcheck for dev/check-repo.sh" \
-  "$(printf 'shard=1/1\ntests=%s\nneeds_shellcheck=yes' "$BOT_A")" "$(shard_of 1 orca/automations/bot-a/scripts/more.py)"
-check "one bot, ubuntu job 2: nothing to run" "$(printf 'shard=\ntests=%s\nneeds_shellcheck=no' "$BOT_A")" "$(shard_of 2 orca/automations/bot-a/scripts/more.py)"
+  "$(printf 'shard=1/1\ntests=%s\nneeds=shellcheck' "$BOT_A")" "$(shard_of 1 orca/automations/bot-a/scripts/more.py)"
+check "one bot, ubuntu job 2: nothing to run or to fetch" "$(printf 'shard=\ntests=%s\nneeds=' "$BOT_A")" "$(shard_of 2 orca/automations/bot-a/scripts/more.py)"
 rc=0; shard_of 0 README.md > /dev/null 2>&1 || rc=$?
 check "--ubuntu-shard 0 is a usage error" 2 "$rc"
 
@@ -459,6 +458,21 @@ check "--why gives every entry point of a full run a reason" "$(tr ' ' '\n' <<<"
   "$("$REPO/dev/select-tests.sh" --event push --why | sed -n "s/${T}a push run takes every entry point\$//p")"
 rc=0; "$REPO/dev/select-tests.sh" --changed --why --ubuntu-shard 1 < /dev/null > /dev/null 2>&1 || rc=$?
 check "--why with --ubuntu-shard is a usage error" 2 "$rc"
+
+# --needs <k>/<n> <entry point>...: what a macOS or Bash 3.2 job fetches.
+check "--needs: a shard with the relay's tests" "needs=node bot-network" \
+  "$("$REPO/dev/select-tests.sh" --needs 1/2 dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh)"
+check "--needs: the other shard" "needs=shellcheck" \
+  "$("$REPO/dev/select-tests.sh" --needs 2/2 dev/check-repo.sh apps/bot-network/tests/test-bot-network.sh)"
+rc=0; "$REPO/dev/select-tests.sh" --needs 1/2 > /dev/null 2>&1 || rc=$?
+check "--needs without an entry point is a usage error" 2 "$rc"
+
+# A name that check.yml does not know would fetch nothing, and the tests would
+# download it themselves.
+# shellcheck disable=SC2046 # entry points hold no spaces
+needed="$("$ROOT/dev/select-tests.sh" --needs 1/1 $("$ROOT/dev/run-all.sh" --list) | sed 's/^needs=//' | tr ' ' '\n' | sort)"
+check "check.yml has a step for each thing that the entry points need, and for nothing else" "$needed" \
+  "$(sed -n "s/^ *if: contains(steps.plan.outputs.needs, '\(.*\)')\$/\1/p" "$ROOT/.github/workflows/check.yml" | sort -u)"
 
 # check.yml starts one ubuntu job for each of the UBUNTU_MAX shards.
 max="$(sed -n 's/^UBUNTU_BUDGET=[0-9]* UBUNTU_MAX=\([0-9]*\)$/\1/p' "$ROOT/dev/select-tests.sh")"

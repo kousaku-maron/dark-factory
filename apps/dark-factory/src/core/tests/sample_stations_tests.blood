@@ -34,6 +34,6 @@ sources:
 
 """
 
-fn parsed(text: str) -> Config fails { Mistake } { Config.parse(text, SAMPLES, sources_of(SOURCES)?)? }
+fn config_of(text: str) -> Config fails { Mistake } { Config.parse(text, SAMPLES, sources_of(SOURCES)?)? }
 
 fn sources_file(text: str) -> SourcesFile { SourcesFile { path: "/f/config.yaml", text: .Ok(text.clone()) } }

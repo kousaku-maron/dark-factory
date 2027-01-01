@@ -12,6 +12,11 @@ RERAN = "POST repos/OWNER/my-app/actions/runs/{}/rerun"
 OPENED = "POST repos/OWNER/my-app/issues title=CI が落ちたまま: check.yml (main) assignees[]=owner"
 NO_RUNNER = {"name": "test (macos)", "conclusion": "cancelled", "runner_id": 0}
 BROKEN = {"name": "test (ubuntu)", "conclusion": "failure", "runner_id": 5}
+# The job of BROKEN in a later run.
+GREEN = {**BROKEN, "conclusion": "success"}
+WAITED = {**NO_RUNNER, "name": "test (ubuntu)"}
+MACOS_BROKEN = {**BROKEN, "name": "test (macos)"}
+MACOS_GREEN = {**GREEN, "name": "test (macos)"}
 
 
 def hours_ago(hours):
@@ -66,8 +71,7 @@ class Asking(Case):
     def test_it_is_asked_after_an_hour_and_only_once(self):
         f = self.ci(run(1, "success"), run(2))
         f.turn()
-        f.look(minutes=8)
-        self.assertEqual([w["quiet_seconds"] for w in f.file("main_ci")["watched"]], [481])
+        self.assert_a_look_adds_the_time_since_the_last(f, "main_ci")
         self.assertEqual(f.next("--peek"), "")
         f.after_an_hour()
         self.assertIn("something to ask the owner", f.next("--peek"))
@@ -98,7 +102,10 @@ class Asking(Case):
             "fixed": [*red, run(3, "success")], "fixed, and then skipped": [*red, run(3, "success"), run(4, "skipped")],
             "fixed behind a hundred that were skipped": [*red, run(3, "success"), *[run(n, "skipped") for n in range(10, 125)]],
             "only lacked a runner": [run(1, "success"), run(2, "failure", NO_RUNNER)],
-            "the newest only lacked a runner": [*red, run(3, "failure", NO_RUNNER)],
+            "the newest only lacked a runner, and what failed passed in it": [*red, run(3, "failure", NO_RUNNER, GREEN)],
+            "what failed passed since, each in another run": [run(1, "success"), run(2, "failure", BROKEN, MACOS_BROKEN), run(3, "failure", WAITED, MACOS_GREEN),
+                                                              run(4, "failure", GREEN, NO_RUNNER)],
+            "it could not start, and now only lacks a runner": [run(1, "success"), run(2, "startup_failure", jobs=[]), run(3, "failure", NO_RUNNER)],
             "a newer one is not over": [*red, run(3, None)],
             "a pull request": [run(1, "success"), run(2, event="pull_request")], "another branch": [run(1, "success"), run(2, head_branch="x")]}
         for name, runs in cases.items():
@@ -111,6 +118,11 @@ class Asking(Case):
         cases = {"skipped and cancelled": [*red, run(3, "skipped"), run(4, "cancelled")], "behind a hundred that were skipped": [*red, *many],
                  "behind a hundred, and none passed": [run(2), *many],
                  "another job lacked a runner": [run(1, "success"), run(2, "failure", NO_RUNNER, BROKEN)],
+                 "the same job lacked a runner since": [*red, run(3, "failure", WAITED)],
+                 "the same job was skipped since": [*red, run(3, "failure", NO_RUNNER, {**BROKEN, "conclusion": "skipped"})],
+                 "another job of the same name passed since": [*red, run(3, "failure", WAITED, GREEN)],
+                 "one of two passed since": [run(1, "success"), run(2, "failure", BROKEN, MACOS_BROKEN), run(3, "failure", WAITED, MACOS_GREEN)],
+                 "a later failure passed since, and this one did not": [*red, run(3, "failure", WAITED, MACOS_BROKEN), run(4, "failure", WAITED, MACOS_GREEN)],
                  "out of time": [run(1, "timed_out")], "an older one is not over": [run(1, None), run(2)]}
         for name, runs in cases.items():
             with self.subTest(name):
@@ -126,6 +138,36 @@ class Asking(Case):
             world["workflows"][0]["runs"][-1].update(run(3))
         f.look()
         self.assertIn("Asked on item 1", f.next())
+
+    def test_a_run_that_lacked_a_runner_does_not_end_the_hour(self):
+        f = self.ci(run(1, "success"), run(2))
+        f.turn()
+        self.add(f, run(3, "failure", WAITED))
+        f.after_an_hour()
+        self.assertIn("Asked on item 1", f.next())
+        text = f.item()["events"][1]["data"]["text"]
+        for part in (f"(main)]({LINK}2)", "成功しなかったジョブ: test (ubuntu)\n", LINK + "1", LINK + "3"):
+            self.assertIn(part, text)
+        self.assertNotIn("一番新しい終わった実行が失敗した", text)
+
+    def test_a_failure_behind_thirty_runs_that_lacked_a_runner_is_not_looked_for(self):
+        lacking = [run(n, "failure", WAITED) for n in range(3, 33)]
+        self.assert_not_asked(self.ci(run(1, "success"), run(2), *lacking))
+        self.asked_about_ci(run(1, "success"), run(2), *lacking[1:])
+
+    def test_it_waits_for_a_run_since_the_failure_also_when_a_newer_one_lacked_a_runner(self):
+        for name, before in {"another run": [run(2), run(3, None)], "the one that failed, started again": [run(2, None)]}.items():
+            with self.subTest(name):
+                f = self.ci(run(1, "success"), run(2))
+                f.turn()
+                with f.change() as world:
+                    world["workflows"][0]["runs"][1:] = [dict(r, workflow_id=CHECK) for r in (*before, run(4, "failure", WAITED))]
+                f.after_an_hour()
+                self.assertEqual(f.next(), "")
+                with f.change() as world:
+                    world["workflows"][0]["runs"][-2].update(status="completed", conclusion="failure", jobs=[BROKEN])
+                f.look()
+                self.assertIn("Asked on item 1", f.next())
 
     def test_an_issue_that_tells_of_it(self):
         runs = (run(1), run(2, "success"), run(3), run(4, "failure", NO_RUNNER), run(5))
@@ -232,6 +274,23 @@ class Answers(Case):
         self.answer(f, RERUN)
         self.assertEqual(f.world["writes"], [RERAN.format(3)])
 
+    def test_when_the_newest_run_only_lacked_a_runner(self):
+        for choice, written in ((RERUN, RERAN.format(3)), (REPORT, OPENED)):
+            with self.subTest(choice):
+                f = self.asked_about_ci()
+                self.add(f, run(3, "failure", WAITED))
+                f.look()
+                self.assertEqual(f.next(), "")
+                self.assert_left(f)
+                self.assertIn("Closed item 1", self.answer(f, choice))
+                self.assertEqual(f.world["writes"], [written])
+        opened = f.world["open_issues"][0]["body"]
+        self.assertIn("gh run view 2 ", opened)
+        # The issue is about the run that failed, so nobody is asked again.
+        f.after_an_hour()
+        f.an_hour_after_the_question()
+        self.assertEqual(f.next(), "")
+
     def test_an_issue_that_aerosmith_can_take(self):
         f = self.asked_about_ci()
         self.answer(f, REPORT)
@@ -286,8 +345,8 @@ class NothingIsDone(Case):
         def is_known(world):
             world["open_issues"] = [issue(2)]
 
-        def lacks_a_runner(world):
-            world["workflows"][0]["runs"].append(run(3, "failure", NO_RUNNER))
+        def passes_while_another_job_lacks_a_runner(world):
+            world["workflows"][0]["runs"].append(run(3, "failure", NO_RUNNER, GREEN))
 
         def fails_anew(world):
             world["workflows"][0]["runs"].extend([run(3, "success"), run(4)])
@@ -295,7 +354,7 @@ class NothingIsDone(Case):
         def is_gone(world):
             world["workflows"] = []
 
-        for change in (is_fixed, is_known, lacks_a_runner, fails_anew, is_gone):
+        for change in (is_fixed, is_known, passes_while_another_job_lacks_a_runner, fails_anew, is_gone):
             for choice in (None, RERUN, REPORT):
                 with self.subTest(change.__name__, choice=choice):
                     f = self.asked_about_ci()

@@ -327,7 +327,7 @@ class Problems(StatusCase):
         # Nothing is left to start, and the head and the PR that show the refusal are others.
         self.github(pr_node(3, sha=SHA3, contexts=CI_FAILED), refuse_statuses={REPO: FORBIDDEN})
         self.assertEqual(self.wakes(), 0)
-        self.assertEqual(self.run_script("state.py", "ack-stop", self.state("stop")["since"]).returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state("stop")["since"], "7").returncode, 0)
         self.assertEqual([self.wakes(), self.wakes()], [1, 1])
         self.assertTrue(self.state("stop")["reported"])
 
@@ -388,7 +388,7 @@ class NoWorkerCanStart(StatusCase):
         for code in (0, 1):
             self.precheck(*self.missing_skill, code=code)
             self.assertEqual(self.statuses(), {1: CANNOT_START, 2: CI_STOPS, 3: PASSED})
-            self.assertEqual(self.run_script("state.py", "ack-missing-skills").returncode, 0)
+            self.assertEqual(self.run_script("state.py", "ack-missing-skills", "7").returncode, 0)
         self.assertEqual(self.posts(), [])
         self.assertEqual(self.state_files(), ["missing_skills.json", "seen.json", "state.lock"])
 

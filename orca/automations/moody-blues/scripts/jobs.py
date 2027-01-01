@@ -82,10 +82,11 @@ def _jobs_of(cfg, judged, answer, starting, at_work):
     return jobs
 
 
-def _tells(cfg, state, stop, columns):
-    """The jobs of stop.json and columns.json, which the agent reads itself when there is no pending.json."""
+def _tells(cfg, state, stop, columns, missing=None):
+    """The jobs of stop.json, columns.json, and missing_skills.json. The agent reads them itself when there is no
+    pending.json, but for the first time that it tells of missing skills."""
     return [station_jobs.file_job(STATION, what, told, cfg.repositories[0] if cfg else None, precheck.busy(state))
-            for what, told in ((STOP, stop), (COLUMNS, columns)) if told]
+            for what, told in ((STOP, stop), (COLUMNS, columns), (MISSING_SKILLS, missing)) if told]
 
 
 # ---------------------------------------------------------------- scan
@@ -136,12 +137,7 @@ def scan(home, look):
     cfg = found.get("cfg")
     if cfg is None:
         return 0, _tells(None, state, stop, None)
-    jobs = _tells(cfg, state, stop, precheck.wrong_columns(cfg, state))
-    if "missing" in found:
-        missing = found["missing"]
-        message = f"{missing['agent']} lacks these skills, so nothing is verified: {', '.join(missing['skills'])}"
-        jobs.append(station_jobs.file_job(STATION, MISSING_SKILLS, dict(missing, message=message), cfg.repositories[0],
-                                          precheck.busy(state)))
+    jobs = _tells(cfg, state, stop, precheck.wrong_columns(cfg, state), found.get("missing"))
     jobs += found["jobs"] if "jobs" in found else _running(cfg, state_files.read_json(state.workers) or {}, {})
     return cfg.max_parallel_workers, jobs
 
@@ -150,12 +146,15 @@ def scan(home, look):
 
 def take(home, ids):
     state = state_files.State.from_dir(moody_blues.resolve_state_dir(home))
-    files = [name for name in ids if name in (station_jobs.file_id(STATION, what) for what in (STOP, COLUMNS))]
+    missing = state_files.read_json(state.missing_skills)
+    missing = missing if missing and missing["reported"] else None  # the first time, pending.json has them
+    files = [name for name in ids if name in (
+        station_jobs.file_id(STATION, what) for what in (STOP, COLUMNS, *([MISSING_SKILLS] if missing else [])))]
     asked = [name for name in ids if name not in files]  # with these, the owner hears of the files in a later run
     if precheck.busy(state):
         raise Refused(AT_WORK)
-    station_jobs.check_ready(_tells(None, state, state_files.read_json(state.stop), state_files.read_json(state.columns)),
-                             files)
+    station_jobs.check_ready(_tells(None, state, state_files.read_json(state.stop), state_files.read_json(state.columns),
+                                    missing), files)
     try:
         payload = _pending(home, asked) if asked else None
         with state_writer.locked(state) as writer:
@@ -175,7 +174,8 @@ def _take_files(writer, state, files):
     if precheck.busy(state):
         raise Refused(AT_WORK)
     writer.write_pending(None)
-    for what, path, write in ((STOP, state.stop, writer.write_stop), (COLUMNS, state.columns, writer.write_columns)):
+    for what, path, write in ((STOP, state.stop, writer.write_stop), (COLUMNS, state.columns, writer.write_columns),
+                              (MISSING_SKILLS, state.missing_skills, writer.write_missing_skills)):
         told = state_files.read_json(path)
         if told and station_jobs.file_id(STATION, what) in files:
             write(dict(told, taken_at=state_files.now_iso()))

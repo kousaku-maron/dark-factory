@@ -298,7 +298,7 @@ CI on the default branch can fail without an open issue that says so, as when th
 | Open an issue | The repository has issues | Opens one as the user of `gh`, assigned to them, with the failed jobs and a link to the run. An aerosmith that [takes the issues](../../orca/automations/aerosmith/README.md#take-issues-from-github) of `@me` starts to fix it |
 | Leave it | Always | Nothing |
 
-**A workflow is red when its newest run on the default branch that is over has failed.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run whose bad jobs all never got a runner did not fail. While a newer run is not over, you are not asked and your answer waits, but the hour goes on.
+**A workflow is red when a job failed on the default branch and has passed in no later run.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run that passed ends every failure before it. A job that never got a runner did not fail, and it does not show that an earlier failure is fixed either, so `dark-factory` then looks at the run before. It looks at the newest 30 runs that failed, and a failure behind 30 runs that only lacked runners is not asked about. While a run after the failure is not over, you are not asked and your answer waits, but the hour goes on.
 
 You are not asked when an open issue already tells of it. It has to have changed since CI began to fail, and to be one of these:
 
@@ -378,3 +378,29 @@ The tests use a temporary home and stand-ins for `gh`, `orca`, and the stations.
 The file [`VERSION`](./VERSION) is the only place that says the version. For now only its last number goes up, by one for each release.
 
 To release what is in `main`, merge a pull request that raises `VERSION`. The workflow then builds it with [`build.sh`](./build.sh) and makes the tag and the release, such as `v0.0.2`, with a list of the pull requests since the one before. Other changes release nothing. A pull request that lowers the version fails in CI, and a version that is released already is never replaced: the workflow fails.
+
+### Release a version when the workflow fails with 403 or 404
+
+The workflow needs about 10 minutes after the merge. When another pull request changes `.github/workflows/` on `main` in that time, the job `Publish dark-factory` can fail with 403 or 404. GitHub lets a token release a commit whose workflow files differ from those on `main` only when the token may change workflows, and the token of a workflow never may. "Create a release" in GitHub's REST API documentation says so. While the files differ, a new try of the job fails too.
+
+Do not raise `VERSION`. Release the files that the failed run built and tested, with your own login of `gh`. GitHub keeps them for 90 days.
+
+1. Check in the failed run that the job `Build dark-factory` passed. Take the number of the run from its address, `.../actions/runs/<number>`.
+2. Let your `gh` change workflows:
+
+   ```bash
+   gh auth refresh -h github.com -s workflow
+   ```
+
+3. In a clone of this repository, put the number in the first line and run this. It releases from the commit that the failed run built:
+
+   ```bash
+   run=<number>
+   repo=kousaku-maron/dark-factory
+   work="$(mktemp -d)"
+   git fetch --tags origin main
+   git worktree add --detach "$work/source" "$(gh run view "$run" --repo "$repo" --json headSha --jq .headSha)"
+   gh run download "$run" --repo "$repo" --name dark-factory --dir "$work/release"
+   GH_REPO="$repo" RUNNER_TEMP="$work" "$work/source/.github/scripts/release-dark-factory.sh" publish "$work/release"
+   git worktree remove "$work/source"
+   ```

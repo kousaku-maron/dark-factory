@@ -74,7 +74,7 @@ The Bash 3.2 jobs also run when the pull request changes a shell script outside 
 
 When a test job on `main` fails or does not finish, on Ubuntu or macOS, the `main-alert` job opens the issue "Tests fail on main" (`.github/scripts/main-alert.sh`), which names the jobs and links the run. While that issue is open, it comments on it at each further failure. A run of a commit that is no longer the head of `main` reports nothing.
 
-CI never closes an issue. The pull request that fixes the failure closes it, with `Closes #N` in its description.
+CI never closes an issue. The pull request that fixes the failure closes it, with `Closes #N` in its description. When the work on "Tests fail on main" ends with no such pull request, close the issue by hand, such as when the worker found nothing to fix and you leave it at that. While it stays open, the next failure only adds a comment to it, and aerosmith starts no fix for a comment. Once it is closed, the next failure opens a new issue, within the limits below.
 
 A macOS shard that never got a runner did not fail: GitHub often has no macOS runner free. When that is all that is wrong with a run, `main-alert` does not open the issue "Tests fail on main". It opens another one, "No macOS runner for the tests on main", only when every macOS shard last ran, passed or failed, more than 3 days ago, or when none of the newest 100 runs on `main` ran them all. That issue says when they last ran and links that run, and there is nothing to fix for it. Close it by hand once the macOS tests have run again. When a test fails while it is open, "Tests fail on main" opens beside it. `main-alert` reads this from the jobs of the runs, where such a shard has the `runner_id` 0. Its own job fails when it cannot read them.
 
@@ -95,7 +95,7 @@ An alert, of the tests or of another workflow, opens an issue only while CI has 
 | `CI_ISSUES_PER_HOUR` | hour | 1 |
 | `CI_ISSUES_PER_DAY` | 24 hours | 3 |
 
-When one of the limits is reached, the alert comments on the newest of those issues instead, open or closed. The comment says which limit it is, which issue was held back, and what failed. It is written once for each limit and title, and later runs say it only in their log. The next run on `main` that fails after the count is below the limit opens the issue. Comments on an issue that is already open have no limit.
+When one of the limits is reached, the alert comments on the newest of those issues instead, open or closed. The comment says which limit it is, which issue was held back, and what failed. For the tests, it is written once for each limit and title, and later runs say it only in their log. For another workflow, each failed run gets a comment of its own, with its commit and a link to it, because a later run does not always report that commit. The next run on `main` that fails after the count is below the limit opens the issue. Comments on an issue that is already open have no limit.
 
 To change a limit, set its variable. To return to the default, delete it.
 
@@ -125,7 +125,7 @@ Each skill with a `.tla` file has a `sync.txt` beside it. The first line is the 
 
 `dev/select-tests.sh` gives each kind of job one shard per budget of cost, up to 10 shards on Ubuntu, 2 on macOS, and 3 for Bash 3.2. All 10 Ubuntu jobs start at once, each asks `dev/select-tests.sh --ubuntu-shard <k>` for its own shard, and a job past the shards the pull request needs runs nothing; only the macOS and Bash 3.2 jobs wait for the Select tests job.
 
-A job installs shellcheck only when its shard runs `dev/check-repo.sh`, `dev/test-check-repo.sh`, or `orca/automations/tests/test-new-automation.sh`.
+What a job downloads, it downloads before the tests, in steps named `Fetch ...`, and only what its shard needs. So the name of the failed step tells a failed download from a failed test. `needs_of` in `dev/select-tests.sh` says what each entry point needs. When a new test needs something else from outside, add it there and give it a step in `check.yml`. On your machine the tests still download what is missing themselves.
 
 `cost_of` in `dev/lib/take-turn.sh` holds what each entry point costs and how many parts it splits into: `dev/test-check-repo.sh`, `apps/pstack-out-of-tree/tests/test-pre-tool-use.sh`, `apps/pstack-out-of-tree/tests/test-guardrail-runner.sh`, and the tests under `orca/` read `TEST_PART=<k>/<n>` and run only that part of their cases. `--shard` gives each part, costliest first, to the shard with the least cost so far.
 

@@ -35,12 +35,17 @@ export const step = (action, from, to) => {
     case "Tick": return "a minute passes";
     case "BaseMoves": return "the base branch moves";
     case "OtherPush": return "someone without a hold pushes to the PR";
-    case "PLook": return "the precheck finds an old pending.json and reads GitHub";
+    case "PLook": return "the precheck, or take, finds an old pending.json and reads GitHub";
+    case "Scan": return "dark-factory scans, and saves what it read";
+    case "ScanRead": return "a scan of dark-factory reads GitHub and seen.json";
+    case "ScanWrite": return from.seen && !to.seen ? "that scan saves what it read, and forgets that the conflict was given out"
+      : "that scan saves what it read";
+    case "Take": return to.pre === "idle" ? "take refuses, and writes nothing" : "take writes pending.json for the chosen jobs";
     case "PRead": return from.rec.st === "moved" && to.rec.st !== "moved"
       ? `the precheck reads the new head and ${to.rec.st === "queued" ? "queues the PR again" : "drops its record"}`
       : "the precheck reads GitHub and writes heads.json";
-    case "PWriteSeen": return "the precheck writes seen.json";
-    case "PCrash": return "the precheck dies before seen.json";
+    case "PWriteSeen": return "the precheck, or take, writes seen.json";
+    case "PCrash": return "the precheck, or take, dies before seen.json";
     case "Claim": return "an agent run claims pending.json";
     case "Route": return routeText(from, to);
     case "LeaveOpen": return "the agent ends without finish, because the PR's worker has no dispatch yet";

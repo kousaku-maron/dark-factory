@@ -1,28 +1,28 @@
 ---
 name: crazy-diamond-dispatch
-description: crazy-diamond が PR に worker を起こすときに、人や別の worker の hold、ほかの人の push、重なった agent の実行、落ちた実行との順番で、同じ PR に2人が入ったり、ほかの人の push の上に worker が push したりしないか、head が動いて止まった仕事がやり直されるかを、また、積み重なった PR が下から順に進み、待っている PR がいつか始まるかを、TLA+ のモデルと TLC で確かめる。orca/automations/crazy-diamond/ の precheck.py、state.py、outlook.py、pr_events.py、pr_heads.py、pr_holds.py、worker_queue.py、state_files.py の lock、SKILL.md の worker の手順、orca/lib/ の pr_stack.py と worker_runs.py を変えたときに使う。
+description: crazy-diamond が PR に worker を起こすときに、dark-factory の scan と take、人や別の worker の hold、ほかの人の push、重なった agent の実行、落ちた実行との順番で、同じ PR に2人が入ったり、ほかの人の push の上に worker が push したりしないか、head が動いて止まった仕事がやり直されるかを、また、積み重なった PR が下から順に進み、待っている PR がいつか始まるかを、TLA+ のモデルと TLC で確かめる。orca/automations/crazy-diamond/ の precheck.py、jobs.py、state.py、outlook.py、pr_events.py、pr_heads.py、pr_holds.py、worker_queue.py、state_files.py の lock、SKILL.md の worker の手順、orca/lib/ の pr_stack.py と worker_runs.py を変えたときに使う。
 ---
 
 # crazy-diamond dispatch
 
 Two models, checked by TLC in every order of steps within the bounds of each config in `configs/`:
 
-- `CrazyDiamond.tla` has one PR while crazy-diamond decides whether to start a worker on it. People push, the base moves, a hold-taker holds and works, two agent sessions act at once, a worker that finds the head moved stops and its work is done again, and the precheck, a session, a worker, or the hold-taker dies.
+- `CrazyDiamond.tla` has one PR while crazy-diamond decides whether to start a worker on it. People push, the base moves, a hold-taker holds and works, two agent sessions act at once, a worker that finds the head moved stops and its work is done again, and the precheck, a session, a worker, or the hold-taker dies. What starts is decided by the Automation's precheck, or by dark-factory with `jobs.py` (configs with `Factory = TRUE`).
 - `CrazyDiamondStack.tla` (configs `Stack*`) has several PRs, some stacked on others, and decides which one starts. A fix goes up from a lower PR into the ones above, workers die, hang, or stop because someone pushed, and a person holds a PR.
 
 ## When to use
 
-Run it when a change touches a function in the coverage record below, the order in which `precheck.run` writes `heads.json`, `pending.json`, and `seen.json`, the commands of `state.py` that take `state.lock`, `orca/lib/locked_files.py`, `orca/lib/pr_stack.py`, `orca/lib/worker_runs.py`, or step 3 and the worker rules in step 4 of `orca/automations/crazy-diamond/skills/crazy-diamond/SKILL.md`.
+Run it when a change touches a function in the coverage record below, the order in which `precheck.run` writes `heads.json`, `pending.json`, and `seen.json`, what `jobs.py` saves in a `scan` or a `take`, the commands of `state.py` that take `state.lock`, `orca/lib/locked_files.py`, `orca/lib/pr_stack.py`, `orca/lib/worker_runs.py`, or step 3 and the worker rules in step 4 of `orca/automations/crazy-diamond/skills/crazy-diamond/SKILL.md`.
 
 ## Run
 
 ```bash
-.agents/skills/crazy-diamond-dispatch/check.sh             # every config, about 40 minutes with TLC_WORKERS=5
+.agents/skills/crazy-diamond-dispatch/check.sh             # every config, far over an hour
 .agents/skills/crazy-diamond-dispatch/check.sh Base NoLock # some configs
 TLC_WORKERS=1 .agents/skills/crazy-diamond-dispatch/check.sh NoRefuse   # shortest paths, slower
 ```
 
-`./dev/remote-run.sh tla crazy-diamond-dispatch` runs every config on GitHub in about 18 minutes, which is what `LiveCrash` alone takes. `Crash` has the most states, 53,807,732.
+`./dev/remote-run.sh tla crazy-diamond-dispatch` runs every config on GitHub in a little over an hour, which is what `LiveFactory` alone takes. `LiveCrash` takes 20 minutes, `Crash` 13, and each other config at most 5. `Crash` has the most states, 53,807,732.
 
 `check.sh` downloads `tla2tools.jar` 1.7.4 once into `.cache/tla/` (gitignored), checks its SHA-256, and runs TLC. When a rule breaks, `check.sh` prints the path as TLC action names, drops the rule, and reruns until every rule left holds. It then compares every verdict with `expected.tsv`, and exits 0 only when every verdict is the expected one. It needs `java` (JDK 11 or later) and, on the first run, network access. With more than one TLC worker a path is short but not always the shortest; `TLC_WORKERS=1` gives the shortest.
 
@@ -39,13 +39,15 @@ Read every result with the `/statechart` skill, and pass it `view.mjs` as the vi
 | `RetriesEnd` | Work is done again at most `MAX_MOVED_STOPS` times in a row before the owner is asked | Someone who keeps pushing wakes a worker each time, without end |
 | `OneNoticePerExpiry` | The owner is told once that a hold ran out, and again only when a run died, or was taken for dead, before its `ack-event` | The same expired hold reaches the owner again and again |
 | `EventsKept` | An agent that routes still has the `processing.json` it claimed, unless it did not touch the file for 60 minutes | Its `route` finds nothing, and a second agent wakes for the same events, or nobody handles them |
+| `StartsAreChosen` | Where dark-factory decides, it names a PR each time before a worker starts on it | A PR starts again on its own, past the order and the room that dark-factory keeps |
+| `GivenOnce` | Where dark-factory decides, an agent gets a conflict once, unless it went away in between, or the `take` died before `seen.json` | A second worker starts on work that the first one has settled |
 | `HandoffHasAddress` | An event goes to a running worker only once that worker has a dispatch | Nobody can tell the worker, `ack-event` ends the event all the same, and the work is lost |
 | `HoldLeavesAndIsTold` | A hold whose taker died leaves `holds.json`, and the owner is told | The PR stays blocked forever, or it unblocks with no word |
 | `ConflictNotLeft` | A conflict that stays gets a worker that is let in by `state.py started` | A conflict waits forever |
 | `MovedIsDoneAgain` | A conflict whose worker stopped because the head moved gets another worker, unless the conflict is gone | `seen.json` has the conflict, so nothing would ever raise it again |
 | `SlotComesBack` | A record does not say `running` forever once its worker, or the session that started it, is gone | A dead worker takes a slot and its PR until the owner notices |
 
-`HoldLeavesAndIsTold`, `ConflictNotLeft`, `MovedIsDoneAgain`, and `SlotComesBack` assume weak fairness for the precheck, each agent session, each worker, and the clock: a step that can happen eventually does. People, the base, the hold-taker, and crashes get no fairness. A bounded clock would let a long agent run use up the last minutes, so every config that checks one of these four rules sets `SlowRuns = FALSE`: a minute passes only between agent runs. `LongRun` and `NoKeepWorking` set it too. The other configs let minutes pass anywhere.
+`HoldLeavesAndIsTold`, `ConflictNotLeft`, `MovedIsDoneAgain`, and `SlotComesBack` assume weak fairness for the precheck, each agent session, each worker, and the clock: a step that can happen eventually does. People, the base, the hold-taker, and crashes get no fairness. A bounded clock would let a long agent run use up the last minutes, so every config that checks one of these four rules sets `SlowRuns = FALSE`: a minute passes only between agent runs. `LongRun`, `NoKeepWorking`, and every config with `Factory = TRUE` set it too. The other configs let minutes pass anywhere.
 
 ## Properties of a stack
 
@@ -65,6 +67,8 @@ Read every result with the `/statechart` skill, and pass it `view.mjs` as the vi
 
 Every config has one PR, one kind of change (a conflict), at most 2 pushes or base moves by people (`MaxMoves`), 2 workers in a row that stop at a moved head before the owner is asked (`MaxMoved`), holds of 2 minutes (`D`), and 6 minutes (0 to 5). `Base` has 5 minutes, and `Crash`, `Renew`, `Overlap`, and the `MaxLong` configs have 5 minutes and 1 move, because a worker may start at any minute, which makes their state spaces the largest. People stop moving the branch 3 minutes before the end, so a run can settle. The `MaxLong` configs are `LongRun`, `LiveLongRun`, `NoKeepWorking`, `NoClaimWaits`, and `NoFinishOwn`: only in them does a precheck run beside an agent that lives (`MaxLong = 1`). All of them but `LiveLongRun`, which has only liveness rules, check `EventsKept`.
 
+The `Factory` configs are `Factory`, `FactorySlowScan`, `LiveFactory`, `NoChosenOnce`, and `NoTakeRefusal`. They have the bounds of `LongRun`, and `scan` and `take` in place of the precheck. In `FactorySlowScan` and `LiveFactory`, the others act once between the reads of a scan and its lock (`MaxSlow = 1`), because dark-factory's server runs `scan` while `job next` runs `take` in another process.
+
 | Config | What it adds | Checks |
 |---|---|---|
 | `Base` | One agent session, one hold, no crash | every invariant but `EventsKept` |
@@ -75,6 +79,9 @@ Every config has one PR, one kind of change (a conflict), at most 2 pushes or ba
 | `LiveCrash` | `Crash` with `SlowRuns = FALSE` | every liveness rule |
 | `LongRun` | Two agent sessions, and one precheck that runs beside an agent that lives (`MaxLong`): one that did not touch `processing.json` for 60 minutes, or one that claims a `pending.json` over 15 minutes old while the precheck reads GitHub. `SlowRuns = FALSE`, 1 move, 5 minutes | every invariant |
 | `LiveLongRun` | `LongRun` without holds | every liveness rule but `HoldLeavesAndIsTold` |
+| `Factory` | `LongRun` with `jobs.py` in place of the precheck, and no scan that others overlap | every invariant |
+| `FactorySlowScan` | `Factory` with one scan that others overlap | every invariant |
+| `LiveFactory` | `FactorySlowScan` | every liveness rule |
 
 The other configs each take one guard out of the code, and the rule the guard keeps breaks. They prove that each rule can fail.
 
@@ -99,6 +106,8 @@ The other configs each take one guard out of the code, and the rule the guard ke
 | `NoKeepWorking` | The precheck's second look, before it writes, whether an agent began (`agent_works`), in `LongRun` | `EventsKept` |
 | `NoClaimWaits` | `claim`'s refusal while there is a `processing.json`, in `LongRun` | `EventsKept`, `ConflictNotLeft` |
 | `NoFinishOwn` | `finish`'s check of `generated_at`, in `LongRun` | `EventsKept`, `ConflictNotLeft` |
+| `NoChosenOnce` | `next` takes a PR out of `chosen.json` when it starts a worker on it, in `Factory` | `StartsAreChosen` |
+| `NoTakeRefusal` | `take`'s second look, under the lock, whether an agent began, in `Factory` | `EventsKept` |
 
 ## Configs and bounds of a stack
 
@@ -130,11 +139,16 @@ Each of these takes one guard out.
 
 ## What the model found
 
-No rule breaks with every guard in place. Found by the model before the code was written, and fixed in the design:
+Found by the model before the code was written, and fixed in the design:
 
 - A worker that died after its push and before the fix went up left the upper PRs without the fix: the worker that came after it found nothing to push, and so skipped "Propagating to stacked PRs" (`FixGoesUp`). A worker whose record has `lost` now goes up in any case.
 - When such a next worker stopped because someone pushed, and the CI failure it had was of the old commit, nothing was left to do again, so the record went, and with it the only sign that a fix still had to go up (`FixGoesUp`). A record with `lost` now stays.
 - `heads.json` was written after the lock under which the precheck queues a PR again. `next` of another session could take the lock in between and start the worker on the old head (`OneStopPerPush`). `heads.json` now comes first.
+
+Until `scan` looked under the lock whether a `take` had come since it began to read, `FactorySlowScan` broke two rules. The scan saved what it had read before that `take`:
+
+- It put back the old `seen.json` (`GivenOnce`). A `take` recorded a change, its agent routed the event, and then the scan took the change out of `seen.json` again. The next scan called it a new job.
+- It put back the old `heads.json` (`OneStopPerPush`). Someone pushed, the worker stopped, and a `take` read the new head and queued the PR again. Then the scan saved the head from before the push, and the next worker started on it and stopped for the same push.
 
 Until `check_workers` and `unrouted_events` came, `LiveCrash` broke `ConflictNotLeft`: a run that died after `next` left a record that said `running` forever, and one that died after its claim lost its events. `NoReconcile` and `NoKeepUnrouted` show both paths.
 
@@ -146,18 +160,19 @@ Until `route` had `wait`, it sent an event to a running worker that had no dispa
 
 The header of each `.tla` file maps each action to the code. Code that the models cover, in `orca/automations/crazy-diamond/`:
 
-- `scripts/precheck.py`: `run` (the order of `write_heads`, `workers.json`, `pending.json`, and `seen.json`; `startable`), `agent_works`, `busy`
+- `scripts/precheck.py`: `run` and the parts of it that `jobs.py` also uses, `read_all`, `settle`, `save`, `find_work`, and `remove_given_up` (the order of `write_heads`, `workers.json`, `pending.json`, and `seen.json`; `startable`), `agent_works`, `busy`
+- `scripts/jobs.py`: `find_jobs`, `take`, `_take`, `Work.left`, `Work.save`, `Work.save_seen`, and which jobs of a PR `jobs_of` calls ready
 - `scripts/pr_events.py`: `plan` (the deferral of a held PR's conflict), `expired_holds`
 - `scripts/pr_heads.py`: `track_heads`
-- `scripts/worker_queue.py`: `check_workers`, `queue_again`, `still_stands`, `queue_moved`, `without_run`
+- `scripts/worker_queue.py`: `check_workers`, `queue_again`, `add_event`, `still_stands`, `queue_moved`, `without_run`
 - `scripts/outlook.py`: `recording`, `pending_events`, `unrouted_events`, `given_up`, `Outlook.coming_work`, `start_blocker`, and `queue`
 - `scripts/pr_holds.py`: `blocked`, `hold_matches`
 - `scripts/state_writer.py`: `locked`
-- `scripts/state.py`: `claim`, `route` and `destination` (the queue, the running worker, `wait`, and `hold_expired`), `ack_event`, `next_worker`, `started`, `done`, `hold`, `release`, `finish`, and `main` (which commands take the lock)
+- `scripts/state.py`: `claim`, `route` and `destination` (the queue, the running worker, `wait`, and `hold_expired`), `ack_event`, `next_worker` and `ready_prs`, `started`, `done`, `hold`, `release`, `finish`, and `main` (which commands take the lock)
 - `skills/crazy-diamond/SKILL.md`: step 2 (`ack-event` only after the owner or the worker was told, and `wait`), step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.ask_orca`, `check`, and `without_report`. The stack model also has `machine_gate.ask_for_worker`, as one bit that keeps `next` and the precheck from starting a worker. `CrazyDiamond.tla` leaves that wait out: there it is only a later `next`, which each of its steps may already be
 
-The first line of `sync.txt` is the sync commit: the models describe the covered code at it. Every config last ran on `49cef67`, and the only difference from there to `a97a5bc` is that `route` and `ack-event` mark every copy of an event that a claim holds twice. Move the sync commit forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit. The other lines are the files and folders that `.github/scripts/model-drift.sh` compares each week ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)); change them when covered code moves.
+The first line of `sync.txt` is the sync commit: the models describe the covered code at it. Every config last ran with the models as they describe that commit. Move the sync commit forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit. The other lines are the files and folders that `.github/scripts/model-drift.sh` compares each week ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)); change them when covered code moves.
 
 ```bash
 sync=.agents/skills/crazy-diamond-dispatch/sync.txt
@@ -172,6 +187,7 @@ When a verdict changes, replay the path against the real code before you trust i
 
 - `BaseMoves`, `OtherPush`, `HolderPush`, and `WorkerPush` are `self.set_prs(pr_node(..., sha=..., mergeable=...))`.
 - `Tick` is backdating `until` in `holds.json`, as the `HoldExpiry` tests do.
+- `Scan` is `self.run_script("jobs.py", "scan")`, and `Take` the same with `"take", <id>`, as in `test_jobs.py`. `ScanRead` and `ScanWrite` are one scan in which `pr_search.confirm_missing` is patched to run the steps in between.
 - `PLook` and `PRead` are one precheck with an old `pending.json`; `Race.precheck_while` in `test_state_writer.py` runs a step between them, and `os.utime` makes a file old.
 - `PRead` and `PWriteSeen` are one `self.precheck()`. A crash between them is not reachable from a test; write `pending.json` and leave `seen.json` as it was.
 - `Claim`, `Route`, `Ack`, `Next`, `WorkerStarted`, `Done`, and `Finish` are `self.run_script("state.py", "claim" | "route" | "ack-event" | "next" | "started" | "done" | "finish", ...)`.
@@ -188,7 +204,11 @@ If the real code does not do what the path says, the model is wrong until you pr
 
 ## Left out
 
-- `scripts/jobs.py`, with which dark-factory decides what starts. A change that nobody has taken yet waits unrecorded, as that of a held PR does, and a queued PR that `chosen.json` does not name is to the others like one whose `next` comes later. That a take hands over every change once is left to `test_jobs.py`.
+- Of dark-factory: what it does with the answer of a scan. The model lets it hand out every job of the PR that may start, together, at any time after the scan that named it ended, and no job again before an answer to a later question (`core/handed.blood`). That it takes some jobs and leaves others, or a job of another PR, is left to `test_jobs.py`, and so are the order and the room it keeps (`core/plan.blood`). `CrazyDiamondStack.tla` has no dark-factory: a queued PR that `chosen.json` does not name is to the others like one whose `next` comes later, and that it comes at all is up to dark-factory.
+- Of dark-factory: time that passes in the middle of an agent run. No config has both `Factory = TRUE` and `SlowRuns = TRUE`, so no config checks the orders in which minutes pass there, such as one in which a scan gives up a worker that is still starting.
+- A `take` or a scan reads GitHub and `seen.json` in one step. The code reads GitHub first, and `take` holds the lock while it writes, where the model lets others act between its `pending.json` and its `seen.json`.
+- A `take` for a stop or wrong columns alone (`_take_files`), which moves the events that nobody claimed into a `processing.json` that looks abandoned. That it loses none is left to `Stops` in `test_jobs.py`.
+- A precheck in a bot that dark-factory runs, as when an agent's `claim` is refused. It deletes `chosen.json` and decides itself. That the two go on from each other's files is left to `BackToThePrecheck` in `test_jobs.py`.
 - Only conflicts. CI failures and comments take the same deferral path in `plan`. That a CI failure waits for the other checks of its head, for `WAIT_LIMIT` at most, and that a CI failure or a verifier finding of an old commit goes when its worker stopped at a moved head, are left to the tests. So is that a CI failure on a worker's own push waits for the end of that worker, and that an upper PR waits while GitHub works out whether the lower one has a conflict. `CrazyDiamondStack.tla` has several PRs, but takes the start of a worker as one step and has no round limit, no two PRs from one branch, and no change that waits before it is queued. A PR at its round limit is to the others what a held PR is. The tests cover these.
 - A worker that hangs does so before its first push. One that hangs while it works on a PR above lets its hold run out after 30 minutes, and then only git's refusal of its push keeps it off a second worker's branch.
 - How long a wrong word of Orca lasts. `CrazyDiamond.tla` lets Orca say of a worker that works that it ended, once, and takes it for granted that Orca says so for less than the 10 minutes of the grace. When the last answer, from after the grace, is still wrong, the worker is given up although it works, and a second one can start. The grace is time on the clock: when the computer stands still for longer than what is left of it, the first answer after that decides. That worker's check of the head, and git's refusal of a push, are what is left.

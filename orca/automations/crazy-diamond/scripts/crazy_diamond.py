@@ -97,6 +97,7 @@ class Config:
     publish_commit_status: bool = DEFAULT_PUBLISH_COMMIT_STATUS
     commit_status: str = DEFAULT_COMMIT_STATUS  # the name GitHub shows
     authors: tuple = DEFAULT_AUTHORS
+    ci_reruns: dict = dataclasses.field(default_factory=dict)  # repository -> CiReruns; one that is left out reruns nothing
 
     def counts(self, me, comment):
         """Whether a comment (model.Comment) is one for a worker. me is the normalized login of the viewer. Who wrote the PR
@@ -104,6 +105,13 @@ class Config:
         author = norm_login(comment.author)
         return (author != me and (not self.comment_authors or author in self.comment_authors)
                 and self.replies.classes[MACHINE if comment.machine else HUMAN].wants(comment.text))
+
+
+@dataclasses.dataclass(frozen=True)
+class CiReruns:
+    """Which failures of a GitHub Actions run no change of a PR can have caused (ci_reruns.py)."""
+    setup_steps: tuple   # fnmatch globs on the name of a step that only prepares the machine
+    summary_jobs: tuple  # fnmatch globs on the name of a job that only repeats the results of others
 
 
 @dataclasses.dataclass(frozen=True)
@@ -183,7 +191,7 @@ class Replies:
         return kinds
 
 
-_KNOWN = {"repositories", "exclude", "comment_authors", "actions", "max_parallel_workers", "state_dir",
+_KNOWN = {"repositories", "ci_reruns", "exclude", "comment_authors", "actions", "max_parallel_workers", "state_dir",
           "replies", "worker_models", "round_limits", "verifier_artifacts_dir", "only_suggestions", "report_to", "notion",
           "publish_commit_status", "commit_status", "authors"}
 REPO_RE = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
@@ -272,6 +280,7 @@ def parse_config(data, home):
     publish_commit_status = boolean("publish_commit_status", DEFAULT_PUBLISH_COMMIT_STATUS)
     commit_status = parse_name(data.get("commit_status", DEFAULT_COMMIT_STATUS), problems)
     authors = parse_authors(data.get("authors"), problems)
+    ci_reruns = parse_ci_reruns(data.get("ci_reruns"), repos, problems)
 
     if problems:
         raise ConfigError("; ".join(problems))
@@ -294,7 +303,33 @@ def parse_config(data, home):
         publish_commit_status=publish_commit_status,
         commit_status=commit_status,
         authors=authors,
+        ci_reruns=ci_reruns,
     )
+
+
+def parse_ci_reruns(value, repositories, problems):
+    """{repository: CiReruns} of the ci_reruns section; appends to problems what is wrong with it."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        problems.append("ci_reruns: must be a mapping")
+        return {}
+    keys, found = tuple(f.name for f in dataclasses.fields(CiReruns)), {}
+    for repo, section in value.items():
+        name, section = f"ci_reruns.{repo}", {} if section is None else section
+        if repo not in repositories:
+            problems.append(f"{name}: not one of repositories")
+        if not isinstance(section, dict):
+            problems.append(f"{name}: must be a mapping")
+            continue
+        problems.extend(f"{name}.{key}: unknown key" for key in section if key not in keys)
+        lists = {key: section.get(key) or [] for key in keys}
+        for key, names in lists.items():
+            if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+                problems.append(f"{name}.{key}: must be a list of names")
+                lists[key] = []
+        found[repo] = CiReruns(**{key: tuple(names) for key, names in lists.items()})
+    return found
 
 
 def parse_verifier_artifacts_dir(raw, home, problems):

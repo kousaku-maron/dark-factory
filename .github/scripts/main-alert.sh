@@ -29,9 +29,11 @@ set -euo pipefail
 # github-actions[bot] opens at most ISSUES_PER_HOUR issues in an hour and
 # ISSUES_PER_DAY in 24 hours through this script. Every one counts, whatever its
 # title, closed ones included, and no issue that another script opened. At a
-# limit, the script comments on the newest of them instead of opening one, once
-# for each limit and title. The workflows fill both from the repository variables
-# CI_ISSUES_PER_HOUR and CI_ISSUES_PER_DAY, empty when not set.
+# limit, the script comments on the newest of them instead of opening one. For the
+# tests it does so once for each limit and title. For another workflow it does so
+# for each failed run, because a later run may say nothing about its commits. The
+# workflows fill both from the repository variables CI_ISSUES_PER_HOUR and
+# CI_ISSUES_PER_DAY, empty when not set.
 #
 # The shards come from the jobs of RUN_URL's run and of main's earlier runs. A
 # read that fails fails the script.
@@ -150,7 +152,7 @@ if [[ -n "$WORKFLOW" ]]; then
 else
   macos_only=yes
   title="$FAILED_TITLE"
-  hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. $hint"
+  hint="A pull request runs only the tests it needs, and never macOS, so a failure can show here first. $hint If the work ends with no pull request that fixes it, close this issue by hand. While it stays open, the next failure only adds a comment here, and nobody starts to fix it."
   for result in $RESULTS; do
     [[ "$result" != *=success ]] || continue
     add_unpassed "${result%%=*}" "${result#*=}"
@@ -207,7 +209,7 @@ $ALERT_MARKER"
   exit 0
 fi
 
-marker="<!-- main-alert held back: $limit, $title -->"
+marker="<!-- main-alert held back: $limit, $title${WORKFLOW:+, $RUN_URL} -->"
 comments="$(gh api --paginate "repos/$REPO/issues/$newest/comments?per_page=100" \
   --jq '.[] | select(.user.login == "github-actions[bot]") | .body')"
 if [[ "$comments" == *"$marker"* ]]; then
