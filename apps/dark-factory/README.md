@@ -175,9 +175,11 @@ This changes to the newest version on [GitHub Releases](https://github.com/kousa
 | `status [name]` | Shows the version of the server and when it last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
 | `resume <name>` | Lets the box hand out jobs |
 | `pause <name>` | Stops that. Jobs that a bot already has go on |
+| `hold <OWNER/REPO> <PR> --for <time>` | Hands out no job that changes this pull request [while you work on it](#hold-a-pull-request-while-you-work-on-it) |
+| `release <OWNER/REPO> <PR>` | Ends that before the time is over |
 | `job next --bot <ID>` | For the bot, not for you: hands it the jobs of its boxes that may start now, each one once, and prints which skills it has to run. It also tells the bot once when a station [took too long](#how-often-and-how-long). It also asks you about [what is stuck](#what-no-station-goes-on-with) and about [CI that stays red](#ci-that-stays-red-on-the-default-branch), and does what you answer. With `--peek` it only looks and changes nothing |
 | `job report <job> <state> --run <run>` | For the bot, not for you: records how a job goes. The state is `started`, `working`, `asking`, `done`, or `failed`. `<run>` stands for the one time that the job was handed out, so a late report about an earlier time is refused. `asking` also needs `--item` and `--inputs`, `done` needs `--inputs`, and `failed` needs `--why`. `job next` gives no bot a run yet, so for now every report is refused |
-| `job show <job>` | For you: prints as JSON what is recorded about a job in all boxes: how it went, and what the bot asked you about it. It changes nothing |
+| `job show <job>` | For you: prints as JSON what is recorded about a job in all boxes: how it went, and what the bot asked you about it. It changes nothing. `job next` does not write this record yet, so for now no job is found. To see the jobs that are going on, use `status` |
 | `serve` | Runs the server in this terminal. Ctrl+C stops it. It does not start when another one runs already |
 | `serve --supervise` | The same for systemd, launchd, and the like: starts the server again when it dies, and changes to the new version after an update |
 | `update [version]` | Changes to the newest version, or to the one you name |
@@ -186,7 +188,7 @@ This changes to the newest version on [GitHub Releases](https://github.com/kousa
 | `doctor [--json]` | Checks that [all is connected right](#check-that-all-is-connected), and shows each problem with its fix. It changes nothing and asks nothing. With `--json` it prints the same for a program |
 | `check` | Says which settings of a box or of the sources cannot be read. `update` asks the new version this before it replaces the old one |
 
-The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `job report` exits with 3 when it refuses a report because the run is not the current one: the bot then stops, and writes, pushes, and answers nothing more. An exit code of 1 or 2 is no reason for the bot to stop its job. `doctor` exits with 1 when it found a problem. `serve` exits with 3 when another server runs already.
+The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `job report` exits with 3 when it refuses a report because the run is not the current one: the bot then stops, and writes, pushes, and answers nothing more. An exit code of 1 or 2 is no reason for the bot to stop its job. `doctor` exits with 1 when it found a problem. `serve` exits with 3 when another server runs already. `hold` exits with 3 when a job that changes the pull request is [already out](#hold-a-pull-request-while-you-work-on-it).
 
 ### Check that all is connected
 
@@ -265,7 +267,8 @@ A mistake in this file stops no box either: each goes on with the last right sou
 The server reads GitHub through the sources of the kind `github`, to see whether it can read the repository and for [`outside/github.json`](#what-is-on-the-pc) of each box:
 
 - Boxes with the same source and the same repository share one read.
-- All reads together take at most 2,500 points an hour, half of what GitHub gives a login. When your `every` would take more, the server waits longer.
+- After a read that failed, the server reads again after about a minute, or after `every` when that is shorter, until one works.
+- All reads together take at most 2,500 points an hour, half of what GitHub gives a login. When your `every` or the reads after a failure would take more, the server waits longer.
 - When a read takes longer than `timeout`, what was read before stays, and `status` tells you to write a longer one. A large repository can need more than `3m`.
 - The server asks `gh` for the token of the account at each read, and writes it nowhere.
 
@@ -358,6 +361,27 @@ There is one line for the room on the PC, for all boxes and for the workers that
 
 `~/.dark-factory/factories/<name>/log.jsonl` has a line for each job that went out, with the reason, and for each that a station refused or that went back in the line.
 
+## Hold a pull request while you work on it
+
+Before you or a worker of yours pushes to a pull request, take a hold, so that no bot gets a job that changes it in the meantime:
+
+```bash
+dark-factory hold OWNER/my-app 41 --for 2h
+```
+
+The time is a whole number and `s`, `m`, or `h`, from `1s` to `24h`. When you are done, end the hold:
+
+```bash
+dark-factory release OWNER/my-app 41
+```
+
+- **Only jobs that change this pull request wait.** Jobs that only read it, such as a verification, and the jobs of other pull requests go on, also of those stacked on it. The hold counts in every box of the repository.
+- **A job that is already out goes on.** `hold` then names it and exits with 3. The hold counts all the same. Wait until that job ends, and run `hold` again before you start.
+- A hold ends by itself when its time is over. To get more time, run `hold` again. The new time counts from then.
+- `status` shows each pull request on hold and until when. You are not asked about it as [one that no station goes on with](#what-no-station-goes-on-with). That hour starts anew after the hold.
+
+A hold stops only what `dark-factory` hands out. While the box is paused and the [crazy-diamond](../../orca/automations/crazy-diamond/README.md) Automation runs by itself, take the hold of crazy-diamond instead.
+
 ## What no station goes on with
 
 A pull request or an issue can stay open without any station working on it, as when its CI was cancelled. **When that lasts for an hour, `dark-factory` asks you once, on an Orca item that says what is stuck, what it knows of the reason, and what you can choose.** It asks through the bot of the first station of the box. No agent reads your answer: `job next` itself does what you chose.
@@ -367,7 +391,7 @@ A pull request or an issue can stay open without any station working on it, as w
 | An open pull request that is no draft and not from a fork, whose CI does not run, and that no station has a job for. Also one whose CI was cancelled, when its jobs only wait for that | Run the CI again, when a run failed or was cancelled. Close it. Leave it |
 | An open issue that a station says it gave up, such as one that [aerosmith](../../orca/automations/aerosmith/README.md) stopped, or that a merged pull request fixed only in part | Have that station try again. Close it. Leave it |
 
-You are not asked about a pull request that waits for its turn, is at work, or waits for your answer to a station, or that you already answered a station about. You are not asked about an issue that no station gave up, such as a feature or an investigation.
+You are not asked about a pull request that waits for its turn, is at work, is [on hold](#hold-a-pull-request-while-you-work-on-it), or waits for your answer to a station, or that you already answered a station about. You are not asked about an issue that no station gave up, such as a feature or an investigation.
 
 **Only an answer with the exact words of a choice counts, and your newest words count.** A button writes these words. Within a few minutes, right before `job next` acts, it reads your answer, GitHub, and the last answers of the stations again. It does nothing and closes the item when the state is another one by then: a new commit, another result of the CI, a reopening, or a station that took it up. When GitHub refuses, it asks again on the same item and says why.
 
@@ -430,6 +454,7 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/factories/<name>/resumed` | `resume`. `pause` deletes it, and without it the box is paused |
 | `~/.dark-factory/factories/<name>/log.jsonl` | `job next` and the server: the jobs that went out, and why |
 | `~/.dark-factory/handed.json` | `job next` and the server: the jobs that went out and do not show at their station yet |
+| `~/.dark-factory/holds.json` | `hold` and `release`: the pull requests on hold, and until when |
 | `/tmp/dark-factory-gate-<user ID>/worker-turn` | The line for workers, which `machine_gate.py` uses too |
 | `~/.dark-factory/server.json`, `gave-up.json`, and the lock files | The server: which one runs, and why `serve --supervise` gave up |
 | `~/.config/systemd/user/dark-factory.service`, or `~/Library/LaunchAgents/dark-factory.plist` on macOS | You, when you want it |
@@ -463,7 +488,7 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
 ./apps/dark-factory/tests/test-doctor.sh         # doctor, with one thing after the other wrong
-./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes two minutes
+./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes three minutes
 ```
 
 `setup.sh` is only for this. It puts the command in the same place as `install.sh` does, with a version such as `0.0.1-dev+1a2b3c4` that names the commit. `dark-factory update` changes back to the newest release.

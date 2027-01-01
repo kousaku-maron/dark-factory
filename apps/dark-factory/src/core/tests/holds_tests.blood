@@ -1,0 +1,96 @@
+namespace dark_factory
+
+const HERE_TOO: Repository = Repository { owner: "owner", name: "My-App" }
+
+priv fn hold_of(repository: str, pr: i64, seconds: i64) -> Hold { Hold { repository: repository.clone(), pr, until_seconds: AT_NOON + seconds } }
+
+priv fn held(box: BoxView, holds: Vec<Hold>) -> BoxView {
+    let named = box.clone()
+    named.repository = .Some(Repository { owner: "OWNER", name: "my-app" })
+    with_holds([named], holds, AT_NOON)[0].clone()
+}
+
+test "a box has the holds of its repository whose time is not over" {
+    let box = held(box_with([]), [hold_of("owner/MY-APP", 41, 1), hold_of(HERE, 42, 0), hold_of("OWNER/other", 43, 60)])
+    assert box.hold_on(41) == .Some(hold_of("owner/MY-APP", 41, 1))
+    assert box.hold_on(42).is_none() && box.hold_on(43).is_none()
+    assert with_holds([box_with([])], [hold_of(HERE, 41, 60)], AT_NOON)[0].hold_on(41).is_none()
+}
+
+test "a hold ends by the name of its repository in any case, and the others stay" {
+    let other: Vec<Hold> = [hold_of(HERE, 42, 60), hold_of("OWNER/other", 41, 60)]
+    assert without_hold([hold_of(HERE, 41, 60), other[0].clone(), other[1].clone()], HERE_TOO, 41) == other
+}
+
+test "what is saved is read again, and a file that is not whole says so" {
+    let holds: Vec<Hold> = [hold_of(HERE, 41, 60)]
+    assert holds_of(std.json.encode(holds))? == holds
+    for broken in ["[{", "{}", "[{\"repository\": \"OWNER/my-app\", \"pr\": 41}]"] { assert (try holds_of(broken)).is_err() }
+}
+
+test "the jobs that go on are those that change it and run or are with a bot, each once" {
+    let fixes = read_of(CRAZY_DIAMOND, [as_state(fix_of_pr(41), .Running), fix_of_pr(42), as_state(fix_of_pr(43), .Blocked)])
+    let box = box_of("my-app", [fixes, read_of(MOODY_BLUES, [as_state(verify_of_pr(41), .Running), as_state(verify_of_pr(42), .Running)])])
+    let boxes: Vec<BoxView> = [box.clone(), box]
+    assert at_work_on(boxes, [], HERE_TOO, 41, AT_NOON) == ["crazy-diamond fix"]
+    for pr in [42i64, 43] { assert at_work_on(boxes, [], HERE_TOO, pr, AT_NOON).is_empty() }
+    assert at_work_on(boxes, [handed_job(fix_of_pr(42), CRAZY_DIAMOND, 30, .Taken)], HERE_TOO, 42, AT_NOON) == ["crazy-diamond fix"]
+    assert at_work_on(boxes, [], Repository { owner: "OWNER", name: "other" }, 41, AT_NOON).is_empty()
+}
+
+test "a held job waits, and what reads the pull request or is on top of it goes on" {
+    let second = fix_of_pr(41)
+    second.id = "second"
+    second.subject.repository = .None
+    let box = box_of("my-app", [read_of(CRAZY_DIAMOND, [fix_of_pr(41), second, on_top_of(fix_of_pr(42), [41])]), read_of(MOODY_BLUES, [verify_of_pr(41)])])
+    let why = "PR #41 is on hold for 95 min more"
+    assert planned([held(box, [hold_of(HERE, 41, 95 * 60)])], [], 64.0) == ["fix-41: $why", "fix-42", "second: $why", "verify-41"]
+    let first = "crazy-diamond fix of PR #41 goes first"
+    assert planned([held(box, [hold_of(HERE, 41, 0)])], [], 64.0) == ["fix-41", "fix-42: $first", "second", "verify-41: $first"]
+}
+
+test "what waits blocked on a held pull request holds nobody up, and what is at work does as before" {
+    let first = "crazy-diamond fix of PR #41 goes first"
+    let above = on_top_of(fix_of_pr(42), [41])
+    for (state, waits) in [(JobState.Blocked, ""), (.Running, ": $first")] {
+        let box = box_of("my-app", [read_of(CRAZY_DIAMOND, [as_state(fix_of_pr(41), state), above.clone()]), read_of(MOODY_BLUES, [verify_of_pr(41)])])
+        assert planned([held(box, [hold_of(HERE, 41, 60)])], [], 64.0) == ["fix-42$waits", "verify-41$waits"]
+    }
+    let box = held(box_of("my-app", [read_of(CRAZY_DIAMOND, [fix_of_pr(41)]), read_of(MOODY_BLUES, [verify_of_pr(41)])]), [hold_of(HERE, 41, 60)])
+    assert planned([box], [handed_job(fix_of_pr(41), CRAZY_DIAMOND, 130, .Taken)], 64.0) == ["fix-41: handed to bot:abc 2 min ago, not started yet", "verify-41: $first"]
+}
+
+test "a job on hold keeps no place in the line for room" {
+    let old = read_of(CRAZY_DIAMOND, [fix_of_pr(41)])
+    old.read_at_seconds = AT_NOON - 400
+    let box = box_of("my-app", [old])
+    for (seconds, keeps) in [(0i64, true), (60, false)] {
+        let turn = Turn.empty()
+        turn.waiting.insert("dark-factory", Waiting { since: AT_NOON.to_f64() - 1200.0, asked: AT_NOON.to_f64() - 400.0 })
+        let boxes: Vec<BoxView> = [held(box, [hold_of(HERE, 41, seconds)])]
+        let line = Line.of(turn, roomy(1.0), boxes, [], AT_NOON.to_f64())
+        let _ = plan(boxes, [], .None, AT_NOON, mut line)
+        assert line.left(.Server).is_none() == keeps
+    }
+}
+
+test "a pull request on hold is not stuck, and its hour starts anew after the hold" {
+    let free = box_with([])
+    let on_hold = held(free, [hold_of(HERE, 7, 60)])
+    assert a_pull().stuck(cancelled(), free, []).is_some() && a_pull().stuck(cancelled(), on_hold, []).is_none()
+    assert a_pull().stuck(cancelled(), held(free, [hold_of(HERE, 8, 60)]), []).is_some()
+    assert steps(free, quiet_for(3600), []) == ["ask 7"] && steps(on_hold, quiet_for(3600), []).is_empty()
+    let stuck = a_stuck()
+    assert quiet(quiet_for(3600).after([], AT_NOON + 300).after([stuck], AT_NOON + 600)) == [0]
+}
+
+test "the status names each held pull request, also one without a job" {
+    let box = held(box_of("my-app", [read_of(MOODY_BLUES, [verify_of_pr(41)])]), [hold_of(HERE, 41, 95 * 60), hold_of(HERE, 9, 60)])
+    assert list_text(box, []) == """
+  on hold: PR #41 until 2026-01-01 01:35:00, for 95 min. No job that changes it is handed out.
+  on hold: PR #9 until 2026-01-01 00:01:00, for 60 s. No job that changes it is handed out.
+  jobs, read 12 s ago:
+    1   moody-blues    verify  PR #41  next     10 min
+
+"""
+}

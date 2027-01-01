@@ -113,7 +113,7 @@ priv fn save(home: Home, version: str, factories: Vec<Factory>) needs { std.sys.
     defer lock.release()
     let now = seconds_of(std.sys.Clock.wall())
     let state = State { version: version.clone(), ran_at_seconds: now, factories: factories.clone() }
-    let boxes = home.boxes(home.config_files()?, .Some(state.clone()))
+    let boxes = home.boxes(home.config_files()?, .Some(state.clone()))?
     let settled = settle(home.read_handed()?, boxes, now)
     home.write_handed(settled.stays)?
     for back in settled.given_back { home.log(.GivenBack, back.handed, back.why, now) }

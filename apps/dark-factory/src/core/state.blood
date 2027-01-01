@@ -83,13 +83,6 @@ priv fn before_of(file: ConfigFile, last: Option<State>, known: [Traits]) -> (Op
     (.None, .None)
 }
 
-/// Whether the server last read GitHub for the repository and through the connection that the box has now.
-pub fn is_read_as_now(file: ConfigFile, last: Option<State>, known: [Traits]) -> bool {
-    let (.Some(before), _) = before_of(file, last, known) else { return false }
-    let .Some(now) = Reading.of(file, last, known).in_force else { return false }
-    before.config.repository == now.config.repository && before.config.source.connection == now.config.source.connection
-}
-
 pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Reading {
     let (before, access) = before_of(file, last, known)
     // While the sources are wrong, the box goes on with the last right ones, and its own file can still change.
@@ -106,7 +99,8 @@ pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Rea
     }
     match now {
         .Ok(right) => {
-            let asked = before is .Some(b) && b.config.repository == right.config.repository
+            // What GitHub said holds for one repository, as one account sees it.
+            let asked = before is .Some(b) && b.config.repository == right.config.repository && b.config.source.connection == right.config.source.connection
             Reading { in_force: .Some(right), access: if asked { access } else { .None }, mistake: .None }
         }
         .Err(mistake) => Reading { in_force: before, access, mistake: .Some(mistake) },

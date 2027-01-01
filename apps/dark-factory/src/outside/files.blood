@@ -135,10 +135,11 @@ pub fn Home.set_paused(h: Home, name: str, paused: bool) needs { std.sys.Fs } fa
     if paused { std.sys.Fs.remove(h.resumed_path(name))? } else { std.sys.Fs.write_durable(h.resumed_path(name), [], .Ordered)? }
 }
 
-pub fn Home.boxes(h: Home, files: Vec<ConfigFile>, last: Option<State>) -> Vec<BoxView> needs { std.sys.Fs, std.sys.Clock } {
+pub fn Home.boxes(h: Home, files: Vec<ConfigFile>, last: Option<State>) -> Vec<BoxView> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, CouldNot } {
     let boxes: Vec<BoxView> = []
     for file in files { boxes.push(BoxView.of(file.name, h.is_paused(file.name), h.config_in_force(file, last), h.read_jobs(file.name))) }
-    with_records(boxes, h.records_of(boxes), seconds_of(std.sys.Clock.wall()))
+    let recorded = with_records(boxes, h.records_of(boxes), seconds_of(std.sys.Clock.wall()))
+    with_holds(recorded, h.read_holds()?, seconds_of(std.sys.Clock.wall()))
 }
 
 /// The boxes as Home.boxes gives them, but as if no station had answered yet.

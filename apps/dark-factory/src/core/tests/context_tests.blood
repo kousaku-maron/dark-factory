@@ -132,3 +132,22 @@ test "a mistake in one of the two files keeps the last right settings, and the o
     let first = Reading.of(changed, .None, SAMPLES)
     assert first.in_force.is_none() && first.mistake.is_none()
 }
+
+test "what GitHub said counts until the repository or the connection changes, and not only the pace" {
+    let file = ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(BOX), sources: sources_file(SOURCES) }
+    let last: Option<State> = .Some(State { version: "12", ran_at_seconds: 0, factories: [Factory { name: "my-app", last_right: .Some(SettingsTexts { sources: SOURCES, config: BOX }), access: .Some(.Readable) }] })
+    let two = "$SOURCES  work:\n    kind: github\n    connection: other-login\n"
+    for (what, config, sources, access) in [
+        ("every", BOX, SOURCES.replace("every: 1m", "every: 5m"), Option<Access>.Some(.Readable)),
+        ("timeout", BOX, SOURCES.replace("timeout: 1m", "timeout: 2m"), .Some(.Readable)),
+        ("connection", BOX, SOURCES.replace("connection: my-login ", "connection: other-login "), .None),
+        ("no connection", BOX, SOURCES.replace("    connection: my-login        # The account of gh\n", ""), .None),
+        ("a source with another connection", BOX.replace("source: github  ", "source: work  "), two.clone(), .None),
+        ("a source with the same connection", BOX.replace("source: github  ", "source: work  "), two.replace("other-login", "my-login"), .Some(.Readable)),
+        ("repository", BOX.replace("OWNER/my-app", "OWNER/other"), SOURCES, .None),
+    ] {
+        let reading = Reading.of(ConfigFile { text: .Ok(config.clone()), sources: sources_file(sources), ..file.clone() }, last, SAMPLES)
+        std.test.assert_msg(config != BOX || sources != SOURCES, "$what changes nothing")
+        std.test.assert_msg(reading.mistake.is_none() && reading.in_force.is_some() && reading.access == access, "$what: the wrong access")
+    }
+}
