@@ -58,9 +58,23 @@ It never replaces a file you wrote. It stops before it changes anything when an 
 
 A run of an Automation writes what it has to tell you only on an Orca item. Nothing arrives in the chat. When it needs a decision, the item becomes Needs you, and you answer on the item.
 
-`aerosmith`, `moody-blues`, `crazy-diamond`, and `harvest` also tell you once, on an item, when the precheck stops on a wrong setting or a failed connection. The precheck exits with `0` to wake the agent, `1` when there is nothing to do, and `10` or above when something is wrong.
+`aerosmith`, `moody-blues`, `crazy-diamond`, and `harvest` also tell you, on an item, when the precheck stops on a wrong setting or a failed connection, and again [once a day](#what-still-waits-for-you-comes-back-each-day) until it is fixed. The precheck exits with `0` to wake the agent, `1` when there is nothing to do, and `10` or above when something is wrong.
 
 When the Python of a precheck crashes, because a script does not load, an exception was not caught, or something killed it, every Automation tells you once too. The item links `state/<name>/crashes/`, with one file per crash. A crash counts as the same one while the error has the same type and comes from the same lines, and you hear of it again after a week without it, or when it comes back after you answered that the cause is fixed. A precheck that runs out of its time limit does not reach you this way: `orca automations runs --id <id>` lists it as skipped.
+
+### What still waits for you comes back each day
+
+While something waits for you, the Automation writes to the same item again, 24 hours after it last told you, and sets it to Needs you. It adds no new item, and the questions on the item stay open with their choices.
+
+| What waits | Automations | Until |
+|---|---|---|
+| The precheck stopped on a wrong setting or a failed connection | all five | it is fixed |
+| Wrong columns in Notion | moody-blues, crazy-diamond | they are fixed |
+| Missing skills | moody-blues | they are installed |
+| A question about a PR that reached a round limit, or whose workers were lost | crazy-diamond | you answer, the counts are reset or another worker starts on it, or the PR is closed |
+| A question about tasks that stopped at a limit, or whose workers were lost | aerosmith | you answer, or the task is open again |
+
+Anything that you write on the item counts as the answer, unless it answers only another question there. The reminder is not exact to the minute: it comes with the next run after the 24 hours.
 
 ## How the Automations work
 
@@ -143,7 +157,7 @@ To set up `notion`:
 - **Writing a page holds nothing up.** The precheck starts a process of its own for it and does not wait. That process ends after 120 seconds, and the next run writes what is left. Until the page is there, the commit status opens the pull request.
 - **A pull request that is merged or closed before its page is there** gets the link too. A later precheck changes the link of its commit status, once, and leaves the state and the text as they are. When GitHub refuses that with 403, 404, or 422, the link stays the pull request.
 - **When Notion fails**, the commit status is written all the same, and the report does not go to GitHub instead. The precheck names the report and the error on stderr, and a run at least 10 minutes later tries again, also when the report already has a page. Notion may still carry out what the failed run asked for: a new page, or an older text on the page there is. What comes even later stays as a second page, or as the older text until the report changes again.
-- **When the columns differ from the list above**, moody-blues or crazy-diamond tells you once, as a Needs you item in Orca that says what to change. A column can be missing or have another type, and a select can lack an option that this bot writes. Until the columns are right, it writes no page, and everything else goes on. It looks at them again every 10 minutes and then writes all the pages that wait. It never changes the columns itself. Further columns and options are fine. Each bot tells you on its own, also when both use the same database.
+- **When the columns differ from the list above**, moody-blues or crazy-diamond tells you, as a Needs you item in Orca that says what to change, and again [once a day](#what-still-waits-for-you-comes-back-each-day). A column can be missing or have another type, and a select can lack an option that this bot writes. Until the columns are right, it writes no page, and everything else goes on. It looks at them again every 10 minutes and then writes all the pages that wait. It never changes the columns itself. Further columns and options are fine. Each bot tells you on its own, also when both use the same database.
 - **What this does not prevent:** in a public repository, the diff of a fix still lets a reader infer what was wrong. And that the AI keeps a finding out of its commit messages, pull request descriptions, and replies is only an instruction, not a lock.
 
 ## Worker models
