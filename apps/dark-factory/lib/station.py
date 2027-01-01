@@ -77,7 +77,7 @@ class Context(Box):
 
 @dataclasses.dataclass(frozen=True)
 class Call(Box):
-    memory: str  # the folder of the station's own files
+    memory: str  # the folder of the station's own files, the same for every box in which the bot has the station
 
 
 @dataclasses.dataclass(frozen=True)

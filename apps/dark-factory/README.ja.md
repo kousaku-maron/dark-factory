@@ -142,11 +142,14 @@ systemd では、次のようにします。
 
 `status` は今どうなっているかを、`doctor` は正しくつながっているかを出します。箱を用意した後や、何かを動かした後に実行してください。止まっている箱も調べます。
 
+`doctor` は、実行した端末から調べます。サーバーが動いていれば、サーバーが最後に読んだ結果も見ます。サーバーの `PATH` や `gh` のログインは、端末と違うことがあります。そのため、端末では `gh` が動いても、サーバーでは動かないことがあります。そのときは、サーバーが読めなかったことと、サーバーの環境の直し方を出します。サーバーは約1分ごとに読み直すので、直した直後は、前の問題がまだ出ることがあります。端末とサーバーに同じ問題があれば、1つだけ出します。
+
 | 調べる物 | 問題の名前 |
 |---|---|
 | コマンドと、`gh` のログイン | `gh_missing`、`git_missing`、`python_missing`、`orca_missing`、`gh_not_logged_in`、`github_timed_out`、`github_failed` |
 | サーバー | `server_never_ran`、`server_gave_up`、`server_not_running`、`server_old_version` |
 | [外部の接続](#外部の接続)と箱ごとの設定と、`gh` がそのリポジトリを読めるか | `config_wrong`、`repository_not_found` |
+| 動いているサーバーが最後に読めなかった物。GitHub と、持ち場ごとの仕事 | `gh_missing`、`python_missing`、`gh_not_logged_in`、`github_timed_out`、`github_failed`、`repository_not_found`、`jobs_not_read` |
 | 箱の Bot と、そのホームにある持ち場ごとのスクリプトとスキル | `bot_missing`、`script_missing`、`script_link_broken`、`skill_missing`、`skill_link_broken` |
 | Bot ごとの[仕事を取りに行く Automation](#箱を切り替える) と、動いている箱では持ち場の前の Automation | `automation_missing`、`automation_off`、`old_automation_on`、`orca_failed` |
 

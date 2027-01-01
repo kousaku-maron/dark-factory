@@ -500,7 +500,6 @@ while IFS= read -r name; do
   done <<<"$required"
 done < <(sed -n 's/^    name: //p' "$WF")
 check "no job has the name of a check that the main ruleset requires" "" "$taken"
-check "main-tests.yml does not follow it" 0 "$(sed -n '/^    workflows:/p' "$ROOT/.github/workflows/main-tests.yml" | grep -c remote-run || true)"
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "test-remote-run: $FAILURES failure(s)." >&2

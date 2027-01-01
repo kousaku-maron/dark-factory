@@ -526,11 +526,10 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
-# The required check-repo (ubuntu-latest) job waits for every test job a pull
-# request runs, so one failed shard fails it. Only macOS, which runs on main,
-# stays out.
+# The required check-repo (ubuntu-latest) job waits for every test job of
+# check.yml, so one failed shard fails it.
 CHECK="$ROOT/.github/workflows/check.yml"
-test_jobs=$(sed -n 's/^  \(test-[a-z0-9-]*\):$/\1/p' "$CHECK" | grep -vx test-macos)
+test_jobs=$(sed -n 's/^  \(test-[a-z0-9-]*\):$/\1/p' "$CHECK")
 needs=$(awk '/^  check-repo-ubuntu:$/ { on = 1; next } on && /^  [a-z]/ { exit } on && /^    needs:/ { print }' "$CHECK")
 unawaited=""
 for job in $test_jobs; do
@@ -540,7 +539,7 @@ if grep -qxF '    name: check-repo (ubuntu-latest)' "$CHECK" && [ -n "$test_jobs
   && grep -qxF 'check-repo (ubuntu-latest)' <<< "$contexts"; then
   echo "ok   - main.json requires check-repo (ubuntu-latest), which waits for$(printf ' %s' $test_jobs)"
 else
-  echo "FAIL - main.json requires check-repo (ubuntu-latest), which waits for every test job but macOS (missing:$unawaited)"
+  echo "FAIL - main.json requires check-repo (ubuntu-latest), which waits for every test job (missing:$unawaited)"
   FAILURES=$((FAILURES + 1))
 fi
 

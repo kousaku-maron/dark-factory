@@ -18,7 +18,7 @@ set -euo pipefail
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 # bash:3.2 as of 2026-12, pinned so the image cannot change under the check.
 DOCKERFILE="FROM bash:3.2@sha256:c96e207d53f6a1cd1758e53319fb534940b0715547f0db50b498e36db743015a
-RUN apk add --quiet --no-progress git perl python3 coreutils curl procps nodejs"
+RUN apk add --quiet --no-progress git perl python3 coreutils curl procps nodejs jq"
 IMAGE="dark-factory-bash32:$(cksum <<<"$DOCKERFILE" | cut -d' ' -f1)"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build --tag "$IMAGE" - <<<"$DOCKERFILE"
 [[ "$1" != --build ]] || exit 0
