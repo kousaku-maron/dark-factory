@@ -103,8 +103,11 @@ def fingerprint(finding):
     return base.expected_fingerprint("s", finding["file"], finding["summary"])
 
 
-def asked(finding, state="open"):
-    return {"repo": REPO, "pr_number": 1, "id": "Q1", "state": state, "undecided": [fingerprint(finding)]}
+def asked(finding, answered_by=None, at="2026-12-20T10:30:00Z"):
+    """A question about the finding. The verification of OLD_HEAD is from before at, and that of HEAD from after it."""
+    answer = answered_by and {"recorded_at": at, "option": None, "text": "why", "actor": answered_by}
+    return {"repo": REPO, "pr_number": 1, "id": "Q1", "recorded_at": "2026-12-20T09:00:00Z", "answer": answer,
+            "state": "answered" if answer else "open", "undecided": [fingerprint(finding)]}
 
 
 VERIFIER = {  # name -> ({head: artifact fields}, triage, questions, what is left); None: no verifier_artifacts_dir
@@ -117,9 +120,24 @@ VERIFIER = {  # name -> ({head: artifact fields}, triage, questions, what is lef
     "blocking, declined by the owner": ({HEAD: {"findings": [FAIL]}}, [triaged(FAIL, "wontfix", "owner")], [], {DONE}),
     "blocking, sent to another PR": ({HEAD: {"findings": [FAIL]}}, [triaged(FAIL, "follow_up", "owner")], [], {DONE}),
     "blocking, asked": ({HEAD: {"findings": [FAIL]}}, [], [asked(FAIL)], {OWNER}),
-    "blocking, answered": ({HEAD: {"findings": [FAIL]}}, [], [asked(FAIL, "answered")], {OWNER}),
+    "blocking, answered": ({HEAD: {"findings": [FAIL]}}, [], [asked(FAIL, "owner")], {OWNER}),
     "asked, and the head is not verified": ({}, [], [asked(FAIL)], {OWNER, TIME}),
     "asked, and the head no longer has it": ({HEAD: {"verdict": "pass", "findings": []}}, [], [asked(FAIL)], {OWNER}),
+    "blocking, its question closed by a worker": (
+        {HEAD: {"findings": [FAIL]}}, [triaged(FAIL, "needs_human", "worker")], [asked(FAIL, "worker")], {NOBODY}),
+    "a suggestion, asked": (
+        {HEAD: {"verdict": "pass", "findings": [IDEA]}}, [triaged(IDEA, "needs_human", "worker")], [asked(IDEA)], {OWNER}),
+    "a suggestion, answered": (
+        {HEAD: {"verdict": "pass", "findings": [IDEA]}}, [triaged(IDEA, "needs_human", "worker")], [asked(IDEA, "owner")],
+        {OWNER}),
+    "a suggestion, found again after a worker closed its question": (
+        {HEAD: {"verdict": "pass", "findings": [IDEA]}}, [triaged(IDEA, "needs_human", "worker")], [asked(IDEA, "worker")],
+        {NOBODY}),
+    "a suggestion, its question closed by a worker after this verification": (
+        {HEAD: {"verdict": "pass", "findings": [IDEA]}}, [triaged(IDEA, "needs_human", "worker")],
+        [asked(IDEA, "worker", at="2026-12-20T12:00:00Z")], {DONE}),
+    "a suggestion, its question closed by a worker, and the head is not verified": (
+        {}, [triaged(IDEA, "needs_human", "worker")], [asked(IDEA, "worker")], {TIME}),
     "blocking of an earlier run": (
         {OLD_HEAD: {"findings": [FAIL]}, HEAD: {"verdict": "pass", "findings": [], "past_findings": [
             {"fingerprint": fingerprint(FAIL), "status": "not_checked"}]}}, [], [], {NOBODY}),
@@ -180,7 +198,8 @@ class World:
             cfg=self.cfg, workers={KEY: worker} if worker else {}, seen={KEY: {"verifier": {"sha": HEAD}}},
             heads={KEY: {"head_sha": HEAD, "head_ref": "feature/1", "base_ref": "main", "due": None}},
             holds={"h1": {"repo": REPO, "target": "1", "until": minutes_ago(-60)}} if held else {},
-            rounds={KEY: {"rounds": {"total": 20}}} if limited else {}, triage=triage, now=NOW,
+            rounds={KEY: {"rounds": {"total": 20}}} if limited else {}, triage=triage, questions=questions,
+            now=NOW,
             events=[{"kind": "conflict", "action": "fix", "pr": {"key": KEY}}] if event else [])
 
     def judge(self, **how):
@@ -225,7 +244,9 @@ class Judge(unittest.TestCase):
             action = actions.get(kind)
             if action == "ignore":
                 continue
-            if kind == "verifier" and verifier in ("a suggestion", "a suggestion, found again after the fix") and action == "notify":
+            if kind == "verifier" and verifier in (
+                    "a suggestion", "a suggestion, found again after the fix",
+                    "a suggestion, found again after a worker closed its question") and action == "notify":
                 continue
             whole |= {OWNER if one == NOBODY and action == "notify" else one for one in left}
         return whole
@@ -270,6 +291,7 @@ class Judge(unittest.TestCase):
 
     def test_the_number_of_suggestions_nobody_decided_on_is_in_the_sentence(self):
         for case in ({"verifier": "a suggestion, past the round limit"},
+                     {"verifier": "a suggestion, its question closed by a worker after this verification"},
                      {"verifier": "a suggestion", "actions": {"verifier": "notify"}}):
             with self.subTest(case):
                 self.assertEqual(World(self.homes, **case).judge(), ("success", "残っているものはありません（対応していない提案 1 件）"))

@@ -120,8 +120,9 @@ def _verifier(cfg, facts, pr, left):
     if findings is None:
         left.time.append(status_text.VERIFICATION)
     standing = {e.fingerprint for e in findings or []}
+    closed = verifier_findings.closed_by_worker(facts.questions, pr.repo, pr.number)
     undecided = [(q, fp) for q in facts.questions if (q["repo"], q["pr_number"]) == (pr.repo, pr.number)
-                 for fp in q["undecided"]
+                 for fp in q["undecided"] if fp not in closed
                  if q["state"] == verifier_questions.OPEN or fp in standing or not cfg.verifier_artifacts_dir]
     left.questions += len({q["id"] for q, _ in undecided})
     asked = {fp for _, fp in undecided}
@@ -131,14 +132,17 @@ def _verifier(cfg, facts, pr, left):
                 if (e.finding.get("severity") == SUGGESTION) == is_suggestion and e.fingerprint not in asked]
 
     blocking, suggestions = verifier_findings.left_to_handle(
-        cfg.verifier_artifacts_dir, pr.repo, pr.number, pr.head_sha, by_severity(False), by_severity(True), facts.triage)
+        cfg.verifier_artifacts_dir, pr.repo, pr.number, pr.head_sha, by_severity(False), by_severity(True), facts.triage,
+        facts.questions)
     if cfg.actions["verifier"] == crazy_diamond.NOTIFY:
         unwanted = suggestions  # nobody is told about suggestions alone
     else:
         newest = {e["fingerprint"]: e["disposition"] for e in facts.triage
                   if (e["repo"], e["pr_number"]) == (pr.repo, pr.number)}
         unwanted = [f for f in suggestions if newest.get(f["fingerprint"]) == verifier_triage.NOT_TRIAGED]
-    left.suggestions = len(unwanted)
+    # What a worker says is gone, until a verification from after that raises it.
+    said_gone = closed.keys() & {f["fingerprint"] for f in by_severity(True)} - {f["fingerprint"] for f in suggestions}
+    left.suggestions = len(unwanted) + len(said_gone)
     count = len(blocking) + len(suggestions) - len(unwanted)
     if count:
         _whose(cfg, "verifier", left).append(status_text.findings(count))
