@@ -2,11 +2,11 @@
 or the cause is gone. Runs the real scripts as test_aerosmith.py does."""
 import unittest
 
-from test_aerosmith import A, REPO, body, fake_items
-from test_jobs import STOP, Factory
+from test_aerosmith import A, D, REPO, body, fake_items
+from test_jobs import STOP, Factory, repair
 from test_told import BUNDLE, Agent
 
-QUESTIONS = "aerosmith.tell/questions"
+QUESTIONS, REPAIR = "aerosmith.tell/questions", repair(f"ticket-{D}")
 
 
 class Questions(Factory, Agent):
@@ -56,6 +56,23 @@ class Questions(Factory, Agent):
         self.assertIn("the owner has answered", self.run_script("state.py", "remind").stdout)
         self.assertEqual(len(self.orca_items.reminders(7)), 2)
         self.assertFalse(self.reminds())
+
+    def test_a_question_does_not_keep_other_work_from_starting(self):
+        """The factory gives a station all that it chose in one `take`."""
+        self.asked()
+        fake_items.a_day_passes(self.state)
+        states = self.states()
+        self.assertEqual((states[QUESTIONS], states[REPAIR]), ("ready", "ready"))
+        self.assert_refused("is no job any more", QUESTIONS, "aerosmith.repair/gone")
+        self.take(QUESTIONS, REPAIR)
+        states = self.states()
+        self.assertEqual((states[QUESTIONS], states[REPAIR]), ("blocked", "running"))
+        self.assertEqual(self.run_script("state.py", "remind").returncode, 0)
+        self.assertEqual(len(self.orca_items.reminders(7)), 1)
+        self.assertNotIn(QUESTIONS, self.states())
+        self.assert_refused("is no job any more", QUESTIONS, REPAIR)
+        self.ok("claim")
+        self.assertEqual(self.start()["bundle"], f"{D}-b1")
 
     def test_the_question_is_over_when_the_task_is_opened_again(self):
         self.asked()

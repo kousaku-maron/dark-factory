@@ -263,7 +263,7 @@ def file_jobs(cfg, state, stop):
 
 def take(home, ids):
     cfg, state = survey.settings(home)
-    if {station_jobs.file_id(STATION, what) for what in (station_jobs.STOP, station_jobs.QUESTIONS)} & set(ids):
+    if {station_jobs.file_id(STATION, what) for what in (station_jobs.STOP, station_jobs.QUESTIONS)}.issuperset(ids):
         return take_files(cfg, state, ids)
     if cfg is None:
         raise Refused("the config cannot be read")
@@ -278,7 +278,8 @@ def take(home, ids):
         if saved is None:
             raise Refused("there is no state.json")
         found = open_work(cfg, state, saved)
-        station_jobs.check_ready([w.job for w in found], ids)
+        # the questions need nothing in pending.json: every agent reminds the owner of them before it claims that
+        station_jobs.check_ready([w.job for w in found] + file_jobs(cfg, state, None), ids)
         chosen = [w for w in found if w.job.id in ids]
         running = len(work_ledger.bundles(saved, (work_ledger.RUNNING,)))
         if sum(w.job.needs_worker for w in chosen) > cfg.max_parallel_workers - running:
