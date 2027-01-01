@@ -122,7 +122,7 @@ API キーは `jev.api_key_file`（既定 `~/.config/typesafe/api-key`）に置�
 - Python 3（標準ライブラリだけを使う）
 - Codex CLI。ボットが使う `CODEX_HOME` でログインし、Notion を連携しておく。
 - Orca の CLI（`orca`）と、オーナーでログインした GitHub の CLI（`gh`）。precheck が `gh` で issue とそのコメント・タイムライン、PR、枝を読む。作者が `gh` のユーザーの PR をオーナーの PR とみなす。worker はオーナーの名前で push し、PR を開き、その説明を書き換える。`post_fix_comments` を有効にすると、`state.py done` がオーナーの名前で PR にコメントする。
-- チケットのデータベースに「最終更新日時」（`last_edited_time` 型）の列。どのビューでも非表示でよい。ないと precheck は終了コード 16 で止まり、エージェントが1回だけ、列を足すようオーナーに頼む。
+- チケットのデータベースに「最終更新日時」（`last_edited_time` 型）の列。どのビューでも非表示でよい。ないと precheck は終了コード 16 で止まり、エージェントが、列を足すようオーナーに頼む。
 
 ## インストール
 
@@ -335,7 +335,7 @@ worker_models:
 orca automations edit <id> --enabled
 ```
 
-`automation-precheck.sh` は、やることがあるときと、新しく止まったときだけエージェントを起こす。止まった理由はエージェントが1回だけ、`state/aerosmith/stop.json` にリンクした item に書く。終了コード 14（基準線がまだない）のときは、基準線を記録するかを聞く。終了コード 16 のときは、最終更新日時の列を足すよう頼む。同じ理由で止まっている間は起こさない。
+`automation-precheck.sh` は、やることがあるときと、新しく止まったときと、[もう一度知らせるとき](../../README.ja.md#まだ待っていることは1日に1回もう一度知らせる)だけエージェントを起こす。止まった理由はエージェントが、`state/aerosmith/stop.json` にリンクした item に書く。終了コード 14（基準線がまだない）のときは、基準線を記録するかを聞く。終了コード 16 のときは、最終更新日時の列を足すよう頼む。同じ理由で止まっている間は、1日に1回だけ起こす。上限で止まったタスクをどうするかの質問も、答えるかタスクを開き直すまで、同じように起こす。その質問は `owner-questions.json` にある。
 
 `--results-to none` で実行結果を bot の home にもチャットにも残さないので、エージェントの最後のメッセージは誰にも届かない。エージェントはどの実行も `NO_REPLY` で終える。オーナーに伝えることは Orca の item にだけ書き、item はチケットごとに1つにする。item を足す前に `orca bot item list --link <チケットの URL>` で同じものの item を探すので、同じチケットについての次の実行も同じ item に書く。worker の結果は、PR のリンクとともにチケットの item へのコメントにする。オーナーの確認や判断が要るとき（worker が決められなかった問い、precheck の停止）は、item を質問と選択肢つきの Needs you にする。オーナーにすることがない実行は何も書かない。
 
@@ -351,7 +351,7 @@ python3 scripts/aerosmith/jobs.py --home . take <id>...  # この仕事だけの
 
 - `scan` は `pending.json` を書かず、PC の混み具合も見ない。1 回しか見つからない変更と出来事は、`take` がエージェントに渡すまで `state.json`（`untold`）に残る。Automation を有効に戻したときは、precheck が渡す。
 - `take` は、もう始められない仕事が 1 つでもあれば、理由を出して終了コード 3 で終わり、何も変えない。エージェントが作業中、worker の枠が空いていない、仕事がもうない、のどれかである。
-- precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` の内容を Orca の項目に書く。
+- precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` の内容を Orca の項目に書く。質問を1日に1回もう一度知らせるのも、1つの仕事になる。
 - `take` は、選ばれた修理の作業束の id を `pending.json` の `first` に書く。エージェントがこれから作る作業束の id も書く。`state.py next` はこれを先に始める。その後も枠が空いていて PC に余裕がある限り、エージェントは待っているほかの作業束も古い順に始める。precheck は `first` を空にする。
 
 ## adapter を差し替える

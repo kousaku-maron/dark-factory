@@ -274,7 +274,7 @@ class FromGitHub(Factory, Repository):
         self.assertEqual(self.states()[STOP], "running")
         self.assert_refused("is running", STOP)
         self.assertEqual(self.run_script("state.py", "unreported-stop").returncode, 0)
-        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"]).returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"], "7").returncode, 0)
         jobs = self.scan()
         self.assertEqual((jobs[STOP]["state"], jobs[STOP]["waits_for_owner"]), ("asking", True))
         self.write_gh(dict(self.gh, fail=[]))
