@@ -70,12 +70,12 @@ When the box names another bot, show that and ask who is to be in charge.
 
 1. Run `python3 <checkout>/orca/lib/setup_report_database.py show --home <home of this bot> CONFIG...`. It lists the settings, the Notion connectors of Codex, and in `attempt` a database that an earlier setup did not finish.
    - Without a connector, ask the user to connect Notion in Codex, and wait. With several, ask which one.
-   - When a config names a database, or `attempt` has a `data_source`, that one is used and none is made. Tell the user which one. Unless every config has `report_to: notion` and names it already, ask the user to look at Share on that database in Notion, because `page` takes no database, and get the yes. For an `attempt`, `page_url` is the page it is on. Then go on with 3, without `--page`.
+   - When a config names a database, or `attempt` has a `data_source`, that one is used and none is made. Tell the user which one. Unless every config has `report_to: notion` and names both it and a connector already, ask the user to look at Share on that database in Notion, because `page` takes no database, and get the yes. For an `attempt`, `page_url` is the page it is on. Then go on with 3, without `--page`.
    - When `attempt` has no `data_source`, nobody knows whether Notion made the database. Go to 4.
 2. Run `page --link <connector> --page <URL>`. Show the user the title of the page and who can see it: `audience` is who Notion says that is. When it is `null`, ask the user to look at Share on the page. Ask whether to make the database there, and get the yes.
 3. Run `make --home <home of this bot> --link <connector> --page <URL> CONFIG...`.
 4. When it ends with the error `unknown`, **do not run it again and do not make a database yourself**. Its message says what to look for in Notion. Ask the user to look. When the database is there, get the yes if this setup has none for its page yet, and run `use --home <home of this bot> --link <connector> --database <its URL> CONFIG...`. Only when the user says that it is not there, run `make` with `--not-in-notion`.
-5. For any other error, put right what the message says and run the same command again. When the database was made already, it goes on with that one.
+5. For any other error, put right what the message says and run the same command again, but **without `--not-in-notion`**. When the database was made already, it goes on with that one. With `--not-in-notion` it would make a second one. Use that again only when the user says that they deleted the database in Notion, and name the page with `--page` then.
 
 When the user wants a database that they have already, ask them to look at Share on it in Notion, get the yes, and run `use` instead of 2 and 3. It looks at the columns. When they differ, it lists the differences and writes nothing. Show them to the user, and change nothing in that database. The user changes it, or you make a new one.
 

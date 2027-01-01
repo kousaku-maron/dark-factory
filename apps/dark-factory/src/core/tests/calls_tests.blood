@@ -40,6 +40,8 @@ test "a scan is told the jobs at work, the results, and the questions of its own
     reports(mut w, ID_40, "r2", .Started(.None), AT_NOON)?
     reports(mut w, "crazy-diamond.fix/OWNER/my-app/pr-42", "r4", .Asking { item: 88, inputs: ["ci"] }, AT_NOON)?
     reports(mut w, "crazy-diamond.fix/OWNER/my-app/pr-43", "r5", .Failed("x"), AT_NOON)?
+    w.questions[0].is_open = false
+    w.questions[0].said = [OwnerSaid { event: "e2", text: "yes", answers: .Some("e1") }]
     let other = w.questions[0].clone()
     other.id = "harvest.ask/OWNER/my-app/pr-42"
     w.questions.push(other)
@@ -51,7 +53,7 @@ test "a scan is told the jobs at work, the results, and the questions of its own
         "{\"box\":\"my-app\",\"repository\":\"OWNER/my-app\",\"bot\":\"bot:abc\",\"memory\":\"/m\",\"source\":{\"kind\":\"github\",\"connection\":\"my-login\"},"
         "\"tickets\":null,\"reports\":null,\"settings\":{},\"outside\":{\"github\":{\"path\":\"/f/outside/github.json\"},\"tickets\":null},"
         "\"work\":[{\"id\":\"$ID_40\",\"run\":\"r2\",\"state\":\"working\",\"inputs\":[\"comment\"]},{\"id\":\"$ID_41\",\"run\":\"r3\",\"state\":\"handed\",\"inputs\":[\"ci\"]}],"
-        "\"questions\":[{\"id\":\"crazy-diamond.fix/OWNER/my-app/pr-42\",\"run\":\"r4\",\"item\":88,\"inputs\":[\"ci\"],\"open\":true,\"events\":[]}],\"notes\":[]"
+        "\"questions\":[{\"id\":\"crazy-diamond.fix/OWNER/my-app/pr-42\",\"run\":\"r4\",\"item\":88,\"inputs\":[\"ci\"],\"open\":false,\"events\":[{\"event\":\"e2\",\"text\":\"yes\",\"answers\":\"e1\"}]}],\"notes\":[]"
     ], "")
     assert std.json.encode(call.for_publish()) == "$shared}"
     assert std.json.encode(call) == "$shared,\"look\":true,\"finished\":[{\"id\":\"crazy-diamond.fix/OWNER/my-app/pr-39\",\"run\":\"r1\",\"state\":\"done\",\"inputs\":[\"ci\"],\"result\":null}]}"
@@ -113,6 +115,15 @@ test "a question goes with its answer, or when nothing of it is left to do" {
     for inputs in ["ci lint", "new answer:88"] {
         let w = asked_and_then_done(inputs)?
         assert w.let_go(w.heard_by(CRAZY_DIAMOND)) && w.is_empty()
+    }
+}
+
+test "a question with an answer stays until the answer was dealt with, also when nothing else of it is left to do" {
+    for (inputs, stays) in [("ci lint", true), ("ci lint answer:88", false)] {
+        let w = asked_and_then_done(inputs)?
+        w.questions[0].said = [OwnerSaid { event: "e2", text: "yes", answers: .Some("e1") }]
+        assert w.let_go(w.heard_by(CRAZY_DIAMOND))
+        assert w.questions.len() == (if stays { 1 } else { 0 })
     }
 }
 
@@ -222,6 +233,54 @@ test "the workers of every box count, and a record that cannot be read starts no
     let failure = a_failure(.None)
     let seen = seen_with([offered(41, ["ci"])], [BoxRecord { box_name: "my-app", work: .Err(failure.clone()) }], AT_NOON)
     assert seen.failure == .Some(failure)
+}
+
+/// The boxes `one` and `two` of one repository, whose crazy-diamond offers PR 41 to both, with these records.
+priv fn twins(one: Work, two: Work) -> Vec<BoxView> {
+    let boxes = [box_of(name, [read_of(CRAZY_DIAMOND, [offered(41, ["ci"])])]) for name in ["one", "two"]]
+    for box in mut boxes { box.assignments[0].per_box = true }
+    with_records(boxes, [record_of("one", one), record_of("two", two)], AT_NOON)
+}
+
+/// The boxes for which PR 41 starts.
+priv fn starts_in(boxes: Vec<BoxView>) -> Vec<str> {
+    let line = Line.of(Turn.empty(), roomy(64.0), boxes, [], AT_NOON.to_f64())
+    [p.box_name.clone() for p in starting(plan(boxes, [], .None, AT_NOON, mut line))]
+}
+
+test "a job at work in one box is at work in the other box of its repository too, until it ends" {
+    let (none, handed) = (Work {}, Work {})
+    hand_out(mut handed, 41, ["ci"], "r1", AT_NOON - 60)?
+    let working = handed.clone()
+    reports(mut working, ID_41, "r1", .Started(.None), AT_NOON - 60)?
+    for w in [handed, working.clone()] {
+        for boxes in [twins(w, none), twins(none, w)] {
+            assert starts_in(boxes) == []
+            assert [box.stations[0].jobs[0].state for box in boxes] == [JobState.Running, .Running]
+            assert [box.stations[0].running for box in boxes] == [1, 1]
+        }
+    }
+
+    let (done, failed) = (working.clone(), working.clone())
+    reports(mut done, ID_41, "r1", .Done(["ci"]), AT_NOON)?
+    reports(mut failed, ID_41, "r1", .Failed("x"), AT_NOON)?
+    let lost = Work {}
+    hand_out(mut lost, 41, ["ci"], "r1", AT_NOON - 15 * 60)?
+    lost.lose_unstarted(AT_NOON)
+    for w in [done, failed] {
+        assert starts_in(twins(w, none)) == ["two"]
+        assert starts_in(twins(none, w)) == ["one"]
+    }
+    for w in [lost, Work {}] { assert starts_in(twins(w, none)) == ["one"] && starts_in(twins(none, w)) == ["one"] }
+}
+
+test "a job of another bot or another station keeps no job of the other box back" {
+    let w = Work {}
+    hand_out(mut w, 41, ["ci"], "r1", AT_NOON)?
+    let (of_bot, of_station) = (w.clone(), w.clone())
+    of_bot.runs[0].bot = "bot:other"
+    of_station.runs[0].station = HARVEST
+    for other in [of_bot, of_station] { assert twins(other, Work {})[1].stations[0].jobs[0].state == .Ready }
 }
 
 test "a station that is called for each box is asked when there is something new for it" {

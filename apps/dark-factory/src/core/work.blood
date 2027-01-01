@@ -39,7 +39,8 @@ pub struct JobRun {
 @std.Json(rename_all: "snake_case")
 pub enum RunState {
     Handed
-    Working
+    /// `heard_at_seconds` is when the last `started` or `working` came.
+    Working { heard_at_seconds: i64 }
     Done { at_seconds: i64, inputs: Vec<str>, result: Option<std.json.Value>, notes: Vec<Note> }
     Failed { at_seconds: i64, why: str, result: Option<std.json.Value> }
     Lost { at_seconds: i64, why: str }
@@ -74,6 +75,9 @@ pub struct JobQuestion {
     pub item: i64
     pub subject: Subject
     pub inputs: Vec<str>
+    /// Whether the item is open.
+    pub is_open: bool
+    pub said: Vec<OwnerSaid>
 }
 
 /// Whether a job may go out.
@@ -82,7 +86,7 @@ pub enum Standing {
     Free
     /// A bot has it, or it is done and its station has not heard of that.
     Taken
-    /// Each input is in a question.
+    /// Each input is in a question that is open or has an answer.
     Asked
     Rests { until_seconds: i64 }
     GivenUp
@@ -123,7 +127,8 @@ pub fn Work.standing(w: Work, id: str, offered: Vec<str>, now_seconds: i64) -> S
     let last = w.last_of(id)
     if last is .Some(r) && !(r.state_at(now_seconds) is .Failed { .. } | .Lost { .. }) { return .Taken }
     let asked: Vec<str> = []
-    for q in w.questions { if q.id == id { for input in q.inputs { asked.push(input.clone()) } } }
+    // One that was closed without an answer keeps nothing back, because nobody would ever answer it.
+    for q in w.questions { if q.id == id && (q.is_open || !q.said.is_empty()) { for input in q.inputs { asked.push(input.clone()) } } }
     if !asked.is_empty() && !has_new(offered, asked) { return .Asked }
     let .Some(r) = last else { return .Free }
     if r.failures + 1 >= GIVES_UP_AFTER && !has_new(offered, r.tried) { return .GivenUp }
@@ -180,7 +185,7 @@ pub fn Work.report(mut w: Work, r: Report, chat: Option<str>, boxes: Vec<Work>, 
     match w.runs[i].state {
         .Done { .. } => if r.said is .Done(_) { return false } else { fail NotCurrent { why: "this run is done" } },
         .Failed { .. } => if r.said is .Failed(_) { return false } else { fail NotCurrent { why: "this run has failed" } },
-        .Handed | .Working | .Lost { .. } => {}
+        .Handed | .Working(_) | .Lost { .. } => {}
     }
     if r.said is .Started(_) | .Working(_) && w.runs[i].state_at(now_seconds) is .Lost { .. } {
         for box in boxes {
@@ -190,10 +195,18 @@ pub fn Work.report(mut w: Work, r: Report, chat: Option<str>, boxes: Vec<Work>, 
         }
     }
     match r.said {
-        .Started(dispatch) => return w.runs[i].goes_on(chat, dispatch, [], now_seconds),
-        .Working(inputs) => return w.runs[i].goes_on(.None, .None, inputs, now_seconds),
+        .Started(dispatch) => w.runs[i].goes_on(chat, dispatch, [], now_seconds),
+        .Working(inputs) => w.runs[i].goes_on(.None, .None, inputs, now_seconds),
         .Asking { item, inputs } => {
-            w.questions.push(JobQuestion { id: r.id.clone(), run: r.run.clone(), item, subject: w.runs[i].subject.clone(), inputs: inputs.clone() })
+            w.questions.push(JobQuestion {
+                id: r.id.clone()
+                run: r.run.clone()
+                item
+                subject: w.runs[i].subject.clone()
+                inputs: inputs.clone()
+                is_open: true
+                said: []
+            })
             w.runs.retain { run => run.id != r.id }
         }
         .Done(inputs) => {
@@ -242,29 +255,27 @@ fn JobRun.state_at(r: JobRun, now_seconds: i64) -> RunState {
 /// Whether this run is at work and both change the same pull request.
 priv fn JobRun.keeps_from_pr(r: JobRun, other: JobRun, now_seconds: i64) -> bool {
     if r.run == other.run || r.pr_access != .Changes || other.pr_access != .Changes { return false }
-    if !(r.state_at(now_seconds) is .Handed | .Working) { return false }
+    if !(r.state_at(now_seconds) is .Handed | .Working(_)) { return false }
     let (.Some(pr), .Some(repository)) = (r.subject.pr, r.subject.repository.clone()) else { return false }
     let (.Some(other_pr), .Some(other_repository)) = (other.subject.pr, other.subject.repository.clone()) else { return false }
     pr == other_pr && repository_key(repository) == repository_key(other_repository)
 }
 
-priv fn JobRun.goes_on(mut r: JobRun, chat: Option<str>, dispatch: Option<str>, inputs: Vec<str>, now_seconds: i64) -> bool {
-    let was = std.json.encode(r)
+priv fn JobRun.goes_on(mut r: JobRun, chat: Option<str>, dispatch: Option<str>, inputs: Vec<str>, now_seconds: i64) {
     if r.started_at_seconds.is_none() { r.started_at_seconds = .Some(now_seconds) }
     if chat.is_some() { r.chat = chat.clone() }
     if dispatch.is_some() { r.dispatch = dispatch.clone() }
     if has_new(inputs, r.tried) { r.failures = 0 }
     r.inputs = with_all(r.inputs, inputs)
     r.tried = with_all(r.tried, inputs)
-    r.state = .Working
-    std.json.encode(r) != was
+    r.state = .Working(now_seconds)
 }
 
 priv fn JobRun.as_before(r: JobRun) -> Option<Before> {
     match r.state {
         .Failed { why, result, .. } => .Some(Before { run: r.run.clone(), ended: .Failed, why: why.clone(), dispatch: r.dispatch.clone(), result: result.clone() }),
         .Lost { why, .. } => .Some(Before { run: r.run.clone(), ended: .Lost, why: why.clone(), dispatch: r.dispatch.clone(), result: .None }),
-        .Handed | .Working | .Done { .. } => .None,
+        .Handed | .Working(_) | .Done { .. } => .None,
     }
 }
 

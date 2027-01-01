@@ -1,0 +1,248 @@
+namespace dark_factory
+
+const HOUR: i64 = 60 * MINUTE
+const WORKER_ENDED: str = "lost: the worker ended, and nobody reported"
+const CHAT_ENDED: str = "lost: the chat ended, and nobody reported"
+
+/// A box whose run `r1` of the job is at work, last heard of at noon.
+priv fn at_work(chat: Option<str>, dispatch: Option<str>) -> Work fails { BadValue } {
+    let w = handed_at_noon()?
+    let _ = w.report(Report { id: ID, run: "r1", said: .Started(dispatch.clone()) }, chat, [], AT_NOON) catch { NotCurrent { why } => fail BadValue { why } }
+    w
+}
+
+priv fn with_worker() -> Work fails { BadValue } { at_work(.Some("chat-1"), .Some("ctx_1"))? }
+
+/// What a server finds that started at `first`, asks Orca every 5 minutes, and gets these answers about `r1`. The last answer
+/// is from `last`, and stays the same after they run out.
+priv fn found(w: Work, lives: Vec<Life>, first: i64, last: i64) -> str {
+    let work = w.clone()
+    let signs: Vec<Sign> = []
+    let now = first
+    let turn: u64 = 0
+    while true {
+        signs = signs_after(signs, [("r1", lives[std.num.min(turn, lives.len() - 1)])], now)
+        if now >= last { break }
+        let _ = work.learn(News { signs: signs.clone() }, now)
+        now = std.num.min(now + 5 * MINUTE, last)
+        turn = turn + 1
+    }
+    let _ = work.learn(News { signs }, last)
+    now_of(work)
+}
+
+/// The same for a run without a worker. Orca prints these chats each time.
+priv fn found_in_chats(w: Work, chats: Vec<Chat>, first: i64, last: i64) -> str {
+    let work = w.clone()
+    let signs: Vec<Sign> = []
+    let now = first
+    while true {
+        signs = signs_after(signs, [("r1", work.runs[0].life_in(chats, now))], now)
+        let _ = work.learn(News { signs: signs.clone() }, now)
+        if now >= last { return now_of(work) }
+        now = std.num.min(now + 5 * MINUTE, last)
+    }
+    "never"
+}
+
+priv fn now_of(w: Work) -> str {
+    match w.runs[0].state {
+        .Handed => "handed",
+        .Working(_) => "working",
+        .Done { .. } => "done",
+        .Failed { .. } => "failed",
+        .Lost { why, .. } => "lost: $why",
+    }
+}
+
+priv fn chat(last_activity_at_seconds: i64, closed: bool) -> Chat {
+    Chat { id: "chat-1", last_activity_at: last_activity_at_seconds * 1000, closed }
+}
+
+test "never started for 15 minutes: the record says that it is lost" {
+    let w = handed_at_noon()?
+    assert !w.learn(News {}, AT_NOON + 15 * MINUTE - 1) && now_of(w) == "handed"
+    assert w.learn(News {}, AT_NOON + 15 * MINUTE) && now_of(w) == "lost: bot:abc did not start it in 15 min"
+    assert !w.learn(News {}, AT_NOON + 16 * MINUTE)
+}
+
+test "what Orca says of a worker" {
+    let rows: Vec<(str, str, str, Life)> = [
+        ("ready", "input_accepted", "live", .Alive),
+        ("ready", "input_accepted", "", .Alive),
+        ("ready", "input_accepted", "unverifiable", .Unknown),
+        ("ready", "input_accepted", "exited", .Ended),
+        ("succeeded", "settled", "live", .Ended),
+        ("succeeded", "", "unverifiable", .Ended),
+        ("ready", "settled", "live", .Unknown),
+        ("ready", "settled", "", .Ended),
+        ("failed", "", "live", .Unknown),
+        ("failed", "", "unverifiable", .Unknown),
+        ("failed", "", "exited", .Ended),
+        ("failed", "", "", .Ended),
+        ("abandoned", "", "live", .Unknown),
+        ("abandoned", "", "", .Ended),
+        ("stopped", "", "live", .Unknown),
+        ("stopped", "", "", .Ended),
+    ]
+    for (state, stage, liveness, life) in rows {
+        let w = WorkerState { state: state.clone(), stage: .None, liveness: .None }
+        if !stage.is_empty() { w.stage = .Some(stage.clone()) }
+        if !liveness.is_empty() { w.liveness = .Some(liveness.clone()) }
+        assert w.life() == life
+    }
+}
+
+test "a worker that ended without a report is lost 10 minutes later, and goes out again" {
+    let w = with_worker()?
+    let ended = AT_NOON + HOUR
+    assert found(w, [.Ended], ended, ended + 10 * MINUTE - 1) == "working"
+    assert found(w, [.Ended], ended, ended + 10 * MINUTE) == WORKER_ENDED
+    let _ = w.learn(News { signs: [Sign { run: "r1", ended_since: .Some(ended), silent_since: .None }] }, ended + 10 * MINUTE)
+    assert w.standing(ID, ["ci"], ended + 10 * MINUTE) == .Free
+}
+
+test "a worker that ended and is alive again starts over" {
+    let w = with_worker()?
+    let first = AT_NOON + HOUR
+    assert found(w, [.Ended, .Alive, .Ended], first, first + 20 * MINUTE - 1) == "working"
+    assert found(w, [.Ended, .Alive, .Ended], first, first + 20 * MINUTE) == WORKER_ENDED
+    assert found(w, [.Ended, .Alive], first, first + 24 * HOUR) == "working"
+}
+
+test "a worker that ended, and then no answer of Orca: it waits for the next answer, and the first end counts" {
+    let w = with_worker()?
+    let first = AT_NOON + HOUR
+    assert found(w, [.Ended, .Unknown], first, first + 15 * MINUTE) == "working"
+    assert found(w, [.Ended, .Unknown, .Unknown, .Ended], first, first + 15 * MINUTE) == WORKER_ENDED
+}
+
+test "Orca can say nothing for 6 hours: it is lost" {
+    let lost = "lost: Orca could say nothing about it for 6 h"
+    let first = AT_NOON + HOUR
+    for w in [with_worker()?, at_work(.None, .None)?] {
+        assert found(w, [.Unknown], first, first + 6 * HOUR - 1) == "working"
+        assert found(w, [.Unknown], first, first + 6 * HOUR) == lost
+    }
+    assert found(with_worker()?, [.Unknown, .Alive, .Unknown], first, first + 6 * HOUR) == "working"
+}
+
+test "a job without a worker is lost when its chat was quiet for 60 minutes and 10 more" {
+    let w = at_work(.Some("chat-1"), .None)?
+    let began = AT_NOON + 5 * MINUTE
+    let chats: Vec<Chat> = [chat(began, false)]
+    assert w.runs[0].life_in(chats, began + 59 * MINUTE) == .Alive
+    assert w.runs[0].life_in(chats, began + 60 * MINUTE - 1) == .Alive
+    assert w.runs[0].life_in(chats, began + 60 * MINUTE) == .Ended
+    assert found_in_chats(w, chats, AT_NOON, began + 70 * MINUTE - 1) == "working"
+    assert found_in_chats(w, chats, AT_NOON, began + 70 * MINUTE) == CHAT_ENDED
+}
+
+test "a chat whose turn goes on for long is alive while `working` comes" {
+    let w = at_work(.Some("chat-1"), .None)?
+    let chats: Vec<Chat> = [chat(AT_NOON, false)]
+    let reported = AT_NOON + 50 * MINUTE
+    assert answer_to(mut w, "r1", .Working([]), reported) == "taken"
+    assert found_in_chats(w, chats, reported, reported + 70 * MINUTE - 1) == "working"
+    assert found_in_chats(w, chats, reported, reported + 70 * MINUTE) == CHAT_ENDED
+}
+
+test "a closed chat has ended, and one that Orca does not list counts from the last report" {
+    let w = at_work(.Some("chat-1"), .None)?
+    let first = AT_NOON + 20 * MINUTE
+    assert found_in_chats(w, [chat(first, true)], first, first + 10 * MINUTE - 1) == "working"
+    assert found_in_chats(w, [chat(first, true)], first, first + 10 * MINUTE) == CHAT_ENDED
+    let other = Chat { id: "chat-2", ..chat(AT_NOON + HOUR, false) }
+    assert w.runs[0].life_in([other.clone()], AT_NOON + HOUR - 1) == .Alive
+    assert w.runs[0].life_in([other], AT_NOON + HOUR) == .Ended
+}
+
+test "after the PC went down there are no signs, and Orca gets 10 more minutes" {
+    let back = AT_NOON + 24 * HOUR
+    assert found(with_worker()?, [.Ended], back, back + 10 * MINUTE - 1) == "working"
+    assert found(with_worker()?, [.Ended], back, back + 10 * MINUTE) == WORKER_ENDED
+    assert found(with_worker()?, [.Ended, .Ended, .Alive], back, back + HOUR) == "working"
+    let quiet = at_work(.Some("chat-1"), .None)?
+    assert found_in_chats(quiet, [chat(AT_NOON, false)], back, back + 10 * MINUTE - 1) == "working"
+    assert found_in_chats(quiet, [chat(AT_NOON, false)], back, back + 10 * MINUTE) == CHAT_ENDED
+}
+
+test "the signs of a run that is not at work any more go" {
+    let signs = signs_after([], [("r1", .Ended), ("r2", .Unknown)], AT_NOON)
+    assert signs.len() == 2
+    assert signs_after(signs, [("r2", .Unknown)], AT_NOON + MINUTE) == [Sign { run: "r2", ended_since: .None, silent_since: .Some(AT_NOON) }]
+}
+
+test "a report that came before the news is left alone" {
+    let now = AT_NOON + 24 * HOUR
+    for sign in [
+        Sign { run: "r1", ended_since: .Some(AT_NOON), silent_since: .None },
+        Sign { run: "r1", ended_since: .None, silent_since: .Some(AT_NOON) },
+    ] {
+        for said in [Said.Done(["ci"]), .Failed("x"), .Asking { item: 88, inputs: ["ci"] }, .Working([])] {
+            let w = with_worker()?
+            assert answer_to(mut w, "r1", said, now - MINUTE) == "taken"
+            let before = w.clone()
+            assert !w.learn(News { signs: [sign.clone()] }, now)
+            assert is_same(w, before)
+        }
+        let newer = with_worker()?
+        newer.runs[0].run = "r2"
+        assert !newer.learn(News { signs: [sign.clone()] }, now)
+    }
+}
+
+priv fn event(id: str, actor: str, text: str, is_question: bool) -> ItemEvent {
+    let ask: Option<AskedWith> = if is_question { .Some(AskedWith { context: .None, questions: [] }) } else { .None }
+    ItemEvent { id: id.clone(), kind: "commented", actor: Actor { kind: actor.clone() }, data: .Some(Written { text: .Some(text.clone()), ask, answers: .None }) }
+}
+
+priv fn news_of(events: Vec<ItemEvent>, is_open: bool) -> News { News { items: [ItemNews { item: 88, is_open, said: said_below_question(events) }] } }
+
+test "what the owner wrote below the newest question is added once, and never goes" {
+    let w = with_worker()?
+    assert answer_to(mut w, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON) == "taken"
+    assert w.questions[0].is_open && w.questions[0].said.is_empty()
+    let events: Vec<ItemEvent> = [event("e1", "owner", "before", false), event("e2", "bot", "which?", true)]
+    assert !w.learn(news_of(events, true), AT_NOON)
+
+    let pressed = event("e3", "owner", "A", false)
+    pressed.data = .Some(Written { text: .Some("A"), ask: .None, answers: .Some("e2") })
+    events.push(pressed)
+    events.push(event("e4", "bot", "thanks", false))
+    events.push(event("e5", "owner", "or B", false))
+    assert w.learn(news_of(events, true), AT_NOON)
+    let both = [OwnerSaid { event: "e3", text: "A", answers: .Some("e2") }, OwnerSaid { event: "e5", text: "or B", answers: .None }]
+    assert w.questions[0].said == both
+    assert !w.learn(news_of(events, true), AT_NOON)
+
+    events.push(event("e6", "bot", "and now?", true))
+    assert !w.learn(news_of(events, true), AT_NOON) && w.questions[0].said == both
+    events.push(event("e7", "owner", "C", false))
+    assert w.learn(news_of(events, true), AT_NOON)
+    assert [s.event.clone() for s in w.questions[0].said] == ["e3", "e5", "e7"]
+}
+
+test "without a question of a bot each comment of the owner counts, and the item of another question does not" {
+    let w = with_worker()?
+    assert answer_to(mut w, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON) == "taken"
+    w.questions.push(JobQuestion { item: 89, ..w.questions[0].clone() })
+    assert w.learn(news_of([event("e1", "owner", "yes", false), event("e2", "bot", "ok", false)], true), AT_NOON)
+    assert [q.said.len() for q in w.questions] == [1, 0]
+}
+
+test "a question is open as long as its item is" {
+    let w = with_worker()?
+    assert answer_to(mut w, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON) == "taken"
+    assert w.learn(news_of([], false), AT_NOON) && !w.questions[0].is_open
+    assert w.learn(news_of([], true), AT_NOON) && w.questions[0].is_open
+}
+
+test "a question that was closed without an answer keeps no input back, and one with an answer does" {
+    let w = with_worker()?
+    assert answer_to(mut w, "r1", .Asking { item: 88, inputs: ["ci"] }, AT_NOON) == "taken"
+    assert w.standing(ID, ["ci"], AT_NOON) == .Asked
+    let answered = w.clone()
+    assert w.learn(news_of([], false), AT_NOON) && w.standing(ID, ["ci"], AT_NOON) == .Free
+    assert answered.learn(news_of([event("e1", "owner", "yes", false)], false), AT_NOON) && answered.standing(ID, ["ci"], AT_NOON) == .Asked
+}

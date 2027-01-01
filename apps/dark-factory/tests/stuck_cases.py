@@ -71,7 +71,7 @@ class Factory:
         write(f"{bot}/bot.json", '{"id": "abc", "name": "a"}')
         write(self.world_path, json.dumps({
             "pulls": {}, "issues": {}, "items": {}, "calls": [], "writes": [], "hooks": [], "gh_fails": [], "orca_is_down": False,
-            "workflows": [], "open_issues": [], "has_issues": True,
+            "workflows": [], "open_issues": [], "has_issues": True, "dispatches": {}, "chats": {},
             "stations": {"aerosmith": {"max_workers": 4, "jobs": [], "stuck": []}, "moody-blues": {"max_workers": 4, "jobs": []}}}))
         self.env = dict(os.environ, HOME=self.home, WORLD=self.world_path, PATH=f"{folder}/bin:{os.environ['PATH']}",
                         PYTHONPATH=HERE, DARK_FACTORY_HOME=f"{folder}/dark-factory",
