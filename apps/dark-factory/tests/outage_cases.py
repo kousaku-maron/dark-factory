@@ -120,9 +120,9 @@ class Outages(StationBox):
         self.record(run_of(42, "r2", "ci:sha42:test"))
         self.serve_until(lambda: "publish" in self.visits() and self.station()["read_at_seconds"]
                          and json.loads((self.box / "jobs.json").read_text())["stations"][1]["read_at_seconds"])
-        memory = json.loads(self.memory.read_text())
+        memory = json.loads(self.saved.read_text())
         memory["pulls"]["41"] = {"handled": [], "rounds": 3, "gave_up": 1, "told": None}
-        self.memory.write_text(json.dumps(memory))
+        self.saved.write_text(json.dumps(memory))
         stuck = {"id": f"{JOB}41", "subject": {"repository": "OWNER/my-app", "issue": 5}, "version": "1", "reason": "3 rounds"}
         self.rewrite("jobs", lambda jobs: jobs["stations"][0].update(stuck=[stuck]))
         given_up = {"station": "crazy-diamond", "bot": "bot:abc", "id": stuck["id"]}
@@ -139,4 +139,4 @@ class Outages(StationBox):
         [given] = self.visits(f"retry {JOB}41")
         self.assertEqual({k: v for k, v in given.items() if k != "work"}, {k: v for k, v in self.visits("scan")[0].items() if k != "work"})
         self.assertEqual(given["work"], [{"id": f"{JOB}42", "run": "r2", "state": "working", "inputs": ["ci:sha42:test"]}])
-        self.assertIsNone(json.loads(self.memory.read_text())["pulls"]["41"]["gave_up"])
+        self.assertIsNone(json.loads(self.saved.read_text())["pulls"]["41"]["gave_up"])

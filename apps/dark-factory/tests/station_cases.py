@@ -108,14 +108,23 @@ class Case(unittest.TestCase):
         """The files of the memory, or None before the first one."""
         if not os.path.exists(self.memory):
             return None
-        return {name: open_text(f"{self.memory}/{name}") for name in os.listdir(self.memory)}
+        return {path: open_text(path) for folder, _, names in os.walk(self.memory) for path in (f"{folder}/{n}" for n in names)}
 
     def calls(self):
         path = f"{self.bin}/calls"
         return open_text(path).splitlines() if os.path.exists(path) else []
 
-    def give_up(self):
-        answer = self.answer("scan", finished=[done(f"run-{n}", f"ci:0000000:{n}") for n in range(3)])
+    def publish(self, want=0):
+        said = {k: v for k, v in self.input.items() if k not in ("look", "finished")}
+        code, out, err = self.run_jobs("publish", said=said)
+        self.assertEqual(code, want, err)
+        return json.loads(out)
+
+    def statuses(self):
+        return [call for call in self.calls() if "/statuses/" in call]
+
+    def give_up(self, job=JOB_41):
+        answer = self.answer("scan", finished=[done(f"{job}-{n}", f"ci:0000000:{n}", job=job) for n in range(3)])
         self.assertEqual(answer["jobs"], [])
         return answer["stuck"]
 
@@ -262,15 +271,6 @@ class WrongCalls(Case):
 
 
 class PublishAndRetry(Case):
-    def publish(self, want=0):
-        said = {k: v for k, v in self.input.items() if k not in ("look", "finished")}
-        code, out, err = self.run_jobs("publish", said=said)
-        self.assertEqual(code, want, err)
-        return json.loads(out)
-
-    def statuses(self):
-        return [call for call in self.calls() if "/statuses/" in call]
-
     def test_the_commit_is_told_once(self):
         self.answer("scan")
         self.assertEqual(self.publish(), {"again": False})
@@ -304,6 +304,79 @@ class PublishAndRetry(Case):
         self.assertEqual((code, out), (3, ""))
         self.assertIn("is not stuck", err)
         self.assertEqual(self.saved(), before)
+
+
+class TwoRepositories(Case):
+    """One bot has the station in two boxes, and the base gives both the same memory folder."""
+    A, B = "OWNER/app-a", "OWNER/app-b"
+
+    def box(self, repository, *numbers):
+        """The calls from here on are for this repository, where `test` failed on each of these open pull requests."""
+        self.input.update(box=repository.split("/")[1], repository=repository, finished=[])
+        self.pulls(*(pull(n, f"fix-{n}", "main", SHA_41, check("test", "FAILURE")) for n in numbers))
+
+    def jobs_and_stuck(self, *finished):
+        answer = self.answer("scan", finished=list(finished))
+        return list(ids(answer)), [s["id"] for s in answer["stuck"]]
+
+    def job(self, repository, number=41):
+        return f"crazy-diamond.fix/{repository}/pr-{number}"
+
+    def test_what_is_done_stays_done(self):
+        for number in (7, 41):
+            with self.subTest(pull_request_of_the_other=number):
+                self.memory = self.input["memory"] = f"{self.folder}/memory-{number}"
+                self.box(self.A, 41)
+                self.assertEqual(self.jobs_and_stuck(done("a", "ci:1e85841:test", job=self.job(self.A))), ([], []))
+                self.box(self.B, number)
+                self.assertEqual(self.jobs_and_stuck(), ([number], []))
+                self.box(self.A, 41)
+                self.assertEqual(self.jobs_and_stuck(), ([], []))
+
+    def test_the_rounds_add_up_for_each(self):
+        for n, want in enumerate((([41], []), ([41], []), ([], [self.job(self.A)]))):
+            self.box(self.A, 41)
+            self.assertEqual(self.jobs_and_stuck(done(f"a{n}", f"ci:0000000:{n}", job=self.job(self.A))), want)
+            self.box(self.B, 7, 41)
+            self.assertEqual(self.jobs_and_stuck(), ([7, 41], []))
+
+    def test_each_commit_is_told_once(self):
+        for repository in (self.A, self.B):
+            self.box(repository, 41)
+            self.give_up(self.job(repository))
+            self.assertEqual([self.publish(), self.publish()], [{"again": True}, {"again": False}])
+        self.box(self.A, 41)
+        self.assertEqual((self.jobs_and_stuck(), self.publish()), (([], [self.job(self.A)]), {"again": False}))
+        self.assertEqual([call.split("/statuses/")[0] for call in self.statuses()], [f"api repos/{self.A}", f"api repos/{self.B}"])
+
+    def test_retry_takes_up_the_one_it_names(self):
+        for repository in (self.A, self.B):
+            self.box(repository, 41)
+            self.give_up(self.job(repository))
+        before = self.saved()
+        self.assertEqual(self.run_jobs("retry", self.job(self.A), said=self.call())[0], 3)
+        self.assertEqual(self.saved(), before)
+        self.assertEqual(self.run_jobs("retry", self.job(self.B), said=self.call())[0], 0)
+        self.assertEqual(self.jobs_and_stuck(), ([41], []))
+        self.box(self.A, 41)
+        self.assertEqual(self.jobs_and_stuck(), ([], [self.job(self.A)]))
+
+    def test_a_closed_one_is_forgotten_by_a_scan_of_its_own_repository(self):
+        for repository in (self.A, self.B):
+            self.box(repository, 41)
+            self.assertEqual(self.jobs_and_stuck(done(repository, "ci:1e85841:test", job=self.job(repository))), ([], []))
+        self.box(self.A)
+        self.assertEqual(self.jobs_and_stuck(), ([], []))
+        self.box(self.A, 41)
+        self.assertEqual(self.jobs_and_stuck(), ([41], []))
+        self.box(self.B, 41)
+        self.assertEqual(self.jobs_and_stuck(), ([], []))
+
+    def test_upper_and_lower_case_name_the_same_repository(self):
+        self.box(self.A, 41)
+        self.assertEqual(self.jobs_and_stuck(done("a", "ci:1e85841:test", job=self.job(self.A))), ([], []))
+        self.box(self.A.swapcase(), 41)
+        self.assertEqual(self.jobs_and_stuck(), ([], []))
 
 
 class Library(unittest.TestCase):
