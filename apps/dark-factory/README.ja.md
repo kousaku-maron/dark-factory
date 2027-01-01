@@ -51,7 +51,7 @@ Problems:
   Fix: write it right and save the file. Until then the server goes on with the last right config.
 ```
 
-更新を取り込んだ後や、何かが欠けたときは、`setup.sh` をもう一度実行します。全部を元の形にそろえて、サーバーを起動し直します。
+更新を取り込んだ後や、何かが欠けたときは、`setup.sh` をもう一度実行します。全部を元の形にそろえて、サーバーを起動し直します。先に箱を止める必要はありません。箱は動いていたか止まっていたかのまま残り、Bot がもう受け取った仕事も続きます。終わったら `status` で、サーバーが最後に動いた時刻が数秒前になっていることを確かめます。
 
 ## コマンド
 
