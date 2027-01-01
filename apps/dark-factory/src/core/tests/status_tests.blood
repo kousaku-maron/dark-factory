@@ -77,6 +77,21 @@ test "each failure of gh has a fix" {
     ] { assert status_of([file(config("OWNER/my-app"))], server(state(0, access))).contains("  Fix: $fix") }
 }
 
+test "what could not be read on GitHub and in Notion is said for its box alone" {
+    let failed = FailedRead { at_seconds: NOW.seconds - 10, why: "no network", fix: "wait", last_read_at: .None }
+    let failures: Vec<BoxFailure> = []
+    for (box_name, kind) in [("my-app", SourceKind.Github), ("my-app", .Notion), ("other", .Notion)] { failures.push(BoxFailure { box_name: box_name.clone(), kind, failed: failed.clone() }) }
+    let seen = Seen { failed_reads: failures, ..nothing() }
+    let text = status_text([file(config("OWNER/my-app"))], sources_file(SOURCES), server(state(0, .Readable)), seen, NOW, "/f/bin/dark-factory", SAMPLES)
+    assert text.split("Problems:\n")[1] == """
+- my-app: the pull requests and issues on GitHub could not be read 10 s ago, and nothing was read before: no network.
+  Fix: wait
+- my-app: the tickets in Notion could not be read 10 s ago, and nothing was read before: no network.
+  Fix: wait
+
+"""
+}
+
 priv fn status_without_login(asked: str, now: str) -> str {
     let last = State { factories: [Factory { name: "my-app", last_right: .Some(SettingsTexts { sources: asked.clone(), config: config("OWNER/my-app") }), access: .Some(.NotLoggedIn) }], ..state(0, .NotLoggedIn) }
     status_of([ConfigFile { sources: sources_file(now), ..file(config("OWNER/my-app")) }], server(last))

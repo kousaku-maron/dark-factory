@@ -32,7 +32,7 @@ pub fn doctor(json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, 
     for p in bot_findings(home, duties_of(boxes))? { diagnosis.problems.push(p.clone()) }
     if server.is_at_work(now, home.program()) {
         let reads = [ServerRead.of(file, last, home.known) for file in files]
-        for p in server_read_findings(reads, home.github_failures(files), boxes, diagnosis.problems, home.program()) { diagnosis.problems.push(p.clone()) }
+        for p in server_read_findings(reads, home.read_failures(files), boxes, diagnosis.problems, home.program()) { diagnosis.problems.push(p.clone()) }
     }
 
     std.sys.Stdio.write_out(if json { "${std.json.encode(diagnosis)}\n" } else { diagnosis.text(home.program()) })?

@@ -290,7 +290,8 @@ pub fn github_time(seconds: i64) -> str {
     std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: seconds * 1_000_000_000 }, 0), "%FT%TZ")
 }
 
-/// Why a read of GitHub failed, and what the owner can do about it.
+/// Why a read through a source failed, and what the owner can do about it.
+@derive(Eq)
 pub struct NotRead {
     pub why: str
     pub fix: str
@@ -320,14 +321,16 @@ pub struct FailedRead {
 
 pub struct BoxFailure {
     pub box_name: str
+    /// Of the source that it was read through.
+    pub kind: SourceKind
     pub failed: FailedRead
 }
 
-pub fn FailedRead.problem(f: FailedRead, box_name: str, now: Now) -> Problem {
+pub fn BoxFailure.problem(f: BoxFailure, now: Now) -> Problem {
     let before = "nothing was read before"
-    if f.last_read_at is .Some(text) && (try std.time.parse_rfc3339(text)) is .Ok(at) { before = "what was read ${ago(now, seconds_of(at))} stays" }
+    if f.failed.last_read_at is .Some(text) && (try std.time.parse_rfc3339(text)) is .Ok(at) { before = "what was read ${ago(now, seconds_of(at))} stays" }
     Problem {
-        what: "$box_name: the pull requests and issues on GitHub could not be read ${ago(now, f.at_seconds)}, and $before: ${f.why}."
-        fix: f.fix.clone()
+        what: "${f.box_name}: ${f.kind.what_is_read()} could not be read ${ago(now, f.failed.at_seconds)}, and $before: ${f.failed.why}."
+        fix: f.failed.fix.clone()
     }
 }

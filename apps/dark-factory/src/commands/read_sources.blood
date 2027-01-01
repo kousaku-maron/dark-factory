@@ -1,25 +1,28 @@
-/// The part of the server that reads GitHub for all stations of the boxes, through the source that each box names.
+/// The part of the server that reads GitHub and Notion for all stations of the boxes, through the sources that each box names.
 namespace dark_factory
 
 /// How long it takes at most until a change of the settings is seen.
 const LOOK_AGAIN_NS: i64 = 60_000_000_000
 
-/// Reads for every box, also a paused one, one read after the other. Starts with all of them, because it keeps only in
-/// memory what it did. `environment` is that of this process, which only the main thread can read.
-pub fn read_sources(home: Home, environment: Vec<str>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+/// Reads through the sources of this kind for every box, also a paused one, one read after the other. Starts with all of
+/// them, because it keeps only in memory what it did. `environment` is that of this process, which only the main thread can
+/// read.
+pub fn read_sources(home: Home, kind: SourceKind, environment: Vec<str>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let done: Vec<DoneRead> = []
+    let kept: Vec<KeptPages> = []
     while true {
-        let reads = reads_in_force(home) catch {
-            std.sys.IoError { kind, path } => {
-                std.sys.Stdio.eprintln("dark-factory: what is on GitHub: $path: ${kind.message()}")
+        let reads = reads_in_force(home, kind) catch {
+            std.sys.IoError { kind: io, path } => {
+                std.sys.Stdio.eprintln("dark-factory: ${kind.what_is_read()}: $path: ${io.message()}")
                 std.sys.Clock.sleep(std.time.Duration { ns: LOOK_AGAIN_NS })
                 continue
             }
         }
         forget_gone(mut done, reads)
+        forget_pages(mut kept, reads)
         let next = next_read(reads, done, std.sys.Clock.now().to_i64())
         if next is .Some(first) && first.wait_ns <= 0 {
-            read_one(home, first.read, environment, mut done)
+            read_one(home, first.read, environment, mut done, mut kept)
         } else {
             let left = if next is .Some(first) { first.wait_ns } else { LOOK_AGAIN_NS }
             std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(left, LOOK_AGAIN_NS) })
@@ -27,41 +30,57 @@ pub fn read_sources(home: Home, environment: Vec<str>) needs { std.sys.Stdio, st
     }
 }
 
-priv fn reads_in_force(home: Home) -> Vec<SourceRead> needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn reads_in_force(home: Home, kind: SourceKind) -> Vec<SourceRead> needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let last = home.read_state()?
     let boxes: Vec<(str, Config)> = []
     for file in home.config_files()? {
-        if Reading.of(file, last, home.known).in_force is .Some(right) { boxes.push((file.name.clone(), right.config.clone())) }
+        let .Some(right) = Reading.of(file, last, home.known).in_force else { continue }
+        boxes.push((file.name.clone(), right.config.clone()))
+        if kind == .Notion && !right.config.has_rows() {
+            home.remove_tickets(file.name) catch { std.sys.IoError { kind: io, path } => not_written(kind, file.name, path, io) }
+        }
     }
-    reads_of(boxes)
+    reads_of(kind, boxes)
 }
 
-priv fn read_one(home: Home, read: SourceRead, environment: Vec<str>, mut done: Vec<DoneRead>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let started_ns = std.sys.Clock.now().to_i64()
+priv fn read_one(home: Home, read: SourceRead, environment: Vec<str>, mut done: Vec<DoneRead>, mut kept: Vec<KeptPages>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let (started_ns, points) = (std.sys.Clock.now().to_i64(), 0i64)
     let closed: Option<Closed> = .None
     for last in done { if last.read.is_same(read) { closed = last.closed.clone() } }
     let failed = false
-    let reader = Reader.start(read.source, read.repository, environment)
+    match read.subject {
+        .Repository(repository) => points = read_github(home, read, repository, environment, mut closed, mut failed),
+        .Rows(of) => read_tickets(home, read, of, mut kept),
+    }
+    done.retain { last => !last.read.is_same(read) }
+    done.push(DoneRead { read: read.clone(), started_ns, points, failed, closed })
+}
+
+/// Gives the points that it cost. `closed` is what it starts from, and then what the next one does.
+priv fn read_github(home: Home, read: SourceRead, repository: Repository, environment: Vec<str>, mut closed: Option<Closed>, mut failed: bool) -> i64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let reader = Reader.start(read.source, repository, environment)
     try {
         let (file, found) = reader.read(closed)?
         closed = .Some(found)
-        for name in read.boxes { home.write_github(name, file) catch { std.sys.IoError { kind, path } => not_written(name, path, kind) } }
+        for name in read.box_names() { home.write_github(name, file) catch { std.sys.IoError { kind, path } => not_written(.Github, name, path, kind) } }
     } catch {
         NotRead { why, fix } => {
             failed = true
-            std.sys.Stdio.eprintln("dark-factory: what is on GitHub for ${std.text.join(read.boxes, ", ")}: $why")
+            let failure = NotRead { why, fix }
+            not_read(.Github, read.box_names(), failure)
             let now = seconds_of(std.sys.Clock.wall())
-            for name in read.boxes {
-                home.write_github_failed(name, read.repository, NotRead { why: why.clone(), fix: fix.clone() }, now) catch {
-                    std.sys.IoError { kind, path } => not_written(name, path, kind)
-                }
+            for name in read.box_names() {
+                home.write_github_failed(name, repository, failure, now) catch { std.sys.IoError { kind, path } => not_written(.Github, name, path, kind) }
             }
         }
     }
-    done.retain { last => !last.read.is_same(read) }
-    done.push(DoneRead { read: read.clone(), started_ns, points: reader.points, failed, closed })
+    reader.points
 }
 
-priv fn not_written(name: str, path: str, kind: std.sys.IoKind) needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("dark-factory: what is on GitHub for $name: $path: ${kind.message()}")
+priv fn not_read(kind: SourceKind, names: Vec<str>, failure: NotRead) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("dark-factory: ${kind.what_is_read()} for ${std.text.join(names, ", ")}: ${failure.why}")
+}
+
+priv fn not_written(kind: SourceKind, name: str, path: str, io: std.sys.IoKind) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("dark-factory: ${kind.what_is_read()} for $name: $path: ${io.message()}")
 }

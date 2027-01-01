@@ -65,10 +65,12 @@ test "what the terminal has found already is not said again, and another cause i
 }
 
 test "a failed read of the pull requests counts when nothing else is wrong with GitHub" {
-    let failed: Vec<BoxFailure> = [BoxFailure { box_name: "a", failed: FailedRead { at_seconds: TODAY.seconds - 5, why: "no GraphQL", fix: "look", last_read_at: .None } }]
+    let failed: Vec<BoxFailure> = [BoxFailure { box_name: "a", kind: .Github, failed: FailedRead { at_seconds: TODAY.seconds - 5, why: "no GraphQL", fix: "look", last_read_at: .None } }]
     assert names_in_order(server_read_findings([read_by("a", .Readable)], failed, [], [], DOCTOR)) == [.GithubFailed]
     assert names_in_order(server_read_findings([read_by("a", .NoGh)], failed, [], [], DOCTOR)) == [.GhMissing]
     assert server_read_findings([read_by("a", .Readable)], failed, [], [Finding { name: .GithubFailed, what: "a", fix: "b" }], DOCTOR).is_empty()
+    let of_notion: Vec<BoxFailure> = [BoxFailure { kind: .Notion, ..failed[0].clone() }]
+    assert server_read_findings([read_by("a", .Readable)], of_notion, [], [], DOCTOR).is_empty()
 }
 
 test "a station that fails is one problem for all its boxes, unless the cause is found already" {

@@ -1,0 +1,57 @@
+/// The part of read_sources.blood that reads Notion.
+namespace dark_factory
+
+/// One read for all its boxes. Each gets its file by its own mapping, and one with a wrong mapping stops no other. `kept` has
+/// the pages that the read starts from, and gets those for the next one.
+priv fn read_tickets(home: Home, read: SourceRead, of: DatabaseRows, mut kept: Vec<KeptPages>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let read_at = github_time(seconds_of(std.sys.Clock.wall()))
+    let found = home.read_rows(read.source, of, home.pages_before(read, of, kept)) catch {
+        stopped => {
+            keep(mut kept, of, stopped.pages)
+            let others: Vec<str> = []
+            for box in read.boxes {
+                let .Some(mapping) = box.mapping else { continue }
+                let failure = stopped.for_box(mapping)
+                if failure == stopped.failure { others.push(box.name.clone()) } else { tickets_failed(home, read.source, of, [box.name.clone()], failure) }
+            }
+            if !others.is_empty() { tickets_failed(home, read.source, of, others, stopped.failure) }
+            return
+        }
+    }
+    keep(mut kept, of, found.pages())
+    for box in read.boxes {
+        let .Some(mapping) = box.mapping else { continue }
+        try { home.write_tickets(box.name, found.file_for(mapping, of, read_at)?)? } catch {
+            NotRead { why, fix } => tickets_failed(home, read.source, of, [box.name.clone()], NotRead { why, fix }),
+            std.sys.IoError { kind, path } => not_written(.Notion, box.name, path, kind),
+        }
+    }
+}
+
+/// After a start, those of the newest file that a box has of this database.
+priv fn Home.pages_before(home: Home, read: SourceRead, of: DatabaseRows, kept: Vec<KeptPages>) -> Vec<TicketPage> needs { std.sys.Fs } {
+    for k in kept { if k.of == of { return k.pages.clone() } }
+    let (newest, pages) = ("", Vec<TicketPage>.new())
+    for box in read.boxes {
+        let .Some(file) = home.read_tickets_file(box.name, of) else { continue }
+        if file.read_at <= newest { continue }
+        newest = file.read_at.clone()
+        pages = file.pages()
+    }
+    pages
+}
+
+priv fn keep(mut kept: Vec<KeptPages>, of: DatabaseRows, pages: Vec<TicketPage>) {
+    kept.retain { k => k.of != of }
+    kept.push(KeptPages { of: of.clone(), pages: pages.clone() })
+}
+
+/// Says it once and writes it for each of these boxes.
+priv fn tickets_failed(home: Home, source: Source, of: DatabaseRows, names: Vec<str>, failure: NotRead) needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    let named = NotRead { why: "the connection ${source.connection_name()}: ${failure.why}", fix: failure.fix.clone() }
+    not_read(.Notion, names, named)
+    let now = seconds_of(std.sys.Clock.wall())
+    for name in names {
+        home.write_tickets_failed(name, of, named, now) catch { std.sys.IoError { kind, path } => not_written(.Notion, name, path, kind) }
+    }
+}

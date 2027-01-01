@@ -36,7 +36,7 @@ pub fn server_read_findings(reads: Vec<ServerRead>, failed: Vec<BoxFailure>, box
             continue
         }
         for f in failed {
-            if f.box_name != read.box_name || is_found(found, .GithubFailed, read.box_name) { continue }
+            if f.kind != .Github || f.box_name != read.box_name || is_found(found, .GithubFailed, read.box_name) { continue }
             let what = "${f.box_name}: the server could not read the pull requests and issues on GitHub: ${f.failed.why}. $TRIES_AGAIN"
             findings.push(Finding { name: .GithubFailed, boxes: [f.box_name.clone()], what, fix: "$DIFFERS ${f.failed.fix}" })
         }
