@@ -273,7 +273,7 @@ With `source: github` in its config, a bot takes the open issues of `repository`
    orca automations edit <id> --enabled
    ```
 
-There is no baseline: the bot takes in every open issue that the list shows as one to take, and works on them one at a time with `max_parallel_workers: 1`. The agent first gives each issue of a person a label. By default it does not fix an issue that it labels `feature` or `verification`: it only records it, and does not tell you. To have such issues fixed, give the label another `action` in `labels` before the bot takes them in. A later change does not bring back an issue that is already recorded.
+There is no baseline: the bot takes in every open issue that the list shows as one to take, and works on them one at a time with `max_parallel_workers: 1`. The agent first gives each issue a label. By default it does not fix an issue that it labels `feature` or `verification`: it only records it, and does not tell you. To have such issues fixed, give the label another `action` in `labels` before the bot takes them in. A later change does not bring back an issue that is already recorded.
 
 Once the bot has recorded or stopped an issue, the list shows it as one that is not taken, with its label or the reason why it stopped.
 
@@ -292,10 +292,10 @@ The other settings are as above. An issue is taken when it is open, its author i
 In a public repository, leave `issues.authors` at `"@me"` alone, because anybody can open an issue there, and a listed bot may pass on their words.
 
 - **Whose text is followed.** The agent and the workers read only issues and comments by listed authors. Later changes to them are not checked, because only people with write access to the repository can change what somebody else wrote. A listed bot must not copy text of other people into its issues.
-- **An issue of a bot**, such as one CI opens when a test fails, is always a `repair`. With `issues.assignee`, it too must be assigned, for example by the workflow that opens it. Its PR says `Part of #N`, and the bot that opened the issue closes it when it sees the fix. The PR for an issue of a person closes it (`Closes #N`).
+- **An issue of a listed bot**, such as one CI opens when a test fails, goes through the same steps as a person's: it gets a label, it must be assigned when you set `issues.assignee`, and its PR closes it (`Closes #N`).
 - **The PR is ready for review, not a draft**, so the repository's own auto-merge may merge it with nobody reading it.
-- **When the fix did not hold**, the issue gets one more PR: once its bot comments on it after the merge, or once somebody opens it again.
-- **The bot stops and asks you** on an Orca item when an issue came back twice, two workers did not finish it, three workers did no work on it, three starts got no worker, or two PRs in seven days were for a bot's issues with the same title. `state.py reopen-task` tries again. It writes nothing on the issue.
+- **When the fix did not hold**, the issue gets one more PR once somebody opens it again after the merge.
+- **The bot stops and asks you** on an Orca item when an issue came back twice, two workers did not finish it, three workers did no work on it, or three starts got no worker. `state.py reopen-task` tries again. It writes nothing on the issue.
 - **To keep an issue for yourself**, take the account in `issues.assignee` off it. If you set none, stop the issue by hand in the bot's home, after a precheck has taken it in and before a worker starts on it. `state.py reopen-task` gives it back to the bot.
 
   ```bash
@@ -354,7 +354,7 @@ python3 scripts/aerosmith/jobs.py --home . retry <id>    # opens an issue of `st
 - `take` exits 3, says why, and changes nothing when one of the jobs cannot start any more: an agent is at work, no worker slot is free, or the job is gone.
 - A precheck stop is a job too. After `take` for it there is no `pending.json`, so the agent puts `stop.json` on its Orca item.
 - `take` writes the ids of the bundles of the chosen repairs in `first` of `pending.json`, also of a bundle that the agent has yet to make. `state.py next` starts these first. After them, the agent also starts the other queued bundles, oldest first, as long as a slot is free and the machine has room. The precheck leaves `first` empty.
-- With `source: github`, `scan` also prints `stuck`: the issues that are still to be worked on, but that the bot stopped without asking you, or whose PR merged and fixed only a part. Each has an `id`, the `reason`, and a `version` that changes when the issue gets stuck again after a `retry`. An issue that the bot asks you about itself, an issue that it only recorded, and an issue of a bot whose PR merged are not there. To keep the list true, a stopped issue is read from GitHub again every 10 minutes at most. While the precheck is stopped, `stuck` is missing.
+- With `source: github`, `scan` also prints `stuck`: the issues that are still to be worked on, but that the bot stopped without asking you, or whose PR merged and fixed only a part. Each has an `id`, the `reason`, and a `version` that changes when the issue gets stuck again after a `retry`. An issue that the bot asks you about itself and an issue that it only recorded are not there. To keep the list true, a stopped issue is read from GitHub again every 10 minutes at most. While the precheck is stopped, `stuck` is missing.
 - `retry` does what `state.py reopen-task` does, also for an issue whose PR merged, and also while an agent is at work. The next `scan` then shows the issue as a job. It exits 3 and changes nothing when the issue is not in `stuck` any more.
 
 ## Replace the adapter

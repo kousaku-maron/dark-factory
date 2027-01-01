@@ -67,14 +67,12 @@ def survey(home, cfg, setup, saved, now):
     else:
         bodies, added, changed = notion_source.take_in(home, cfg, ledger, setup.edited, now)
     lost, given_up = check_workers(cfg, ledger, now)  # before check_issues and check_prs, which settle what it leaves
-    make_bot_issues_repairs(ledger, now)
     leave_queue(ledger)
     check_issues(cfg, ledger)
     refresh_targets(cfg, ledger)
     events = lost + check_prs(cfg, ledger)
     try:
-        issue_rounds.open_returned(cfg, ledger, now)
-        issue_rounds.stop_repeated(ledger, now)
+        issue_rounds.open_returned(cfg, ledger)
     except github.GhError as e:
         raise Stop("github", str(e)) from None
     events += closed_targets(ledger)
@@ -118,12 +116,6 @@ def check_issues(cfg, ledger):
                                                              view)
         except github.GhError as e:
             raise Stop("github", str(e)) from None
-
-
-def make_bot_issues_repairs(ledger, now):
-    for tid, task in ledger["tasks"].items():
-        if task["state"] == work_ledger.UNLABELED and work_ledger.is_bot_issue(task):
-            work_ledger.open_repair(task, tid, now)
 
 
 def leave_queue(ledger):
@@ -184,7 +176,8 @@ def check_prs(cfg, ledger):
         if b["state"] == work_ledger.QUEUED and state in ("merged", "closed"):
             work_ledger.leave_queue(ledger, bid, None)
         if b["state"] == work_ledger.PR_OPEN and state in ("merged", "closed"):
-            work_ledger.count_unreported(ledger, bid, state)
+            if state == "closed":
+                work_ledger.count_unreported(ledger, bid)
             b["state"] = work_ledger.PR_MERGED if state == "merged" else work_ledger.PR_CLOSED
             for tid in b["tasks"]:
                 task = ledger["tasks"][tid]

@@ -1,11 +1,12 @@
-"""source: github, from the open issue to the issue its bot closed: which issues the precheck takes, what it does with one
+"""source: github, from the open issue to the merged PR: which issues the precheck takes, what it does with one
 that somebody works on, and the config. The real scripts run against the fake gh and orca."""
+import json
 import os
 import subprocess
 import sys
 import unittest
 
-from github_home import ONE, GitHubHome, branch, github_config
+from github_home import ONE, GitHubHome, branch, github_config, triaged
 from test_aerosmith import A, AUTOMATION, REPO, SCRIPTS, base_config, issue, key, pr, row
 
 BUNDLE, SECOND = f"{ONE}-b1", f"{ONE}-b2"
@@ -47,9 +48,6 @@ class Repository(GitHubHome):
     def ready_pr(self, url, name, body):
         self.open_pr(url, name, isDraft=False, reviewDecision="REVIEW_REQUIRED", body=body)
 
-    def merge(self, url, day=10):
-        self.edit_pr(url, state="MERGED", mergedAt=f"2026-12-{day}T10:00:00Z")
-
     def known(self):
         return self.tasks() if self.ledger() else {}
 
@@ -59,52 +57,53 @@ class FromTheIssueToItsEnd(Repository):
         """A worker of the n-th round reads the issue, opens a PR that is ready, and reports it; the PR merges on its own."""
         b = self.begin(f"w{n}")
         self.assertEqual((b["bundle"], b["branch"], b["pr"], b["base"]), (f"{ONE}-b{n}", branch(1, n), None, None))
-        [task] = b["tasks"]
-        self.assertEqual((task["id"], task["action"], task["opened_by_bot"]), (ONE, "repair", True))
+        self.assertEqual([(t["id"], t["label"], t["action"]) for t in b["tasks"]], [(ONE, "maintenance", "repair")])
         self.assertEqual(self.read().returncode, 0)
-        self.ready_pr(url, b["branch"], "Part of #1\n")
+        self.ready_pr(url, b["branch"], "Closes #1\n")
         self.assertEqual(self.read().returncode, 0, "its own PR is no reason to stop")
         self.assertIsNone(self.tick(), "nor is it for the precheck")
         r = self.done(b["bundle"], pr=url, handled=[ONE])
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["links"],
+                         {"status": "ok", "missing": {}, "extra": [], "closes_on_merge": True})
         self.assertIsNone(self.tick())
-        self.merge(url, 9 + n)
+        self.merge(url, f"2026-12-{9 + n}T10:00:00Z")
         self.assertIsNone(self.tick())
-        self.assertEqual(self.tasks(), {ONE: "merged"})
+        self.assertEqual((self.tasks(), self.bundle(b["bundle"])["state"]), ({ONE: "merged"}, "merged"))
 
-    def test_ci_closes_the_issue_once_it_sees_the_fix(self):
-        self.open_issue()
-        batch = self.tick()
-        self.assertEqual((batch["triage"], batch["route"]), ([], [ONE]))
-        self.one_round(1, pr(101))
-        self.assertIsNone(self.tick(), "CI has not run yet, and no second PR is started")
-        self.edit_issue(1, state="CLOSED")
-        self.assertIsNone(self.tick())
-        self.assertEqual((self.tasks(), self.bundle()["state"]), ({ONE: "merged"}, "merged"))
+    def test_an_issue_of_a_bot_goes_the_same_way_as_one_of_a_person(self):
+        for name, author in {"a person": OWNER, "a bot": CI}.items():
+            with self.subTest(name):
+                self.open_issue(author=author)
+                self.assertEqual(self.precheck().returncode, 0)
+                batch, _ = self.agent_run()
+                self.assertEqual(([(t["id"], t["needs"]) for e in batch["triage"] for t in e["tasks"]], batch["route"]),
+                                 ([(ONE, ["label"])], []))
+                self.one_round(1, pr(101))
+                for state in ("CLOSED", "OPEN"):
+                    self.edit_issue(1, state=state, said=[[*author, LATER, "Still failing."]])
+                    self.assertIsNone(self.tick(), "a comment does not bring it back")
+                self.edit_issue(1, state="OPEN", reopened=[LATER])
+                self.assertEqual(self.tick()["route"], [ONE])
+                self.one_round(2, pr(102))
+            self.setUp()
 
-    def test_a_fix_that_did_not_hold_gets_a_second_pr(self):
+    def test_issues_of_a_bot_with_one_title_do_not_wait_for_each_other(self):
+        self.at_once(2)
+        for number in (1, 2, 3):
+            self.open_issue(number, title="Tests fail on main")
+        self.tick()
+        self.assertEqual([self.begin(f"w{number}")["bundle"] for number in (1, 2)], [BUNDLE, f"{key(2)}-b1"])
+        for number in (1, 2):
+            self.ready_pr(pr(100 + number), branch(number, 1), f"Closes #{number}\n")
+            self.assertEqual(self.done(f"{key(number)}-b1", pr=pr(100 + number), handled=[key(number)]).returncode, 0)
+        self.assertEqual(self.begin("w3")["bundle"], f"{key(3)}-b1")
+
+    def test_a_pr_may_merge_before_its_worker_reports(self):
         self.open_issue()
         self.tick()
-        self.one_round(1, pr(101))
-        self.edit_issue(1, said=[[*CI, LATER, "Still failing."]])
-        self.assertEqual(self.tick()["route"], [ONE])
-        self.one_round(2, pr(102))
-        self.edit_issue(1, state="CLOSED")
-        self.assertIsNone(self.tick())
-        self.assertEqual((self.tasks(), self.bundle(SECOND)["state"]), ({ONE: "merged"}, "merged"))
-
-    def test_an_issue_of_the_owner_gets_a_label_and_is_closed_by_its_pr(self):
-        self.open_issue(author=OWNER)
-        self.assertEqual(self.precheck().returncode, 0)
-        [entry] = self.state_file("pending.json")["triage"]
-        self.assertEqual((entry["ticket"]["id"], [(t["id"], t["needs"]) for t in entry["tasks"]]), (ONE, [(ONE, ["label"])]))
-        self.agent_run(default="maintenance")
-        b = self.begin("w1")
-        self.assertEqual(b["tasks"][0]["action"], "repair")
-        self.ready_pr(pr(101), b["branch"], "Closes #1\n")
-        # It merges before the worker reports, and the merge closes the issue.
+        self.ready_pr(pr(101), self.begin("w1")["branch"], "Closes #1\n")
         self.merge(pr(101))
-        self.edit_issue(1, state="CLOSED")
         self.assertIsNone(self.tick(), "the worker is not told to stop")
         self.assertEqual(self.done(BUNDLE, pr=pr(101), handled=[ONE]).returncode, 0)
         self.assertIsNone(self.tick())
@@ -136,7 +135,7 @@ class WhichIssues(Repository):
         self.edit_pr(pr(50), body="Closes #1\n", author="teammate")
         self.assertIsNone(self.tick())
         self.edit_pr(pr(50), state="CLOSED")
-        self.assertEqual(self.tick()["route"], [ONE], "nobody works on it now")
+        self.assertEqual(triaged(self.tick()), [ONE], "nobody works on it now")
 
     def test_a_skipped_one_stays_skipped(self):
         self.open_issue(author=OWNER)
@@ -194,7 +193,7 @@ class WhichIssues(Repository):
         self.tick()
         self.open_issue(2)
         self.delete_issue()
-        self.assertEqual(self.tick()["route"], [key(2)])
+        self.assertEqual(triaged(self.tick()), [key(2)])
         self.assertEqual((self.tasks(), self.bundle()["state"]), ({ONE: "closed", key(2): "bundled"}, "stopped"))
         self.assertIn("no issue with this number", self.ledger()["tasks"][ONE]["reason"])
         self.assertEqual(self.begin("w1")["bundle"], f"{key(2)}-b1")
@@ -342,7 +341,7 @@ class TheConfig(Repository):
         self.open_issue()
         self.stops_and_takes_nothing("state.json", '"source": "github"', '"source": "notion"')
         self.save("state", dict(ledger, source="github"))
-        self.assertEqual(self.tick()["route"], [ONE])
+        self.assertEqual(triaged(self.tick()), [ONE])
 
 
 class Manual(unittest.TestCase):

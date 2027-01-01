@@ -120,22 +120,10 @@ def route_plans(cfg, ledger):
 def startable_bundles(ledger, first=()):
     """The queued bundles that can start, in the order they start: those with an id in `first`, then the others, each
     oldest first. Without those whose PR a running worker has: a repair's PR may also be the goal PR of a defect it
-    caused, and two workers on one branch would push over each other. Nor one that would open a PR for a bot's issue
-    while a bundle for another issue with its title is running or has its PR open: that PR may fix both."""
+    caused, and two workers on one branch would push over each other."""
     busy = {pr_number(b) for _, b in work_ledger.bundles(ledger, (work_ledger.RUNNING,))} - {None}
-    found = [(bid, b) for bid, b in work_ledger.bundles(ledger, (work_ledger.QUEUED,))
-             if pr_number(b) not in busy and (b["pr"] or not title_is_busy(ledger, work_ledger.issue_of(ledger, b)))]
+    found = [(bid, b) for bid, b in work_ledger.bundles(ledger, (work_ledger.QUEUED,)) if pr_number(b) not in busy]
     return sorted(found, key=lambda kv: kv[0] not in first)
-
-
-def title_is_busy(ledger, tid):
-    """Whether a bundle for another issue of a bot, with the title of the issue tid, runs or has its PR open. The PR of an
-    issue that closed or stopped does not count, because nobody goes on with it."""
-    task = ledger["tasks"].get(tid, {})
-    return any(work_ledger.same_bot_title(task, ledger["tasks"].get(b["goal"], {}))
-               and (b["state"] == work_ledger.RUNNING
-                    or b["pr"] and ledger["tasks"][b["goal"]]["state"] in work_ledger.LIVE_TASK_STATES)
-               for _, b in work_ledger.bundles(ledger, work_ledger.OPEN_BUNDLE_STATES) if b["goal"] != tid)
 
 
 def pr_number(bundle):

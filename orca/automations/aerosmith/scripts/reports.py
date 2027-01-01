@@ -172,22 +172,21 @@ def check_links(ledger, b):
               and tasks[t]["state"] in (work_ledger.IN_PR, work_ledger.MERGED)}
     outside = {t: tasks[t]["ref"] for t, outcome in reported["outcomes"].items()
                if tasks[t]["kind"] == work_ledger.ISSUE and outcome != work_ledger.IN_PR}
-    bot_issues = frozenset(t for t, task in tasks.items() if work_ledger.is_bot_issue(task))
-    if not reported["pr"] or not (inside or outside or bot_issues):
+    if not reported["pr"] or not (inside or outside):
         return None, pr_links.links(pr_links.NONE)
     try:
-        pr = pr_links.read_pr(reported["pr"], bot_issues)
+        pr = pr_links.read_pr(reported["pr"])
     except github.GhError as e:
         return None, pr_links.links(pr_links.UNREAD, error=str(e))
     return pr, pr_links.check(pr, inside, outside)
 
 
 def comment_fixes(home, ledger, b, pr, report):
-    """With post_fix_comments, one comment per issue this run fixed in a PR that was there before it, once the PR has
-    the right link to the issue."""
+    """With post_fix_comments, one comment per issue this run fixed in a PR that was there before it, once the PR
+    closes the issue."""
     reported = b["reported"]
     fixes = {t: (ledger["tasks"][t]["ref"], report["fixes"].get(t)) for t, outcome in reported["outcomes"].items()
-             if outcome == work_ledger.IN_PR and pr and pr.has_right_link(t)}
+             if outcome == work_ledger.IN_PR and pr and t in pr.closes}
     if not reported["added"] or not fixes:
         return {}
     try:

@@ -78,10 +78,6 @@ class Repository:
             number, "timelineItems(first: 100, after: $after, itemTypes: [REOPENED_EVENT])",
             "... on ReopenedEvent { createdAt }")]
 
-    def comment_heads(self, number):
-        """Who wrote each comment, and when."""
-        return self._issue_list(number, "comments(first: 100, after: $after)", f"author {issue_trust.ACTOR} createdAt")
-
     def comments(self, number):
         return self._issue_list(number, "comments(first: 25, after: $after)",
                                 f"author {issue_trust.ACTOR} createdAt body")
