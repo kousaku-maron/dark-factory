@@ -47,7 +47,7 @@ Read every result with the `/statechart` skill, and pass it `view.mjs` as the vi
 | `MovedIsDoneAgain` | A conflict whose worker stopped because the head moved gets another worker, unless the conflict is gone | `seen.json` has the conflict, so nothing would ever raise it again |
 | `SlotComesBack` | A record does not say `running` forever once its worker, or the session that started it, is gone | A dead worker takes a slot and its PR until the owner notices |
 
-`HoldLeavesAndIsTold`, `ConflictNotLeft`, `MovedIsDoneAgain`, and `SlotComesBack` assume weak fairness for the precheck, each agent session, each worker, and the clock: a step that can happen eventually does. People, the base, the hold-taker, and crashes get no fairness. A bounded clock would let a long agent run use up the last minutes, so every config that checks one of these four rules sets `SlowRuns = FALSE`: a minute passes only between agent runs. `LongRun` and `NoKeepWorking` set it too. The other configs let minutes pass anywhere.
+`HoldLeavesAndIsTold`, `ConflictNotLeft`, `MovedIsDoneAgain`, and `SlotComesBack` assume weak fairness for the precheck, each agent session, each worker, and the clock: a step that can happen eventually does. People, the base, the hold-taker, and crashes get no fairness. A bounded clock would let a long agent run use up the last minutes, so every config that checks one of these four rules sets `SlowRuns = FALSE`: a minute passes only between agent runs. `LongRun`, `NoKeepWorking`, and every config with `Factory = TRUE` set it too. The other configs let minutes pass anywhere.
 
 ## Properties of a stack
 
@@ -205,6 +205,7 @@ If the real code does not do what the path says, the model is wrong until you pr
 ## Left out
 
 - Of dark-factory: what it does with the answer of a scan. The model lets it hand out every job of the PR that may start, together, at any time after the scan that named it ended, and no job again before an answer to a later question (`core/handed.blood`). That it takes some jobs and leaves others, or a job of another PR, is left to `test_jobs.py`, and so are the order and the room it keeps (`core/plan.blood`). `CrazyDiamondStack.tla` has no dark-factory: a queued PR that `chosen.json` does not name is to the others like one whose `next` comes later, and that it comes at all is up to dark-factory.
+- Of dark-factory: time that passes in the middle of an agent run. No config has both `Factory = TRUE` and `SlowRuns = TRUE`, so no config checks the orders in which minutes pass there, such as one in which a scan gives up a worker that is still starting.
 - A `take` or a scan reads GitHub and `seen.json` in one step. The code reads GitHub first, and `take` holds the lock while it writes, where the model lets others act between its `pending.json` and its `seen.json`.
 - A `take` for a stop or wrong columns alone (`_take_files`), which moves the events that nobody claimed into a `processing.json` that looks abandoned. That it loses none is left to `Stops` in `test_jobs.py`.
 - A precheck in a bot that dark-factory runs, as when an agent's `claim` is refused. It deletes `chosen.json` and decides itself. That the two go on from each other's files is left to `BackToThePrecheck` in `test_jobs.py`.
