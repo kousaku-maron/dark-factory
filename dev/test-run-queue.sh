@@ -2,9 +2,11 @@
 set -euo pipefail
 
 # Tests with real processes that ./dev/run-all.sh, and a test that is started
-# directly, wait for a turn on this machine and always give it back: two runs at
+# directly, take a turn on this machine and always give it back: two runs at
 # once, runs and waiters that die, a program a test leaves behind, a test that
 # hangs, a run inside a run, tests that cost little, and a gate that is broken.
+# A test that is started directly waits for its turn. run-all.sh does not: when
+# the machine is busy, it runs nothing and says how to run the tests on GitHub.
 # orca/lib/tests/test_machine_gate.py tests what the gate decides at which load
 # and time.
 #
@@ -18,7 +20,7 @@ export HOME="$SANDBOX/home"
 mkdir -p "$HOME"
 # This test itself runs in CI and inside a run that has its turn.
 unset DARK_FACTORY_GATE GITHUB_ACTIONS DARK_FACTORY_BLOOD
-export DARK_FACTORY_GATE_DIR="$SANDBOX/gate"
+export DARK_FACTORY_GATE_DIR="$SANDBOX/gate" DARK_FACTORY_GATE_PROC="$SANDBOX/proc"
 FAILURES=0
 
 check() {
@@ -43,6 +45,15 @@ until_true() {
   done
 }
 
+# machine <CPU> <memory>: makes up how busy this machine is, in percent of the
+# time in which something waits for them.
+machine() {
+  mkdir -p "$DARK_FACTORY_GATE_PROC/pressure"
+  echo "some avg10=$1.00 avg60=0.00 avg300=0.00 total=0" > "$DARK_FACTORY_GATE_PROC/pressure/cpu"
+  echo "some avg10=$2.00 avg60=0.00 avg300=0.00 total=0" > "$DARK_FACTORY_GATE_PROC/pressure/memory"
+}
+machine 0 0
+
 gone() { ! kill -0 "$1" 2>/dev/null; }
 has() { [[ "$(cat "$2" 2>/dev/null)" == *"$1"* ]]; }
 
@@ -52,7 +63,8 @@ REPO="$SANDBOX/repo"
 HEAVY=dev/test-check-repo.sh LIGHT_TEST=dev/test-z.sh
 mkdir -p "$REPO/dev/lib" "$REPO/dev/bin" "$REPO/orca/lib" "$REPO/orca/automations/harvest/tests"
 cp "$SCRIPT_DIR/run-all.sh" "$REPO/dev/"
-cp "$SCRIPT_DIR/lib/repo-files.sh" "$SCRIPT_DIR/lib/take-turn.sh" "$SCRIPT_DIR/lib/system-bash.sh" "$REPO/dev/lib/"
+cp "$SCRIPT_DIR/lib/repo-files.sh" "$SCRIPT_DIR/lib/take-turn.sh" "$SCRIPT_DIR/lib/system-bash.sh" \
+  "$SCRIPT_DIR/lib/start_now.py" "$REPO/dev/lib/"
 cp "$SCRIPT_DIR/bin/bash" "$REPO/dev/bin/"
 GATE="$REPO/orca/lib/machine_gate.py"
 cp "$SCRIPT_DIR/../orca/lib/machine_gate.py" "$GATE" # test-reads: orca/lib/machine_gate.py
@@ -142,14 +154,14 @@ check "two tests started directly at once both pass" 0 "$rc"
 check "two tests started directly at once take turns" "start end start end" "$(cut -d' ' -f1 "$RAN" | tr '\n' ' ' | sed 's/ $//')"
 check "one of them says what it waits for" 1 "$(grep -h 'machine-gate: waited 0s: ' "$SANDBOX"/[ab].out | grep -c .)"
 check "the log has both, and what the machine was like" "2 2" \
-  "$(grep -c '"outcome": "passed"' "$DARK_FACTORY_GATE_DIR/log.jsonl") $(grep -cE '"load": \{"source": "(psi|loadavg)"' "$DARK_FACTORY_GATE_DIR/log.jsonl")"
+  "$(grep -c '"outcome": "passed"' "$DARK_FACTORY_GATE_DIR/log.jsonl") $(grep -c '"load": {"source": "psi"' "$DARK_FACTORY_GATE_DIR/log.jsonl")"
 check "no run keeps a lock file" 0 "$(locked)"
 
 fresh
 begin holder wait; holder=$PID
 until_true has "start holder" "$RAN"
-begin killed ""; killed=$PID
-begin stopped ""; stopped=$PID
+begin_test killed ""; killed=$PID
+begin_test stopped ""; stopped=$PID
 begin_test next ""; next=$PID
 until_true has "waited 0s" "$SANDBOX/killed.out"
 until_true has "waited 0s" "$SANDBOX/stopped.out"
@@ -161,7 +173,7 @@ check "SIGTERM ends a waiting run as it ends any program" 143 "$rc"
 kill -KILL "$holder"
 wait "$holder" 2>/dev/null || true
 rc=0; wait "$next" || rc=$?
-check "after kill -9 of the running run-all.sh and of a waiting one the next one runs" "0 yes" "$rc $(has "end next" "$RAN" && echo yes)"
+check "after kill -9 of the running run-all.sh and of a waiting test the next one runs" "0 yes" "$rc $(has "end next" "$RAN" && echo yes)"
 check "the runs that stopped waiting ran nothing" "start holder,start next,end next" "$(grep -v 'end holder' "$RAN" | paste -s -d, -)"
 check "none of them leaves a lock file" 0 "$(locked)"
 check "the report counts the runs without an end" yes "$(has "no end in the log 2, interrupted 1" <(report) && echo yes || echo no)"
@@ -203,7 +215,7 @@ fresh
 begin_test holder wait; holder=$PID
 until_true has "start holder" "$RAN"
 begin_test one ""; until_true has "waited 0s" "$SANDBOX/one.out"
-begin two ""; until_true has "waited 0s" "$SANDBOX/two.out"
+begin_test two ""; until_true has "waited 0s" "$SANDBOX/two.out"
 begin_test three ""; until_true has "waited 0s" "$SANDBOX/three.out"
 touch "$GO"
 until_true has "end one" "$RAN" && until_true has "end two" "$RAN" && until_true has "end three" "$RAN"
@@ -386,6 +398,103 @@ check "--changed takes a turn for a costly test, and none for one that costs lit
 # shellcheck disable=SC2086 # the names hold no spaces
 check "tests that each cost little take a turn when they cost much together" "1 " \
   "$(turns "$REPO/dev/run-all.sh" $many) $(turns "$REPO/dev/run-all.sh" ${many% dev/test-y11.sh})"
+
+# From here on, run-all.sh on a busy machine.
+
+# refuses <why> <when> <argument of run-all.sh>...: run-all.sh ends at once with
+# 75, says why, runs no test, and leaves the queue and what runs as they were.
+refuses() {
+  local why="$1" when="$2" rc=0 before after began="$SECONDS"
+  shift 2
+  before="$(cat "$RAN" 2>/dev/null) $(queue)"
+  NAME=refused DOES="" PICK="$HEAVY" "$REPO/dev/run-all.sh" "$@" > "$SANDBOX/refused.out" 2>&1 || rc=$?
+  after="$(cat "$RAN" 2>/dev/null) $(queue)"
+  check "run-all.sh${1:+ $*} $when is refused at once and changes nothing" "75 at once unchanged $why" \
+    "$rc $([[ $((SECONDS - began)) -lt 30 ]] && ! has waited "$SANDBOX/refused.out" && echo at once) $([[ "$before" == "$after" && ! -e "$RAN.light" ]] && echo unchanged) $(sed -n 's/^machine-gate: does not start: \([^.]*\)\. Running: .*/\1/p' "$SANDBOX/refused.out")"
+}
+queue() { ls "$DARK_FACTORY_GATE_DIR"/waiting/* "$DARK_FACTORY_GATE_DIR"/running/* 2>/dev/null || true; }
+
+fresh
+begin_test holder wait; holder=$PID
+until_true has "start holder" "$RAN"
+refuses "another run goes on" "beside another run"
+check "it says which run goes on, and not how to start all the same" "yes no" \
+  "$(grep -qE 'Running: [^ ]+ for [0-9]+s\. CPU pressure 0%, memory pressure 0%\.$' "$SANDBOX/refused.out" && echo yes) $(has DARK_FACTORY_GATE "$SANDBOX/refused.out" && echo yes || echo no)"
+refuses "another run goes on" "beside another run" --changed
+refuses "another run goes on" "beside another run" --parallel
+refuses "another run goes on" "beside another run" --shard 1/1
+begin_test next ""; next=$PID
+until_true has "waited 0s" "$SANDBOX/next.out"
+# It stops as it is, first in the queue, so that nothing runs and one waits.
+kill -STOP "$next"
+touch "$GO"
+rc=0; wait "$holder" || rc=$?
+refuses "another run is first in the queue" "while another one only waits"
+kill -CONT "$next"
+rc2=0; wait "$next" || rc2=$?
+check "the run that went on and the one that waited pass undisturbed" "0 0 start holder,end holder,start next,end next" \
+  "$rc $rc2 $(paste -s -d, "$RAN")"
+check "the report counts what was refused" yes "$(has "refused 5" <(report) && echo yes || echo no)"
+
+fresh
+begin a wait; a=$PID
+begin b wait; b=$PID
+until_true grep -q "No test ran" "$SANDBOX/a.out" "$SANDBOX/b.out"
+touch "$GO"
+rc=0; wait "$a" || rc=$?
+rc2=0; wait "$b" || rc2=$?
+check "of two run-all.sh at once one runs and the other is refused" "0 75 1" \
+  "$(printf '%s\n' "$rc" "$rc2" | sort -n | paste -s -d' ' -) $(grep -c '^end' "$RAN")"
+
+fresh
+NAME=a DOES=wait python3 -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' "$REPO/dev/run-all.sh" > "$SANDBOX/a.out" 2>&1 & a=$!
+until_true has "start a" "$RAN"
+kill -TERM -- "-$a"
+rc=0; wait "$a" || rc=$?
+check "SIGTERM ends a run-all.sh that runs as it ends any program" "143 0" "$rc $(locked)"
+
+fresh
+machine 90 0
+refuses "the machine is busy" "with a busy CPU and no other run"
+refuses "the machine is busy" "with a busy CPU and no other run" --changed
+if [[ -e /dev/full ]]; then
+  rc=0; NAME=a DOES="" "$REPO/dev/run-all.sh" > /dev/null 2> /dev/full || rc=$?
+  check "it is refused when nobody can read why, too" "75 no" "$rc $([[ -e "$RAN" ]] && echo yes || echo no)"
+fi
+machine 0 20
+refuses "the machine is busy" "with short memory and no other run"
+machine 90 20
+rc=0; NAME=light "$REPO/dev/run-all.sh" --parallel "$LIGHT_TEST" > "$SANDBOX/a.out" 2>&1 || rc=$?
+check "tests that cost little start on a busy machine" "0 light" "$rc $(cat "$RAN.light")"
+rc=0; NAME=off DOES="" DARK_FACTORY_GATE=off "$REPO/dev/run-all.sh" > "$SANDBOX/a.out" 2>&1 || rc=$?
+rc2=0; NAME=ci DOES="" GITHUB_ACTIONS=true "$REPO/dev/run-all.sh" > "$SANDBOX/a.out" 2>&1 || rc2=$?
+check "DARK_FACTORY_GATE=off and CI run the tests on a busy machine" "0 0 end off,end ci" "$rc $rc2 $(grep '^end' "$RAN" | paste -s -d, -)"
+rm "$RAN"
+begin_test holder wait; holder=$PID
+until_true has "start holder" "$RAN"
+begin_test next ""; next=$PID
+until_true has "waited 0s" "$SANDBOX/next.out"
+touch "$GO"
+rc=0; wait "$holder" || rc=$?
+rc2=0; wait "$next" || rc2=$?
+check "a test that is started directly starts on a busy machine where nothing runs, and waits beside another" \
+  "0 0 no start holder,end holder,start next,end next" \
+  "$rc $rc2 $(has waited "$SANDBOX/holder.out" && echo yes || echo no) $(paste -s -d, "$RAN")"
+
+# What the one who started it reads.
+machine 90 0
+# advised <argument of run-all.sh>...: prints the commands the text names.
+advised() {
+  PICK="$HEAVY" "$REPO/dev/run-all.sh" "$@" 2>&1 > /dev/null | sed -n 's/^  \(2\. \)\{0,1\}\(\.\/.*\)/\2/p' | paste -s -d, -
+}
+check "it names the command for the same tests on GitHub" \
+  "./dev/remote-run.sh tests --changed|./dev/remote-run.sh tests $HEAVY $LIGHT_TEST|./dev/remote-run.sh tests $HEAVY" \
+  "$(advised --changed)|$(advised --parallel "$LIGHT_TEST" "$HEAVY")|$(advised --shard 2/2 "$HEAVY" "$LIGHT_TEST")"
+# shellcheck disable=SC2016 # the text has these words
+check "for every test it names the list" './dev/remote-run.sh tests $(./dev/run-all.sh --list)' "$(advised)"
+NAME=a "$REPO/dev/run-all.sh" "$HEAVY" > "$SANDBOX/a.out" 2>&1 || true
+check "it says that no test ran, what 75 means, and that all is public" "yes yes yes" \
+  "$(has "No test ran" "$SANDBOX/a.out" && echo yes) $(has "neither passed nor failed" "$SANDBOX/a.out" && echo yes) $(has "public" "$SANDBOX/a.out" && echo yes)"
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "test-run-queue: $FAILURES failure(s)." >&2

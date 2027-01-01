@@ -88,9 +88,9 @@ shards() {
 }
 
 # blood <entry point>...: prints yes when one of them uses the compiler Blood, or
-# no. Each test that does skips something without it, and says so in these words.
+# no. Each test that does has a line that sets where it is.
 blood() {
-  if grep -qF 'there is no Blood at' -- "$@"; then echo yes; else echo no; fi
+  if grep -q '^BLOOD=' -- "$@"; then echo yes; else echo no; fi
 }
 
 kind="${1:-}"

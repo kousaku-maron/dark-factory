@@ -26,8 +26,17 @@ set -euo pipefail
 # TEST_PART=<i>/<parts>, and each part goes to a shard on its own. Each test
 # works in its own mktemp -d, so the parts share no files.
 #
-# Tests that together cost more than LIGHT in dev/lib/take-turn.sh first wait
-# for a turn on this machine, as that file says.
+# Tests that together cost more than LIGHT in dev/lib/take-turn.sh start only
+# when no other run goes on or waits on this machine and its CPU and memory have
+# room. Otherwise this ends at once and says how to run them on GitHub. A
+# test-*.sh that is started directly waits for its turn instead.
+#
+# Exit codes:
+#   0    everything passed
+#   1    a test failed
+#   2    wrong arguments
+#   75   no test ran, because this machine is busy: neither passed nor failed
+#   124  stopped after the 90 minutes that dev/lib/take-turn.sh allows
 
 usage() {
   echo "usage: $0 [--changed | --parallel | --shard <k>/<n> | --plan <k>/<n> | --cost | --list] [<entry point>...]" >&2
@@ -119,11 +128,29 @@ if [[ "$mode" == cost ]]; then
   exit 0
 fi
 
-# wait_for_turn <unit lines>: returns when this run may run these units. After a
-# wait it is a new process, which has read the arguments again and, with
-# --changed, picked the tests again, because the branch may change meanwhile.
-wait_for_turn() {
-  take_turn "$(awk '{ cost += $1 } END { print cost + 0 }' <<<"$1")" ./dev/run-all.sh ${ARGS[@]+"${ARGS[@]}"}
+# start_or_refuse <unit lines>: returns when this run may run these units now. It
+# can be a new process then, which has read the arguments again. Otherwise it
+# prints the advice and ends this run with 75.
+start_or_refuse() {
+  take_turn "$(awk '{ cost += $1 } END { print cost + 0 }' <<<"$1")" "$(advice "$1")" ./dev/run-all.sh ${ARGS[@]+"${ARGS[@]}"}
+}
+
+# advice <unit lines>: prints what to do when these units do not run here. It is
+# for whoever started this run, often an AI that reads nothing else.
+advice() {
+  local tests
+  if [[ "$mode" == changed ]]; then
+    tests=--changed
+  elif [[ -z "$only" && "$mode" != shard ]]; then
+    # shellcheck disable=SC2016 # for the shell of the reader
+    tests='$(./dev/run-all.sh --list)'
+  else
+    tests="$(awk 'NF && !seen[$2]++ { print $2 }' <<<"$1" | paste -s -d' ' -)"
+  fi
+  echo "No test ran. Exit code 75 means that they neither passed nor failed."
+  echo "Do not wait and do not try again on this machine. Run them on GitHub:"
+  echo "  1. Commit, and push the branch. This repository is public, so what you push, the run, and its logs are public."
+  echo "  2. ./dev/remote-run.sh tests $tests"
 }
 
 # run_units <jobs> <unit lines>: runs every unit, at most <jobs> at once, in
@@ -174,7 +201,7 @@ label() {
 }
 
 if [[ "$mode" == parallel || "$mode" == changed ]]; then
-  wait_for_turn "$(units whole)"
+  start_or_refuse "$(units whole)"
   if [[ "$mode" == changed ]]; then
     echo "run-all: this branch needs:"
     while IFS=$'\t' read -r t reason; do echo "  $t: $reason"; done <<<"$picked"
@@ -215,13 +242,13 @@ EOF
     echo "run-all: shard $shard has nothing to run."
     exit 0
   fi
-  wait_for_turn "$MINE"
+  start_or_refuse "$MINE"
   run_units "$(grep -c . <<<"$MINE")" "${MINE%$'\n'}"
   echo "run-all: shard $shard passed in ${SECONDS}s."
   exit 0
 fi
 
-wait_for_turn "$(units whole)"
+start_or_refuse "$(units whole)"
 failed=""
 for t in "${ENTRIES[@]}"; do
   if turn_lost; then
