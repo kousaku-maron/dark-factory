@@ -50,7 +50,7 @@ The model came before the code. `job report` and the rules for `work.json` are i
 | `TwoJobsLonger` | 2 on one pull request | 2 | 0 | 1 | 0 | 1 | 0 | 0 |
 | `Stops` | 1 | 2 | 4 | 0 | 1 | 0 | 0 | 0 |
 
-Every rule holds in these. The largest is `Longer`, with 5,247,880 states and about 48 minutes on GitHub. `TwoJobsLonger` has 2,412,643 states and takes about 17 minutes. With a dead run as well, it did not finish in 12 minutes. `Base` has 908,448 states and takes about 6 minutes, and `TwoJobs` has 599,605 and takes about 4. Each other config takes less than a minute.
+Every rule holds in these. The largest is `Longer`, and `TwoJobsLonger` comes next: give them an hour or more on GitHub. With a dead run as well, `TwoJobsLonger` did not finish in 12 minutes. `Base` has 1,592,485 states and `TwoJobs` has 1,106,211, and each takes about 6 minutes. Each other config takes less than a minute.
 
 Each of the others takes one rule out of the design, to prove that the model notices. `AskedLeftOut` takes out two: it also counts the inputs of a closed question as asked, as the design did when the model found that hole. Now that they go out again, `NoWorkLost` holds without the rule of `AskedLeftOut` too.
 
