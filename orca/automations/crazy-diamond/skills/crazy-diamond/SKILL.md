@@ -39,13 +39,15 @@ First run `ls state/crazy-diamond/crashes/*.txt`, whether there is something els
 
 Then go on. When a `python3` command of this skill prints a traceback instead of its answer, its exit code means nothing: put the traceback on that same item, unless it is there already, and finish. When the owner answers that the cause is fixed, run `rm -f state/crazy-diamond/crashes/*.told`, so that a crash that is still there comes up again, and close the item with `orca bot item done <n>`.
 
+Next, run `python3 S/state.py remind`. It tells the owner again, on the same Orca item, of a stop, wrong columns, and the question of a `limit_reached` or `worker_lost` event that has no answer yet, that they were told of a day ago or more. Never write such a reminder yourself, and never repeat a stop whose `reported` is `true`. When it says `its item is gone`, `reported` is `false` again, and step 1 tells them on a new item. For a question, nothing is left to do. When it exits 1, Orca failed: go on, and a later run tries again.
+
 1. If `state/crazy-diamond/pending.json` does not exist, handle each of these files that is there and unreported. When you handled one, finish.
-   - `stop.json` has `reported` set to `false`: put the stop reason (`message`) on the stop's item with Needs you, asking whether the owner fixed the cause. When its `kind` is `status`, say that only the commit status cannot be written and that the work on the PRs goes on. Run `python3 S/state.py ack-stop <since>` with the `since` that you read together with that `message`. When it exits 1 and says `stop.json is about another stop`, a precheck stopped again meanwhile: read `stop.json` again, put that reason on the item too, and run `ack-stop` with its `since`.
-   - `columns.json` has `reported` set to `false`: the columns of the owner's Notion database are not as the reports need them, and only the reports wait. Put its `message` as it is, in Japanese, on the item that links `columns.json`, with Needs you, and ask whether the columns are fixed (`--option 'Fixed' --option 'Stop the reports in Notion (report_to: none)'`). Run `python3 S/state.py ack-columns <since>` with the `since` that you read together with that `message`. When it exits 1 and says `columns.json is about other problems`, read `columns.json` again, put that `message` on the item too, and run `ack-columns` with its `since`.
+   - `stop.json` has `reported` set to `false`: put the stop reason (`message`) on the stop's item with Needs you, asking whether the owner fixed the cause. When its `kind` is `status`, say that only the commit status cannot be written and that the work on the PRs goes on. Run `python3 S/state.py ack-stop <since> <n>` with the `since` that you read together with that `message`, and the number of the item. When it exits 1 and says `stop.json is about another stop`, a precheck stopped again meanwhile: read `stop.json` again, put that reason on the item too, and run `ack-stop` with its `since` and the item.
+   - `columns.json` has `reported` set to `false`: the columns of the owner's Notion database are not as the reports need them, and only the reports wait. Put its `message` as it is, in Japanese, on the item that links `columns.json`, with Needs you, and ask whether the columns are fixed (`--option 'Fixed' --option 'Stop the reports in Notion (report_to: none)'`). Run `python3 S/state.py ack-columns <since> <n>` with the `since` that you read together with that `message`, and the number of the item. When it exits 1 and says `columns.json is about other problems`, read `columns.json` again, put that `message` on the item too, and run `ack-columns` with its `since` and the item.
 2. If `pending.json` does not exist (a manual Run now does not run the precheck), run `python3 S/precheck.py --home .` yourself and act on its exit code.
    - `0`: go to "1. Claim".
    - `1`: nothing to do. Finish.
-   - `10` to `13`: read `stop.json`, and as in step 1, put the reason on the stop's item and run `ack-stop <since>`. When `columns.json` is unreported too, do the same with it. Finish.
+   - `10` to `13`: read `stop.json`. Unless its `reported` is `true`, put the reason on the stop's item as in step 1, and run `ack-stop`. When `columns.json` is unreported too, do the same with it. Finish.
    - `14`: nothing to do but the columns in Notion. Handle `columns.json` as in step 1, unless it is reported. Finish.
 
 ## 1. Claim
@@ -63,6 +65,8 @@ Take the events one after the other. For each, run `python3 S/state.py route <ev
 ```bash
 python3 S/state.py ack-event <event key>
 ```
+
+For a `limit_reached` or `worker_lost` event that went to the `owner`, add `--item <n> --question '<the exact text of your --ask>'`. `state.py remind` then asks them again each day until they answer.
 
 Never run it before. Until then the event is open, and when your run dies, the precheck gives it to a later run. So an event can come a second time, when the run that told of it died before `ack-event`: when the PR's item already says it, do not write it again, and run `ack-event`. When you cannot tell them, because a command fails, leave the event without `ack-event`.
 

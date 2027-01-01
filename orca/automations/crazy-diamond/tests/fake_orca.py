@@ -7,13 +7,17 @@ worker-show --dispatch <id> --json` prints the worker.
 
 The file, when there is one, holds "items" ({"7": {"item": {...}, "events": [...]}}, in the shape Orca prints them),
 "workers" ({"ctx_1": {"state": "ready", "stage": "input_accepted", "liveness": "live"}}; an id it lacks was never known), and
-"fail" ({"exit", "stdout"?, "stderr"?}, returned for every call). Each call is appended to <file>.log. A call while
+"fail" ({"exit", "stdout"?, "stderr"?}, returned for every call). Without "items" in it, the items are those of
+orca/lib/tests/fake_items.py. Each call is appended to <file>.log. A call while
 someone holds $FAKE_ORCA_LOCK fails: the precheck waits for that lock.
 """
 import fcntl
 import json
 import os
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "lib", "tests"))
+import fake_items  # noqa: E402
 
 
 def main(argv):
@@ -42,6 +46,8 @@ def main(argv):
             return 1
         print(json.dumps({"ok": True, "result": {"dispatchId": argv[3], **worker}}))
         return 0
+    if argv[:2] == ["bot", "item"] and "items" not in fx:
+        return fake_items.answer(argv)
     if argv[:3] != ["bot", "item", "show"] or argv[4:5] != ["--json"] or argv[5:6] not in ([], ["--after"]):
         print(f"fake orca: unsupported {argv}", file=sys.stderr)
         return 2

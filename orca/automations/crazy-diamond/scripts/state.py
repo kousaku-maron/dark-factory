@@ -9,10 +9,14 @@
                                                                   where it is then. "wait": the PR's worker is only
                                                                   just starting, so nobody can be told yet. The event
                                                                   stays open: route it again
-    state.py [--home DIR] ack-event <event key>                   the owner or the running worker that route named has
+    state.py [--home DIR] ack-event <event key> [--item <N> --question <text>]
+                                                                  the owner or the running worker that route named has
                                                                   been told about the event; without it, the event of a
                                                                   run that died goes to the next one. Exit 1 when the
-                                                                  worker's record is gone by now: route it again
+                                                                  worker's record is gone by now: route it again.
+                                                                  A limit_reached or worker_lost event needs the item
+                                                                  and the --ask text of its question, of which
+                                                                  `remind` reminds the owner until they answer
     state.py [--home DIR] next [--agent ID]                        starts the oldest queued PR that may start, if a
                                                                   slot is free and machine_gate.py says that a worker
                                                                   may start; waits up to 90 seconds while another one
@@ -101,14 +105,18 @@
     state.py [--home DIR] finish <generated_at>                   deletes the processing.json that claim printed with
                                                                   this generated_at; exit 1 when it is another
                                                                   claim's, or an event in it is still open
-    state.py [--home DIR] ack-stop <since>                        the owner has been told about the stop.json with
-                                                                  this since; exit 1 when it is about another stop
-                                                                  by now
+    state.py [--home DIR] ack-stop <since> <item>                 the owner has been told about the stop.json with
+                                                                  this since, on the Orca item with this number; exit
+                                                                  1 when it is about another stop by now
     state.py [--home DIR] unreported-stop                         exit 0 when stop.json is not reported yet
-    state.py [--home DIR] ack-columns <since>                     the owner has been told about the columns.json with
-                                                                  this since; exit 1 when it is about other problems
-                                                                  by now
+    state.py [--home DIR] ack-columns <since> <item>              the owner has been told about the columns.json with
+                                                                  this since, on that item; exit 1 when it is about
+                                                                  other problems by now
     state.py [--home DIR] unreported-columns                      exit 0 when columns.json is not reported yet
+    state.py [--home DIR] reminder-due                            exit 0 when the owner was told a day ago or more of
+                                                                  stop.json, columns.json, or a question without an
+                                                                  answer
+    state.py [--home DIR] remind                                  then tells them again, on the same item
     state.py [--home DIR] recheck-columns                         the owner says that the columns in Notion are right:
                                                                   the next precheck with a report to write has them
                                                                   looked at, and the owner is told again of what is
@@ -127,8 +135,11 @@ import crazy_diamond
 import github
 import machine_gate
 import merged_suggestions
+import orca_items
 import outlook
+import owner_questions
 import pr_holds
+import reminders
 import reply_leftovers
 import round_counts
 import state_files
@@ -214,6 +225,7 @@ def destination(state, writer, ev):
         return {"to": "queue" if worker_queue.has_event(record, ev) else "wait", "key": pr["key"]}
     record = worker_queue.add_event(workers, ev, state_files.now_iso())
     writer.write_workers(workers)
+    owner_questions.of(state).prune(writer)
     if record["state"] == worker_queue.RUNNING:
         return {"to": "worker", "dispatch": record["dispatch"], "item": record["item"], "event": ev}
     return {"to": "queue", "key": pr["key"]}
@@ -225,7 +237,30 @@ def expired_hold(state, ev):
     return hid if (read_holds(state).get(hid) or {}).get("until") == ev["hold"]["until"] else None
 
 
-def ack_event(state, writer, key):
+def asked_question(state, key, args):
+    """The question that the owner was asked about this claimed event, or None for an event that asks none. Raises
+    SystemExit when the arguments or the item do not have it."""
+    usage = f"{key} needs --item <N> --question <the --ask text>, the question you asked about it"
+    claimed = state_files.read_json(state.processing) or {"events": []}
+    ev = next((e for e in claimed["events"] if e["key"] == key), None)
+    if ev is None:
+        return None  # ack_event says so
+    try:
+        if ev["kind"] not in owner_questions.KINDS:
+            cli_args.parse_flag_values(args, (), "only a limit_reached or worker_lost event takes --item and --question")
+            return None
+        opts = cli_args.parse_required_flags(args, ("--item", "--question"), (), usage)
+        item = cli_args.parse_number_flag(opts, "--item")
+    except ValueError as e:
+        raise SystemExit(cli_args.usage_exit(str(e))) from None
+    try:
+        return owner_questions.find(state, ev, item, opts["--question"])
+    except (reminders.NotAsked, orca_items.OrcaError) as e:
+        print(f"nothing was acknowledged: {e}", file=sys.stderr)
+        raise SystemExit(1) from None
+
+
+def ack_event(state, writer, key, question=None):
     """Ends one claimed event that the owner or the PR's running worker has been told about."""
     processing, ev = claimed_event(state, key)
     if ev is None:
@@ -244,6 +279,8 @@ def ack_event(state, writer, key):
             print(f"{key} is with no worker of {ev['pr']['key']} any more; nothing was acknowledged, route it again",
                   file=sys.stderr)
             return 1
+    if question:
+        owner_questions.of(state).keep(writer, key, question)
     mark_routed(processing, key)
     writer.write_processing(processing)
     print(f"acknowledged: {key}")
@@ -374,6 +411,7 @@ def reset_rounds(state, writer, pr_key, bucket=None):
     updated = round_counts.reset_round_entry(rounds_prs.get(pr_key), bucket)
     rounds_prs[pr_key] = updated
     writer.write_rounds({"prs": rounds_prs})
+    owner_questions.of(state).prune(writer)
     return cli_args.emit({"key": pr_key, "bucket": bucket or "all", "rounds": updated["rounds"]})
 
 
@@ -428,7 +466,7 @@ def finish(state, writer, generated_at):
     return 0
 
 
-def ack_stop(state, writer, since):
+def ack_stop(state, writer, since, item):
     stop = state_files.read_json(state.stop)
     if not stop:
         print("no stop to acknowledge")
@@ -437,12 +475,12 @@ def ack_stop(state, writer, since):
         print(f"stop.json is about another stop, since {stop.get('since')}: {stop.get('message')}; nothing was "
               "acknowledged", file=sys.stderr)
         return 1
-    writer.write_stop(dict(stop, reported=True))
+    writer.write_stop(dict(stop, reported=True, told=reminders.told_on(item)))
     print(f"acknowledged: {stop.get('message')}")
     return 0
 
 
-def ack_columns(state, writer, since):
+def ack_columns(state, writer, since, item):
     columns = state_files.read_json(state.columns)
     if not columns:
         print("no wrong columns to acknowledge")
@@ -451,7 +489,7 @@ def ack_columns(state, writer, since):
         print(f"columns.json is about other problems, since {columns['since']}: {' '.join(columns['problems'])}; nothing was "
               "acknowledged", file=sys.stderr)
         return 1
-    writer.write_columns(dict(columns, reported=True))
+    writer.write_columns(dict(columns, reported=True, told=reminders.told_on(item)))
     print(f"acknowledged: {' '.join(columns['problems'])}")
     return 0
 
@@ -546,9 +584,10 @@ def run_command(argv):
     if cmd == "route" and len(args) == 1:
         with outlook.recording(home, state) as writer:
             return route(state, writer, args[0])
-    if cmd == "ack-event" and len(args) == 1:
+    if cmd == "ack-event" and args:
+        question = asked_question(state, args[0], args[1:])
         with outlook.recording(home, state) as writer:
-            return ack_event(state, writer, args[0])
+            return ack_event(state, writer, args[0], question)
     if cmd == "started" and args:
         usage = "usage: state.py started <pr key> --run <run> --dispatch <id> [--item <N>]"
         try:
@@ -601,12 +640,15 @@ def run_command(argv):
     if cmd == "finish" and len(args) == 1:
         with outlook.recording(home, state) as writer:
             return finish(state, writer, args[0])
-    if cmd == "ack-stop" and len(args) == 1:
+    if cmd == "ack-stop" and len(args) == 2 and args[1].isdigit():
         with state_writer.locked(state) as writer:
-            return ack_stop(state, writer, args[0])
-    if cmd == "ack-columns" and len(args) == 1:
+            return ack_stop(state, writer, *args)
+    if cmd == "ack-columns" and len(args) == 2 and args[1].isdigit():
         with state_writer.locked(state) as writer:
-            return ack_columns(state, writer, args[0])
+            return ack_columns(state, writer, *args)
+    if cmd in ("reminder-due", "remind") and not args:
+        told = owner_questions.of(state)
+        return told.send() if cmd == "remind" else 0 if told.due() else 1
     if cmd == "recheck-columns" and not args:
         with state_writer.locked(state) as writer:
             writer.write_columns(None)

@@ -550,14 +550,12 @@ def write_heads(writer, heads, new_seen):
 
 
 def stop_record(state, stop):
-    """What stop.json says about the Stop. One that goes on keeps its time, whether the owner has heard of it, and when
-    jobs.py handed it to an agent."""
+    """What stop.json says about the Stop. One that goes on keeps its time, and what state.py and jobs.py noted
+    in it."""
     previous = state_files.read_json(state.stop) or {}
     same = previous.get("code") == stop.code and previous.get("message") == stop.message
-    return {"code": stop.code, "kind": stop.kind, "message": stop.message,
-            "since": previous["since"] if same else state_files.now_iso(),
-            "reported": bool(previous.get("reported")) if same else False,
-            **({"taken_at": previous["taken_at"]} if same and "taken_at" in previous else {})}
+    return {"since": state_files.now_iso(), "reported": False, **(previous if same else {}),
+            "code": stop.code, "kind": stop.kind, "message": stop.message}
 
 
 def record_stop(state, stop):

@@ -370,7 +370,7 @@ class Stops(JobCase):
         self.take(STOP)
         self.assertIsNone(self.state_file("pending.json"))
         self.assertEqual(self.states(), {STOP: "running"})
-        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"]).returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"], "7").returncode, 0)
         for flags in ((), ("--look",)):
             self.assertIn("HTTP 502", self.scan(*flags)[STOP]["reason"])
             self.assertEqual(self.states(*flags), {STOP: "asking"})
@@ -431,7 +431,7 @@ class Stops(JobCase):
         self.assertEqual(self.calls(), calls, "it asks GitHub nothing")
         self.assertIsNone(self.state_file("pending.json"))
         self.assertEqual(self.states()[STOP], "running")
-        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"]).returncode, 0)
+        self.assertEqual(self.run_script("state.py", "ack-stop", self.state_file("stop.json")["since"], "7").returncode, 0)
 
     def assert_the_next_take_hands_over(self, *left):
         """The stop is over, and the agent that is handed PR 3 gets the events that were left too."""
