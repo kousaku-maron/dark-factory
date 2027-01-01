@@ -46,7 +46,7 @@ cost_of() {
     dev/test-remote-run.sh | dev/test-run-all.sh | dev/test-selection-size.sh) echo 12 1 ;;
     apps/pstack-out-of-tree/tests/test-install-wrapper.sh) echo 12 1 ;;
     # These wait more than they compute, so the cost is the time they take.
-    dev/test-run-queue.sh) echo 80 1 ;;
+    dev/test-run-queue.sh) echo 95 1 ;;
     plugins/mstack/tests/test-image-skills.sh) echo 18 1 ;;
     apps/pstack-out-of-tree/tests/test-opencode-plugin.sh) echo 12 1 ;;
     plugins/mstack/tests/test-add-pr-supplements.sh) echo 10 1 ;;
