@@ -24,6 +24,7 @@ pub enum Trouble {
     ScriptLinkBroken
     SkillMissing
     SkillLinkBroken
+    JobsNotRead
     AutomationMissing
     AutomationOff
     OldAutomationOn
@@ -84,7 +85,7 @@ pub fn repository_finding(box_name: str, repository: str, access: Access, progra
     .Some(Finding { name, boxes: [box_name.clone()], what: "$box_name: $repository: $words.", fix })
 }
 
-priv fn trouble_of(access: Access) -> Option<Trouble> {
+fn trouble_of(access: Access) -> Option<Trouble> {
     match access {
         .Readable => .None,
         .NoGh => .Some(.GhMissing),

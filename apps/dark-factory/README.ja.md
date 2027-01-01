@@ -140,11 +140,14 @@ systemd では、次のようにします。
 
 `status` は今どうなっているかを、`doctor` は正しくつながっているかを出します。箱を用意した後や、何かを動かした後に実行してください。止まっている箱も調べます。
 
+`doctor` は、実行した端末から調べます。サーバーが動いていれば、サーバーが最後に読んだ結果も見ます。サーバーの `PATH` や `gh` のログインは、端末と違うことがあります。そのため、端末では `gh` が動いても、サーバーでは動かないことがあります。そのときは、サーバーが読めなかったことと、サーバーの環境の直し方を出します。サーバーは約1分ごとに読み直すので、直した直後は、前の問題がまだ出ることがあります。端末とサーバーに同じ問題があれば、1つだけ出します。
+
 | 調べる物 | 問題の名前 |
 |---|---|
 | コマンドと、`gh` のログイン | `gh_missing`、`git_missing`、`python_missing`、`orca_missing`、`gh_not_logged_in`、`github_timed_out`、`github_failed` |
 | サーバー | `server_never_ran`、`server_gave_up`、`server_not_running`、`server_old_version` |
 | [外部の接続](#外部の接続)と箱ごとの設定と、`gh` がそのリポジトリを読めるか | `config_wrong`、`repository_not_found` |
+| 動いているサーバーが最後に読めなかった物。GitHub と、持ち場ごとの仕事 | `gh_missing`、`python_missing`、`gh_not_logged_in`、`github_timed_out`、`github_failed`、`repository_not_found`、`jobs_not_read` |
 | 箱の Bot と、そのホームにある持ち場ごとのスクリプトとスキル | `bot_missing`、`script_missing`、`script_link_broken`、`skill_missing`、`skill_link_broken` |
 | Bot ごとの[仕事を取りに行く Automation](#箱を切り替える) と、動いている箱では持ち場の前の Automation | `automation_missing`、`automation_off`、`old_automation_on`、`orca_failed` |
 
@@ -210,7 +213,8 @@ sources:
 サーバーは、`kind` が `github` の接続で、リポジトリを読めるか確かめ、読んだ内容を各箱の [`outside/github.json`](#pc-に置く物) に書きます。
 
 - 接続もリポジトリも同じ箱は、まとめて1回だけ読みます。
-- 読み取りは全部合わせて1時間に2,500点までです。GitHub がログインごとにくれる点数の半分です。`every` のとおりに読むと超えるときは、間隔を延ばします。
+- 読み取りに失敗したら、読めるまで約1分おきに読み直します。`every` が1分より短ければ、`every` おきです。
+- 読み取りは全部合わせて1時間に2,500点までです。GitHub がログインごとにくれる点数の半分です。`every` のとおりに読むか、失敗した後に読み直すと超えるときは、間隔を延ばします。
 - `timeout` までに読み終わらなければ、前に読んだ内容を残し、`status` に長くするよう出します。大きなリポジトリは `3m` で足りないことがあります。
 - アカウントのトークンは、読むたびに `gh` から受け取り、どこにも書きません。
 
@@ -273,6 +277,8 @@ Problems:
 **持ち場が失敗したときは、`status` に理由が出て、次に答えるまでその持ち場の仕事は始まりません。** ほかの持ち場は進みます。
 
 `dark-factory` は、必要なことを全部渡して、持ち場を箱ごとに別々に呼ぶこともできます。今の5つの持ち場は、まだどれもこの呼び方ではありません。**この呼び方の持ち場が動けないと、`job next` が自分で、理由と直し方を Orca のアイテムに書き、Needs you にします。** 設定の間違い、持ち場が自分で止まったとき、落ちたとき、時間切れ、読めない答えが対象です。知らせるのは、失敗が[答えを使う長さ](#聞く間隔と待つ長さ)だけ続いてからで、何も設定していなければ5分です。同じ理由は、サーバーが起動し直しても1回だけ知らせます。理由が変わって、それも同じ長さだけ続けば、同じアイテムでもう一度知らせます。持ち場がまた動くと、アイテムは自動で閉じます。その後にまた動けなくなったら、新しいアイテムで知らせます。止まっている箱は知らせません。
+
+この呼び方の持ち場の仕事は、`dark-factory` が箱のフォルダの `work.json` に自分で記録します。**このファイルが読めない間は、その箱のリポジトリの PR を変える仕事を、どの持ち場のものも、どの箱のものも始めません。** どの PR が作業中か分からないためです。`status` にその理由が出て、読めるようになれば自動でまた始まります。
 
 ### 聞く間隔と待つ長さ
 
@@ -406,7 +412,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 ./apps/dark-factory/tests/test-dark-factory.sh   # 箱、持ち場、仕事
 ./apps/dark-factory/tests/test-stuck.sh          # 止まった物と落ちたままの CI を見つけ、聞き、答えのとおりに動かす
 ./apps/dark-factory/tests/test-doctor.sh         # doctor。1つずつ悪くして確かめる
-./apps/dark-factory/tests/test-github-read.sh    # サーバーが持ち場のために GitHub から読む物。2分かかる
+./apps/dark-factory/tests/test-github-read.sh    # サーバーが持ち場のために GitHub から読む物。3分かかる
 ```
 
 `setup.sh` は、開発中に手元で試すためだけの物です。`install.sh` と同じ場所にコマンドを置き、版は `0.0.1-dev+1a2b3c4` のようにコミットを示します。`dark-factory update` で、公開されている最新版に戻ります。

@@ -405,6 +405,35 @@ cp "$SANDBOX/right-sources" "$SOURCES"
 cp "$SANDBOX/right" "$(config my-app)"
 exits 0 "$COMMAND" check
 
+# Whoever tries a change in another folder is sent to the sources of that folder, not to the real ones.
+TRIAL="$SANDBOX/trial"
+TRIAL_BOX="$TRIAL/factories/my-app/config.yaml"
+exits 0 env DARK_FACTORY_HOME="$TRIAL" "$COMMAND" factory add OWNER/my-app --bot bot:abc
+cp "$TRIAL_BOX" "$SANDBOX/trial-box"
+names_the_trial() { # names_the_trial MISTAKE
+  exits 1 env DARK_FACTORY_HOME="$TRIAL" "$COMMAND" check
+  says "$1. Write one of: github, or register another below \`sources:\` in $TRIAL/config.yaml."
+  silent_on ".dark-factory"
+  exits 0 env DARK_FACTORY_HOME="$TRIAL" "$COMMAND" status
+  says "$1. Write one of: github, or register another below \`sources:\` in $TRIAL/config.yaml."
+}
+sed '/^source:/d' "$SANDBOX/trial-box" >"$TRIAL_BOX"
+names_the_trial "$TRIAL_BOX: the item source is missing"
+sed 's/^source:.*/source: gitlab/' "$SANDBOX/trial-box" >"$TRIAL_BOX"
+names_the_trial "$TRIAL_BOX:2:9: there is no source \"gitlab\""
+for item in tickets reports; do
+  { cat "$SANDBOX/trial-box"; echo "$item: {source: gitlab}"; } >"$TRIAL_BOX"
+  names_the_trial "there is no source \"gitlab\""
+  { cat "$SANDBOX/trial-box"; echo "$item: {database: x}"; } >"$TRIAL_BOX"
+  names_the_trial "$item has no source below it"
+done
+rm "$TRIAL/config.yaml"
+cp "$SANDBOX/trial-box" "$TRIAL_BOX"
+exits 1 env DARK_FACTORY_HOME="$TRIAL" "$COMMAND" check
+says "register it in $TRIAL/config.yaml: \`sources: {github: {kind: github}}\`"
+silent_on ".dark-factory"
+echo "test-dark-factory: a wrong source in another folder names the sources of that folder."
+
 write_jobs() { # write_jobs STATION JOB...
   local station="$1" list=""
   shift

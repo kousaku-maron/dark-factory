@@ -138,11 +138,14 @@ The exit code is 0 when the command did it, 1 when it could not, and 2 when you 
 
 `status` shows how things go, and `doctor` whether they are connected right. Run it after you set up a box or moved something. It also looks at a paused box.
 
+It looks from your terminal, and also at what the server last read, as long as the server runs. The server can have another `PATH` and another login of `gh`, so `gh` may work for you and not for the server. Such a problem says that the server could not read something, and its fix is about the environment of the server. The server tries again about once a minute, so right after you fixed it, `doctor` can still show the old problem. When your terminal and the server have the same problem, it is shown once.
+
 | It looks at | Names of the problems |
 |---|---|
 | The commands, and the login of `gh` | `gh_missing`, `git_missing`, `python_missing`, `orca_missing`, `gh_not_logged_in`, `github_timed_out`, `github_failed` |
 | The server | `server_never_ran`, `server_gave_up`, `server_not_running`, `server_old_version` |
 | The settings of the [sources](#the-sources) and of each box, and whether `gh` can read its repository | `config_wrong`, `repository_not_found` |
+| What the server that runs could not read last: GitHub, and the jobs of each station | `gh_missing`, `python_missing`, `gh_not_logged_in`, `github_timed_out`, `github_failed`, `repository_not_found`, `jobs_not_read` |
 | The bots of each box, and the script and the skill of each station in their homes | `bot_missing`, `script_missing`, `script_link_broken`, `skill_missing`, `skill_link_broken` |
 | The Automation of each bot that [asks for work](#switch-a-box-over), and in a box that is not paused the old ones of its stations | `automation_missing`, `automation_off`, `old_automation_on`, `orca_failed` |
 
@@ -208,7 +211,8 @@ A mistake in this file stops no box either: each goes on with the last right sou
 The server reads GitHub through the sources of the kind `github`, to see whether it can read the repository and for [`outside/github.json`](#what-is-on-the-pc) of each box:
 
 - Boxes with the same source and the same repository share one read.
-- All reads together take at most 2,500 points an hour, half of what GitHub gives a login. When your `every` would take more, the server waits longer.
+- After a read that failed, the server reads again after about a minute, or after `every` when that is shorter, until one works.
+- All reads together take at most 2,500 points an hour, half of what GitHub gives a login. When your `every` or the reads after a failure would take more, the server waits longer.
 - When a read takes longer than `timeout`, what was read before stays, and `status` tells you to write a longer one. A large repository can need more than `3m`.
 - The server asks `gh` for the token of the account at each read, and writes it nowhere.
 
@@ -271,6 +275,8 @@ The server runs `python3 scripts/<station>/jobs.py --home <home of the bot> scan
 **When a station fails, `status` shows its reason, and none of its jobs start until it answers again.** The other stations go on.
 
 `dark-factory` can also call a station separately for each box, with everything that it has to know. None of the five works like this yet. **When such a station cannot work, `job next` itself tells you the reason and the fix, on an Orca item that needs you.** That covers wrong settings, a stop, a crash, a timeout, and an answer that makes no sense. You hear of it once the failures go on for as long as [an answer counts](#how-often-and-how-long), which is 5 minutes when you set nothing. You hear of the same reason once, also after the server starts again. A new reason comes on the same item once it has lasted as long. When the station works again, the item closes by itself, and a later failure gets a new one. A paused box tells you nothing.
+
+`dark-factory` itself records the jobs of such a station, in `work.json` in the folder of the box. **While that file cannot be read, no job that changes a pull request of the repository of the box starts, whichever station or box it belongs to.** Nobody can tell then which pull requests are at work. `status` shows that as the reason, and the jobs start again once the file can be read.
 
 ### How often and how long
 
@@ -404,7 +410,7 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
 ./apps/dark-factory/tests/test-doctor.sh         # doctor, with one thing after the other wrong
-./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes two minutes
+./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes three minutes
 ```
 
 `setup.sh` is only for this. It puts the command in the same place as `install.sh` does, with a version such as `0.0.1-dev+1a2b3c4` that names the commit. `dark-factory update` changes back to the newest release.

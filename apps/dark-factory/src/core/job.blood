@@ -92,6 +92,8 @@ pub struct Failure {
     pub fix: str
     /// How long the server waited, when no answer came in that time.
     pub waited_seconds: Option<i64> = .None
+    /// The server did not find python3, so no station can answer it.
+    pub no_python: bool = false
 }
 
 /// The last time that a station did not answer in time.
@@ -244,6 +246,8 @@ pub struct BoxView {
     pub repository: Option<Repository> = .None
     pub assignments: Vec<Assignment>
     pub stations: Vec<StationJobs>
+    /// work.json cannot be read, so nobody knows which pull requests of the repository its jobs change.
+    pub record_unreadable: bool = false
 }
 
 pub fn BoxView.of(name: str, paused: bool, config: Option<Config>, saved: Option<BoxJobs>) -> BoxView {

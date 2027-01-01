@@ -79,11 +79,11 @@ class Box(unittest.TestCase):
         self.write_world([], [])
         self.run_it("factory", "add", "OWNER/my-app", "--bot", "bot:abc")
 
-    def write_world(self, pulls, issues, checks=None, fails=(), most_given=10000, tokens=None, hidden_from=(), slow=None):
+    def write_world(self, pulls, issues, checks=None, fails=(), most_given=10000, tokens=None, hidden_from=(), slow=None, hooks=()):
         heads = {p["headRefOid"]: {"__typename": "Commit", "oid": p["headRefOid"], "statusCheckRollup":
                                    {"contexts": checks[p["number"]]} if p["number"] in (checks or {}) else None} for p in pulls}
         things = [*pulls, *issues, *(t for p in pulls for t in p["reviewThreads"])]
-        world = {"calls": [], "hooks": [], "gh_fails": list(fails), "most_given": most_given, "tokens": tokens or {},
+        world = {"calls": [], "hooks": list(hooks), "gh_fails": list(fails), "most_given": most_given, "tokens": tokens or {},
                  "hidden_from": list(hidden_from), "slow": slow, "by_id": {**heads, **{t["id"]: t for t in things}}, "github": {
             "rateLimit": {"cost": 1}, "repository": {
                 "defaultBranchRef": {"name": "main"}, "visibility": "PRIVATE", "pullRequests": pulls, "issues": issues}}}
@@ -274,7 +274,8 @@ class Reading(Box):
         with self.serving():
             self.wait_for(self.file.exists)
             first = self.file.stat().st_mtime_ns
-            self.assertEqual(len([c for c in self.calls() if "pullRequests(states: [CLOSED, MERGED]" in c]), 3)
+            # All of them in 3 pages, and then what changed in the meantime.
+            self.assertEqual(len([c for c in self.calls() if "pullRequests(states: [CLOSED, MERGED]" in c]), 4)
             self.write_world([pull(1, "MERGED", updatedAt=ago(seconds=1)), *(pull(n, "MERGED", updatedAt=ago(days=1, minutes=n)) for n in range(2, 70))],
                              [issue(100, "CLOSED", updatedAt=ago(seconds=1))])
             self.wait_for(lambda: self.file.stat().st_mtime_ns > first, 120)
@@ -282,6 +283,76 @@ class Reading(Box):
         self.assertEqual([p["state"] for p in file["pulls"]], ["MERGED"] * 69)
         self.assertEqual(file["issues"][0]["state"], "CLOSED")
         self.assertEqual(len([c for c in self.calls() if "pullRequests(states: [CLOSED, MERGED]" in c]), 1)
+
+    def test_a_closed_one_that_could_not_be_read_to_its_end_is_complete_after_the_next_read(self):
+        def closed(number, **more):
+            return {"updatedAt": ago(days=1, minutes=number), **more}
+
+        pulls = [pull(n, "MERGED", **closed(n)) for n in range(1, 31)]
+        issues = [issue(n, "CLOSED", **closed(n)) for n in range(101, 131)]
+        pulls[19]["files"] = [{"path": f"f{n}"} for n in range(250)]
+        for i in (issues[19], issues[24]):
+            i["comments"] = [remark(n) for n in range(130)]
+        self.write_world(pulls, issues, fails=['node(id: "P20")', 'node(id: "I120")', 'node(id: "I125")'])
+
+        def not_complete():
+            file = json.loads(self.file.read_text())
+            self.assertEqual((len(file["pulls"]), len(file["issues"])), (30, 30))
+            return [x["number"] for x in [*file["pulls"], *file["issues"]] if not x["complete"]]
+
+        with self.serving():
+            self.wait_for(self.file.exists)
+            first = self.file.stat().st_mtime_ns
+            self.assertEqual(not_complete(), [20, 120, 125])
+            # GitHub answers again, but somebody deleted an issue. That holds up none of the others.
+            self.write_world(pulls, [i for i in issues if i["number"] != 125])
+            self.wait_for(lambda: self.file.stat().st_mtime_ns > first, 120)
+        self.assertEqual(not_complete(), [125])
+        file = json.loads(self.file.read_text())
+        self.assertEqual(file["pulls"][19]["files"], [f"f{n}" for n in range(250)])
+        self.assertEqual(len(file["issues"][19]["comments"]), 130)
+        self.assertFalse(self.failed.exists())
+        # Only these are asked for again, and not every closed one.
+        self.assertEqual([len([c for c in self.calls() if asked in c]) for asked in (
+            "pullRequest(number: ", "issue(number: ", "pullRequests(states: [CLOSED, MERGED]", "issues(states: CLOSED")], [1, 2, 1, 1])
+
+    def test_asking_again_may_use_up_the_time_without_failing_the_read(self):
+        # The question for the last changes gives the first 10, and 20 is not among them.
+        closed = [pull(n, "MERGED", updatedAt=ago(days=1, minutes=n)) for n in range(1, 31)]
+        closed[19]["files"] = [{"path": f"f{n}"} for n in range(250)]
+        self.write_sources(github={"every": "1s", "timeout": "10s"})
+        self.write_world(closed, [], fails=['node(id: "P20")'])
+        with self.serving():
+            self.wait_for(self.file.exists)
+            self.write_world([*closed, pull(31)], [], fails=['node(id: "P20")'], slow="pullRequest(number: 20)")
+            self.wait_for(lambda: self.failed.exists() or len(json.loads(self.file.read_text())["pulls"]) == 31)
+        self.assertFalse(self.failed.exists(), self.failed.exists() and self.failed.read_text())
+        self.assertTrue(any("pullRequest(number: 20)" in c for c in self.calls()))
+        self.assertEqual([p["number"] for p in json.loads(self.file.read_text())["pulls"] if not p["complete"]], [20])
+
+    def read_while_38_changes(self, after, **changes):
+        """Number 38 of 40 closed pull requests and of 40 closed issues, both changed right after the answer to the question for
+        the `after` ones. It is on the second page of the closed ones until then."""
+        closed = [(n, ago(days=1, minutes=n)) for n in range(1, 41)]
+        states = {"pullRequests": {"closed": "[CLOSED, MERGED]", "open": "OPEN"}, "issues": {"closed": "CLOSED", "open": "OPEN"}}
+        self.write_world([pull(n, "MERGED" if n % 2 else "CLOSED", updatedAt=at) for n, at in closed],
+                         [issue(n, "CLOSED", updatedAt=at) for n, at in closed],
+                         hooks=[{"at": [f"found: {kind}(states: {states[kind][after]}"], "changes": [kind, 38, {"updatedAt": ago(), **changes}]}
+                                for kind in states])
+        file = self.read_once()
+        self.assertEqual(json.loads(pathlib.Path(self.world_path).read_text())["hooks"], [])
+        there = {kind: {x["number"]: x for x in file[kind]} for kind in ("pulls", "issues")}
+        self.assertEqual({kind: [n for n, _ in closed if n not in there[kind]] for kind in there}, {"pulls": [], "issues": []}, "missing")
+        return [there[kind][38] for kind in there]
+
+    def test_a_closed_one_that_changes_before_its_page_is_read_is_there(self):
+        self.assertEqual([(x["state"], x["title"]) for x in self.read_while_38_changes("closed", title="changed")], [("CLOSED", "changed")] * 2)
+
+    def test_one_that_is_opened_again_before_its_page_is_read_is_there_and_open(self):
+        self.assertEqual([x["state"] for x in self.read_while_38_changes("closed", state="OPEN", closedAt=None)], ["OPEN"] * 2)
+
+    def test_one_that_is_opened_again_after_the_open_ones_were_read_is_there(self):
+        self.read_while_38_changes("open", state="OPEN", closedAt=None)
 
     def status_says(self, text):
         return text in self.run_it("status")
@@ -357,3 +428,11 @@ class Reading(Box):
             self.wait_for(self.file.exists)
             first = self.file.stat().st_mtime_ns
             self.wait_for(lambda: self.file.stat().st_mtime_ns > first, 30)
+
+    def test_a_read_that_fails_is_done_again_soon_also_with_a_long_interval(self):
+        self.write_sources(github={"every": "24h"})
+        self.write_world([pull(1)], [], fails=["viewer {"])
+        with self.serving():
+            self.wait_for(self.failed.exists)
+            self.write_world([pull(1)], [])
+            self.wait_for(lambda: self.file.exists() and not self.failed.exists(), 90)

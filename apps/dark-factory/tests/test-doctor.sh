@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds dark-factory and runs `dark-factory doctor` against stand-ins for gh and orca and the home of a bot: what it finds
+# Builds dark-factory and runs `dark-factory doctor` against stand-ins for gh, orca, python3, and the home of a bot: what it finds
 # when one thing after the other is wrong (doctor_cases.py).
 #
 #   ./apps/dark-factory/tests/test-doctor.sh [NAME OF A TEST, as in doctor_cases.Doctor...]
