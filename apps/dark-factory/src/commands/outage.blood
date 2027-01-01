@@ -1,0 +1,64 @@
+/// The part of `job next` that tells the owner which station cannot work, and when that is over. No agent writes it.
+namespace dark_factory
+
+/// Through the bot that also asks about what is stuck, because the bot of the station may be what is wrong.
+fn notices_now(home: Home, box: BoxView, bot: Bot, now: i64) -> Vec<Notice> needs { std.sys.Fs } {
+    if box.asks_through(bot.id) { notices_of(box, home.read_outages_told(box.name), now) } else { [] }
+}
+
+/// Adds a line for each to `said`. False when one failed or the time is up, and then the rest waits for the next call.
+fn tell_outages(home: Home, bot: Bot, boxes: Vec<BoxView>, timer: std.time.Timer, mut said: Vec<str>) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for box in boxes {
+        for notice in notices_now(home, box, bot, seconds_of(std.sys.Clock.wall())) {
+            if timer.elapsed_ns() > STEPS_WITHIN.to_u64() * 1_000_000_000 { return false }
+            let failed: Option<str> = try { said.push(home.give(box, notice)?); .None } catch {
+                NoOrca { why } => .Some(why),
+                std.sys.IoError { kind, path } => .Some("$path: ${kind.message()}"),
+            }
+            if failed is .Some(why) {
+                std.sys.Stdio.eprintln("dark-factory: ${box.name}: $why. It is tried again in ${duration(TRY_AGAIN_AFTER)}")
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Writes down before it calls Orca that it tried. When this dies at any point, the next try finds the same item, and writes
+/// no reason on it that is there already.
+priv fn Home.give(home: Home, box: BoxView, notice: Notice) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, NoOrca } {
+    let link = home.outages_path(box.name)
+    let told = home.read_outages_told(box.name)
+    let now = seconds_of(std.sys.Clock.wall())
+    match notice {
+        .Over(last) => {
+            let others = without_told(told, last.station)
+            home.write_outages_told(box.name, with_told(others, OutageTold { tried_at_seconds: now, ..last.clone() }))?
+            for item in items_with(link, outage_title(box, last.station))? { close_item(item, OUTAGE_OVER)? }
+            home.write_outages_told(box.name, others)?
+            "- Ended what the owner was told about ${last.station.name} of ${box.name}."
+        }
+        .Tell { station, outage, stops_jobs } => {
+            let others = without_told(told, station)
+            let entry = told_about(told, station, outage)
+            entry.tried_at_seconds = now
+            home.write_outages_told(box.name, with_told(others, entry))?
+            let item = item_for(link, outage_title(box, station))?
+            if !says(show_item(item)?.events, reason_line(outage.failure)) { tell_on(item, outage_text(box, station, outage.failure, stops_jobs))? }
+            entry.whys.push(outage.failure.why.clone())
+            entry.tried_at_seconds = 0
+            home.write_outages_told(box.name, with_told(others, entry))?
+            "- Told the owner on item $item what is wrong with ${station.name} of ${box.name}."
+        }
+    }
+}
+
+priv fn with_told(others: Vec<OutageTold>, entry: OutageTold) -> Vec<OutageTold> {
+    let all = others.clone()
+    all.push(entry.clone())
+    all
+}
+
+priv fn says(events: Vec<ItemEvent>, line: str) -> bool {
+    events.any { e => e.actor.kind == "bot" && e.data is .Some(data) && (data.text ?? "").lines().contains(line) }
+}
