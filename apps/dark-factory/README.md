@@ -196,7 +196,7 @@ CI on the default branch can fail without an open issue that says so, as when th
 
 **A workflow is red when its newest run on the default branch that is over has failed.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run whose bad jobs all never got a runner did not fail. While a newer run is not over, you are not asked and your answer waits, but the hour goes on.
 
-An open issue tells of it in these cases, and then you are not asked:
+An open issue tells of it in these cases, and then you are not asked. It looks at the 1000 open issues and pull requests that changed last:
 
 - An issue by a bot account that links a failed run of the same workflow on the default branch, also one from before CI last passed.
 - An issue by a bot account that links no run at all. Nothing shows that it is about something else, so an issue that a bot keeps open all the time, such as a dashboard, stops these questions.

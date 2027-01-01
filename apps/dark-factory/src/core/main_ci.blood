@@ -52,6 +52,21 @@ pub struct Streak {
     pub passed: Option<i64>
 }
 
+/// Both with every run once and the newest first. GitHub counts the IDs of runs up.
+pub fn with_older(runs: Vec<BranchRun>, more: Vec<BranchRun>) -> Vec<BranchRun> {
+    let all: Vec<BranchRun> = []
+    let next = 0u64
+    for r in runs {
+        while next < more.len() && more[next].id >= r.id {
+            if more[next].id > r.id { all.push(more[next].clone()) }
+            next = next + 1
+        }
+        all.push(r.clone())
+    }
+    for i in next..more.len() { all.push(more[i].clone()) }
+    all
+}
+
 /// `runs` has the newest first.
 pub fn Streak.of(runs: Vec<BranchRun>) -> Streak {
     let streak = Streak { runs_now: false, failed: [], passed: .None }
@@ -68,6 +83,9 @@ pub fn Streak.of(runs: Vec<BranchRun>) -> Streak {
     }
     streak
 }
+
+/// Whether the run is from after the last one that passed.
+pub fn Streak.holds(s: Streak, run: i64) -> bool { run > (s.passed ?? 0) }
 
 /// The same for every run that fails until one passes, so that each commit on a broken branch is no new failure.
 pub fn Streak.version(s: Streak) -> str { if s.passed is .Some(id) { "after $id" } else { "never passed" } }

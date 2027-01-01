@@ -9,8 +9,9 @@ pub fn look_at_main(before: Watch, repository: Repository, questions: Vec<Questi
     let branch = default_branch(repository)?
     let failed: Vec<Stuck> = []
     let versions: Vec<(i64, str)> = []
+    let issues: Option<Vec<OpenIssue>> = .None
     for workflow in workflows(repository)? {
-        match ask_main(repository, branch, workflow, now)? {
+        match ask_main(repository, branch, workflow, mut issues, now)? {
             .Fine => {}
             .Runs(version) => {
                 versions.push((workflow.id, version.clone()))
@@ -28,13 +29,15 @@ pub fn look_at_main(before: Watch, repository: Repository, questions: Vec<Questi
     Watch { over: over_of(questions, versions), ..before.after(failed, now) }
 }
 
-pub fn ask_main(repository: Repository, branch: Branch, workflow: WorkflowFile, now: i64) -> MainCi needs { std.sys.Process } fails { NoAnswer } {
+/// Reads the open issues only when something failed, and keeps them in `issues` for the next workflow.
+pub fn ask_main(repository: Repository, branch: Branch, workflow: WorkflowFile, mut issues: Option<Vec<OpenIssue>>, now: i64) -> MainCi needs { std.sys.Process } fails { NoAnswer } {
     let streak = streak_of(repository, workflow.id, branch.name)?
     let otherwise: MainCi = if streak.runs_now { .Runs(streak.version()) } else { .Fine }
     if streak.failed.is_empty() { return otherwise }
     let jobs = jobs_of(repository, streak.failed[0].id)?
     if only_lacked_runners(jobs) { return otherwise }
-    for issue in open_issues(repository)? { if tells_of(issue, repository, branch, workflow, streak)? { return .Fine } }
+    if issues.is_none() { issues = .Some(open_issues(repository)?) }
+    for issue in issues ?? [] { if tells_of(issue, repository, branch, workflow, streak)? { return .Fine } }
     .Failed(stuck_workflow(repository, branch, workflow, streak, jobs, now))
 }
 
@@ -46,15 +49,11 @@ priv fn tells_of(issue: OpenIssue, repository: Repository, branch: Branch, workf
     let first = if issue.runs.len() > LINKS_LOOKED_AT { issue.runs.len() - LINKS_LOOKED_AT } else { 0 }
     for i in first..issue.runs.len() {
         let run = issue.runs[i]
-        if !(streak.failed.any { r => r.id == run }) {
-            if !issue.is_bot { continue }
-            let linked = linked_run(repository, run)?
-            if linked.is_empty() { continue }
-            is_known = true
-            if !linked[0].failed_on(workflow.id, branch.name) { continue }
-        }
+        if !issue.is_bot && !streak.holds(run) { continue }
+        let linked = linked_run(repository, run)?
+        if linked.is_empty() { continue }
         is_known = true
-        if !only_lacked_runners(jobs_of(repository, run)?) { return true }
+        if linked[0].failed_on(workflow.id, branch.name) && !only_lacked_runners(jobs_of(repository, run)?) { return true }
     }
     issue.is_bot && !is_known
 }

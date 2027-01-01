@@ -49,7 +49,7 @@ def halves(key, rows):
 
 
 def actions(world, path, argv):
-    given = dict(a.split("=", 1) for a in argv if re.match(r"(branch|per_page|page)=", a))
+    given = dict(a.split("=", 1) for a in argv if re.match(r"(branch|per_page|status)=", a))
     workflows = world["workflows"]
     if path == "workflows":
         return filtered(argv, *halves("workflows", workflows))
@@ -57,8 +57,8 @@ def actions(world, path, argv):
     if kind == "workflows":
         runs = next(w["runs"] for w in workflows if w["id"] == int(number))
         runs = sorted((r for r in runs if r["head_branch"] == given["branch"]), key=lambda r: -r["id"])
-        size, page = int(given["per_page"]), int(given["page"])
-        return filtered(argv, {"workflow_runs": runs[size * (page - 1):size * page]})
+        runs = [r for r in runs if given.get("status") in (None, r["status"], r["conclusion"])]
+        return filtered(argv, {"workflow_runs": runs[:int(given["per_page"])]})
     run = next((r for w in workflows for r in w["runs"] if r["id"] == int(number)), None)
     if not run:
         raise Error("Not Found (HTTP 404)")
@@ -76,7 +76,9 @@ def rest(world, argv):
         return actions(world, path[len(f"repos/{REPOSITORY}/actions/"):], argv)
     if path == f"repos/{REPOSITORY}/issues":
         if method == "GET":
-            return filtered(argv, world["open_issues"][:1], world["open_issues"][1:])
+            asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+            size, page = int(asked["per_page"]), int(asked["page"])
+            return filtered(argv, world["open_issues"][size * (page - 1):size * page])
         given = dict(a.split("=", 1) for a in argv if re.match(r"(title|body|assignees\[\])=", a))
         world["writes"].append(f"POST {path} title={given['title']} assignees[]={given['assignees[]']}")
         world["open_issues"].append({"user": {"type": "User"}, "author_association": "OWNER", "body": given["body"]})

@@ -94,6 +94,7 @@ class Asking(Case):
         red = (run(1, "success"), run(2))
         cases = {
             "fixed": [*red, run(3, "success")], "fixed, and then skipped": [*red, run(3, "success"), run(4, "skipped")],
+            "fixed behind a hundred that were skipped": [*red, run(3, "success"), *[run(n, "skipped") for n in range(10, 125)]],
             "only lacked a runner": [run(1, "success"), run(2, "failure", NO_RUNNER)],
             "the newest only lacked a runner": [*red, run(3, "failure", NO_RUNNER)],
             "a newer one is not over": [*red, run(3, None)],
@@ -105,7 +106,8 @@ class Asking(Case):
     def test_what_says_nothing_hides_no_failure(self):
         red = (run(1, "success"), run(2))
         many = [run(n, "skipped") for n in range(10, 125)]
-        cases = {"skipped and cancelled": [*red, run(3, "skipped"), run(4, "cancelled")], "on the second page": [*red, *many],
+        cases = {"skipped and cancelled": [*red, run(3, "skipped"), run(4, "cancelled")], "behind a hundred that were skipped": [*red, *many],
+                 "behind a hundred, and none passed": [run(2), *many],
                  "another job lacked a runner": [run(1, "success"), run(2, "failure", NO_RUNNER, BROKEN)],
                  "out of time": [run(1, "timed_out")], "an older one is not over": [run(1, None), run(2)]}
         for name, runs in cases.items():
@@ -134,8 +136,8 @@ class Asking(Case):
                    "of a user, without a link": issue(by="User", association="OWNER")}
         for name, one in {**known, **unknown}.items():
             with self.subTest(name):
-                # The first page has another one.
-                f = self.ci(*runs, run(6, event="pull_request"), issues=[issue(8), one])
+                # The first page has others.
+                f = self.ci(*runs, run(6, event="pull_request"), issues=[*[issue(8)] * 100, one])
                 with f.change() as world:
                     world["workflows"].append(workflow(run(8), run(9, "success"), number=901, path="docs.yml"))
                 if name in known:

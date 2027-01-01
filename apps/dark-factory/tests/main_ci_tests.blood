@@ -34,6 +34,13 @@ test "the same failure goes on until a run passes, whatever was skipped or cance
     assert Streak.of([a_run(3, ""), a_run(2, "failure")]).runs_now && !Streak.of([a_run(3, "failure"), a_run(2, "")]).runs_now
 }
 
+test "the last runs that failed and passed fill in what is behind the newest ones" {
+    let newest: Vec<BranchRun> = [a_run(9, "skipped"), a_run(8, "failure")]
+    let all = with_older(with_older(newest, [a_run(8, "failure"), a_run(5, "failure"), a_run(2, "failure")]), [a_run(4, "success")])
+    assert [r.id for r in all] == [9, 8, 5, 4, 2]
+    assert [r.id for r in Streak.of(all).failed] == [8, 5]
+}
+
 test "a run whose every bad job never got a runner did not fail" {
     assert only_lacked_runners([a_job("success", 4), a_job("cancelled", 0), a_job("skipped", 0)])
     assert !only_lacked_runners([a_job("cancelled", 0), a_job("failure", 5)]) && !only_lacked_runners([a_job("cancelled", 5)])

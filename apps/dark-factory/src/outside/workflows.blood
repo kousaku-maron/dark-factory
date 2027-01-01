@@ -2,6 +2,9 @@
 namespace dark_factory
 
 const RUNS_PER_PAGE: u64 = 100
+const ISSUES_PER_PAGE: u64 = 100
+/// A repository can have thousands of them, and each page takes a second.
+const MOST_ISSUE_PAGES: u64 = 10
 
 pub fn default_branch(repository: Repository) -> Branch needs { std.sys.Process } fails { NoAnswer } {
     let text = read_gh(["repos/${repository.full_name()}", "--jq", "{name: .default_branch, has_issues}"])?
@@ -22,22 +25,28 @@ priv struct RunPage {
     runs: Vec<BranchRun>
 }
 
-/// The runs of the workflow on the branch, back to the last one that passed.
+/// What the newest runs of the workflow on the branch say. When these are many and none passed, it takes two more calls for the
+/// last ones that failed and that passed, and not one for each page of the runs between.
 pub fn streak_of(repository: Repository, workflow: i64, branch: str) -> Streak needs { std.sys.Process } fails { NoAnswer } {
-    let path = "repos/${repository.full_name()}/actions/workflows/$workflow/runs"
+    let newest = newest_runs(repository, workflow, branch, "")?
+    let streak = Streak.of(newest.runs)
+    if streak.passed.is_some() || newest.count < RUNS_PER_PAGE { return streak }
+    let failed = newest_runs(repository, workflow, branch, "failure")?
+    let passed = newest_runs(repository, workflow, branch, "success")?
+    Streak.of(with_older(with_older(newest.runs, failed.runs), passed.runs))
+}
+
+priv fn newest_runs(repository: Repository, workflow: i64, branch: str, status: str) -> RunPage needs { std.sys.Process } fails { NoAnswer } {
     let fields = "{id, sha: .head_sha, status, conclusion, created_at_seconds: (.created_at | fromdate)}"
     // A fork can have a branch of the same name, and its pull request then shows here too.
     let jq = "{count: (.workflow_runs | length), runs: [.workflow_runs[] | select(.event | startswith(\"pull_request\") | not) | $fields]}"
-    let runs: Vec<BranchRun> = []
-    let page: u64 = 1
-    loop {
-        let text = read_gh([path.clone(), "-f", "branch=$branch", "-F", "per_page=$RUNS_PER_PAGE", "-F", "page=$page", "--jq", jq.clone()])?
-        let found = std.json.decode<RunPage>(text) catch { bad => fail unreadable("the runs of the workflow $workflow", bad) }
-        for r in found.runs { runs.push(r.clone()) }
-        let streak = Streak.of(runs)
-        if streak.passed.is_some() || found.count < RUNS_PER_PAGE { return streak }
-        page = page + 1
+    let args: Vec<str> = ["repos/${repository.full_name()}/actions/workflows/$workflow/runs", "-f", "branch=$branch", "-F", "per_page=$RUNS_PER_PAGE", "--jq", jq]
+    if !status.is_empty() {
+        args.push("-f")
+        args.push("status=$status")
     }
+    let text = read_gh(args)?
+    std.json.decode<RunPage>(text) catch { bad => fail unreadable("the runs of the workflow $workflow", bad) }
 }
 
 /// The jobs of the last attempt of the run.
@@ -59,14 +68,29 @@ pub fn linked_run(repository: Repository, run: i64) -> Vec<LinkedRun> needs { st
     fail NoAnswer { why: "gh: ${first_line(output.stderr)}" }
 }
 
-/// Leaves out what others wrote, because anybody can open an issue in a public repository.
+@derive(std.Json)
+priv struct IssuePage {
+    /// With the pull requests, which GitHub lists here too.
+    count: u64
+    issues: Vec<OpenIssue>
+}
+
+/// Those that changed last. Leaves out what others wrote, because anybody can open an issue in a public repository.
 pub fn open_issues(repository: Repository) -> Vec<OpenIssue> needs { std.sys.Process } fails { NoAnswer } {
     let name = repository.full_name()
     let link = "github\\\\.com/${name.replace(".", "\\\\.")}/actions/runs/([0-9]+)"
     let runs = "[(.body // \"\") | scan(\"$link\"; \"i\") | .[0] | tonumber] | unique"
     let writes = "(.author_association == \"OWNER\" or .author_association == \"MEMBER\" or .author_association == \"COLLABORATOR\")"
-    let jq = ".[] | select(.pull_request == null and (.user.type == \"Bot\" or $writes)) | {is_bot: (.user.type == \"Bot\"), runs: ($runs)}"
-    lines_of<OpenIssue>("the open issues", read_gh(["--paginate", "repos/$name/issues?state=open&per_page=100", "--jq", jq])?)?
+    let one = "select(.pull_request == null and (.user.type == \"Bot\" or $writes)) | {is_bot: (.user.type == \"Bot\"), runs: ($runs)}"
+    let issues: Vec<OpenIssue> = []
+    for page in 1..MOST_ISSUE_PAGES + 1 {
+        let path = "repos/$name/issues?state=open&sort=updated&per_page=$ISSUES_PER_PAGE&page=$page"
+        let text = read_gh([path, "--jq", "{count: length, issues: [.[] | $one]}"])?
+        let found = std.json.decode<IssuePage>(text) catch { bad => fail unreadable("the open issues", bad) }
+        for i in found.issues { issues.push(i.clone()) }
+        if found.count < ISSUES_PER_PAGE { break }
+    }
+    issues
 }
 
 /// Opens it as the user of `gh` and assigns it to them, because aerosmith takes the issues of `@me` unless it is told otherwise.
