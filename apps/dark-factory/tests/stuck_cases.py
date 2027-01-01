@@ -73,7 +73,7 @@ class Factory:
             "workflows": [], "open_issues": [], "has_issues": True,
             "stations": {"aerosmith": {"max_workers": 4, "jobs": [], "stuck": []}, "moody-blues": {"max_workers": 4, "jobs": []}}}))
         self.env = dict(os.environ, HOME=self.home, WORLD=self.world_path, PATH=f"{folder}/bin:{os.environ['PATH']}",
-                        PYTHONPATH=HERE, DARK_FACTORY_HOME=f"{folder}/dark-factory", DARK_FACTORY_SERVICE="df-test",
+                        PYTHONPATH=HERE, DARK_FACTORY_HOME=f"{folder}/dark-factory",
                         DARK_FACTORY_GATE_DIR=f"{folder}/gate", DARK_FACTORY_GATE_PROC=f"{folder}/proc")
         self.run("factory", "add", "OWNER/my-app", "--bot", "bot:abc")
         write(f"{self.box}/config.yaml", 'repository: OWNER/my-app\nbot: "bot:abc"\nstations:\n  aerosmith:\n  moody-blues:\n')
