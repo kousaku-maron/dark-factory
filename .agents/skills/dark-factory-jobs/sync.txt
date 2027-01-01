@@ -1,4 +1,8 @@
-728b9a4f6765e7f3d18ca065b2455b4e54fbfb86
-apps/dark-factory/src/core
-apps/dark-factory/src/commands
-apps/dark-factory/src/outside
+c5df2f143a4d4866baf5e2423ff78f2105ba39d0
+apps/dark-factory/src/core/handed.blood
+apps/dark-factory/src/core/plan.blood
+apps/dark-factory/src/core/report.blood
+apps/dark-factory/src/core/work.blood
+apps/dark-factory/src/commands/job.blood
+apps/dark-factory/src/commands/report.blood
+apps/dark-factory/src/outside/work_files.blood
