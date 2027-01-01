@@ -22,8 +22,9 @@ git config --global user.email t@example.com
 git config --global init.defaultBranch main
 FAILURES=0
 
-"$ROOT/.github/scripts/install-gitleaks.sh" "$ROOT/.cache/gitleaks"
-export PATH="$ROOT/.cache/gitleaks:$PATH"
+GITLEAKS="$ROOT/.cache/gitleaks" # test-reads: nothing
+"$ROOT/.github/scripts/install-gitleaks.sh" "$GITLEAKS"
+export PATH="$GITLEAKS:$PATH"
 
 # Put together here, because this repository is public: a key's shape in a file
 # would set off secret scanning, and this scan.
