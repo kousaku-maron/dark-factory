@@ -1,13 +1,19 @@
 namespace dark_factory
 
-pub struct Home { pub path: str }
+pub struct CouldNot { pub why: str }
 
-pub fn Home.find() -> Home needs { std.sys.Env } fails { CouldNot } {
+/// The folder of dark-factory, and every station that what is in it can name.
+pub struct Home {
+    pub path: str
+    pub known: Vec<Traits>
+}
+
+pub fn Home.find(known: [Traits]) -> Home needs { std.sys.Env } fails { CouldNot } {
     if std.sys.Env.var_non_empty("DARK_FACTORY_HOME") is .Some(path) {
         if !path.starts_with("/") { fail CouldNot { why: "DARK_FACTORY_HOME has to be a full path, and it is $path" } }
-        return Home { path }
+        return Home { path, known: known.to_vec() }
     }
-    Home { path: std.path.join(user_home()?, ".dark-factory") }
+    Home { path: std.path.join(user_home()?, ".dark-factory"), known: known.to_vec() }
 }
 
 pub fn user_home() -> str needs { std.sys.Env } fails { CouldNot } {
@@ -63,7 +69,7 @@ priv fn Home.jobs_path(h: Home, name: str) -> str { "${h.box_folder(name)}/jobs.
 /// One box whose file cannot be read must not stop the others, so it counts as not read yet.
 pub fn Home.read_jobs(h: Home, name: str) -> Option<BoxJobs> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(h.jobs_path(name)) catch { std.sys.IoError { .. } | std.Malformed { .. } => return .None }
-    BoxJobs.parse(text)
+    BoxJobs.parse(text, h.known)
 }
 
 /// Writes nothing when the folder of the box is gone, because then somebody removed the box a moment ago.
@@ -79,7 +85,7 @@ priv fn Home.watch_path(h: Home, name: str, topic: Topic) -> str {
 /// A file that cannot be read counts as none, and then each stuck one waits for its hour again.
 pub fn Home.read_watch(h: Home, name: str, topic: Topic, repository: Repository) -> Watch needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(h.watch_path(name, topic)) catch { std.sys.IoError { .. } | std.Malformed { .. } => return Watch.new(repository) }
-    let .Some(watch) = Watch.parse(text) else { return Watch.new(repository) }
+    let .Some(watch) = Watch.parse(text, h.known) else { return Watch.new(repository) }
     if repository.is_named(watch.repository) { watch } else { Watch.new(repository) }
 }
 
@@ -133,17 +139,17 @@ pub fn Home.set_paused(h: Home, name: str, paused: bool) needs { std.sys.Fs } fa
 
 pub fn Home.boxes(h: Home, files: Vec<ConfigFile>, last: Option<State>) -> Vec<BoxView> needs { std.sys.Fs } {
     let boxes: Vec<BoxView> = []
-    for file in files { boxes.push(BoxView.of(file.name, h.is_paused(file.name), config_in_force(file, last), h.read_jobs(file.name))) }
+    for file in files { boxes.push(BoxView.of(file.name, h.is_paused(file.name), h.config_in_force(file, last), h.read_jobs(file.name))) }
     boxes
 }
 
 /// The boxes as Home.boxes gives them, but as if no station had answered yet.
 pub fn Home.boxes_without_jobs(h: Home, files: Vec<ConfigFile>, last: Option<State>) -> Vec<BoxView> needs { std.sys.Fs } {
-    [BoxView.of(file.name, h.is_paused(file.name), config_in_force(file, last), .None) for file in files]
+    [BoxView.of(file.name, h.is_paused(file.name), h.config_in_force(file, last), .None) for file in files]
 }
 
-priv fn config_in_force(file: ConfigFile, last: Option<State>) -> Option<Config> {
-    if Reading.of(file, last).in_force is .Some(right) { .Some(right.config.clone()) } else { .None }
+priv fn Home.config_in_force(h: Home, file: ConfigFile, last: Option<State>) -> Option<Config> {
+    if Reading.of(file, last, h.known).in_force is .Some(right) { .Some(right.config.clone()) } else { .None }
 }
 
 priv fn Home.handed_path(h: Home) -> str { "${h.path}/handed.json" }
@@ -155,7 +161,7 @@ pub fn Home.read_handed(h: Home) -> Vec<Handed> needs { std.sys.Fs } fails { std
         std.Malformed { .. } => fail broken_handed(path, "it is not text in UTF-8"),
         e => fail e,
     }
-    handed_of(text) catch { BadValue { why } => fail broken_handed(path, why) }
+    handed_of(text, h.known) catch { BadValue { why } => fail broken_handed(path, why) }
 }
 
 priv fn broken_handed(path: str, why: str) -> CouldNot {

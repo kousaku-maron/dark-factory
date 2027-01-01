@@ -1,28 +1,5 @@
 namespace dark_factory
 
-@derive(Copy, Eq, std.Json)
-@std.Json(rename_all: "kebab-case")
-pub enum Station { Aerosmith, MoodyBlues, CrazyDiamond, Harvest, StickyFingers }
-
-pub const STATIONS: [Station; 5] = [.Aerosmith, .MoodyBlues, .CrazyDiamond, .Harvest, .StickyFingers]
-
-pub fn Station.name(s: Station) -> str {
-    match s {
-        .Aerosmith => "aerosmith",
-        .MoodyBlues => "moody-blues",
-        .CrazyDiamond => "crazy-diamond",
-        .Harvest => "harvest",
-        .StickyFingers => "sticky-fingers",
-    }
-}
-
-priv fn Station.of(name: str) -> Option<Station> {
-    for s in STATIONS { if s.name() == name { return .Some(s) } }
-    .None
-}
-
-priv fn station_names() -> str { std.text.join([s.name() for s in STATIONS], ", ") }
-
 pub struct BadValue { pub why: str }
 
 @derive(Eq)
@@ -71,15 +48,7 @@ pub struct Pace {
     pub timeout_seconds: i64
 }
 
-pub fn Pace.usual(station: Station) -> Pace {
-    let minutes = match station {
-        .Harvest => 5,
-        .Aerosmith => 2,
-        .MoodyBlues | .CrazyDiamond | .StickyFingers => 1,
-    }
-    Pace { every_seconds: 60, timeout_seconds: minutes * 60 }
-}
-
+pub const USUAL_EVERY_SECONDS: i64 = 60
 pub const LONGEST_SECONDS: i64 = 24 * 3600
 
 priv fn seconds_of_text(text: str) -> i64 fails { BadValue } {
@@ -128,13 +97,14 @@ pub fn Mistake.text(m: Mistake, path: str) -> str {
     "$path$place: ${m.what}."
 }
 
-pub fn Config.text(repository: Repository, bot: Bot) -> str {
+pub fn Config.text(repository: Repository, bot: Bot, known: [Traits]) -> str {
     let text = "repository: ${repository.full_name()}\nbot: \"${bot.id}\"\nstations: # Delete the ones that shall not run.\n"
-    for s in STATIONS { text.push("  ${s.name()}:\n") }
+    for t in known { text.push("  ${t.station.name}:\n") }
     text
 }
 
-pub fn Config.parse(text: str) -> Config fails { Mistake } {
+/// `known` has every station that there is.
+pub fn Config.parse(text: str, known: [Traits]) -> Config fails { Mistake } {
     let doc = yaml.parse_with(text, options()) catch {
         yaml.Error { line, col, msg, .. } => fail Mistake {
             at: .Some(Place { line, column: col })
@@ -159,8 +129,8 @@ pub fn Config.parse(text: str) -> Config fails { Mistake } {
     }
     let .Some(repository) = repository else { fail missing("repository", "repository: OWNER/my-app") }
     let .Some(bot) = bot else { fail missing("bot", "bot: \"bot:abc\"") }
-    let .Some(stations) = stations else { fail missing("stations", "stations: and below it, indented, one of ${station_names()}, each with a colon") }
-    Config { repository, assignments: source.assignments(stations, bot)? }
+    let .Some(stations) = stations else { fail missing("stations", "stations: and below it, indented, one of ${station_names(known)}, each with a colon") }
+    Config { repository, assignments: source.assignments(stations, bot, known)? }
 }
 
 const SHAPE: str = "Write the three items repository, bot, and stations"
@@ -220,12 +190,12 @@ priv fn Source.seconds(s: Source, pair: Pair) -> i64 fails { Mistake } {
     seconds_of_text(text) catch { BadValue { why } => fail s.mistake(pair.value, why) }
 }
 
-priv fn Source.assignments(s: Source, stations: Pair, bot: Bot) -> Vec<Assignment> fails { Mistake } {
-    let how = "Write below `stations:`, indented, one or more of ${station_names()}, each with a colon"
+priv fn Source.assignments(s: Source, stations: Pair, bot: Bot, known: [Traits]) -> Vec<Assignment> fails { Mistake } {
+    let how = "Write below `stations:`, indented, one or more of ${station_names(known)}, each with a colon"
     let assignments: Vec<Assignment> = []
     for pair in s.pairs(stations.key, stations.value, how)? {
-        let .Some(station) = Station.of(pair.name) else { fail s.mistake(pair.key, "there is no station \"${pair.name}\". $how") }
-        let own = Assignment { station, bot: bot.clone(), pace: Pace.usual(station) }
+        let .Some(traits) = traits_of(known, pair.name) else { fail s.mistake(pair.key, "there is no station \"${pair.name}\". $how") }
+        let own = Assignment { station: traits.station.clone(), bot: bot.clone(), pace: traits.usual_pace() }
         if !s.doc.is_null(s.doc.resolve(pair.value) ?? pair.value) {
             let how = "Write `${pair.name}:` to change nothing, or one or more of the items bot, every, and timeout, as in `${pair.name}: {every: 15m, timeout: 5m}`"
             for item in s.pairs(pair.key, pair.value, how)? {

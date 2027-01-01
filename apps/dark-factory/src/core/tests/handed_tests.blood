@@ -2,7 +2,7 @@ namespace dark_factory
 
 /// What becomes of a fix of PR 41 that was handed out `ago` seconds before noon. The box was read 12 s before noon.
 priv fn after(phase: Phase, ago: i64, boxes: Vec<BoxView>) -> str {
-    let settled = settle([handed_job(fix_of_pr(41), .CrazyDiamond, ago, phase)], boxes, AT_NOON)
+    let settled = settle([handed_job(fix_of_pr(41), CRAZY_DIAMOND, ago, phase)], boxes, AT_NOON)
     if settled.given_back.len() > 0 { return settled.given_back[0].why.clone() }
     if settled.stays.is_empty() { return "ends" }
     match settled.stays[0].phase {
@@ -12,7 +12,7 @@ priv fn after(phase: Phase, ago: i64, boxes: Vec<BoxView>) -> str {
     }
 }
 
-priv fn shows(jobs: Vec<Job>) -> BoxView { box_of("my-app", [read_of(.CrazyDiamond, jobs)]) }
+priv fn shows(jobs: Vec<Job>) -> BoxView { box_of("my-app", [read_of(CRAZY_DIAMOND, jobs)]) }
 
 test "a newer read tells what became of a job" {
     assert after(.Taken, 30, [shows([fix_of_pr(41)])]) == "taken"
@@ -51,7 +51,7 @@ test "a job does not come back by an answer that is too old to tell" {
             box.assignments[0].pace = Pace { every_seconds, timeout_seconds }
             box.stations[0].read_at_seconds = AT_NOON - ago + 15 * 60 - 1
             let boxes: Vec<BoxView> = [box]
-            let old = handed_job(fix_of_pr(41), .CrazyDiamond, ago, .Taken)
+            let old = handed_job(fix_of_pr(41), CRAZY_DIAMOND, ago, .Taken)
             let settled = settle([old], boxes, AT_NOON)
             if settled.given_back.is_empty() { continue }
             let line = Line.of(Turn.empty(), roomy(64.0), boxes, [], AT_NOON.to_f64())
@@ -68,7 +68,7 @@ test "what a dead command left, a worker whose memory shows, and a box that is g
 }
 
 test "what is saved is read again, and a broken file is no empty one" {
-    let saved: Vec<Handed> = [handed_job(fix_of_pr(41), .CrazyDiamond, 5, .Started { at_seconds: AT_NOON }), handed_job(tell(), .Harvest, 5, .Taken)]
-    assert handed_of(std.json.encode(saved))? == saved
-    for text in ["", "{}", "[{\"bot\": \"bot:abc\"}]"] { assert (try handed_of(text)).is_err() }
+    let saved: Vec<Handed> = [handed_job(fix_of_pr(41), CRAZY_DIAMOND, 5, .Started { at_seconds: AT_NOON }), handed_job(tell(), HARVEST, 5, .Taken)]
+    assert handed_of(std.json.encode(saved), SAMPLES)? == saved
+    for text in ["", "{}", "[{\"bot\": \"bot:abc\"}]"] { assert (try handed_of(text, SAMPLES)).is_err() }
 }

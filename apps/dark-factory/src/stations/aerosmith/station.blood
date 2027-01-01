@@ -1,0 +1,3 @@
+namespace dark_factory.stations.aerosmith
+
+pub const TRAITS: dark_factory.Traits = dark_factory.Traits { station: dark_factory.Station { name: "aerosmith" }, timeout_minutes: 2, takes_issues_of_me: true }

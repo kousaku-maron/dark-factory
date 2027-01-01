@@ -21,7 +21,7 @@ pub fn scan(bots: str, ask: Ask) -> Answer needs { std.sys.Fs, std.sys.Process, 
 
 priv fn with_longer_timeout(failure: Failure, station: Station) -> Failure {
     let .Some(waited) = failure.waited_seconds else { return failure.clone() }
-    let fix = "give it more time in config.yaml, as in `${station.name()}: {${longer_than(waited)}}`. If that does not help, ${failure.fix}"
+    let fix = "give it more time in config.yaml, as in `${station.name}: {${longer_than(waited)}}`. If that does not help, ${failure.fix}"
     Failure { why: failure.why.clone(), fix, waited_seconds: .Some(waited) }
 }
 
@@ -39,7 +39,7 @@ pub fn retry(bots: str, given_up: GivenUp) needs { std.sys.Fs, std.sys.Process }
 
 priv fn run_station(bots: str, station: Station, bot: str, args: Vec<str>, timeout_seconds: i64) -> str needs { std.sys.Fs, std.sys.Process } fails { Failure } {
     let home = home_of(bots, bot)?
-    let script = "scripts/${station.name()}/jobs.py"
+    let script = "scripts/${station.name}/jobs.py"
     let all: Vec<str> = [script.clone(), "--home", home.clone()]
     for a in args { all.push(a.clone()) }
     let fix = "see what this says: cd $home && python3 $script --home $home scan --look"

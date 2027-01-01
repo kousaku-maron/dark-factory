@@ -1,0 +1,31 @@
+/// What a station is. Which ones there are and how they differ is not in this package: each has one of its own in
+/// src/stations/, and src/commands/stations.blood lists them.
+namespace dark_factory
+
+/// Its name, as in the settings, in the saved files, and in the folder of its jobs.py.
+@derive(Eq, std.Json)
+@std.Json(transparent: true)
+pub struct Station { pub name: str }
+
+/// How a station differs from the others.
+pub struct Traits {
+    pub station: Station
+    /// How long the server waits for its answer, when the settings say nothing else.
+    pub timeout_minutes: i64
+    /// It fixes the issues that are assigned to the user of `gh`, unless it is told otherwise.
+    pub takes_issues_of_me: bool = false
+}
+
+pub fn Traits.usual_pace(t: Traits) -> Pace { Pace { every_seconds: USUAL_EVERY_SECONDS, timeout_seconds: t.timeout_minutes * 60 } }
+
+pub fn traits_of(known: [Traits], name: str) -> Option<Traits> {
+    for t in known { if t.station.name == name { return .Some(t.clone()) } }
+    .None
+}
+
+/// For what was read from a saved file: fails for a station that this version does not have.
+pub fn check_known(known: [Traits], found: Vec<Station>) fails { BadValue } {
+    for s in found { if traits_of(known, s.name).is_none() { fail BadValue { why: "there is no station \"${s.name}\"" } } }
+}
+
+pub fn station_names(known: [Traits]) -> str { std.text.join([t.station.name.clone() for t in known], ", ") }

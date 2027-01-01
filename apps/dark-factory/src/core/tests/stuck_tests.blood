@@ -39,7 +39,7 @@ priv fn cancelled() -> Ci { Ci.of([a_check(1, "CANCELLED")]) }
 priv fn passed() -> Ci { Ci.of([a_check(1, "SUCCESS")]) }
 
 /// A box whose crazy-diamond has these jobs.
-priv fn box_with(jobs: Vec<Job>) -> BoxView { box_of("my-app", [read_of(.CrazyDiamond, jobs), read_of(.Aerosmith, [])]) }
+priv fn box_with(jobs: Vec<Job>) -> BoxView { box_of("my-app", [read_of(CRAZY_DIAMOND, jobs), read_of(AEROSMITH, [])]) }
 
 priv fn waiting_reader() -> Job { as_state(verify_of_pr(7), .Blocked) }
 
@@ -87,13 +87,13 @@ test "the owner who answered a station has decided until the next commit, but no
 test "nobody can say while a station has no answer that counts" {
     let box = box_with([])
     assert box.silent([box.clone()], AT_NOON).is_empty()
-    assert box.silent([box.clone()], AT_NOON + 24 * 3600) == [Silent { station: .CrazyDiamond, why: .Old }, Silent { station: .Aerosmith, why: .Old }]
-    assert box_with([tell()]).silent([box.clone()], AT_NOON) == [Silent { station: .CrazyDiamond, why: .TellsFirst }]
+    assert box.silent([box.clone()], AT_NOON + 24 * 3600) == [Silent { station: CRAZY_DIAMOND, why: .Old }, Silent { station: AEROSMITH, why: .Old }]
+    assert box_with([tell()]).silent([box.clone()], AT_NOON) == [Silent { station: CRAZY_DIAMOND, why: .TellsFirst }]
     let failed = box.clone()
     failed.stations[1].failure = .Some(a_failure(.None))
-    assert failed.silent([failed.clone()], AT_NOON) == [Silent { station: .Aerosmith, why: .CannotBeRead }]
-    let unread = box_of("my-app", [StationJobs.unread(assigned(.Harvest, "bot:abc"))])
-    assert unread.silent([unread.clone()], AT_NOON) == [Silent { station: .Harvest, why: .CannotBeRead }]
+    assert failed.silent([failed.clone()], AT_NOON) == [Silent { station: AEROSMITH, why: .CannotBeRead }]
+    let unread = box_of("my-app", [StationJobs.unread(assigned(HARVEST, "bot:abc"))])
+    assert unread.silent([unread.clone()], AT_NOON) == [Silent { station: HARVEST, why: .CannotBeRead }]
 }
 
 priv fn quiet(watch: Watch) -> Vec<i64> { [w.quiet_seconds for w in watch.watched] }
@@ -113,9 +113,9 @@ test "only the time between looks that found it stuck in the same way counts" {
 test "a station says which issues it gave up, and one that says nothing has none" {
     let scan = Scan.parse("{\"max_workers\": 1, \"jobs\": [], \"stuck\": [{\"id\": \"a\", \"subject\": {\"repository\": \"OWNER/my-app\", \"issue\": 5}, \"version\": \"v\", \"reason\": \"two\\nlines\"}, {\"id\": \"b\", \"subject\": {\"repository\": \"OWNER/other\", \"issue\": 6}, \"version\": \"v\", \"reason\": \"\"}]}")?
     assert Scan.parse("{\"max_workers\": 1, \"jobs\": []}")?.stuck.is_empty()
-    let assignment = assigned(.Harvest, "bot:abc")
+    let assignment = assigned(HARVEST, "bot:abc")
     let read = StationJobs.unread(assignment).after(Answer { assignment, read_at_seconds: AT_NOON, scan: .Ok(scan) }, Repository { owner: "OWNER", name: "my-app" })
     let found = stuck_issues(box_of("my-app", [read]))
     assert found.len() == 1 && found[0].number == 5 && found[0].why == ["two lines"] && found[0].choices == [.Retry, .Close, .Leave]
-    assert found[0].given_up is .Some(g) && g.station == .Harvest && g.id == "a"
+    assert found[0].given_up is .Some(g) && g.station == HARVEST && g.id == "a"
 }

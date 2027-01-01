@@ -1,8 +1,0 @@
-Package {
-    name: "dark_factory"
-    entry: "dark_factory.main"
-    toolchain: "0.0.26"
-    caps: [.Stdio, .Env, .Fs, .Process, .Clock, .Scheduler]
-    ffi: Ffi {}
-    deps: [Dep { name: "yaml", source: .Blood, caps: [] }]
-}

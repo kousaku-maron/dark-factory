@@ -19,7 +19,7 @@ if [[ $# -lt 1 || $# -gt 2 || -z "$1" ]]; then
 fi
 version="${2:-$(cat "$HERE/VERSION")}"
 
-want="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$HERE/package.blood")"
+want="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$HERE/workspace.blood")"
 blood="${DARK_FACTORY_BLOOD:-$HOME/.blood/toolchains/v$want/blood}"
 have="$("$blood" --version 2>/dev/null | cut -d' ' -f2 || true)"
 if [[ "$have" != "$want" ]]; then
@@ -33,10 +33,10 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
 mkdir "$work/package" "$work/version"
-cp -R "$HERE/package.blood" "$HERE/package.lock" "$HERE/src" "$work/package/"
+cp -R "$HERE/workspace.blood" "$HERE/package.lock" "$HERE/src" "$work/package/"
 # The program has to run on older machines than this one. Without BLOOD_CPU Blood builds for a newer CPU, and without
 # BLOOD_NO_RELR for glibc 2.36 or newer. Blood documents only the first. release-dark-factory.yml tries the result on glibc 2.35.
-if ! (cd "$work/package" && BLOOD_CPU=generic BLOOD_NO_RELR=1 "$blood" build -o "$work/version/dark-factory" >&2) || [[ ! -f "$work/version/dark-factory" ]]; then
+if ! (cd "$work/package" && BLOOD_CPU=generic BLOOD_NO_RELR=1 "$blood" build dark_factory.main -o "$work/version/dark-factory" >&2) || [[ ! -f "$work/version/dark-factory" ]]; then
   echo "The build of dark-factory failed." >&2
   exit 3
 fi
