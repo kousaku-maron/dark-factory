@@ -138,11 +138,14 @@ The exit code is 0 when the command did it, 1 when it could not, and 2 when you 
 
 `status` shows how things go, and `doctor` whether they are connected right. Run it after you set up a box or moved something. It also looks at a paused box.
 
+It looks from your terminal, and also at what the server last read, as long as the server runs. The server can have another `PATH` and another login of `gh`, so `gh` may work for you and not for the server. Such a problem says that the server could not read something, and its fix is about the environment of the server. The server tries again about once a minute, so right after you fixed it, `doctor` can still show the old problem. When your terminal and the server have the same problem, it is shown once.
+
 | It looks at | Names of the problems |
 |---|---|
 | The commands, and the login of `gh` | `gh_missing`, `git_missing`, `python_missing`, `orca_missing`, `gh_not_logged_in`, `github_timed_out`, `github_failed` |
 | The server | `server_never_ran`, `server_gave_up`, `server_not_running`, `server_old_version` |
 | The settings of the [sources](#the-sources) and of each box, and whether `gh` can read its repository | `config_wrong`, `repository_not_found` |
+| What the server that runs could not read last: GitHub, and the jobs of each station | `gh_missing`, `python_missing`, `gh_not_logged_in`, `github_timed_out`, `github_failed`, `repository_not_found`, `jobs_not_read` |
 | The bots of each box, and the script and the skill of each station in their homes | `bot_missing`, `script_missing`, `script_link_broken`, `skill_missing`, `skill_link_broken` |
 | The Automation of each bot that [asks for work](#switch-a-box-over), and in a box that is not paused the old ones of its stations | `automation_missing`, `automation_off`, `old_automation_on`, `orca_failed` |
 

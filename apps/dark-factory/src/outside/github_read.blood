@@ -68,11 +68,9 @@ pub fn Reader.read(mut r: Reader, kept: Option<Closed>) -> (GithubFile, Closed) 
         NoLogin { why } => .Err(why),
         std.sys.IoError { kind, .. } => .Err("gh: ${kind.message()}"),
     }
-    // Looked at here once, because a list for which no time was left does not fail the read by itself.
-    if r.left_ns() == 0 { fail NotRead.too_slow(r.source) }
     match move found {
         .Ok(all) => all,
-        .Err(why) => fail NotRead.because(why),
+        .Err(why) => fail if r.left_ns() == 0 { NotRead.too_slow(r.source) } else { NotRead.because(why) },
     }
 }
 
@@ -84,12 +82,31 @@ priv fn read_all(mut r: Reader, kept: Option<Closed>) -> (GithubFile, Closed) ne
     let now = seconds_of(std.sys.Clock.wall())
     let about = ask<AboutRepository>(mut r, repository_question(r.repository))?.nodes.get_cloned(0)
     let .Some(about) = about else { fail NoAnswer { why: "GitHub's answer does not say whose login it is" } }
-    let before = if kept is .Some(k) && k.is_usable(r.repository, now) { k.clone() } else { read_all_closed(mut r, now)? }
+    let usable = if kept is .Some(k) && k.is_usable(r.repository, now) { kept.clone() } else { Option<Closed>.None }
+    let before = if usable is .Some(k) { k.clone() } else { read_all_closed(mut r, now)? }
     let since = before.changes_from()
     let open_pulls = read_pulls(mut r, .Open, OPEN_PULLS_PER_PAGE)?
     let closed_pulls = read_pulls(mut r, .Closed(since.clone()), CHANGED_PER_PAGE)?
     let open_issues = read_issues(mut r, .Open, OPEN_ISSUES_PER_PAGE)?
     let closed_issues = read_issues(mut r, .Closed(since), CHANGED_PER_PAGE)?
+    // Looked at here once, because a list for which no time was left does not fail the read by itself. What follows only adds to
+    // a read that is whole, so it may use up the time.
+    if r.left_ns() == 0 { fail NoAnswer { why: "no time is left" } }
+    if usable.is_some() {
+        let timer = std.time.Timer.start()
+        for number in to_read_again(before.pulls, closed_pulls) {
+            if timer.elapsed_ns() > REST_NS { break }
+            if (try read_pulls(mut r, .One(number), 1)) is .Ok(read) { closed_pulls.append_cloned(read) }
+        }
+        timer = std.time.Timer.start()
+        for number in to_read_again(before.issues, closed_issues) {
+            if timer.elapsed_ns() > REST_NS { break }
+            if (try read_issues(mut r, .One(number), 1)) is .Ok(read) { closed_issues.append_cloned(read) }
+        }
+        // One that is open again by now was read without what only an open one has. The next read finds it among the open ones.
+        closed_pulls.retain { p => p.state != "OPEN" }
+        closed_issues.retain { i => i.state != "OPEN" }
+    }
     let (pulls, issues, closed) = FoundOnGithub { open_pulls, open_issues, closed_pulls, closed_issues }.with(.Some(before), r.repository, now)
     let file = GithubFile {
         repository: r.repository.full_name()
@@ -224,7 +241,7 @@ priv fn read_pulls(mut r: Reader, which: Which, first: i64) -> Vec<GithubPull>
         next += 1
         for p in mut pulls { if p.number == u.number { finish_pull(mut r, mut p, u, timer, mut unread) } }
     }
-    // GitHub lists 3,000 files at most.
+    // GitHub lists MOST_FILES of them at most.
     for p in mut pulls { p.complete = p.complete && p.files.len().to_i64() == p.files_total }
     pulls
 }

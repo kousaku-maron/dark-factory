@@ -1,0 +1,94 @@
+namespace dark_factory
+
+const DOCTOR: str = "/f/bin/dark-factory"
+const TODAY: Now = Now { seconds: 1_767_225_600, zone_seconds: 0 }
+
+priv fn config_text(repository: str) -> str { "repository: $repository\nsource: github\nbot: bot:abc\nstations:\n  harvest:\n" }
+
+priv fn sources_with(connection: str) -> str { "sources:\n  github:\n    kind: github\n    connection: $connection\n" }
+
+priv fn file_of(repository: str, sources: str) -> ConfigFile {
+    ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(config_text(repository)), sources: sources_file(sources) }
+}
+
+priv fn saved(ago: i64, access: Access) -> State {
+    let texts = SettingsTexts { sources: sources_with("me"), config: config_text("OWNER/my-app") }
+    State { version: "1", ran_at_seconds: TODAY.seconds - ago, factories: [Factory { name: "my-app", last_right: .Some(texts), access: .Some(access.clone()) }] }
+}
+
+priv fn read_by(box_name: str, access: Access) -> ServerRead { ServerRead { box_name: box_name.clone(), repository: "OWNER/$box_name", access: .Some(access.clone()) } }
+
+priv fn failing_box(name: str, failure: Failure) -> BoxView {
+    let assignment = Assignment { station: HARVEST, bot: Bot { id: "bot:abc" }, pace: usual_pace_of(HARVEST) }
+    BoxView { name: name.clone(), paused: true, assignments: [assignment.clone()], stations: [StationJobs { failure: .Some(failure.clone()), ..StationJobs.unread(assignment) }] }
+}
+
+priv fn server_of(ago: i64) -> Server { Server { runs: true, last: .Some(saved(ago, .NoGh)), gave_up: .None, installed: .Some("1") } }
+
+priv fn findings_of(reads: Vec<ServerRead>, boxes: Vec<BoxView>, found: Vec<Finding>) -> Vec<Finding> { server_read_findings(reads, [], boxes, found, DOCTOR) }
+
+priv fn names_in_order(findings: Vec<Finding>) -> Vec<Trouble> { [f.name for f in findings] }
+
+test "a server that stopped, hangs, or never ran is not at work, and one of an old version is" {
+    assert server_of(5).is_at_work(TODAY, DOCTOR)
+    assert Server { installed: .Some("2"), ..server_of(5) }.is_at_work(TODAY, DOCTOR)
+    assert !Server { runs: false, ..server_of(5) }.is_at_work(TODAY, DOCTOR)
+    assert !server_of(301).is_at_work(TODAY, DOCTOR)
+    assert !Server { last: .None, ..server_of(5) }.is_at_work(TODAY, DOCTOR)
+}
+
+test "what GitHub said counts only for the repository and the connection that the box has now" {
+    let last: Option<State> = .Some(saved(5, .NotFound))
+    assert ServerRead.of(file_of("OWNER/my-app", sources_with("me")), last, SAMPLES).access == .Some(.NotFound)
+    assert ServerRead.of(file_of("OWNER/other", sources_with("me")), last, SAMPLES).access.is_none()
+    assert ServerRead.of(file_of("OWNER/my-app", sources_with("other")), last, SAMPLES).access.is_none()
+    assert ServerRead.of(file_of("OWNER/my-app", sources_with("me")), .None, SAMPLES).access.is_none()
+}
+
+test "each failure of gh in the server is a problem, and gh itself is one for all boxes" {
+    for (access, name) in [
+        (Access.NoGh, Trouble.GhMissing), (.NotLoggedIn, .GhNotLoggedIn), (.NotFound, .RepositoryNotFound), (.TimedOut, .GithubTimedOut), (.Other("no space"), .GithubFailed),
+    ] { assert names_in_order(findings_of([read_by("a", access)], [], [])) == [name] }
+    assert findings_of([read_by("a", .Readable)], [], []).is_empty()
+    let both = findings_of([read_by("a", .NoGh), read_by("b", .NoGh)], [], [])
+    assert both.len() == 1 && both[0].boxes == ["a", "b"]
+    assert findings_of([read_by("a", .NotFound), read_by("b", .NotFound)], [], []).len() == 2
+}
+
+test "what the terminal has found already is not said again, and another cause is" {
+    let everywhere = Finding { name: .GhMissing, what: "a", fix: "b" }
+    assert findings_of([read_by("a", .NoGh)], [], [everywhere.clone()]).is_empty()
+    assert names_in_order(findings_of([read_by("a", .NotLoggedIn)], [], [everywhere])) == [.GhNotLoggedIn]
+    let of_a = Finding { name: .RepositoryNotFound, boxes: ["a"], what: "a", fix: "b" }
+    let left = findings_of([read_by("a", .NotFound), read_by("b", .NotFound)], [], [of_a])
+    assert left.len() == 1 && left[0].boxes == ["b"]
+}
+
+test "a failed read of the pull requests counts when nothing else is wrong with GitHub" {
+    let failed: Vec<BoxFailure> = [BoxFailure { box_name: "a", kind: .Github, failed: FailedRead { at_seconds: TODAY.seconds - 5, why: "no GraphQL", fix: "look", last_read_at: .None } }]
+    assert names_in_order(server_read_findings([read_by("a", .Readable)], failed, [], [], DOCTOR)) == [.GithubFailed]
+    assert names_in_order(server_read_findings([read_by("a", .NoGh)], failed, [], [], DOCTOR)) == [.GhMissing]
+    assert server_read_findings([read_by("a", .Readable)], failed, [], [Finding { name: .GithubFailed, what: "a", fix: "b" }], DOCTOR).is_empty()
+    let of_notion: Vec<BoxFailure> = [BoxFailure { kind: .Notion, ..failed[0].clone() }]
+    assert server_read_findings([read_by("a", .Readable)], of_notion, [], [], DOCTOR).is_empty()
+}
+
+test "a station that fails is one problem for all its boxes, unless the cause is found already" {
+    let broken = Failure { why: "it broke", fix: "look" }
+    let boxes: Vec<BoxView> = [failing_box("a", broken), failing_box("b", broken)]
+    let one = findings_of([], boxes, [])
+    assert names_in_order(one) == [.JobsNotRead]
+    assert one[0].boxes == ["a", "b"] && one[0].stations == ["harvest"] && one[0].bot == .Some("bot:abc")
+    for name in [Trouble.BotMissing, .ScriptMissing, .ScriptLinkBroken] {
+        let gone = Finding { name, boxes: ["a", "b"], stations: ["harvest"], bot: .Some("bot:abc"), what: "a", fix: "b" }
+        assert findings_of([], boxes, [gone.clone()]).is_empty()
+        assert findings_of([], boxes, [Finding { stations: ["aerosmith"], ..gone }]).len() == 1
+    }
+}
+
+test "python3 that only the server lacks is one problem" {
+    let boxes: Vec<BoxView> = [failing_box("a", Failure { why: "x", fix: "y", no_python: true }), failing_box("b", Failure { why: "x", fix: "y", no_python: true })]
+    let one = findings_of([], boxes, [])
+    assert names_in_order(one) == [.PythonMissing] && one[0].boxes == ["a", "b"] && one[0].bot.is_none()
+    assert findings_of([], boxes, [Tool.Python.missing()]).is_empty()
+}
