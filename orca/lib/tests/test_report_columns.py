@@ -70,6 +70,14 @@ class Problems(unittest.TestCase):
     def test_other_columns_and_the_other_name_of_text_are_fine(self):
         self.check(schema(メモ={"type": "checkbox"}, コミット={"type": "rich_text"}))
 
+    def test_both_kinds_at_once_need_the_options_of_both(self):
+        self.assertEqual(report_columns.problems(schema(), VERIFICATION, TRIAGE), [])
+        found = schema(種類={"type": "select", "options": []},
+                       結果={"type": "select", "options": [{"name": name} for name in ("不合格", "判断待ち", "対応ずみ")]})
+        self.assertEqual(report_columns.problems(found, VERIFICATION, TRIAGE), [
+            "列「種類」に選択肢「検証」がありません。足してください。", "列「種類」に選択肢「判断」がありません。足してください。",
+            "列「結果」に選択肢「合格」がありません。足してください。", "列「結果」に選択肢「未対応あり」がありません。足してください。"])
+
     def test_an_empty_schema_says_nothing(self):
         self.assertIsNone(report_columns.problems({}, VERIFICATION))
 

@@ -80,7 +80,7 @@ pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Rea
     if last is .Some(state) {
         for factory in state.factories {
             if factory.name == file.name && factory.last_right is .Some(texts) {
-                before = (try in_force(texts, known)).ok()
+                before = (try in_force(texts, file.sources.path, known)).ok()
                 access = factory.access.clone()
             }
         }
@@ -94,7 +94,7 @@ pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Rea
         return Reading { in_force: .None, access, mistake: .None }
     }
     let now: Result<InForce, Mistake> = match file.text {
-        .Ok(config) => try in_force(SettingsTexts { sources, config: config.clone() }, known),
+        .Ok(config) => try in_force(SettingsTexts { sources, config: config.clone() }, file.sources.path, known),
         .Err(mistake) => .Err(mistake.clone()),
     }
     match now {
@@ -106,6 +106,7 @@ pub fn Reading.of(file: ConfigFile, last: Option<State>, known: [Traits]) -> Rea
     }
 }
 
-priv fn in_force(texts: SettingsTexts, known: [Traits]) -> InForce fails { Mistake } {
-    InForce { config: Config.parse(texts.config, known, sources_of(texts.sources)?)?, texts: texts.clone() }
+priv fn in_force(texts: SettingsTexts, sources_path: str, known: [Traits]) -> InForce fails { Mistake } {
+    let sources = Sources { path: sources_path.clone(), registered: sources_of(texts.sources)? }
+    InForce { config: Config.parse(texts.config, known, sources)?, texts: texts.clone() }
 }

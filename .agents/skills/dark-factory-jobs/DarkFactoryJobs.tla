@@ -31,6 +31,7 @@ CONSTANTS
     TakeBackLooks,  \* so does `started` or `working` of a run that was taken for lost
     RunTakesAsked,  \* a run that starts while a question is open also gets the inputs of that question
     ClosedGoesOut,  \* the inputs of a closed question go out again. FALSE: they count as asked, as those of an open one
+    ServerCloses,   \* the server writes down that an item was closed. FALSE: only a run of its job does, while it works
     KeepNew,        \* a scan removes only the results and questions that it was given. FALSE: all that are over
     RunSeen,        \* the station remembers the runs whose result it has
     Stops,          \* job next stops at Limit
@@ -45,7 +46,7 @@ VARIABLES
     offer,          \* the saved answer of the last scan: the inputs of each job, {} when the job is not in it
     scan,           \* the scan under way
     rec,            \* work.json, `runs`: the record of each job
-    q,              \* work.json, `questions`: the record of the question of each run
+    q,              \* work.json, `questions`: the record of the question of each run. It may be behind the item
     item,           \* the item of that question in Orca, as the owner sees it
     w,              \* the worker or chat of each run, as it is in fact
     nrun, faults, wrong, late, asks, dies,
@@ -66,11 +67,12 @@ AtWork(c) == c.st \in {"handed", "working"}
 Alive(r) == w[r].st \in {"given", "works"}
 PrFree(j) == \A k \in Jobs \ {j} : SamePr => ~AtWork(rec[k])
 
-\* work.json has a record of the question. It is "over" when a scan said that all its inputs are settled.
-HasRecord(r) == q[r] \in {"open", "over"}
-\* The inputs in the questions of job j whose items are in one of these states.
-Asked(j, items) == UNION {w[r].has : r \in {s \in Runs : w[s].j = j /\ HasRecord(s) /\ item[s] \in items}}
-\* The states of an item without an answer whose inputs wait for the owner. A run that closes an item takes the inputs of
+\* work.json has a record of the question. "open", "answered", and "closed" are what the record says of the item. It is
+\* "over" when a scan said that all its inputs are settled.
+HasRecord(r) == q[r] \in {"open", "answered", "closed", "over"}
+\* The inputs in the questions of job j whose records are in one of these states.
+Asked(j, states) == UNION {w[r].has : r \in {s \in Runs : w[s].j = j /\ q[s] \in states}}
+\* The states of a record without an answer whose inputs wait for the owner. A run that closes an item takes the inputs of
 \* its question over, and they go out again when that run does not settle them.
 Waiting == IF ClosedGoesOut THEN {"open"} ELSE {"open", "closed"}
 
@@ -99,22 +101,22 @@ ScanWrites ==
     LET fin == {j \in Jobs : rec[j].st = "done"}
         runs == {rec[j].run : j \in fin}
         known == settled \cup UNION {rec[j].ins : j \in fin}
-        open(j) == ({i \in arrived : i[1] = j} \cup {Ans(r) : r \in {s \in Runs : w[s].j = j /\ HasRecord(s) /\ item[s] = "answered"}}) \ known
+        open(j) == ({i \in arrived : i[1] = j} \cup {Ans(r) : r \in {s \in Runs : w[s].j = j /\ q[s] = "answered"}}) \ known
     IN
     /\ ~scan.on
     /\ settled' = known /\ counted' = counted \cup runs
     /\ bad' = IF ~RunSeen /\ runs \cap counted # {} THEN bad \cup {"twice"} ELSE bad
     /\ scan' = [on |-> TRUE, fin |-> runs,
                 offers |-> [j \in Jobs |-> IF open(j) \subseteq Asked(j, Waiting) THEN {} ELSE open(j)],
-                over |-> {r \in Runs : HasRecord(r) /\ IF item[r] = "answered" THEN Ans(r) \in known ELSE w[r].has \subseteq known}]
+                over |-> {r \in Runs : HasRecord(r) /\ IF q[r] = "answered" THEN Ans(r) \in known ELSE w[r].has \subseteq known}]
     /\ UNCHANGED <<arrived, gone, offer, rec, q, item, w, nrun, faults, wrong, late, asks, dies>>
 
 \* The server saves the answer, and removes what the scan was given, under the lock. It only reads Orca, so it marks an
-\* unanswered question as over, and job next closes the item. A question that got its answer meanwhile stays. One that
-\* job next removed meanwhile does not come back.
+\* unanswered question as over, and job next closes the item. A question whose record got the answer meanwhile stays. One
+\* that job next removed meanwhile does not come back.
 ScanSaved ==
     LET goes(j) == rec[j].st = "done" /\ (KeepNew => rec[j].run \in scan.fin)
-        after(r) == IF item[r] = "answered" /\ (KeepNew => Ans(r) \in settled) THEN "gone" ELSE "over"
+        after(r) == IF q[r] # "answered" THEN "over" ELSE IF KeepNew => Ans(r) \in settled THEN "gone" ELSE "answered"
     IN
     /\ scan.on /\ scan' = NoScan /\ offer' = scan.offers
     /\ rec' = [j \in Jobs |-> IF goes(j) THEN NoRec ELSE rec[j]]
@@ -126,6 +128,15 @@ ScanDies ==
     /\ scan.on /\ dies < MaxScanDies
     /\ dies' = dies + 1 /\ scan' = NoScan
     /\ UNCHANGED <<arrived, gone, settled, counted, offer, rec, q, item, w, nrun, faults, wrong, late, asks, bad>>
+
+\* The server reads the item of a question, and writes down that it has an answer or that it was closed without one. So
+\* nothing depends on what the run that closed it could still do. Of a question that is over, only the answer matters.
+ReadItem(r) ==
+    /\ \/ q[r] \in {"open", "over"} /\ item[r] = "answered"
+       \/ q[r] = "open" /\ item[r] = "closed" /\ (ServerCloses \/ \E s \in Runs : w[s].j = w[r].j /\ w[s].st = "works")
+    /\ q' = [q EXCEPT ![r] = item[r]]
+    /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, rec, item, w, nrun, faults, wrong, late, asks, dies, bad>>
+ReadItems == \E r \in Runs : ReadItem(r)
 
 -----------------------------------------------------------------------------
 \* job next. The saved answer may be older than the records, so the records decide.
@@ -212,8 +223,8 @@ Start(r) ==
     /\ w[r].st = "given" /\ Says(r, "working", "works")
     /\ UNCHANGED <<arrived, gone, settled, counted, offer, scan, item, nrun, faults, wrong, late, asks, dies>>
 
-\* The run closes the item of an older question of its job. It may also leave it open: once all inputs of the question are
-\* settled, job next closes it.
+\* The run closes the item of an older question of its job. The record says so only after ReadItem, and the run may die
+\* before that. It may also leave the item open: once all inputs of the question are settled, job next closes it.
 Close(r, s) ==
     /\ w[r].st = "works" /\ rec[w[r].j].run = r /\ rec[w[r].j].st = "working"
     /\ s # r /\ w[s].j = w[r].j /\ HasRecord(s) /\ item[s] = "open" /\ item' = [item EXCEPT ![s] = "closed"]
@@ -289,7 +300,7 @@ Answer(r) ==
 
 Next ==
     \/ ScanWrites \/ ScanSaved \/ ScanDies
-    \/ EndQuestion
+    \/ ReadItems \/ EndQuestion
     \/ \E i \in Inputs : Arrive(i) \/ GoAway(i)
     \/ \E j \in Jobs : HandOut(j) \/ LostDead(j) \/ LostAlive(j) \/ TellOwner(j)
     \/ \E r \in Runs : \/ More(r) \/ Start(r) \/ Ack(r) \/ Write(r) \/ Done(r) \/ Ask(r) \/ Fail(r)
@@ -297,7 +308,7 @@ Next ==
 
 \* The server, the bot, and a live worker go on. Inputs, questions, answers, and faults never have to happen.
 Fair ==
-    /\ WF_vars(ScanWrites) /\ WF_vars(ScanSaved) /\ WF_vars(EndQuestion)
+    /\ WF_vars(ScanWrites) /\ WF_vars(ScanSaved) /\ WF_vars(ReadItems) /\ WF_vars(EndQuestion)
     /\ \A j \in Jobs : WF_vars(HandOut(j)) /\ WF_vars(LostDead(j)) /\ WF_vars(TellOwner(j))
     /\ \A r \in Runs : WF_vars(Start(r)) /\ WF_vars(Done(r))
 Spec == Init /\ [][Next]_vars /\ Fair
@@ -305,7 +316,7 @@ Spec == Init /\ [][Next]_vars /\ Fair
 -----------------------------------------------------------------------------
 TypeOK ==
     /\ \A j \in Jobs : rec[j].st \in {"none", "handed", "working", "done", "lost", "failed"} /\ rec[j].fails \in 0..MaxRuns
-    /\ \A r \in Runs : /\ q[r] \in {"none", "open", "over", "gone"}
+    /\ \A r \in Runs : /\ q[r] \in {"none", "open", "answered", "closed", "over", "gone"}
                        /\ item[r] \in {"none", "open", "answered", "closed"}
                        /\ w[r].st \in {"none", "given", "works", "done", "asked", "failed", "dead", "refused"}
 \* The bound on runs hides nothing.
