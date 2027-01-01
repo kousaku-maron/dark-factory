@@ -80,7 +80,7 @@ The `Factory` configs are `Factory`, `FactorySlowScan`, `LiveFactory`, `NoChosen
 | `LongRun` | Two agent sessions, and one precheck that runs beside an agent that lives (`MaxLong`): one that did not touch `processing.json` for 60 minutes, or one that claims a `pending.json` over 15 minutes old while the precheck reads GitHub. `SlowRuns = FALSE`, 1 move, 5 minutes | every invariant |
 | `LiveLongRun` | `LongRun` without holds | every liveness rule but `HoldLeavesAndIsTold` |
 | `Factory` | `LongRun` with `jobs.py` in place of the precheck, and no scan that others overlap | every invariant |
-| `FactorySlowScan` | `Factory` with one scan that others overlap | every invariant; `GivenOnce` breaks, as "What the model found" says |
+| `FactorySlowScan` | `Factory` with one scan that others overlap | every invariant; `GivenOnce` and `OneStopPerPush` break, as "What the model found" says |
 | `LiveFactory` | `FactorySlowScan` | every liveness rule |
 
 The other configs each take one guard out of the code, and the rule the guard keeps breaks. They prove that each rule can fail.
@@ -139,9 +139,12 @@ Each of these takes one guard out.
 
 ## What the model found
 
-One rule breaks with every guard in place, and the code still has this bug:
+Two rules break with every guard in place, both in `FactorySlowScan`, and the code still has this bug. `scan` of `jobs.py` saves what it read before the lock, and does not look whether a `take` came in between:
 
-- `scan` of `jobs.py` saves `seen.json` as it read it before the lock, and does not look whether a `take` came in between (`GivenOnce` in `FactorySlowScan`). When a `take` records a change and its agent routes the event while the scan reads, the scan takes the change out of `seen.json` again. The next scan calls it a new job. Its agent tells the running worker of it a second time, or a second worker starts on it after the first one reported. The time for that is short: it begins when the scan has read `seen.json`, and a scan calls GitHub after that only for the teams of a commenter, for PRs that are gone from the search, and for replies that were left.
+- It puts back the old `seen.json` (`GivenOnce`). A `take` records a change, its agent routes the event, and then the scan takes the change out of `seen.json` again. The next scan calls it a new job. An agent tells the running worker of it a second time, or a second worker starts on it after the first one reported.
+- It puts back the old `heads.json` (`OneStopPerPush`). Someone pushes, the worker stops, and a `take` reads the new head and queues the PR again. Then the scan saves the head from before the push, and the next worker starts on it, stops for the same push, and uses up a try. This needs more at once: the worker starts and stops during one scan, and dark-factory has an answer that still calls the job ready, from a scan while `pending.json` lay unclaimed for over 15 minutes.
+
+The time for both is short, because dark-factory ends a scan after a minute unless its `timeout` is longer. No second worker runs at the same time (`OneWorker` holds), and none pushes onto the commits of others (`NoPushAfterMove` holds).
 
 Found by the model before the code was written, and fixed in the design:
 

@@ -32,7 +32,7 @@ FactorySlowScan	HandoffHasAddress	holds
 FactorySlowScan	NoOverlapWithHold	holds
 FactorySlowScan	NoPushAfterMove	holds
 FactorySlowScan	OneNoticePerExpiry	holds
-FactorySlowScan	OneStopPerPush	holds
+FactorySlowScan	OneStopPerPush	breaks
 FactorySlowScan	OneWorker	holds
 FactorySlowScan	RetriesEnd	holds
 FactorySlowScan	StartsAreChosen	holds

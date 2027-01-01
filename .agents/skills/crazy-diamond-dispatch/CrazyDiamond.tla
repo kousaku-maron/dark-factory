@@ -208,7 +208,9 @@ Init ==
 \* GitHub and the clock
 
 \* The Automation runs the precheck every minute; a busy precheck is a minute it skips.
-Settled == /\ ran /\ pre = "idle" /\ ~pending.on /\ ~proc.on
+\* The next precheck takes over the processing.json of a run that died. A scan leaves it to a take, which may have to wait
+\* until a hold ends, so there the clock goes on.
+Settled == /\ ran /\ pre = "idle" /\ ~pending.on /\ (proc.on => Factory /\ ~sess[proc.owner].mine)
            /\ \A s \in Sessions : sess[s].pc = "idle"
            /\ \A w \in Workers : cdw[w].st # "reported"
 \* A scan ends within a minute, the timeout that dark-factory gives it.
