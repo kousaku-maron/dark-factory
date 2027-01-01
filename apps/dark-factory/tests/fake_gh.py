@@ -78,10 +78,11 @@ def rest(world, argv):
         if method == "GET":
             asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
             size, page = int(asked["per_page"]), int(asked["page"])
-            return filtered(argv, world["open_issues"][size * (page - 1):size * page])
+            changed = [i for i in world["open_issues"] if i["updated_at"] >= asked["since"]]
+            return filtered(argv, changed[size * (page - 1):size * page])
         given = dict(a.split("=", 1) for a in argv if re.match(r"(title|body|assignees\[\])=", a))
         world["writes"].append(f"POST {path} title={given['title']} assignees[]={given['assignees[]']}")
-        world["open_issues"].append({"user": {"type": "User"}, "author_association": "OWNER", "body": given["body"]})
+        world["open_issues"].append({"user": {"type": "User"}, "author_association": "OWNER", "body": given["body"], "updated_at": "9999"})
         return "{}"
     kind, number, *_ = path[len(f"repos/{REPOSITORY}/"):].replace("actions/runs", "runs").split("/")
     if method == "GET":

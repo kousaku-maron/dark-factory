@@ -13,12 +13,16 @@ NO_RUNNER = {"name": "test (macos)", "conclusion": "cancelled", "runner_id": 0}
 BROKEN = {"name": "test (ubuntu)", "conclusion": "failure", "runner_id": 5}
 
 
+def hours_ago(hours):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
+
+
 def run(number, conclusion="failure", *jobs, **changes):
     """A run of a workflow as GitHub shows it. One without a conclusion is not over."""
     jobs = list(jobs) or [BROKEN if conclusion == "failure" else {"name": "test (ubuntu)", "conclusion": conclusion, "runner_id": 5}]
     return {"id": number, "workflow_id": CHECK, "head_sha": f"{number:07x}", "head_branch": "main", "event": "push",
             "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
-            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7200)),
+            "created_at": hours_ago(2),
             "jobs": [{"name": "lint", "conclusion": "success", "runner_id": 4}, *jobs], **changes}
 
 
@@ -28,7 +32,7 @@ def workflow(*runs, number=CHECK, path="check.yml", **changes):
 
 
 def issue(*runs, by="Bot", association="NONE", text="It failed.", **changes):
-    return {"user": {"type": by}, "author_association": association, "body": " ".join([text, *(f"Run: {LINK}{r}." for r in runs)]), **changes}
+    return {"user": {"type": by}, "author_association": association, "updated_at": hours_ago(1), "body": " ".join([text, *(f"Run: {LINK}{r}." for r in runs)]), **changes}
 
 
 class Case(stuck_cases.Case):
@@ -131,13 +135,14 @@ class Asking(Case):
                  "of a bot, without a link": issue(), "of a bot, with a link that is gone": issue(77),
                  "of somebody who may write": issue(5, by="User", association="MEMBER")}
         unknown = {"about the lack of a runner": issue(4), "about a run that passed": issue(2), "about another workflow": issue(8),
+                   "of a bot, not touched since": issue(1, updated_at=hours_ago(3)), "without a link, not touched since": issue(updated_at=hours_ago(3)),
                    "about a pull request": issue(6), "of anybody": issue(5, by="User"), "a pull request of a bot": issue(5, pull_request={}),
                    "of a user, about an older failure": issue(1, by="User", association="OWNER"),
                    "of a user, without a link": issue(by="User", association="OWNER")}
         for name, one in {**known, **unknown}.items():
             with self.subTest(name):
                 # The first page has others.
-                f = self.ci(*runs, run(6, event="pull_request"), issues=[*[issue(8)] * 100, one])
+                f = self.ci(*runs, run(6, event="pull_request"), issues=[*[issue(by="User")] * 100, issue(8), one])
                 with f.change() as world:
                     world["workflows"].append(workflow(run(8), run(9, "success"), number=901, path="docs.yml"))
                 if name in known:
@@ -157,7 +162,7 @@ class Asking(Case):
         self.assertIn("Asked on item 1", f.next())
 
     def test_only_what_can_be_done_is_offered(self):
-        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 31 * 86400))
+        old = hours_ago(31 * 24)
         for runs, has_issues, choices in (([run(1)], False, [RERUN, LEAVE]), ([run(1, created_at=old)], True, [REPORT, LEAVE]),
                                           ([run(1, "startup_failure", jobs=[])], True, [REPORT, LEAVE])):
             with self.subTest(choices=choices, run=runs[0]["conclusion"]):

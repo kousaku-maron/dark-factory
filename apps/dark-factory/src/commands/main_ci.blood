@@ -9,9 +9,8 @@ pub fn look_at_main(before: Watch, repository: Repository, questions: Vec<Questi
     let branch = default_branch(repository)?
     let failed: Vec<Stuck> = []
     let versions: Vec<(i64, str)> = []
-    let issues: Option<Vec<OpenIssue>> = .None
     for workflow in workflows(repository)? {
-        match ask_main(repository, branch, workflow, mut issues, now)? {
+        match ask_main(repository, branch, workflow, now)? {
             .Fine => {}
             .Runs(version) => {
                 versions.push((workflow.id, version.clone()))
@@ -29,31 +28,34 @@ pub fn look_at_main(before: Watch, repository: Repository, questions: Vec<Questi
     Watch { over: over_of(questions, versions), ..before.after(failed, now) }
 }
 
-/// Reads the open issues only when something failed, and keeps them in `issues` for the next workflow.
-pub fn ask_main(repository: Repository, branch: Branch, workflow: WorkflowFile, mut issues: Option<Vec<OpenIssue>>, now: i64) -> MainCi needs { std.sys.Process } fails { NoAnswer } {
+pub fn ask_main(repository: Repository, branch: Branch, workflow: WorkflowFile, now: i64) -> MainCi needs { std.sys.Process } fails { NoAnswer } {
     let streak = streak_of(repository, workflow.id, branch.name)?
     let otherwise: MainCi = if streak.runs_now { .Runs(streak.version()) } else { .Fine }
     if streak.failed.is_empty() { return otherwise }
     let jobs = jobs_of(repository, streak.failed[0].id)?
     if only_lacked_runners(jobs) { return otherwise }
-    if issues.is_none() { issues = .Some(open_issues(repository)?) }
-    for issue in issues ?? [] { if tells_of(issue, repository, branch, workflow, streak)? { return .Fine } }
+    for issue in open_issues(repository, streak.began())? { if tells_of(issue, repository, branch, workflow, streak)? { return .Fine } }
     .Failed(stuck_workflow(repository, branch, workflow, streak, jobs, now))
 }
 
-/// Whether the issue is about this workflow: it links a run of it that failed for more than the lack of a runner. One of a
-/// bot may link a run from before the last one that passed, because CI goes on with an issue that is still open. One of a bot
-/// that links no run that GitHub knows counts too, because nothing shows that it is about something else.
+/// Whether the issue, which changed since this failure began, is about it: it links a run of the workflow that failed for more
+/// than the lack of a runner. One of a bot may link a run from before the last one that passed, because CI goes on with an
+/// issue that is still open. One of a bot that links no run that GitHub knows counts too, because nothing shows that it is
+/// about something else.
 priv fn tells_of(issue: OpenIssue, repository: Repository, branch: Branch, workflow: WorkflowFile, streak: Streak) -> bool needs { std.sys.Process } fails { NoAnswer } {
     let is_known = false
     let first = if issue.runs.len() > LINKS_LOOKED_AT { issue.runs.len() - LINKS_LOOKED_AT } else { 0 }
     for i in first..issue.runs.len() {
         let run = issue.runs[i]
         if !issue.is_bot && !streak.holds(run) { continue }
-        let linked = linked_run(repository, run)?
-        if linked.is_empty() { continue }
+        if !(streak.failed.any { r => r.id == run }) {
+            let linked = linked_run(repository, run)?
+            if linked.is_empty() { continue }
+            is_known = true
+            if !linked[0].failed_on(workflow.id, branch.name) { continue }
+        }
         is_known = true
-        if linked[0].failed_on(workflow.id, branch.name) && !only_lacked_runners(jobs_of(repository, run)?) { return true }
+        if !only_lacked_runners(jobs_of(repository, run)?) { return true }
     }
     issue.is_bot && !is_known
 }

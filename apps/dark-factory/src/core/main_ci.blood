@@ -23,6 +23,7 @@ pub struct BranchRun {
     pub sha: str
     pub status: str
     pub conclusion: Option<str>
+    pub created_at: str
     pub created_at_seconds: i64
 }
 
@@ -83,6 +84,9 @@ pub fn Streak.of(runs: Vec<BranchRun>) -> Streak {
     }
     streak
 }
+
+/// When the first one failed, as GitHub writes it.
+pub fn Streak.began(s: Streak) -> str { s.failed[s.failed.len() - 1].created_at.clone() }
 
 /// Whether the run is from after the last one that passed.
 pub fn Streak.holds(s: Streak, run: i64) -> bool { run > (s.passed ?? 0) }

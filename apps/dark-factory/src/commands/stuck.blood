@@ -188,8 +188,7 @@ priv fn Desk.still(d: Desk, question: Question) -> Still needs { std.sys.Fs, std
 
 priv fn Desk.still_red(d: Desk, question: Question) -> Still needs { std.sys.Process, std.sys.Clock } fails { NoAnswer } {
     let .Some(workflow) = workflows(d.repository)?.find { w => w.id == question.number } else { return .No }
-    let issues: Option<Vec<OpenIssue>> = .None
-    match ask_main(d.repository, default_branch(d.repository)?, workflow, mut issues, seconds_of(std.sys.Clock.wall()))? {
+    match ask_main(d.repository, default_branch(d.repository)?, workflow, seconds_of(std.sys.Clock.wall()))? {
         .Fine => .No,
         .Runs(version) => if version == question.version { .CiRuns } else { .No },
         .Failed(stuck) => if stuck.version != question.version { .No } else if stuck.waits_for_run { .CiRuns } else { .Yes(stuck.clone()) },

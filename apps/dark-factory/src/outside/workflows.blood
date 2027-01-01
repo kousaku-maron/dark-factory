@@ -37,7 +37,7 @@ pub fn streak_of(repository: Repository, workflow: i64, branch: str) -> Streak n
 }
 
 priv fn newest_runs(repository: Repository, workflow: i64, branch: str, status: str) -> RunPage needs { std.sys.Process } fails { NoAnswer } {
-    let fields = "{id, sha: .head_sha, status, conclusion, created_at_seconds: (.created_at | fromdate)}"
+    let fields = "{id, sha: .head_sha, status, conclusion, created_at, created_at_seconds: (.created_at | fromdate)}"
     // A fork can have a branch of the same name, and its pull request then shows here too.
     let jq = "{count: (.workflow_runs | length), runs: [.workflow_runs[] | select(.event | startswith(\"pull_request\") | not) | $fields]}"
     let args: Vec<str> = ["repos/${repository.full_name()}/actions/workflows/$workflow/runs", "-f", "branch=$branch", "-F", "per_page=$RUNS_PER_PAGE", "--jq", jq]
@@ -75,8 +75,8 @@ priv struct IssuePage {
     issues: Vec<OpenIssue>
 }
 
-/// Those that changed last. Leaves out what others wrote, because anybody can open an issue in a public repository.
-pub fn open_issues(repository: Repository) -> Vec<OpenIssue> needs { std.sys.Process } fails { NoAnswer } {
+/// Those that changed since then. One that nobody touched tells of nothing that began later. Leaves out what others wrote, because anybody can open an issue in a public repository.
+pub fn open_issues(repository: Repository, since: str) -> Vec<OpenIssue> needs { std.sys.Process } fails { NoAnswer } {
     let name = repository.full_name()
     let link = "github\\\\.com/${name.replace(".", "\\\\.")}/actions/runs/([0-9]+)"
     let runs = "[(.body // \"\") | scan(\"$link\"; \"i\") | .[0] | tonumber] | unique"
@@ -84,7 +84,7 @@ pub fn open_issues(repository: Repository) -> Vec<OpenIssue> needs { std.sys.Pro
     let one = "select(.pull_request == null and (.user.type == \"Bot\" or $writes)) | {is_bot: (.user.type == \"Bot\"), runs: ($runs)}"
     let issues: Vec<OpenIssue> = []
     for page in 1..MOST_ISSUE_PAGES + 1 {
-        let path = "repos/$name/issues?state=open&sort=updated&per_page=$ISSUES_PER_PAGE&page=$page"
+        let path = "repos/$name/issues?state=open&since=$since&sort=updated&per_page=$ISSUES_PER_PAGE&page=$page"
         let text = read_gh([path, "--jq", "{count: length, issues: [.[] | $one]}"])?
         let found = std.json.decode<IssuePage>(text) catch { bad => fail unreadable("the open issues", bad) }
         for i in found.issues { issues.push(i.clone()) }

@@ -6,6 +6,7 @@ priv fn a_run(id: i64, conclusion: str) -> BranchRun {
         sha: "1e85841"
         status: if conclusion.is_empty() { "in_progress" } else { "completed" }
         conclusion: if conclusion.is_empty() { .None } else { .Some(conclusion.clone()) }
+        created_at: "2026-01-01T10:00:00Z"
         created_at_seconds: AT_NOON - 7200
     }
 }
