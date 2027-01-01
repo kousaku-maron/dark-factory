@@ -194,7 +194,7 @@ CI on the default branch can fail without an open issue that says so, as when th
 | Open an issue | The repository has issues | Opens one as the user of `gh`, assigned to them, with the failed jobs and a link to the run. An aerosmith that [takes the issues](../../orca/automations/aerosmith/README.md#take-issues-from-github) of `@me` starts to fix it |
 | Leave it | Always | Nothing |
 
-**A workflow is red when its newest run on the default branch that is over has failed.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run whose bad jobs all never got a runner did not fail. While a newer run is not over, you are not asked and your answer waits, but the hour goes on.
+**A workflow is red when a job failed on the default branch and has passed in no later run.** Runs of pull requests and of other branches do not count, and neither do skipped or cancelled ones. A run that passed ends every failure before it. A job that never got a runner did not fail, and it does not show that an earlier failure is fixed either, so `dark-factory` then looks at the run before. It looks at the newest 30 runs that failed, and a failure behind 30 runs that only lacked runners is not asked about. While a run after the failure is not over, you are not asked and your answer waits, but the hour goes on.
 
 You are not asked when an open issue already tells of it. It has to have changed since CI began to fail, and to be one of these:
 

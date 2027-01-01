@@ -3,6 +3,9 @@ namespace dark_factory
 
 /// How many of the runs that an issue links are looked at, the newest first.
 const LINKS_LOOKED_AT: u64 = 5
+/// How many of the runs that failed are looked at, the newest first. Each one takes a call to GitHub, and a workflow whose
+/// runner is gone fails again and again.
+const RUNS_LOOKED_AT: u64 = 30
 
 /// A look of the server at every workflow.
 pub fn look_at_main(before: Watch, repository: Repository, questions: Vec<Question>, now: i64) -> Watch needs { std.sys.Process } fails { NoAnswer } {
@@ -30,12 +33,26 @@ pub fn look_at_main(before: Watch, repository: Repository, questions: Vec<Questi
 
 pub fn ask_main(repository: Repository, branch: Branch, workflow: WorkflowFile, now: i64) -> MainCi needs { std.sys.Process } fails { NoAnswer } {
     let streak = streak_of(repository, workflow.id, branch.name)?
-    let otherwise: MainCi = if streak.runs_now { .Runs(streak.version()) } else { .Fine }
-    if streak.failed.is_empty() { return otherwise }
-    let jobs = jobs_of(repository, streak.failed[0].id)?
-    if only_lacked_runners(jobs) { return otherwise }
+    let red = red_run(repository, streak)?
+    if red.is_empty() { return if streak.running.is_empty() { .Fine } else { .Runs(streak.version()) } }
     for issue in open_issues(repository, streak.began())? { if tells_of(issue, repository, branch, workflow, streak)? { return .Fine } }
-    .Failed(stuck_workflow(repository, branch, workflow, streak, jobs, now))
+    .Failed(stuck_workflow(repository, branch, workflow, streak, red[0], now))
+}
+
+/// The newest run with a job that failed and that passed in no newer one. A run that only lacked runners cannot show that an
+/// earlier failure is fixed, so the one before it is looked at too. Empty when there is none.
+priv fn red_run(repository: Repository, streak: Streak) -> Vec<RedRun> needs { std.sys.Process } fails { NoAnswer } {
+    let passed: Vec<str> = []
+    for i in 0..std.num.min(streak.failed.len(), RUNS_LOOKED_AT) {
+        let run = streak.failed[i]
+        let jobs = jobs_of(repository, run.id)?
+        let left = failed_jobs(jobs, passed)
+        // No job failed in a run that could not start, and a newer one that failed did start.
+        let is_red = if left.is_empty() { i == 0 } else { !only_lacked_runners(left) }
+        if is_red { return [RedRun { run: run.clone(), jobs: left }] }
+        for name in passed_jobs(jobs) { passed.push(name.clone()) }
+    }
+    []
 }
 
 /// Whether the issue, which changed since this failure began, is about it: it links a run of the workflow that failed for more
