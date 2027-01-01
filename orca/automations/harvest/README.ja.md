@@ -17,7 +17,7 @@ Orca Bot の Automation で、トラッカーのチケット（まずは Notion�
 
 札と線の意味は、[図の見方](../../README.ja.md#automation-の動き方)にある。
 
-![harvest の流れ。プログラムの precheck が、15分ごとに GitHub の issue と PR、Notion のチケットを読み、結びつけて比べる。食い違いがないか、もう知らせてあれば、何もしない。原因の fix_status を auto にすると、聞かずにチケットのステータスを書く。新しい食い違いは、AI のエージェント（The agent）に渡る。エージェントは、チケットのない issue と PR に合うチケットを探し、残りを Orca で人に聞く。人は、直す、結びつける、そのままにする、のどれかを選ぶ。プログラムの ledger.py が答えを記録し、チケットが聞いたときのままなら、次の precheck が人の選んだステータスを書く。append_links を設定すると、人が決めた結びつきのリンクをチケットの本文の最後に足す。hooks を設定すると、AI のフックのスキルが、チケットを作るなどのほかの作業をする。人が選んだときに動くものと、ひとりでに動くものがある。](./assets/flow.svg)
+![harvest の流れ。プログラムの precheck が、15分ごとに GitHub の issue と PR、チケット（Notion か GitHub の issue）を読み、結びつけて比べる。食い違いがないか、もう知らせてあれば、何もしない。原因の fix_status を auto にすると、聞かずにチケットのステータスを書く。新しい食い違いは、AI のエージェント（The agent）に渡る。エージェントは、チケットのない issue と PR に合うチケットを探し、残りを Orca で人に聞く。人は、直す、結びつける、そのままにする、のどれかを選ぶ。プログラムの ledger.py が答えを記録し、チケットが聞いたときのままなら、次の precheck が人の選んだステータスを書く。append_links を設定すると、人が決めた結びつきのリンクをチケットの本文の最後に足す。hooks を設定すると、AI のフックのスキルが、チケットを作るなどのほかの作業をする。人が選んだときに動くものと、ひとりでに動くものがある。](./assets/flow.svg)
 
 ## 結びつき
 
@@ -79,7 +79,7 @@ fix_status:
 - **結びつき。** PR は、`Closes #12` のように閉じると書いた issue か、GitHub の画面で結びつけた issue のものになる。1 つの PR が複数の issue を閉じてもよい。`Follow-up of #12` のように名前を出しただけの issue とは、結びつけない。
 - **そういう番号のない PR。** エージェントが AI で issue を探す。探すのは本文ごとに 1 回で、見つからなければ何も知らせない（`ticket_missing` と `merged_without_ticket` の既定が `ai_only`）。範囲内のこのような PR ごとに、エージェントが 1 回起きる。探させないなら `ignore`、すべて知らせてほしいなら `notify` にする。
 - **聞かずに閉じる。** `github_moved: "auto"` なら、閉じると書いた PR が landed になり、その issue のほかの PR が開いていなければ、harvest が issue を閉じる。landed の PR と issue を結びつけたのが AI かオーナーだけなら、`fix_status` がどうでも先に聞く。
-- **`auto` でも聞くとき。** 誰かが issue を開き直したとき（その原因も `auto` にしていれば聞かない）と、PR が landed になった後に初めてその issue を見たとき（[チケットのステータスを直す](#チケットのステータスを直す)）。GitHub は手での変更に印を付けないので、閉じたことを記録する前に実行が落ちたときも、確かでないものとして扱う。
+- **`auto` でも聞くとき。** 誰かが issue を開き直したとき（その原因も `auto` にしていれば聞かない）と、PR が landed になった後に初めてその issue を見たとき（[チケットのステータスを直す](#チケットのステータスを直す)）。閉じると書いた PR の最後のマージより後に、誰かが issue を閉じるか開き直していたときも聞く。たとえば、開き直した issue に別の PR が開き、マージされずに閉じたとき。GitHub は手での変更に印を付けないので、閉じたことを記録する前に実行が落ちたときも、確かでないものとして扱う。
 - **`status_map` の既定。** `landed` は閉じた 3 つのステータスを許し、`completed` を書く。`draft` と `open_pr` は `open` だけを許し、何も書かない。そのため、PR が開いているのに閉じた issue は、知らせるだけになる。`no_pr` と `all_closed` には決まりがない。`status_map` に書いた状態だけが、この既定に代わる。
 - **ほかの設定の意味。** `masters.existence: tracker` と `issue_missing` で、PR のない issue が見つかる。`append_links` は、オーナーが結びつけた PR の URL を issue のコメントに足し、issue の本文は変えない。`pr_link_missing` はそのような PR だけが対象になる。ほかの PR は GitHub が issue に表示する。`issue_left_open` は出ない。`tracker` の Notion 用のキーは、何もしない。
 - **動かしたことのある bot で置き場所を変えるとき。** `state_dir` を新しくして、最初の実行に baseline を記録させる。そのとき閉じ残っている issue は知らせ済みになり、harvest は閉じない。baseline の前に `--dry-run` で一覧が出る。前の `state_dir` のままだと、ずれがすべて新しいものになり、エージェントが起きる。
@@ -137,7 +137,7 @@ harvest は `status_mismatch` と `all_prs_closed` を、チケットのステ�
 
 タイミングと再試行:
 
-- `auto` でも、オーナーの答えでも、書く直前には必ず adapter が変更履歴を読み、続けてチケットを読み直す。harvest が判断してからずっと同じステータスのときだけ書く。見る範囲は、GitHub が先に進んだときは前回チケットを読んだ実行から、オーナーの答えなら聞いたときから、`fix_status` で `auto` にした人の変更なら今回チケットを読んでからになる。ほかのプロパティの編集は数えない。
+- `auto` でも、オーナーの答えでも、書く直前には必ず adapter が変更履歴を読み、続けてチケットを読み直す。harvest が判断してからずっと同じステータスのときだけ書く。見る範囲は、GitHub が先に進んだときは前回チケットを読んだ実行から（landed の GitHub issue で、閉じると書いた PR の最後のマージのほうが前なら、そのマージから）、オーナーの答えなら聞いたときから、`fix_status` で `auto` にした人の変更なら今回チケットを読んでからになる。ほかのプロパティの編集は数えない。
   - 今のステータスが違えば、書かずに次の実行で判定し直す。
   - 誰かがステータスを変えて戻していたとき、または変更履歴で確かめられないときは、書かずに、原因を `unknown` にしてオーナーに聞く。確かめられないのは、変更履歴が読めない、そこまでさかのぼれない（聞いてから 7 日を過ぎた答えなど）、そのチケットの編集が 8 回を超える、のどれか。聞き直した質問には、新しい答えが要る。変更履歴が読めない間は「直す」と答えても書けず、答えるたびにまた聞くことになるので、Notion で自分でステータスを変えるか、Codex 連携のユーザーに編集権限を付ける。
   - Notion には条件付きの書き込みがないので、最後にチケットを読んでから書くまでのわずかな間の編集は上書きされうる。
@@ -320,7 +320,7 @@ python3 scripts/harvest/precheck.py --home . --dry-run   # ずれを全部表示
 python3 scripts/harvest/precheck.py --home .             # baseline
 ```
 
-`--dry-run --config <file>` は、`config/automations/harvest.yaml` の代わりにその config を読む。試し運転の config と並べて、本番の config を試すときに使う。その中のパス（フックのスキルと `state_dir`）は、変わらず home の中を指す。`ledger.py` とエージェントは `config/automations/harvest.yaml` を読むので、`--config` を取るのはドライランだけ。
+`--dry-run --config <file>` は、`config/automations/harvest.yaml` の代わりにその config を読む。試し運転の config と並べて、本番の config を試すときに使う。その中のパス（フックのスキルと `state_dir`）は、変わらず home の中を指す。同梱の adapter は、チケットもその config で読む。自作の adapter に渡るのは `--home DIR <op>` だけなので、自分で home の config を読む adapter は、変わらず `config/automations/harvest.yaml` を読む。`ledger.py` とエージェントは `config/automations/harvest.yaml` を読むので、`--config` を取るのはドライランだけ。
 
 最初の本番の実行は、その時点のずれを全部「知らせ済み」として記録し、種類ごとの件数を表示し、誰も起こさない。それより後のずれだけがエージェントを起こす。
 
@@ -347,7 +347,7 @@ python3 scripts/harvest/precheck.py --home .             # baseline
 | GitHub GraphQL: 検索に出なかった issue・PR（結びついたもの、チケットが名前を挙げたもの、範囲内の item が閉じるもの）のうち、キャッシュでまだ閉じていないもの。1 回 50 件 | ふつうは 0 か 1。初回は 50 件ごとに 1 |
 | GitHub GraphQL: マージされた PR の行き先のブランチ（積み重ねの 1 段ごと） | 0〜3 |
 | トラッカー: `accounts`、`schema`、`list`（ビューの 100 行ごとに Notion を 1 回呼ぶ） | 3 |
-| トラッカー: `get`（`list` に出ない結びつき先と、`after_write` のフックの後の `then` のフックが待つ書いたチケット）、`find_by_url`（結びつきのない新しい item。見つからなければ翌日にもう一度）、`body`（PR のリンクを確かめるチケットと、結びつきを追記するかもしれないチケット。最終更新日時が変わったとき、フックが終わった後、追記した後に読み直す） | 0〜3 |
+| トラッカー: `get`（`list` に出ない結びつき先と、`after_write` のフックの後の `then` のフックが待つ書いたチケット。`github-issues` では、ステータスがずれた開いた issue も読み直す。実行が読んでいる間にマージされた PR が閉じたかもしれないため）、`find_by_url`（結びつきのない新しい item。見つからなければ翌日にもう一度）、`body`（PR のリンクを確かめるチケットと、結びつきを追記するかもしれないチケット。最終更新日時が変わったとき、フックが終わった後、追記した後に読み直す） | 0〜3 |
 | トラッカー: `self`（ステータスが変わり、最終編集者で原因を決める実行）、`set_status`（書くチケットごとに 1 回。先に変更履歴を読み、ページを読み直す）、`append`（追記するチケットごとに 1 回） | ふつうは 0 |
 
 `github-issues` では、トラッカーの呼び出しは GitHub GraphQL の呼び出しになり、Codex は起動しない。範囲内に issue が 87 件、PR が 246 件あるリポジトリ 1 つで測ると、トラッカーの呼び出しが 4 回、ほかの GraphQL が 4 回で、9 秒だった。

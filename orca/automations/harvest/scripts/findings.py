@@ -115,6 +115,11 @@ def plan(reader, cfg, decisions, observed, today, waiting, waiting_tickets):
     appends, appended = url_appends.append_plan(decisions, observed, items, tickets, unwritten)
     unread = {} if complete else unread_links(observed, tickets, links)
     drifts = model.detect(cfg, items, pr_states, tickets, links, conflicts)
+    left_open = {d.ticket for d in drifts if cfg.issue_tickets and d.kind == "status_mismatch"
+                 and tickets[d.ticket].status == harvest.ISSUE_OPEN}
+    if left_open:  # a PR that merged after this run read the issues may have closed them
+        tracker_reads.read_status_again(reader, tickets, left_open)
+        drifts = model.detect(cfg, items, pr_states, tickets, links, conflicts)
     there = {d.key for d in drifts}
     if not complete:  # an unread ticket may link these items
         # got by id: the view may hold them past the part read, so their drifts are not told, but mark_gone needs them

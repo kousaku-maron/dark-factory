@@ -157,11 +157,11 @@ The header of each `.tla` file maps each action to the code. Code that the model
 - `skills/crazy-diamond/SKILL.md`: step 2 (`ack-event` only after the owner or the worker was told, and `wait`), step 3 (start one worker per `next`), step 4 (`started` first, the start check, no pull and push again, and "Propagating to stacked PRs"), step 5 (`done`, with `--moved`, then `next`)
 - `orca/lib/`: `locked_files.holding`, `pr_stack.below` and `WAIT_LIMIT`, `worker_runs.ask_orca`, `check`, and `without_report`. The stack model also has `machine_gate.ask_for_worker`, as one bit that keeps `next` and the precheck from starting a worker. `CrazyDiamond.tla` leaves that wait out: there it is only a later `next`, which each of its steps may already be
 
-Sync commit: `a97a5bc`. The models describe the covered code at this commit, and every config ran on `49cef67`. The only difference in between is that `route` and `ack-event` mark every copy of an event that a claim holds twice. Move it forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit.
+The first line of `sync.txt` is the sync commit: the models describe the covered code at it. Every config last ran on `49cef67`, and the only difference from there to `a97a5bc` is that `route` and `ack-event` mark every copy of an event that a claim holds twice. Move the sync commit forward in each change to a model, and otherwise only after you confirm that the models still describe the code at the new commit. The other lines are the files and folders that `.github/scripts/model-drift.sh` compares each week ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)); change them when covered code moves.
 
 ```bash
-git log --oneline a97a5bc..HEAD -- orca/automations/crazy-diamond/scripts/ orca/automations/crazy-diamond/skills/ \
-  orca/lib/locked_files.py orca/lib/pr_stack.py orca/lib/worker_runs.py
+sync=.agents/skills/crazy-diamond-dispatch/sync.txt
+git log --oneline "$(head -n 1 $sync)..HEAD" -- $(tail -n +2 $sync)
 ```
 
 Every commit this prints may need the model updated.

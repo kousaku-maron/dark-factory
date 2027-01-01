@@ -72,7 +72,7 @@ priv fn graphql(repository: Repository, declared: str, found: str, jq: str, afte
     fail NoAnswer { why: "gh: ${first_line(output.stderr)}" }
 }
 
-priv fn gh(args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { NoAnswer } {
+pub fn gh(args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { NoAnswer } {
     let command = std.sys.command("gh")
     for a in args { std.sys.arg(mut command, a) }
     std.sys.timeout(mut command, GH_TIMEOUT_NS)
@@ -100,7 +100,7 @@ pub fn close_issue(repository: Repository, number: i64) needs { std.sys.Process 
     change(["api", "--method", "PATCH", "repos/${repository.full_name()}/issues/$number", "-f", "state=closed", "-f", "state_reason=not_planned"])?
 }
 
-priv fn change(args: Vec<str>) needs { std.sys.Process } fails { NoAnswer, Refused } {
+pub fn change(args: Vec<str>) needs { std.sys.Process } fails { NoAnswer, Refused } {
     let output = gh(args)?
     if output.status is .Code(0) { return }
     let why = first_line(output.stderr)

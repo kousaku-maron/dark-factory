@@ -1,4 +1,5 @@
-/// What the owner reads on the Orca items about what no station goes on with. They read Japanese, and all of it is here.
+/// What the owner reads on the Orca items about what is stuck, and the issue that they can have opened. They read Japanese,
+/// and all of it is here.
 namespace dark_factory
 
 const MAX_NAMES: u64 = 10
@@ -30,55 +31,86 @@ pub fn why_of_pull(p: Pull, ci: Ci, jobs: Vec<Job>) -> Vec<str> {
     why
 }
 
-priv fn thing(is_issue: bool) -> str { if is_issue { "issue" } else { "PR" } }
+/// Of the run that failed last. `passed` is the last one that did not fail.
+pub fn why_of_workflow(repository: Repository, last: BranchRun, passed: Option<i64>, jobs: Vec<RunJob>) -> Vec<str> {
+    let runs = "https://github.com/${repository.full_name()}/actions/runs"
+    let why: Vec<str> = []
+    why.push("一番新しい終わった実行が失敗した: $runs/${last.id}（コミット ${one_line(last.sha)}）")
+    why.push(if jobs.is_empty() { "ジョブが1つも始まっていない。ワークフローのファイルに間違いがあるかもしれない" } else { "成功しなかったジョブ: ${names([j.name.clone() for j in jobs])}" })
+    why.push(if passed is .Some(id) { "最後に成功した実行: $runs/$id" } else { "成功した実行は見つからない" })
+    why
+}
 
-pub fn Choice.label(c: Choice, is_issue: bool) -> str {
+priv fn thing(kind: Kind) -> str { match kind { .Pull => "PR", .Issue => "issue", .Workflow => "CI" } }
+
+pub fn Choice.label(c: Choice, kind: Kind) -> str {
     match c {
         .Rerun => "CI をもう一度流す",
         .Retry => "もう一度直させる",
-        .Close => "${thing(is_issue)} を閉じる",
+        .Report => "issue を立てる",
+        .Close => "${thing(kind)} を閉じる",
         .Leave => "このまま置く",
     }
 }
 
-priv fn Choice.effect(c: Choice, is_issue: bool) -> str {
+priv fn Choice.effect(c: Choice, kind: Kind) -> str {
     match c {
-        .Rerun => "失敗したかキャンセルされたワークフローを、同じコミットで流し直す",
+        .Rerun => if kind == .Workflow { "失敗した実行を、同じコミットで流し直す。1時間たっても落ちたままなら、もう一度聞く" } else { "失敗したかキャンセルされたワークフローを、同じコミットで流し直す" },
         .Retry => "止めた持ち場に戻し、もう一度 worker に直させる",
-        .Close => if is_issue { "直さずに閉じる" } else { "マージせずに閉じる。ブランチは残る" },
-        .Leave => "何もしない。状態が変わるまで、もう聞かない",
+        .Report => "`gh` のユーザーの名前で、そのユーザーを担当にして立てる。`@me` の issue を拾う aerosmith がいれば直し始める",
+        .Close => if kind == .Issue { "直さずに閉じる" } else { "マージせずに閉じる。ブランチは残る" },
+        .Leave => if kind == .Workflow { "何もしない。一度直ってまた落ちるまで、もう聞かない" } else { "何もしない。状態が変わるまで、もう聞かない" },
     }
 }
 
-pub fn Stuck.item_title(s: Stuck) -> str { "止まっている ${thing(s.given_up.is_some())}: ${s.repository}#${s.number}" }
-pub fn Stuck.prompt(s: Stuck) -> str { "止まっている ${thing(s.given_up.is_some())} #${s.number} をどうしますか？" }
+pub fn Stuck.item_title(s: Stuck) -> str {
+    if s.kind == .Workflow { "落ちたままの CI: ${s.repository} ${one_line(s.title)}" } else { "止まっている ${thing(s.kind)}: ${s.repository}#${s.number}" }
+}
+pub fn Stuck.prompt(s: Stuck) -> str {
+    if s.kind == .Workflow { "落ちたままの CI ${one_line(s.title)} をどうしますか？" } else { "止まっている ${thing(s.kind)} #${s.number} をどうしますか？" }
+}
 pub const DONE_MEANS: str = "答えのとおりに動かしたか、止まっていた状態が終わった"
 
 /// Nothing else has the same line, so an answer below it is about this state and no other.
 pub fn version_line(number: i64, version: str) -> str { "**状態**: `#$number $version`" }
 
 pub fn Stuck.context(s: Stuck, note: str) -> str {
-    let is_issue = s.given_up.is_some()
-    let path = if is_issue { "issues" } else { "pull" }
     let text = if note.is_empty() { "" } else { "$note\n\n" }
-    text.push("[${s.repository}#${s.number} ${one_line(s.title)}](https://github.com/${s.repository}/$path/${s.number})\n\n")
-    text.push("この ${thing(is_issue)} は1時間以上、どの持ち場も進めていません。\n\n**分かっていること**\n\n")
+    let place = "https://github.com/${s.repository}"
+    if s.kind == .Workflow {
+        text.push("[${s.repository} ${one_line(s.title)}]($place/actions/runs/${s.runs[0]})\n\n")
+        text.push("この CI は1時間以上落ちたままで、それを知らせる issue が開いていません。\n\n**分かっていること**\n\n")
+    } else {
+        text.push("[${s.repository}#${s.number} ${one_line(s.title)}]($place/${if s.kind == .Issue { "issues" } else { "pull" }}/${s.number})\n\n")
+        text.push("この ${thing(s.kind)} は1時間以上、どの持ち場も進めていません。\n\n**分かっていること**\n\n")
+    }
     for why in s.why { text.push("- $why\n") }
     text.push("\n**選ぶとどうなるか**\n\n")
-    for choice in s.choices { text.push("- ${choice.label(is_issue)}: ${choice.effect(is_issue)}\n") }
+    for choice in s.choices { text.push("- ${choice.label(s.kind)}: ${choice.effect(s.kind)}\n") }
     text.push("\n答えは dark-factory が読んで、数分のうちに動かします。動くのは、上の選択肢と同じ言葉だけの答えです。Bot は、この答えを受け取っても何も操作しないでください。\n\n")
     text.push("${version_line(s.number, s.version)}\n")
+    text
+}
+
+pub fn Stuck.issue_title(s: Stuck) -> str { "CI が落ちたまま: ${one_line(s.title)}" }
+
+/// Links the run that failed, which shows later that the issue is about it.
+pub fn Stuck.issue_text(s: Stuck) -> str {
+    let text = "${one_line(s.title)} の CI が1時間以上落ちたままで、それを知らせる issue が開いていませんでした。失敗の原因を調べて直してください。\n\n"
+    for why in s.why { text.push("- $why\n") }
+    text.push("\n失敗したジョブのログは、上の実行のページか `gh run view ${s.runs[0]} --repo ${s.repository} --log-failed` で読めます。\n\n直す PR の説明に `Closes #N`（N はこの issue の番号）を書くと、マージしたときにこの issue が閉じます。\n")
     text
 }
 
 pub const WITHDRAWN: str = "聞いた後に状態が変わったので、何もせずにこの質問を終えた"
 pub const LEFT: str = "このまま置く。状態が変わるまで、もう聞かない"
 
-pub fn done_text(choice: Choice, is_issue: bool) -> str {
+pub fn done_text(choice: Choice, kind: Kind) -> str {
     match choice {
         .Rerun => "CI をもう一度流した",
         .Retry => "持ち場に戻した",
-        .Close => "${thing(is_issue)} を閉じた",
+        .Report => "issue を立てた",
+        .Close => "${thing(kind)} を閉じた",
         .Leave => LEFT,
     }
 }
@@ -86,10 +118,10 @@ pub fn done_text(choice: Choice, is_issue: bool) -> str {
 /// Nothing else that is written on an item has the same line, so it shows that the owner was told.
 pub const WAITS: str = "まだ動かしていません。次の持ち場の今の仕事が分からないためです。"
 
-pub fn waits_text(choice: Choice, is_issue: bool, silent: Vec<Silent>) -> str {
+pub fn waits_text(choice: Choice, kind: Kind, silent: Vec<Silent>) -> str {
     let text = "$WAITS\n\n"
     for s in silent { text.push("- ${s.station.name()}: ${s.why.text()}\n") }
-    text.push("\n箱の持ち場が全部答えるようになったら、選んだ「${choice.label(is_issue)}」のとおりに動かします。それまで、この件ではもう知らせません。持ち場の様子は `dark-factory status` に出ます。待つのをやめるときは、「${Choice.Leave.label(is_issue)}」と答えてください。\n")
+    text.push("\n箱の持ち場が全部答えるようになったら、選んだ「${choice.label(kind)}」のとおりに動かします。それまで、この件ではもう知らせません。持ち場の様子は `dark-factory status` に出ます。待つのをやめるときは、「${Choice.Leave.label(kind)}」と答えてください。\n")
     text
 }
 
@@ -101,6 +133,6 @@ priv fn NoWord.text(w: NoWord) -> str {
     }
 }
 
-pub fn refused_text(choice: Choice, is_issue: bool, why: str) -> str {
-    "「${choice.label(is_issue)}」はできませんでした（${one_line(why)}）。もう一度選んでください。"
+pub fn refused_text(choice: Choice, kind: Kind, why: str) -> str {
+    "「${choice.label(kind)}」はできませんでした（${one_line(why)}）。もう一度選んでください。"
 }

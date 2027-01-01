@@ -1,10 +1,11 @@
 """Behavior of harvest with GitHub issues as the tickets (tracker.adapter github-issues): the real github_adapter.py against
 tests/fake_gh.py."""
+import datetime
 import json
 import os
 import unittest
 
-from test_harvest import MERGED, REPO, BotHome, HookSteps, gh_url, issue, pr, stamp, to_yaml
+from test_harvest import MERGED, REPO, BotHome, HookSteps, base_config, gh_url, issue, pr, stamp, to_yaml
 from test_jobs import Factory, settle
 
 ME, SOMEONE = "alice", "mallory-b"  # the fake gh is logged in as ME
@@ -20,6 +21,11 @@ def timeline(*steps):
     """The events of these (kind, login) steps, all made now."""
     return [dict({"__typename": kind, "createdAt": stamp(), "actor": {"login": who}},
                  **({"stateReason": "COMPLETED"} if kind == "ClosedEvent" else {})) for kind, who in steps]
+
+
+def hours_ago(hours):
+    at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class IssuesHome(HookSteps, BotHome):
@@ -86,6 +92,23 @@ class CloseTest(IssuesHome):
         self.assertEqual(self.events(), {})
         self.assert_closes(9)
 
+    def test_an_issue_that_a_merge_closes_while_the_run_reads_is_not_asked_about(self):
+        del self.config["fix_status"]
+        self.write_config()
+        self.begin(issue(9), pr(10, body="Closes #9"))
+        self.gh["then_items"] = [issue(9, state="CLOSED", reason="COMPLETED"), landed(10, "Closes #9")]
+        self.assertEqual(self.events(), {})
+        self.gh["items"] = self.gh.pop("then_items")
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.mutations(), [])
+
+    def test_an_issue_that_a_merge_leaves_open_while_the_run_reads_is_asked_about(self):
+        del self.config["fix_status"]
+        self.write_config()
+        self.begin(issue(9), pr(10, body="Closes #9"))
+        self.gh["then_items"] = [issue(9), landed(10, "Closes #9")]
+        self.assertEqual([(k, ev["action"]) for k, ev in self.events().items()], [(LANDED_OPEN, "ask")])
+
     def test_an_issue_waits_while_another_pr_that_closes_it_is_open(self):
         self.begin(issue(9), pr(10, body="Closes #9"), pr(11, body="Closes #9"))
         self.gh["items"][1] = landed(10, "Closes #9")
@@ -133,6 +156,44 @@ class PersonTest(IssuesHome):
         self.assertEqual((ev["action"], ev["cause"]), ("ask", "unknown"))
         self.assertIn(SOMEONE, ev["cause_detail"])
         self.assertEqual(self.mutations(), [])
+
+    def assert_a_pr_closed_without_merging_asks_again(self):
+        """A second PR that closes #9 opens, which ends the drift, and is closed without merging, which brings it back."""
+        self.gh["items"][0]["events"][0]["createdAt"] = hours_ago(2)
+        self.gh["items"].append(pr(11, body="Closes #9"))
+        self.assertEqual(self.events(), {})
+        self.gh["items"][2] = pr(11, state="CLOSED", body="Closes #9")
+        events = self.events()
+        self.assertEqual(self.mutations(), [])
+        [(key, ev)] = events.items()
+        self.assertEqual((key, ev["action"], ev["cause"]), (LANDED_OPEN, "ask", "unknown"))
+        self.assertIn(SOMEONE, ev["cause_detail"])
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.mutations(), [])
+
+    def test_a_reopened_issue_is_asked_about_again_after_a_pr_is_closed_without_merging(self):
+        self.reopened_by(SOMEONE)
+        self.assert_a_pr_closed_without_merging_asks_again()
+        self.assertEqual(self.ledger("fix", LANDED_OPEN).returncode, 0)
+        self.assertEqual(self.events(), {})
+        self.assert_closes(9)
+
+    def test_a_reopened_issue_that_the_owner_kept_open_is_asked_about_again_too(self):
+        self.reopened_by(SOMEONE)
+        self.assertEqual(self.ledger("keep", LANDED_OPEN).returncode, 0)
+        self.assert_a_pr_closed_without_merging_asks_again()
+
+    def test_a_reopened_issue_is_closed_without_asking_when_a_later_pr_lands(self):
+        self.reopened_by(SOMEONE)
+        self.gh["items"][0]["events"][0]["createdAt"] = hours_ago(2)
+        self.gh["items"] += [pr(11, body="Closes #9"), pr(12, body="Closes #9")]
+        self.assertEqual(self.events(), {})
+        self.gh["items"][2] = pr(11, state="MERGED", merged_at=hours_ago(1), body="Closes #9")
+        self.assertEqual(self.events(), {})
+        self.assertEqual(self.mutations(), [])
+        self.gh["items"][3] = pr(12, state="CLOSED", body="Closes #9")
+        self.assertEqual(self.events(), {})
+        self.assert_closes(9)
 
 
 class AiTest(IssuesHome):
@@ -224,6 +285,13 @@ class JobsTest(Factory, IssuesHome):
         self.gh["items"][0] = issue(9, state="CLOSED", reason="COMPLETED")
         self.assert_gone(settle("issue-9"))
 
+    def test_an_issue_that_a_merge_closes_while_the_scan_reads_makes_no_job(self):
+        del self.config["fix_status"]
+        self.write_config()
+        self.begin(issue(9), pr(10, body="Closes #9"))
+        self.gh["then_items"] = [issue(9, state="CLOSED", reason="COMPLETED"), landed(10, "Closes #9")]
+        self.assertEqual(self.scan(), {})
+
     def test_a_scan_closes_an_issue_and_look_does_not(self):
         self.begin(issue(9), pr(10, body="Closes #9"))
         self.gh["items"][1] = landed(10, "Closes #9")
@@ -231,6 +299,37 @@ class JobsTest(Factory, IssuesHome):
         self.assertEqual(self.mutations(), [])
         self.assertEqual(self.states(), {})
         self.assert_closes(9)
+
+
+class OtherConfigTest(IssuesHome):
+    """A dry run of a config of GitHub issues, before config/automations/harvest.yaml is switched to it."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = os.path.join(self.home, "config", "automations", "issues.yaml")
+        with open(self.other, "w", encoding="utf-8") as f:
+            f.write(to_yaml(self.config) + "\n")
+        self.gh["items"] = [issue(9), landed(10, "Closes #9")]
+
+    def assert_finds_the_issue_left_open(self):
+        r = self.precheck("--dry-run", "--config", self.other)
+        self.assertEqual([line for line in r.stdout.splitlines() if not line.startswith("stats ")],
+                         [f"drift new  {LANDED_OPEN}"], r.stdout + r.stderr)
+
+    def test_it_reads_the_issues_while_the_bots_tickets_are_in_notion(self):
+        self.config = base_config("notion-codex")
+        self.write_config()
+        self.assert_finds_the_issue_left_open()
+
+    def test_it_reads_the_issues_while_the_bot_reads_those_of_another_repository(self):
+        self.config["repositories"] = {"example-org/other": {"issues": "is:issue", "prs": "is:pr"}}
+        self.gh["repos"].append("example-org/other")
+        self.write_config()
+        self.assert_finds_the_issue_left_open()
+
+    def test_it_reads_the_issues_while_the_bot_has_no_config(self):
+        os.remove(os.path.join(self.home, "config", "automations", "harvest.yaml"))
+        self.assert_finds_the_issue_left_open()
 
 
 class AdapterTest(IssuesHome):

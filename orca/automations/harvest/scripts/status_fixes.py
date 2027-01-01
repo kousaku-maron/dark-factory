@@ -93,6 +93,17 @@ class History:
         return self.answers[since]
 
 
+def moved_since(cfg, found, drift, recorded_at):
+    """The `since` of a drift whose cause is that GitHub moved on: `recorded_at`, the time of the ticket's status record.
+    An issue as ticket is also landed again, with no new merge, when a PR that kept it from being so is closed. Someone may
+    have reopened it after the merge and before the record, so its `since` is no later than the last merge that closes it."""
+    if not cfg.issue_tickets or dict(drift.detail)["ticket_state"] != model.LANDED:
+        return recorded_at
+    prs = [found["items"][key] for key in drift.items]
+    last_merge = max((i.merged_at for i in prs if drift.ticket in i.ticket_ids), default="")
+    return min(recorded_at, last_merge or recorded_at, key=model.parse_time)
+
+
 def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, history, read_by):
     """{drift key: Fix} for each fixable drift with a set_to, and for each one with no set_to whose cause is an ignored
     setter. A drift seen.json does not hold has its cause decided now from the status the last run saw; one it holds
@@ -102,8 +113,8 @@ def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, hi
     A drift written once (observed writes) is never written again. An answer whose status or set_to no longer holds
     is not acted on: the drift's event asks again, once per answer (observed outdated), with the status as it is now.
     A status that no PR writes down (model.says_closed) is asked about whatever the cause.
-    A Fix's `since` is `read_by`, a time after this run read the tickets, for a drift found now, but the time of the
-    status record when GitHub moved on: that cause says no one changed the status from there on."""
+    A Fix's `since` is `read_by`, a time after this run read the tickets, for a drift found now, but moved_since when
+    GitHub moved on: that cause says no one changed the status from there on."""
     statuses = observed.get("statuses") or {}
     written = observed.get("writes") or {}
     told = observed.get("outdated") or {}
@@ -129,7 +140,7 @@ def plan_fixes(cfg, found, new_keys, observed, decisions, seen_drifts, owner, hi
         if d.key not in seen_drifts:
             cause, why = model.fix_cause(ticket, statuses.get(d.ticket), owner, history, ignored)
             status, asked = ticket.status, False
-            since = statuses[d.ticket].get("at") if cause == harvest.GITHUB_MOVED else read_by
+            since = moved_since(cfg, found, d, statuses[d.ticket]["at"]) if cause == harvest.GITHUB_MOVED else read_by
         else:
             seen = seen_drifts[d.key].get("fix") or {}
             cause, why = seen.get("cause", harvest.UNKNOWN_CAUSE), seen.get("cause_detail", "")
