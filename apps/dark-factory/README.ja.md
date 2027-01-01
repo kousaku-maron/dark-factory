@@ -327,3 +327,29 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 版を書く場所は、ファイル [`VERSION`](./VERSION) だけです。当面は、リリースのたびに最後の数字だけを1つ上げます。
 
 `main` にある物をリリースするときは、`VERSION` の番号を上げる PR をマージします。workflow が [`build.sh`](./build.sh) で組み立て、`v0.0.2` のようなタグと Release を作り、前の版から入った PR の一覧を載せます。ほかの変更ではリリースしません。番号を下げる PR は CI で落ちます。もうリリースした番号は上書きせず、workflow が失敗します。
+
+### workflow が 403 か 404 で失敗したときのリリース
+
+マージしてから workflow が終わるまで、10分ほどかかります。その間に別の PR が `main` の `.github/workflows/` を変えると、`Publish dark-factory` の job が 403 か 404 で失敗することがあります。workflow のファイルが `main` と違うコミットをリリースするには、workflow を変える権限を持つトークンが要り、workflow のトークンにはこの権限を付けられません。GitHub の REST API の文書の「Create a release」に書いてあります。違いが残る間は、job をやり直しても失敗します。
+
+`VERSION` は上げません。失敗した実行が組み立ててテストしたファイルを、自分の `gh` のログインでリリースします。GitHub がこのファイルを残すのは 90 日間です。
+
+1. 失敗した実行で、`Build dark-factory` の job が通っていることを確かめます。実行の番号は、アドレス `.../actions/runs/<番号>` から取ります。
+2. 自分の `gh` に、workflow を変える権限を付けます。
+
+   ```bash
+   gh auth refresh -h github.com -s workflow
+   ```
+
+3. このリポジトリのクローンで、1行目に番号を入れて実行します。失敗した実行が組み立てたコミットからリリースします。
+
+   ```bash
+   run=<番号>
+   repo=kousaku-maron/dark-factory
+   work="$(mktemp -d)"
+   git fetch --tags origin main
+   git worktree add --detach "$work/source" "$(gh run view "$run" --repo "$repo" --json headSha --jq .headSha)"
+   gh run download "$run" --repo "$repo" --name dark-factory --dir "$work/release"
+   GH_REPO="$repo" RUNNER_TEMP="$work" "$work/source/.github/scripts/release-dark-factory.sh" publish "$work/release"
+   git worktree remove "$work/source"
+   ```
