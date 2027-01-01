@@ -306,6 +306,34 @@ SOURCES="$HOME_FOLDER/config.yaml"
 cp "$SOURCES" "$SANDBOX/right-sources"
 exits 0 "$COMMAND" context my-app harvest
 equal "what a station is told" "$(cat "$SANDBOX/said")" '{"box":"my-app","repository":"OWNER/my-app","bot":"bot:abc","memory":"'"$BOT_HOME"'/state/harvest","source":{"kind":"github","connection":null},"tickets":null,"reports":null,"settings":{}}'
+BOT_CONFIG="$BOT_HOME/config/automations/harvest.yaml"
+mkdir -p "${BOT_CONFIG%/*}"
+told_memory() { # told_memory CONFIG MEMORY
+  printf '%s\n' "$1" >"$BOT_CONFIG"
+  exits 0 "$COMMAND" context my-app harvest
+  says '"memory":"'"$2"'",'
+}
+told_memory 'state_dir: state/harvest-2' "$BOT_HOME/state/harvest-2"
+told_memory 'state_dir: "/elsewhere/harvest"  # Not in the home' "/elsewhere/harvest"
+for usual in 'repositories: [OWNER/my-app]' '# state_dir: state/harvest-2' 'state_dir:' 'state_dir: ""'; do
+  told_memory "$usual" "$BOT_HOME/state/harvest"
+done
+not_told() { # not_told WHY...
+  exits 1 "$COMMAND" context my-app harvest
+  for why in "$@"; do says "$why"; done
+  says "Fix: "
+  silent_on '"memory"'
+}
+printf 'repositories:\n  - OWNER/my-app\nstate_dir: [state/harvest-2]\n' >"$BOT_CONFIG"
+not_told "$BOT_CONFIG:3:12: state_dir takes one text"
+echo 'state_dir: "state/harvest-2' >"$BOT_CONFIG"
+not_told "$BOT_CONFIG:" "this is not YAML"
+printf 'state_dir: state/\377\n' >"$BOT_CONFIG"
+not_told "$BOT_CONFIG: the file is not text in UTF-8"
+rm "$BOT_CONFIG"
+mkdir "$BOT_CONFIG"
+not_told "$BOT_CONFIG: "
+rm -r "$BOT_HOME/config"
 exits 1 "$COMMAND" context my-app harvst
 says 'the box my-app has no station "harvst". It has: aerosmith, moody-blues, crazy-diamond, harvest, sticky-fingers'
 sed 's/kind:/knd:/' "$SANDBOX/right-sources" >"$SOURCES"
