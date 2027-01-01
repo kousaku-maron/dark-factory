@@ -208,6 +208,14 @@ pub struct Answer {
     /// When the scan started.
     pub read_at_seconds: i64
     pub scan: Result<Scan, Failure>
+    /// No `publish` follows, because every box that it is for was paused.
+    pub look: bool = false
+}
+
+/// Whether the newest failure of the outage is one of `publish`. A `scan` can have failed since, also for the same reason.
+priv fn StationJobs.failed_last_in_publish(s: StationJobs) -> bool {
+    let .Some(outage) = s.outage else { return false }
+    s.failure.is_none() && s.publish_failure is .Some(f) && f == outage.failure
 }
 
 /// The jobs of a box after this answer. Those of its other stations stay as they are.
@@ -220,8 +228,13 @@ pub fn BoxJobs.with(saved: Option<BoxJobs>, config: Config, answer: Answer) -> B
             continue
         }
         let now = before.after(answer, config.repository)
-        // One that works again still has to get through `publish`.
-        if a.per_box && answer.scan is .Err(failure) { now.outage = .Some(Outage.after(before.outage, failure, answer.read_at_seconds, a.pace)) }
+        if a.per_box {
+            now.outage = match answer.scan {
+                .Err(failure) => .Some(Outage.after(before.outage, failure, answer.read_at_seconds, a.pace))
+                // One that works again still has to get through `publish`, if that follows or was what failed.
+                .Ok(_) => if answer.look && !before.failed_last_in_publish() { .None } else { before.outage }
+            }
+        }
         stations.push(now)
     }
     BoxJobs { repository: config.repository.full_name(), stations }
