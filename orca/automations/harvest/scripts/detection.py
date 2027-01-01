@@ -150,7 +150,7 @@ def detect(home, cfg, state, mode, seen, told, waiting=()):
                                                               and (d.ticket, d.items[0].lower()) in appended)]
         new = [d for d in new if d in drifts]
         new_keys = {d.key for d in new}
-    events = []
+    events, asked = [], set()
     for d in drifts:
         fix = fixes.get(d.key)
         if fix and (fix.done or fix.deferred or fix.mode == harvest.IGNORE or (fix.write and not fix.not_fixed)):
@@ -165,7 +165,9 @@ def detect(home, cfg, state, mode, seen, told, waiting=()):
             events.append(ev)
             if fix and ev["action"] == harvest.ASK:
                 fix.asked, fix.since = True, read_by
+                asked.add(d.key)
     new_observed["statuses"] = status_fixes.next_statuses(found, observed.get("statuses") or {}, records, read_at)
+    new_observed["known_merges"] = status_fixes.next_known_merges(cfg, found, observed, fixes, asked)
     new_observed["outdated"] = status_fixes.told_outdated(fixes, observed, decisions)
     new_seen = {"baseline_at": (seen or {}).get("baseline_at") or now, "saved_at": read_at,
                 "drifts": {d.key: dict({"occurrence": occurrence(previous, new_keys, d.key),
