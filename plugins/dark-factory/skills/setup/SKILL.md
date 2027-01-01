@@ -52,7 +52,15 @@ When the box names another bot, show that and ask who is to be in charge.
    |---|---|
    | `automation_missing` | Run its `fix` with `--disabled` added |
    | `automation_off`, `old_automation_on` | Leave it for step 5 |
-   | `server_never_ran`, `server_not_running`, `server_gave_up` | Run `dark-factory serve` as a background task of this chat, until step 5 |
+   | `server_never_ran`, `server_not_running`, `server_gave_up` | When no server ran before this setup, run `dark-factory serve` as a background task of this chat, until step 5 |
+   | `server_old_version` | Have the server started again, as below |
+
+   **A server that ran before this setup has to run after it too, however it ends. So never put a server of yours in its place**, also when a `fix` says to start it again, or when it stopped in the meantime. Once the boxes are paused as the end of step 1 says:
+
+   - When a service runs it, restart that service as the README says.
+   - When somebody started it by hand, ask the user to stop it and to run `dark-factory serve` again in a terminal of their own. On a no, leave it running and stop this setup.
+
+   Then wait until `doctor --json` finds neither that problem nor another one of the server. This server is not one that you started in step 3, so step 5 does not end it.
 
    When a `fix` needs a checkout of the repository, use the one that the scripts of this bot link to. When there is none, clone it to `~/dark-factory`. Ask the user to do what only they can, such as a login, and wait for it.
 3. Write the settings of each station. In a file that was just made from an example, replace every example value or take it out. In a file that was there, add only what is missing for this repository.
@@ -75,7 +83,7 @@ When the box names another bot, show that and ask who is to be in charge.
 2. Run `page --link <connector> --page <URL>`. Show the user the title of the page and who can see it: `audience` is who Notion says that is. When it is `null`, ask the user to look at Share on the page. Ask whether to make the database there, and get the yes.
 3. Run `make --home <home of this bot> --link <connector> --page <URL> CONFIG...`.
 4. When it ends with the error `unknown`, **do not run it again and do not make a database yourself**. Its message says what to look for in Notion. Ask the user to look. When the database is there, get the yes if this setup has none for its page yet. On a no, go on as [its section](#when-the-user-refuses-the-database-of-an-attempt) says. On a yes, run `use --home <home of this bot> --link <connector> --database <its URL> CONFIG...`. Only when the user says that it is not there, run `make` with `--not-in-notion`.
-5. For any other error, put right what the message says and run the same command again, but **without `--not-in-notion`**. When the database was made already, it goes on with that one. With `--not-in-notion` it would make a second one. Use that again only when the user says that they deleted the database in Notion, and name the page with `--page` then. After a refused database, [its section](#when-the-user-refuses-the-database-of-an-attempt) says when to leave the option out.
+5. For any other error, put right what the message says and run the same command again. **Keep `--not-in-notion` when you ran it with that**, because the user has looked already. After a refused database, [its section](#when-the-user-refuses-the-database-of-an-attempt) says when to leave it out. Otherwise, leave it out only when a database may be there by now, because with it the command would make a second one. That is so when the message says to run `make` again without it, when the error is `busy` or `conflict`, which mean that something else was writing at the same time, and when the command ended without an answer. Without it, the command goes on with the database that was made. Once you have left it out, use it again only as 4 says, or when the user says that they deleted the database in Notion. Name the page with `--page` then.
 
 When the user wants a database that they have already, ask them to look at Share on it in Notion, get the yes, and run `use` instead of 2 and 3. It looks at the columns. When they differ, it lists the differences and writes nothing. Show them to the user, and change nothing in that database. The user changes it, or you make a new one.
 
@@ -83,7 +91,7 @@ When the user wants a database that they have already, ask them to look at Share
 
 This is for a database that no config names. **Do not run `make` without `--not-in-notion` now**: while `attempt` has the `data_source` of that database, `make` ignores `--page` and writes the refused database into the settings. Do what fits the place that the user chose instead:
 
-- **A new database on another page.** Do 2 for that page. After the yes, ask the user to delete the refused database in Notion, and wait until they say that they did. When they want to keep it, make no new one, and offer the other places. Note the `asked_at` of the `attempt`, and run `make --not-in-notion --home <home of this bot> --link <connector> --page <URL of the other page> CONFIG...`. When it ends with an error, run `show` again. As long as `attempt` has the same `asked_at`, it is still the refused one: put right what the message says, and run the same command again, **with `--not-in-notion`**. When the `asked_at` is another one or `attempt` is `null`, the refused one is forgotten: go on with 4 or 5 as after any `make`.
+- **A new database on another page.** Do 2 for that page. After the yes, ask the user to delete the refused database in Notion, and wait until they say that they did. When they want to keep it, make no new one, and offer the other places. Note the `asked_at` of the `attempt`, and run `make --not-in-notion --home <home of this bot> --link <connector> --page <URL of the other page> CONFIG...`. When it ends with an error or without an answer, put right what the message says, and run `show` again. As long as `attempt` has the same `asked_at`, it is still the refused one: run the same command again, **with `--not-in-notion`**, also after an error for which 5 leaves it out. When the `asked_at` is another one or `attempt` is `null`, the refused one is forgotten: go on with 4 after the error `unknown`, and otherwise with 5, now without `--not-in-notion`.
 - **A database that they have already.** Run `use` as above. It forgets the `attempt`, so nothing has to be deleted.
 - **Nowhere, or the pull request.** Run neither `make` nor `use`.
 
@@ -119,7 +127,7 @@ These are the boxes you wrote down in step 1. The box of this repository is not 
 
 1. Unless the box of this repository runs now, end the server you started in step 3, and take this repository out of the settings that the other boxes share. A station has one settings file in the home of its bot, for every box where that bot has that station. While this repository is in there, a box that runs again can start work on it. Take out only what this setup added for this repository, and leave the files that no box you paused uses.
 2. Run `dark-factory resume <name>` for each of these boxes.
-3. Look at each with `dark-factory status <name>`. When one is still paused, tell the user its name, that it starts no work until then, and the command that starts it: `dark-factory resume <name>`. When no server runs, as before this setup, say that they start no work until one does.
+3. Look at each with `dark-factory status <name>`. When one is still paused, tell the user its name, that it starts no work until then, and the command that starts it: `dark-factory resume <name>`. When no server runs, say that they start no work until one does.
 
 ## 6. Say how it ended
 

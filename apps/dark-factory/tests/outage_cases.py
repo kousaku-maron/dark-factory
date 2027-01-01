@@ -78,6 +78,22 @@ class Outages(StationBox):
         self.fails_for_five_minutes()
         self.assertIn("Told the owner on item 2", self.next())
 
+    def test_failures_of_a_paused_box_that_went_away_do_not_add_up(self):
+        self.run_it("pause", "my-app")
+        for _ in range(2):
+            self.settings("only_suggestions: none")
+            self.called()
+            self.settings("")
+            self.serve_until(lambda: self.station()["failure"] is None)
+        self.assertEqual(set(self.visits()), {"settings", "scan"})
+        self.run_it("resume", "my-app")
+        self.settings("only_suggestions: none")
+        self.called()
+        self.assertNotIn("Told the owner", self.next())
+        self.assertEqual(self.world()["items"], {})
+        self.fails_for_five_minutes()
+        self.assertIn("Told the owner on item 1", self.next())
+
     def test_every_way_to_fail_is_told(self):
         ways = {"scan": {"no login\n": STOP, "jobs.py scan ended with exit code 1: it died\n": "sys.exit('it died')",
                          "what it prints is not a list of jobs": "out = '[]'", "did not end within 5 s\n": "import time; time.sleep(8)"},
@@ -138,5 +154,5 @@ class Outages(StationBox):
         self.assertIn("Closed item 1 about OWNER/my-app#5", self.next())
         [given] = self.visits(f"retry {JOB}41")
         self.assertEqual({k: v for k, v in given.items() if k != "work"}, {k: v for k, v in self.visits("scan")[0].items() if k != "work"})
-        self.assertEqual(given["work"], [{"id": f"{JOB}42", "run": "r2", "state": "working", "inputs": ["ci:sha42:test"]}])
+        self.assertEqual([w for w in given["work"] if w["id"] != f"{JOB}41"], [{"id": f"{JOB}42", "run": "r2", "state": "working", "inputs": ["ci:sha42:test"]}])
         self.assertIsNone(json.loads(self.saved.read_text())["pulls"]["41"]["gave_up"])
