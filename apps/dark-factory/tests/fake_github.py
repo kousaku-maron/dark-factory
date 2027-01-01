@@ -105,6 +105,10 @@ def answer(world, thing, fields):
             value = world["by_id"].get(arguments["oid"])
         elif name == "isRequired":
             value = arguments["pullRequestNumber"] in thing["requiredBy"]
+        elif name in ("pullRequest", "issue"):
+            value = next((t for t in thing[f"{name}s"] if t["number"] == arguments["number"]), None)
+            if value is None:
+                sys.exit(f"gh: Could not resolve to {name} with the number of {arguments['number']}.")
         else:
             value = thing[name]
         if inner is not None and isinstance(value, list):

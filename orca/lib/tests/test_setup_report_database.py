@@ -266,6 +266,36 @@ class Unfinished(SetupCase):
         self.assertFalse(self.run_it(self.command("make"))["made"])  # without the page, which it does not need any more
         self.assert_all_name(self.made())
 
+    def stop_right_after_it_was_made_again(self):
+        """Ends a make --not-in-notion between the database and the configs, and gives its message."""
+        self.notion.trouble(CREATE, "refuse")
+        self.make(kind="unknown")
+        self.notion.no_trouble()
+        self.notion.trouble("notion.fetch", "refuse", text="collection://")
+        message = self.make("--not-in-notion", kind="connector")
+        self.notion.no_trouble()
+        self.assert_nothing_written()
+        return message
+
+    def test_the_next_run_uses_the_one_that_was_made_again(self):
+        """The next run is the same command, but for what the message says to leave out."""
+        message = self.stop_right_after_it_was_made_again()
+        made = self.made()
+        answer = self.make(*(() if "without --not-in-notion" in message else ("--not-in-notion",)))
+        self.assertEqual(([database["sources"] for database in self.notion.databases], answer["made"]), ([[made]], False))
+        self.assertIn(f"collection://{made}", message)
+        self.assert_all_name(made)
+
+    def test_one_that_a_person_deleted_is_made_again(self):
+        self.stop_right_after_it_was_made_again()
+        deleted = self.made()
+        self.notion.change(databases=[], sources={})
+        self.make(kind="connector")
+        self.assertEqual(self.notion.databases, [])
+        self.assertTrue(self.make("--not-in-notion")["made"])
+        self.assertNotEqual(self.made(), deleted)
+        self.assert_all_name(self.made())
+
     def test_the_next_run_uses_it_when_a_config_changed_meanwhile(self):
         ended = self.pause(self.command("make", "--page", self.page), self.verifier,
                            lambda: self.edit(self.fixer, ("max_parallel_workers: 4", "max_parallel_workers: 3")))
