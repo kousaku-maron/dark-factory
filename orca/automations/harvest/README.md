@@ -320,7 +320,7 @@ python3 scripts/harvest/precheck.py --home . --dry-run   # prints every drift an
 python3 scripts/harvest/precheck.py --home .             # the baseline
 ```
 
-`--dry-run --config <file>` reads that config in place of `config/automations/harvest.yaml`, such as the production config beside a trial one. Paths in it, the hooks' skills and `state_dir`, are still in the home. Only a dry run takes `--config`, because `ledger.py` and the agent read `config/automations/harvest.yaml`.
+`--dry-run --config <file>` reads that config in place of `config/automations/harvest.yaml`, such as the production config beside a trial one. Paths in it, the hooks' skills and `state_dir`, are still in the home. The bundled adapters read the tickets with that config too. An adapter of your own gets only `--home DIR <op>`, so one that reads the home's config itself still reads `config/automations/harvest.yaml`. Only a dry run takes `--config`, because `ledger.py` and the agent read `config/automations/harvest.yaml`.
 
 The first real run records every drift there is now as already reported, prints the count per kind, and wakes nobody. Only drift after it wakes the agent.
 

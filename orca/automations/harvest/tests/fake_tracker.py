@@ -147,7 +147,10 @@ def history(fx, since):
 
 
 def main(argv):
-    op = argv[-1]
+    if len(argv) != 3 or argv[0] != "--home":
+        print(f"an adapter of one's own gets --home DIR <op>, not {argv}", file=sys.stderr)
+        return 2
+    op = argv[2]
     payload = json.loads(sys.stdin.read() or "{}")
     with open(os.environ["FAKE_TRACKER_FIXTURE"], encoding="utf-8") as f:
         fx = json.load(f)
