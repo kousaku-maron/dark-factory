@@ -17,13 +17,17 @@ pub struct WorkWatch {
     signs: Vec<Sign> = []
     turn: i64 = 0
     looked_at_ns: i64 = 0
+    woke_at_ns: i64 = 0
 }
 
 /// Gives the time in seconds, and forgets the signs when the PC slept since the last look. Call it after each thing that the
 /// loop waits for, and not only once in a turn, because a turn with many questions to Orca can take longer than a sleep.
 priv fn WorkWatch.look_at_clock(mut w: WorkWatch) -> i64 needs { std.sys.Clock } {
     let now = std.sys.Clock.wall()
-    if now.ns - w.looked_at_ns >= SLEPT_NS { w.signs = [] }
+    if now.ns - w.looked_at_ns >= SLEPT_NS {
+        w.signs = []
+        w.woke_at_ns = now.ns
+    }
     w.looked_at_ns = now.ns
     seconds_of(now)
 }
@@ -35,9 +39,10 @@ pub fn WorkWatch.take_turn(mut w: WorkWatch, home: Home) needs { std.sys.Stdio, 
     let has_asked = w.turn % LIVES_EVERY_TURNS == 0
     if has_asked {
         let lives = w.lives_in(boxes)
-        // An answer counts from when it came, because the PC may have slept since the question.
+        let woke = w.woke_at_ns
+        // An answer counts from when it came, and a sleep after the last question drops the batch.
         now = w.look_at_clock()
-        w.signs = signs_after(w.signs, lives, now)
+        if w.woke_at_ns == woke { w.signs = signs_after(w.signs, lives) }
     }
     for box in boxes {
         let items = w.items_of(box.work)
@@ -82,23 +87,55 @@ priv fn boxes_with_work(home: Home) -> Vec<BoxWork> needs { std.sys.Stdio, std.s
 }
 
 /// Asks Orca once about each worker, and once about the chats of each bot.
-priv fn WorkWatch.lives_in(mut w: WorkWatch, boxes: Vec<BoxWork>) -> Vec<(str, Life)> needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    let lives: Vec<(str, Life)> = []
-    let workers: Map<str, Life> = Map.new()
-    let chats: Map<str, Option<Vec<Chat>>> = Map.new()
+priv fn WorkWatch.lives_in(mut w: WorkWatch, boxes: Vec<BoxWork>) -> Vec<(str, Life, i64)> needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let lives: Vec<(str, Life, i64)> = []
+    let workers: Map<str, (Life, i64)> = Map.new()
+    let chats: Map<str, (Option<Vec<Chat>>, i64)> = Map.new()
     for box in boxes {
         for r in box.work.runs {
             if !(r.state is .Working(_)) { continue }
+            let woke = w.woke_at_ns
+            let at = w.look_at_clock()
+            // A sleep drops answers from before it, so their timestamps never survive into the next wake.
+            if w.woke_at_ns != woke {
+                lives = []
+                workers = Map.new()
+                chats = Map.new()
+                woke = w.woke_at_ns
+            }
             let life = Life.Unknown
             if r.dispatch is .Some(dispatch) {
-                if !workers.contains(dispatch) { workers.insert(dispatch.clone(), worker_or_unknown(dispatch)) }
-                life = workers.lookup(dispatch) ?? .Unknown
+                if !workers.contains(dispatch) {
+                    let got = worker_or_unknown(dispatch)
+                    let seen_at = w.look_at_clock()
+                    if w.woke_at_ns != woke {
+                        lives = []
+                        workers = Map.new()
+                        chats = Map.new()
+                    }
+                    workers.insert(dispatch.clone(), (got, seen_at))
+                }
+                if workers.lookup(dispatch) is .Some((got, seen_at)) {
+                    life = got
+                    at = seen_at
+                }
             } else if r.chat.is_some() {
-                if !chats.contains(r.bot) { chats.insert(r.bot.clone(), chats_if_known(r.bot)) }
-                if chats.lookup(r.bot) is .Some(.Some(known)) { life = r.life_in(known, w.look_at_clock()) }
+                if !chats.contains(r.bot) {
+                    let got = chats_if_known(r.bot)
+                    let seen_at = w.look_at_clock()
+                    if w.woke_at_ns != woke {
+                        lives = []
+                        workers = Map.new()
+                        chats = Map.new()
+                    }
+                    chats.insert(r.bot.clone(), (got, seen_at))
+                }
+                if chats.lookup(r.bot) is .Some((.Some(known), seen_at)) {
+                    life = r.life_in(known, seen_at)
+                    at = seen_at
+                }
             }
-            let _ = w.look_at_clock()
-            lives.push((r.run.clone(), life))
+            lives.push((r.run.clone(), life, at))
         }
     }
     lives

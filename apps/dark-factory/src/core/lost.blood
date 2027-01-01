@@ -57,31 +57,43 @@ pub fn JobRun.life_in(r: JobRun, chats: Vec<Chat>, now_seconds: i64) -> Life {
     if now_seconds - active >= QUIET_FOR { .Ended } else { .Alive }
 }
 
-/// Since when Orca says that a run ended, or says nothing of it. Only the memory of the server has it: after the PC went down
-/// Orca needs 10 minutes to find its workers again, and a server that starts without signs waits that long.
+/// The first and the latest time Orca gave the same answer about a run.
+@derive(Copy, Eq)
+pub struct Span {
+    pub since: i64
+    pub at: i64
+}
+
+/// Since when Orca says that a run ended, or says nothing of it, and when it last said so. Only the memory of the server has
+/// it: after the PC went down Orca needs 10 minutes to find its workers again, and a server that starts without signs waits
+/// that long.
 @derive(Eq)
 pub struct Sign {
     pub run: str
-    pub ended_since: Option<i64>
-    pub silent_since: Option<i64>
+    pub ended: Option<Span>
+    pub silent: Option<Span>
 }
 
-/// `lives` has each run that is at work now. The signs of all others go.
-pub fn signs_after(before: Vec<Sign>, lives: Vec<(str, Life)>, now_seconds: i64) -> Vec<Sign> {
+/// `lives` has each run that is at work now, with the time Orca answered about it. The signs of all others go.
+pub fn signs_after(before: Vec<Sign>, lives: Vec<(str, Life, i64)>) -> Vec<Sign> {
     let signs: Vec<Sign> = []
-    for (run, life) in lives {
-        let sign = Sign { run: run.clone(), ended_since: .None, silent_since: .None }
+    for (run, life, at_seconds) in lives {
+        let sign = Sign { run: run.clone(), ended: .None, silent: .None }
         for b in before { if b.run == run { sign = b.clone() } }
         match life {
             .Alive => {
-                sign.ended_since = .None
-                sign.silent_since = .None
+                sign.ended = .None
+                sign.silent = .None
             }
             .Ended => {
-                sign.ended_since = .Some(sign.ended_since ?? now_seconds)
-                sign.silent_since = .None
+                let since = if sign.ended is .Some(span) { span.since } else { at_seconds }
+                sign.ended = .Some(Span { since, at: at_seconds })
+                sign.silent = .None
             }
-            .Unknown => sign.silent_since = .Some(sign.silent_since ?? now_seconds),
+            .Unknown => {
+                let since = if sign.silent is .Some(span) { span.since } else { at_seconds }
+                sign.silent = .Some(Span { since, at: at_seconds })
+            }
         }
         signs.push(sign)
     }
@@ -89,15 +101,15 @@ pub fn signs_after(before: Vec<Sign>, lives: Vec<(str, Life)>, now_seconds: i64)
 }
 
 /// Why this run is lost by these signs.
-priv fn JobRun.lost_by(r: JobRun, signs: Vec<Sign>, now_seconds: i64) -> Option<str> {
+priv fn JobRun.lost_by(r: JobRun, signs: Vec<Sign>) -> Option<str> {
     let .Working(heard) = r.state else { return .None }
     for s in signs {
         if s.run != r.run { continue }
-        if s.silent_since is .Some(since) {
-            if now_seconds - std.num.max(since, heard) < SILENT_FOR { return .None }
+        if s.silent is .Some(span) {
+            if span.at - std.num.max(span.since, heard) < SILENT_FOR { return .None }
             return .Some("Orca could say nothing about it for ${duration(SILENT_FOR)}")
         }
-        if s.ended_since is .Some(since) && now_seconds - std.num.max(since, heard) >= REPORT_WITHIN {
+        if s.ended is .Some(span) && span.at - std.num.max(span.since, heard) >= REPORT_WITHIN {
             return .Some("the ${if r.dispatch.is_some() { "worker" } else { "chat" }} ended, and nobody reported")
         }
     }
@@ -142,7 +154,7 @@ pub fn Work.learn(mut w: Work, news: News, now_seconds: i64) -> bool {
     let was = std.json.encode(w)
     w.lose_unstarted(now_seconds)
     for i in 0..w.runs.len() {
-        if w.runs[i].lost_by(news.signs, now_seconds) is .Some(why) { w.runs[i].state = .Lost { at_seconds: now_seconds, why } }
+        if w.runs[i].lost_by(news.signs) is .Some(why) { w.runs[i].state = .Lost { at_seconds: now_seconds, why } }
     }
     for i in 0..w.questions.len() {
         for n in news.items {
