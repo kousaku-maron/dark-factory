@@ -26,10 +26,10 @@ priv fn watch_box(home: Home, box: BoxView, boxes: Vec<BoxView>, repository: Rep
         let questions = home.read_questions(box.name)?
         let now = seconds_of(std.sys.Clock.wall())
         if now - watch.looked_at_seconds >= LOOK_EVERY {
-            watch = if box.unsure(boxes, now).is_some() { watch.after_nothing(now) } else { look(watch, box, repository, questions, now)? }
+            watch = if !box.silent(boxes, now).is_empty() { watch.after_nothing(now) } else { look(watch, box, repository, questions, now)? }
             home.write_watch(box.name, watch)?
         }
-        let answered = items_written_on(questions, watch.answered)
+        let answered = answered_on(questions, watch.answered)
         if answered != watch.answered {
             watch.answered = answered
             home.write_watch(box.name, watch)?
@@ -56,21 +56,24 @@ priv fn look(before: Watch, box: BoxView, repository: Repository, questions: Vec
     Watch { decided, over: over_of(questions, versions), ..before.after(stuck, now) }
 }
 
-/// Of the open items, those that the owner wrote on or closed since the question. One that Orca does not show now stays as
-/// it was.
-priv fn items_written_on(questions: Vec<Question>, before: Vec<i64>) -> Vec<i64> needs { std.sys.Stdio, std.sys.Process } {
-    let items: Vec<i64> = []
+/// What the owner chose on the open items. One that Orca does not show now stays as it was.
+priv fn answered_on(questions: Vec<Question>, before: Vec<Answered>) -> Vec<Answered> needs { std.sys.Stdio, std.sys.Process } {
+    let answered: Vec<Answered> = []
     for q in questions {
         let .Open(number) = q.state else { continue }
         try {
             let item = show_item(number)?
-            if !item.is_open || reply_in(item.events, q.number, q.version, q.is_issue) is .Some(.Chosen(_)) { items.push(number) }
+            if !item.is_open {
+                answered.push(Answered { item: number, choice: .Leave })
+            } else if reply_in(item.events, q.number, q.version, q.is_issue) is .Some(.Chosen(choice)) {
+                answered.push(Answered { item: number, choice })
+            }
         } catch {
             NoOrca { why } => {
                 std.sys.Stdio.eprintln("dark-factory: the item $number: $why")
-                if before.contains(number) { items.push(number) }
+                for a in before { if a.item == number { answered.push(a) } }
             }
         }
     }
-    items
+    answered
 }

@@ -26,6 +26,8 @@ pub struct Question {
     pub version: str
     pub state: Asking
     pub tried_at_seconds: i64
+    /// When the owner was told that their answer waits for a station. They are told once for each question on the item.
+    pub told_at_seconds: Option<i64>
 }
 
 pub fn questions_of(text: str) -> Vec<Question> fails { BadValue } {
@@ -50,17 +52,22 @@ pub enum Step {
 /// What its bot has to do now for the box.
 pub fn steps_of(box: BoxView, boxes: Vec<BoxView>, watch: Watch, questions: Vec<Question>, now_seconds: i64) -> Vec<Step> {
     if box.paused { return [] }
+    let is_silent = !box.silent(boxes, now_seconds).is_empty()
     let steps: Vec<Step> = []
     for q in questions {
         let .Open(item) = q.state else { continue }
         if now_seconds - q.tried_at_seconds < TRY_AGAIN_AFTER { continue }
         if watch.over.contains(item) {
             steps.push(.Withdraw { question: q.clone(), item })
-        } else if watch.answered.contains(item) {
-            steps.push(.Read { question: q.clone(), item })
+            continue
+        }
+        for a in watch.answered {
+            // Leaving it as it is needs no station.
+            let waits = is_silent && q.told_at_seconds.is_some() && a.choice != .Leave
+            if a.item == item && !waits { steps.push(.Read { question: q.clone(), item }) }
         }
     }
-    if now_seconds - watch.looked_at_seconds >= LOOK_COUNTS_FOR || box.unsure(boxes, now_seconds).is_some() { return steps }
+    if now_seconds - watch.looked_at_seconds >= LOOK_COUNTS_FOR || is_silent { return steps }
     for w in watch.watched {
         if w.quiet_seconds < ASK_AFTER || !box.still_leaves(w.stuck) { continue }
         if !(questions.any { q => q.keeps_from_asking(w.stuck, now_seconds) }) { steps.push(.Ask(w.stuck.clone())) }
@@ -156,6 +163,17 @@ pub fn reply_in(events: Vec<ItemEvent>, number: i64, version: str, is_issue: boo
         }
     }
     if asked.is_none() { .None } else { .Some(reply) }
+}
+
+/// Whether the item says, below its newest question, that the answer waits for a station.
+pub fn says_it_waits(events: Vec<ItemEvent>) -> bool {
+    let says = false
+    for e in events {
+        if e.kind != "commented" || e.actor.kind != "bot" { continue }
+        let .Some(data) = e.data else { continue }
+        says = data.ask.is_none() && (says || (data.text ?? "").lines().contains(WAITS))
+    }
+    says
 }
 
 priv fn reply_of(text: str, is_issue: bool) -> Reply {
