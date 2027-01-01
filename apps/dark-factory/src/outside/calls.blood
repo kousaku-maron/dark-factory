@@ -81,7 +81,9 @@ pub fn Home.retry_in_box(h: Home, bots: str, ask: Ask, id: str) needs { std.sys.
     let _ = h.call_station(quick, ["retry", id.clone()], std.json.encode(told.call))?
 }
 
-priv fn Home.script_of(h: Home, station: Station) -> str { "${h.path}/current/stations/${station.name}/scripts/jobs.py" }
+priv fn Home.station_folder(h: Home, station: Station) -> str { "${h.path}/current/stations/${station.name}" }
+priv fn Home.script_of(h: Home, station: Station) -> str { "${h.station_folder(station)}/scripts/jobs.py" }
+pub fn Home.skill_of(h: Home, station: Station) -> str { "${h.station_folder(station)}/${station.skill()}" }
 
 const MAKERS: str = "run `dark-factory update`. If that does not help, tell those who make dark-factory what this says"
 

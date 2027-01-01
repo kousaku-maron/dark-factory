@@ -88,6 +88,12 @@ pub fn Line.of(turn: Turn, machine: Machine, boxes: Vec<BoxView>, handed: Vec<Ha
             if now - read.read_at_seconds.to_f64() >= pace_of(boxes, read.station, read.bot).good_for().to_f64() { continue }
             for job in read.jobs { if job.lacks_its_worker() { outstanding = true } }
         }
+        for r in box.runs {
+            if !r.needs_worker || !r.is_at_work(now.to_i64()) { continue }
+            running = true
+            if r.state is .Handed { outstanding = true }
+            if r.worker_memory_still_looks_free(now.to_i64()) { expected += 1 }
+        }
     }
     Line {
         turn: turn.clone()
