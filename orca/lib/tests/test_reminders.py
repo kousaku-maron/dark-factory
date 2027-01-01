@@ -2,6 +2,7 @@
 import contextlib
 import datetime
 import fcntl
+import io
 import json
 import os
 import subprocess
@@ -33,7 +34,8 @@ class Writer:
 
 def save(path, content):
     if content is None:
-        os.remove(path)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path)
         return
     with open(path, "w", encoding="utf-8") as f:
         json.dump(content, f)
@@ -199,10 +201,18 @@ class Questions(Case):
         self.items.says(3, "はい", answers=event)
         self.assert_over()
 
-    def test_words_of_the_owner_without_a_choice(self):
+    def test_after_a_plain_comment_the_question_is_still_open(self):
         self.asked(25)
         self.items.says(3, "あとで見ます")
-        self.assert_over()
+        self.assert_told_again()
+
+    def test_an_answer_in_words_of_the_owner_that_the_agent_read(self):
+        self.asked(25)
+        self.reminders.answered(4)
+        self.assertEqual([r.name for r in self.reminders.due()], ["q"])
+        for _ in range(2):
+            self.reminders.answered(3)
+            self.assertIsNone(read(self.state.owner_questions))
 
     def test_an_answer_to_an_older_question_is_none_to_this_one(self):
         older = self.items.asks(3, OTHER)
@@ -232,10 +242,41 @@ class Questions(Case):
         self.items.says(3, f"{OTHER} → はい\n{ASKED} → はい", answers=again)
         self.assertIn("the owner has answered", self.send())
 
-    def test_newer_questions_without_it_replaced_it(self):
+    def test_a_question_that_was_joined_with_others_still_waits(self):
         self.asked(25)
-        self.items.asks(3, OTHER)
+        joined = self.items.asks(3, OTHER, f"{ASKED} また、ほかの件も進めますか？")
+        self.items.says(3, f"{OTHER} → はい", answers=joined)
+        self.assert_told_again()
+
+    def test_an_answer_to_newer_questions_in_other_words(self):
+        self.asked(25)
+        newer = self.items.asks(3, OTHER)
+        self.assertEqual([r.name for r in self.reminders.due()], ["q"])
+        self.items.says(3, "はい", answers=newer)
         self.assert_over()
+
+    def test_a_question_that_was_asked_again_gets_24_hours_of_its_own(self):
+        self.asked(25)
+        now = datetime.datetime.now(datetime.timezone.utc).timestamp()
+        self.items.asks(3, OTHER, ASKED, at=int(now - 23 * 3600) * 1000)
+        self.assertIn("asked again", self.send())
+        self.assertEqual((self.items.reminders(3), self.reminders.due()), ([], []))
+
+    def test_a_question_saved_while_a_reminder_goes_out_stays(self):
+        stopped = set("q")
+        running = reminders_of(self.home, stands=lambda name, _: name in stopped)
+        self.asked(25)
+        outcome = reminders._send
+
+        def meanwhile(reminder):
+            stopped.add("new")
+            question = reminders.find_question(3, ASKED)
+            with locked(self.state) as writer:
+                running.keep(writer, "new", question)
+            return outcome(reminder)
+        with mock.patch.object(reminders, "_send", meanwhile), contextlib.redirect_stdout(io.StringIO()):
+            running.send()
+        self.assertEqual(sorted(read(self.state.owner_questions)["questions"]), ["new", "q"])
 
     def test_a_closed_item(self):
         self.asked(25)

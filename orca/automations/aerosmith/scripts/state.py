@@ -75,6 +75,8 @@
     state.py [--home DIR] reminder-due                   exit 0 when the owner was told a day ago or more of stop.json
                                                          or of a question without an answer
     state.py [--home DIR] remind                         then tells them again, on the same item
+    state.py [--home DIR] answered <item>                the owner answered the questions on the item in words of their
+                                                         own, so `remind` leaves them
     state.py [--home DIR] show
 """
 import json
@@ -128,14 +130,18 @@ def release(state, generated_at):
 
 def question_args(args):
     """(the other arguments, the item, the question) of `... --item N --question TEXT`, or (args, None, None)."""
-    if len(args) > 4 and args[-4] == "--item" and args[-3].isdigit() and args[-2] == "--question":
-        return args[:-4], args[-3], args[-1]
+    flags = dict(zip(args[-4::2], args[-3::2]))
+    if len(args) > 4 and set(flags) == {"--item", "--question"} and flags["--item"].isdigit():
+        return args[:-4], flags["--item"], flags["--question"]
     return args, None, None
 
 
 def ack_event(state, args):
     """Another claim may hold a later change of the same ticket, which this agent did not see."""
-    (generated_at, told), item, prompt = question_args(args)
+    rest, item, prompt = question_args(args)
+    if len(rest) != 2:
+        return aerosmith.usage_exit(USAGE)
+    generated_at, told = rest
     question, claimed = None, state_files.read_json(state.processing) or {}
     event = next((e for e in claimed.get("events", []) if e["id"] == told), None)
     if event and claimed["generated_at"] == generated_at:
@@ -607,6 +613,9 @@ def run_command(argv):
     if cmd in ("reminder-due", "remind") and not args:
         told = owner_questions.of(state)
         return told.send() if cmd == "remind" else 0 if told.due() else 1
+    if cmd == "answered" and len(args) == 1 and args[0].isdigit():
+        owner_questions.of(state).answered(args[0])
+        return 0
     if cmd == "unreported-stop" and not args:
         stop_file = state_files.read_json(state.stop)
         return 0 if stop_file and not stop_file.get("reported") else 1

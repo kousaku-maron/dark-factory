@@ -117,6 +117,8 @@
                                                                   stop.json, columns.json, or a question without an
                                                                   answer
     state.py [--home DIR] remind                                  then tells them again, on the same item
+    state.py [--home DIR] answered <item>                         the owner answered the questions on the item in words
+                                                                  of their own, so `remind` leaves them
     state.py [--home DIR] recheck-columns                         the owner says that the columns in Notion are right:
                                                                   the next precheck with a report to write has them
                                                                   looked at, and the owner is told again of what is
@@ -649,6 +651,9 @@ def run_command(argv):
     if cmd in ("reminder-due", "remind") and not args:
         told = owner_questions.of(state)
         return told.send() if cmd == "remind" else 0 if told.due() else 1
+    if cmd == "answered" and len(args) == 1 and args[0].isdigit():
+        owner_questions.of(state).answered(args[0])
+        return 0
     if cmd == "recheck-columns" and not args:
         with state_writer.locked(state) as writer:
             writer.write_columns(None)

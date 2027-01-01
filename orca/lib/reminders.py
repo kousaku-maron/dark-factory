@@ -5,7 +5,7 @@ Two kinds of records hold what the owner was told. Each has "told": {"item": <nu
 
 - A file such as stop.json, which goes away once its cause is gone. Until then, the owner hears of it each day.
 - A question in owner-questions.json, {"questions": {<name>: {"prompt", "event", "told", ...}}, "taken_at"}, where event is
-  the one on the item that asked it. The owner hears of it until they answer on the item, or until it has no subject left.
+  the one on the item that asked it. The owner hears of it until they answer it, or until it has no subject left.
 
 send() first looks whether the item has the reminder already, so a run that died before it saved that does not write a
 second one. It sets no new question, because that would replace those still open on the item. The owner reads Japanese.
@@ -27,6 +27,7 @@ NO_ANSWER = "次の質問の返事を待っています。返事があるまで�
 LAST_TOLD = "前のお知らせ: "
 CHOSEN = " → "  # Orca writes an answer to several questions as "<question> → <option>", one per line
 SENT, OVER, NO_ITEM = "the owner was told again", "the owner has answered", "its item is gone"
+ASKED_AGAIN = "the owner was asked again less than a day ago"
 
 
 class NotAsked(Exception):
@@ -68,7 +69,7 @@ def find_question(item, prompt):
 @dataclasses.dataclass(frozen=True)
 class Reminders:
     """Those of one Automation. files are names of JSON files that `state` has a path for and the writer a write_<name>().
-    stands(name, question) says whether the question still has a subject."""
+    stands(name, question) says whether the question still has a subject, by the files as they are when it is called."""
     state: object
     locked: Callable  # state_writer.locked
     files: tuple
@@ -102,6 +103,11 @@ class Reminders:
         if kept != saved.get("questions", {}):
             self._write(writer, kept)
 
+    def answered(self, item):
+        """Forgets the questions on the item, which the owner answered in words of their own. Orca keeps those open."""
+        with self.locked(self.state) as writer:
+            self._write(writer, {name: q for name, q in self._questions().items() if q["told"]["item"] != int(item)})
+
     def _write(self, writer, questions, **more):
         writer.write_owner_questions({"questions": questions, **more} if questions else None)
 
@@ -122,76 +128,87 @@ class Reminders:
         code = 0
         for reminder in self.due():
             try:
-                outcome = _send(reminder)
+                outcome, at = _send(reminder)
             except orca_items.OrcaError as e:
                 print(f"{reminder.name}: {e}", file=sys.stderr)
                 code = 1
                 continue
             with self.locked(self.state) as writer:
-                self._settle(writer, reminder, outcome)
+                self._settle(writer, reminder, outcome, at)
             print(f"{reminder.name}: {outcome}")
         return code
 
-    def _settle(self, writer, reminder, outcome):
+    def _settle(self, writer, reminder, outcome, at):
+        told = {"item": reminder.told["item"], "at": at}
         if reminder.event is None:
             record = _read(getattr(self.state, reminder.name)) or {}
             if record.get("told") == reminder.told:
-                after = {"told": told_on(reminder.told["item"])} if outcome == SENT else {"reported": False, "told": None}
+                after = {"told": told} if outcome == SENT else {"reported": False, "told": None}
                 getattr(writer, f"write_{reminder.name}")(dict(record, **after))
             return
         questions = self._questions()
         if (questions.get(reminder.name) or {}).get("told") != reminder.told:
             return
-        if outcome == SENT:
-            questions[reminder.name]["told"] = told_on(reminder.told["item"])
+        if outcome in (SENT, ASKED_AGAIN):
+            questions[reminder.name]["told"] = told
         else:
             del questions[reminder.name]
         self._write(writer, questions)
 
 
 def _send(reminder):
-    number = reminder.told["item"]
+    """(what came of it, when the owner was last told)"""
+    now, number = _now().isoformat(), reminder.told["item"]
     try:
         item = orca_items.show(number)
     except orca_items.NoItem:
-        return NO_ITEM
-    if reminder.event and not _waits(item, reminder):
-        return OVER
+        return NO_ITEM, now
+    if reminder.event:
+        if not _waits(item, reminder):
+            return OVER, now
+        asked = _last_asked(item, reminder.about)
+        if reminder.told["at"] < asked and not is_due({"told": {"at": asked}}):
+            return ASKED_AGAIN, asked
     text = reminder.text()
     if any(_lines(text) <= _lines((e.get("data") or {}).get("text") or "") for e in item.events if _is_by(e, "bot")):
-        return SENT
+        return SENT, now
     if not item.is_open:
         try:
             orca_items.reopen(number)
         except orca_items.OrcaError:  # an item that the owner canceled does not open again
             orca_items.comment(number, text)
-            return SENT
+            return SENT, now
         item = orca_items.show(number)
     orca_items.remind(item, text)
-    return SENT
+    return SENT, now
 
 
 def _waits(item, reminder):
-    """Whether the question is open on the item. A newer set of questions without it replaced it, which a bot does only to
-    a question that has no subject left."""
-    asked = _asked(item.events)
-    if not item.is_open or reminder.about not in asked[list(asked)[-1]]:
-        return False
-    ids = [e["id"] for e in item.events]
-    return not any(_answers(asked, e["data"], reminder.about) for e in item.events[ids.index(reminder.event) + 1:]
-                   if _is_by(e, "owner"))
+    """Whether the question is open on the item."""
+    asked, ids = _asked(item.events), [e["id"] for e in item.events]
+    later = ids[ids.index(reminder.event):]
+    return item.is_open and not any(_answers(asked, later, e["data"], reminder.about) for e in item.events
+                                    if e["id"] in later and _is_by(e, "owner"))
 
 
-def _answers(asked, said, prompt):
-    """Whether what the owner wrote is no answer to other questions alone. Words of their own may be about any."""
+def _answers(asked, later, said, prompt):
+    """Whether the owner chose an answer to the question. An agent may have joined it with others into one. later has the ids
+    of the events from the question on: a set among them without it may ask it in other words."""
     prompts = asked.get(said.get("answers"))
-    if prompts is None:
-        return True
-    if len(prompts) == 1:
-        return prompt in prompts
+    if prompts is None:  # a plain comment, after which Orca keeps the question open
+        return False
+    others = [p for p in prompts if prompt not in p]
+    if len(others) == len(prompts):
+        return said["answers"] in later
     lines = _lines(said.get("text") or "")
-    others = {line for line in lines for other in prompts if other != prompt and line.startswith(other + CHOSEN)}
-    return lines != others
+    return len(prompts) == 1 or any(not line.startswith(tuple(p + CHOSEN for p in others)) for line in lines)
+
+
+def _last_asked(item, prompt):
+    """When a bot last asked the question, as the ISO time of a "told"."""
+    asked = _asked(item.events)
+    at = max(e["at"] for e in item.events if any(prompt in p for p in asked.get(e["id"], ())))  # milliseconds
+    return datetime.datetime.fromtimestamp(at // 1000, datetime.timezone.utc).isoformat()
 
 
 def _asked(events):

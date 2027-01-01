@@ -74,7 +74,7 @@ While something waits for you, the Automation writes to the same item again, 24 
 | A question about a PR that reached a round limit, or whose workers were lost | crazy-diamond | you answer, the counts are reset or another worker starts on it, or the PR is closed |
 | A question about tasks that stopped at a limit, or whose workers were lost | aerosmith | you answer, or the task is open again |
 
-Anything that you write on the item counts as the answer, unless it answers only another question there. The reminder is not exact to the minute: it comes with the next run after the 24 hours.
+A question is over once you choose one of its answers on the item. When you answer it in a comment of your own words, Orca keeps the question open, and the agent that reads the comment ends the reminders. The reminder is not exact to the minute: it comes with the next run after the 24 hours.
 
 ## How the Automations work
 

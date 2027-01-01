@@ -23,9 +23,14 @@ class Questions(Factory, Agent):
         self.save("processing", {"generated_at": "x", "changed": [], "events": [
             {"id": f"worker_lost:{BUNDLE}", "kind": "worker_lost", "tasks": [body(A)]}]})
         self.refused_usage("ack-event", "x", f"worker_lost:{BUNDLE}")
-        self.ok("ack-event", "x", f"worker_lost:{BUNDLE}", *self.ask_about())
+        self.refused_usage("ack-event", "--item", "7", "--question", "q", "x", "y")
+        self.ok("ack-event", "x", f"worker_lost:{BUNDLE}", *self.flags_swapped())
         self.ok("release", "x")
         self.assertFalse(self.reminds())
+
+    def flags_swapped(self):
+        item, n, question, text = self.ask_about()
+        return [question, text, item, n]
 
     def refused_usage(self, *args):
         self.assertEqual(self.run_script("state.py", *args).returncode, 2)
@@ -46,7 +51,7 @@ class Questions(Factory, Agent):
             self.assertEqual(self.run_script("state.py", "remind").returncode, 0)
             self.assertEqual(len(self.orca_items.reminders(7)), day)
             self.assertNotIn(QUESTIONS, self.states())
-        self.orca_items.says(7, "このまま止めておく")
+        self.orca_items.chooses(7, "このまま止めておく")
         fake_items.a_day_passes(self.state)
         self.assertIn("the owner has answered", self.run_script("state.py", "remind").stdout)
         self.assertEqual(len(self.orca_items.reminders(7)), 2)

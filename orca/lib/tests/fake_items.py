@@ -56,23 +56,29 @@ class Items:
         with open(self.path, "w", encoding="utf-8") as f:
             json.dump(world, f, ensure_ascii=False)
 
-    def _happened(self, number, who, text, **data):
+    def _happened(self, number, who, text, at=1, **data):
         items = self.read()["items"]
         entry = items.setdefault(str(number), {
             "item": {"number": number, "title": "x", "status": "planned", "closedAt": None, "version": 1}, "events": []})
         entry["events"].append({"id": f"e{number}-{len(entry['events']) + 1}", "kind": "commented", "actor": {"kind": who},
-                                "at": 1, "data": {"text": text, **data}})
+                                "at": at, "data": {"text": text, **data}})
         entry["item"]["version"] += 1
         self.write(items=items)
         return entry["events"][-1]["id"]
 
-    def asks(self, number, *prompts, context="it happened"):
-        """The bot asks these questions, each with two options. Returns the id of the event."""
-        return self._happened(number, "bot", context, ask={"context": context, "questions": [
+    def asks(self, number, *prompts, context="it happened", at=1):
+        """The bot asks these questions, each with two options, at this time in milliseconds. Returns the id of the event."""
+        return self._happened(number, "bot", context, at, ask={"context": context, "questions": [
             {"prompt": p, "options": [{"label": "はい"}, {"label": "いいえ"}]} for p in prompts]})
 
     def says(self, number, text, answers=None):
+        """The owner comments, as an answer to the questions of an event or to none."""
         return self._happened(number, "owner", text, **({"answers": answers} if answers else {}))
+
+    def chooses(self, number, text):
+        """The owner answers the newest questions of the item."""
+        events = self.read()["items"][str(number)]["events"]
+        return self.says(number, text, [e["id"] for e in events if "ask" in e["data"]][-1])
 
     def change(self, number, **fields):
         items = self.read()["items"]

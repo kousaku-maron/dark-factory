@@ -54,7 +54,7 @@ class Questions(JobCase):
             self.remind()
             self.assertEqual(len(self.orca_items.reminders(1)), day)
             self.assert_quiet_day()
-        self.orca_items.says(1, "自分で見ます")
+        self.orca_items.chooses(1, "自分で見ます")
         self.assert_over(reminders=2)
 
     def test_the_question_of_a_round_limit_is_over_when_the_count_is_reset(self):
@@ -84,7 +84,8 @@ class Questions(JobCase):
         self.assertEqual(self.states(), {QUESTIONS: "ready"})
         self.remind()
         self.assertEqual(len(self.orca_items.reminders(1)), 1)
-        self.orca_items.says(1, "もう一度")
+        self.orca_items.says(1, "もう一度始めて")
+        self.assertEqual(self.run_script("state.py", "answered", "1").returncode, 0)
         self.assert_over(reminders=1)
 
     def test_lost_workers_are_over_once_another_works_on_the_pr(self):

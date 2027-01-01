@@ -22,14 +22,12 @@ def find(state, ev, item, prompt):
 
 
 def of(state):
-    """The reminders of crazy-diamond, by its state files as they are now."""
-    seen, rounds, workers = _prs(state.seen), _prs(state.rounds), state_files.read_json(state.workers, {}) or {}
-
+    """The reminders of crazy-diamond."""
     def stands(_, question):
         pr = question["pr"]
         if question["kind"] == LIMIT_REACHED:  # a reset takes the note away, and so does the end of the PR
-            return (rounds.get(pr) or {}).get("limit_notified", {}).get(question["bucket"]) == question["head_sha"]
-        return pr not in workers and (pr in seen or not question["pr_was_open"])
+            return (_prs(state.rounds).get(pr) or {}).get("limit_notified", {}).get(question["bucket"]) == question["head_sha"]
+        return pr not in (state_files.read_json(state.workers) or {}) and (pr in _prs(state.seen) or not question["pr_was_open"])
     return reminders.Reminders(state, state_writer.locked, ("stop", "columns"), stands)
 
 
