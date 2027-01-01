@@ -17,6 +17,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             .Status(name) => status(name)?,
             .Pause(name) => pause(name)?,
             .Resume(name) => resume(name)?,
+            .Hold { repository, pr, for_seconds } => return hold(repository, pr, for_seconds)?,
+            .Release { repository, pr } => release(repository, pr)?,
             .JobNext { bot, peek } => {
                 let line = job_next(bot, peek)?
                 if line.is_empty() {

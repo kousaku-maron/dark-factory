@@ -248,6 +248,8 @@ pub struct BoxView {
     pub stations: Vec<StationJobs>
     /// Those in its work.json, when one of its stations is called for each box.
     pub runs: Vec<JobRun> = []
+    /// Those of its repository whose time is not over.
+    pub holds: Vec<Hold> = []
     /// work.json cannot be read, so nobody knows which pull requests of the repository its jobs change.
     pub record_unreadable: bool = false
 }

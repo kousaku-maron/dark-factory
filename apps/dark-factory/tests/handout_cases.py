@@ -172,6 +172,21 @@ class Handouts(StationBox):
         self.later(600)
         self.assert_nothing()
 
+    def test_a_lost_run_does_not_come_back_beside_a_station_of_the_other_kind(self):
+        self.without_old_jobs()
+        self.scanned()
+        job = self.given()["jobs"][0]
+        self.later(QUARTER)
+        merge = {"id": "merge-42", "action": "merge", "subject": {"repository": "OWNER/my-app", "pr": 42}, "state": "ready", "priority": 0,
+                 "needs_worker": False, "pr_access": "changes", "waits_for_owner": False}
+        with fake_world.changing(self.world_path) as world:
+            world["stations"]["moody-blues"]["jobs"] = [merge]
+        self.scanned()
+        self.assertIn("/moody-blues\n", self.next())
+        self.assertEqual([h["id"] for h in json.loads(self.handed.read_text())], ["merge-42"])
+        self.report(job, "started", code=3)
+        self.report(job, "working", code=3)
+
     def test_the_most_workers_and_the_room_on_the_pc(self):
         self.without_old_jobs()
         self.settings("max_workers: 1")

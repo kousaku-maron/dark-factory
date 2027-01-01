@@ -13,7 +13,8 @@ pub struct Told {
     pub read_at_seconds: i64
 }
 
-/// Another text after each change of what Home.tell reads. A box whose repository was never read has none.
+/// Another text after each change of what Home.tell reads, but not of notes.json, which gets a note only out of work.json.
+/// A box whose repository was never read has none.
 pub fn Home.news(h: Home, boxes: Vec<BoxView>) -> Map<str, str> needs { std.sys.Fs } {
     let news: Map<str, str> = Map.new()
     for box in boxes {
@@ -40,8 +41,11 @@ pub fn Home.tell(h: Home, bots: str, ask: Ask) -> Told needs { std.sys.Fs, std.s
         if !right.config.has(ask.assignment) { fail NothingToTell {} }
         let .Some(read_at) = h.github_read_at(name, right.config.repository) else { fail NothingToTell {} }
         let context = right.config.context(name, ask.assignment, memory_of(bots, ask.assignment)?)
+        // work.json first. A note can move from there to notes.json between the two reads, and the other way round it would be
+        // in neither.
         let work = h.read_work(name)?
-        Told { call: station.call(context, h.github_path(name), work, ask.look, now), heard: work.heard_by(station), config: right.config.clone(), read_at_seconds: read_at }
+        let notes = h.read_notes(name)?
+        Told { call: station.call(context, h.github_path(name), work, notes, ask.look, now), heard: work.heard_by(station), config: right.config.clone(), read_at_seconds: read_at }
     } catch {
         CouldNot { why } => fail failure_of(why),
         std.sys.IoError { kind, path } => fail Failure { why: "$path: ${kind.message()}", fix: "see why dark-factory cannot read it" },

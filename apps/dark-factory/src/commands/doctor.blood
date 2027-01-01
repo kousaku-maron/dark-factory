@@ -9,7 +9,7 @@ pub fn doctor(json: bool) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, 
     let home = Home.find(STATIONS)?
     let last = home.read_state()?
     let files = home.config_files()?
-    let boxes = home.boxes(files, last)
+    let boxes = home.boxes(files, last)?
     let diagnosis = Diagnosis { boxes: [f.name.clone() for f in files], problems: [] }
 
     for tool in [Tool.Git, .Python, .Orca] { if !is_installed(tool.command()) { diagnosis.problems.push(tool.missing()) } }

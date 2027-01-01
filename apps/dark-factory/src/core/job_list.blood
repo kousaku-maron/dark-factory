@@ -26,6 +26,7 @@ pub fn jobs_text(name: str, seen: Seen, now: Now, program: str, mut problems: Ve
     } else {
         ""
     }
+    text.push(shown.holds_text(now))
 
     let line = Line.of(seen.turn, seen.machine, boxes, seen.handed, now.seconds.to_f64())
     let rows = rows_of(shown, plan(boxes, seen.handed, .None, now.seconds, mut line))

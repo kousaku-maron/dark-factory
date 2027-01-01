@@ -7,7 +7,7 @@ description: dark-factory が仕事を渡して報告を受け取る決まりで
 
 `DarkFactoryJobs.tla` models how dark-factory hands out jobs (`job next`), takes reports about them (`job report`), and gives the results to the `scan` of a station. Workers die, reports come twice or late, live workers are taken for dead, questions wait for the owner, and inputs arrive at any time. TLC checks every order of these steps within the bounds of each config in `configs/`.
 
-The model came before the code. `job report` and the rules for `work.json` are in `apps/dark-factory/` now. For the rest, the table "What the code has to do" is the specification. "Code map and coverage" says which part has code.
+The model came before the code. `job report`, the rules for `work.json`, the scan that gets the results, and the server's look at lost runs and at the items of questions are in `apps/dark-factory/` now. For the rest, the table "What the code has to do" is the specification. "Code map and coverage" says which part has code.
 
 ## Run
 
@@ -104,16 +104,22 @@ A worker that gets a 3 stops and writes nothing.
 
 ## Code map and coverage
 
-The table shows which functions in `apps/dark-factory/src/` stand for which actions, as of the commit on the first line of `sync.txt`.
+The table shows which functions stand for which actions, as of the commit on the first line of `sync.txt`. The paths start in `apps/dark-factory/src/`, and `lib/station.py` is in `apps/dark-factory/`.
+
+The code of the three scan actions is for the stations that are called for each box (`per_box` in their traits). No station in `commands/stations.blood` is one yet, so only tests run this code. The server already runs `watch_work` for every box, but only tests put a job into `work.json`, so it finds none there.
 
 | Action | Code |
 |---|---|
-| `Start`, `Write`, `Ack`, `Done`, `Ask`, `Fail`, `Again` | `Work.report` in `core/work.blood`. `ReportOrder.parse` in `core/report.blood` reads the arguments. `job_report` in `commands/report.blood` holds the lock and returns the exit code |
-| `HandOut` | `Work.standing` and `Work.hand_out` in `core/work.blood`, and `new_run` in `outside/work_files.blood`. `give_out` in `commands/job.blood` calls them through `Work.give` in `core/handout.blood`, for the stations that are called for each box. `Work.hand_out` does not look for another job on the pull request. Before it, `Pass.pr_obstacle` in `core/plan.blood` does. The other stations still go through `handed.json` (`settle` in `core/handed.blood`) |
+| `Start`, `Write`, `Ack`, `Done`, `Ask`, `Fail`, `Again` | `Work.report` in `core/work.blood`. `ReportOrder.parse` in `core/report.blood` reads the arguments. `job_report` in `commands/report.blood` holds the lock and returns the exit code. For a lost run that comes back, `Work.report` looks for another job on the pull request in `work.json`. Before it, `job_report` looks with `at_work_on` in `core/plan.blood`, which also sees the jobs of the stations of today |
+| `ScanWrites` | `Home.tell` in `outside/calls.blood` reads `work.json` once. From that, `Station.call` in `core/calls.blood` makes what the station is told, and `Work.heard_by` in `core/record.blood` notes what may go afterward. `Home.scan_box` in `outside/calls.blood` runs the scan. `Finished.new` in `lib/station.py` gives the station the runs that it has not counted yet. The station is told whether the item of a question is open and what the owner said, and shows an answer as the input `answer:<item>`. It also names a job whose inputs are all in an open question: `Work.standing` keeps that one back, and not the answer of the scan |
+| `ScanSaved` | `save_scan` in `commands/visit.blood`, under the lock. `BoxJobs.with` in `core/job.blood` takes in the answer, and `Work.let_go` in `core/record.blood` removes the results and questions that the scan was given. A question with an answer in the record stays until a `done` has the answer. `Work.let_go` breaks the rule for a question without one whose inputs are all settled: it removes the record at once and does not mark it as over. Nothing closes the item or looks at it again. So an open item stays open and an answer there reaches nobody, as in the config `LeavesItemOpen`, and an answer that the server had not read yet is lost, as in `ClosesBlind`. This has to change before a station is called for each box |
+| `ScanDies` | `scan_once` in `commands/visit.blood`. After a scan that failed it saves only the failure, and `work.json` stays as it is. `save_scan` writes the answer before `work.json`. When the server dies in between, the answer is saved and the same results still come again. `Work.standing` holds their jobs back until then |
+| `HandOut` | Each time the boxes are read, `Job.with_record` in `core/record.blood` looks whether the job is at work in any box, and asks `Work.standing` in `core/work.blood` whether it may go out. `Pass.pr_obstacle` in `core/plan.blood` looks for another job on the pull request, also among the runs in `work.json`. Under the same lock, `give_out` in `commands/job.blood` then writes the run with `Work.give` in `core/handout.blood`, which calls `Work.hand_out` in `core/work.blood`, and with `new_run` in `outside/work_files.blood`. For the jobs of today, `hand_out` in `commands/job.blood` works with `handed.json` (`settle` in `core/handed.blood`) |
 | `More` | `more_of` in `core/handout.blood`. A job without a worker gets them only in the chat that started it |
-| `LostDead`, `LostAlive` | `JobRun.state_at` in `core/work.blood`, and only for a run that did not start in 15 minutes |
-| `Close`, `ReadItem` | None. A question in `work.json` cannot say that its item is closed, so `Work.standing` keeps the inputs of a closed question back, as the config `ClosedStaysAsked` does. This has to change before `job next` uses `Work.hand_out` |
-| `ScanWrites`, `ScanSaved`, `ScanDies`, `CloseItem`, `DropRecord`, `TellOwner`, and the answer of the owner | None |
+| `LostDead`, `LostAlive` | `JobRun.state_at` in `core/work.blood` for a run that did not start in 15 minutes. For one that did, `watch_work` in `commands/watch_work.blood` asks Orca about its worker or chat, `signs_after` in `core/lost.blood` keeps since when it ended or Orca says nothing, and `Work.learn` there writes that it is lost. `record_news` in `commands/watch_work.blood` holds the lock |
+| `ReadItem` | `watch_work` in `commands/watch_work.blood` reads the item of each question in Orca, and `Work.learn` in `core/lost.blood` writes down whether it is open and what the owner said, also on a closed item. `Work.standing` then keeps the inputs of a question back only while it is open or has an answer. No question is marked as over yet |
+| `Close` | None. The run closes the item in Orca itself, and the record says so after `ReadItem` |
+| `CloseItem`, `DropRecord`, `TellOwner` | None. For the first two, see `ScanSaved`. After 3 lost or failed runs, `Job.with_record` shows the job as blocked, and nobody asks the owner |
 
 The other lines of `sync.txt` are the files that hold this code. When one of them changes, the weekly check ([how](../../../dev/ci.md#when-a-tla-model-falls-behind-its-code)) opens an issue. A change to any other file opens none, so `sync.txt` names no folder: most files in those folders have nothing to do with the jobs, such as the watch over CI.
 
@@ -140,7 +146,7 @@ When a verdict changes, replay the path with the real commands before you trust 
 - Whether an item that the owner answered is closed after a run handled the answer. In the model it waits for nobody from the answer on.
 - A `work.json` that cannot be read. In the model a command always knows who is at work. In the code, `Pass.pr_obstacle` then starts no job that changes a pull request of the repository of that box, from any station or box, until the file can be read.
 - An item that the owner closes without an answer. By the rule of `ReadItem`, its inputs go out again.
-- Time: 15 minutes to start, 10 minutes of grace, 10 minutes after `failed`, and the age at which an answer is too old. In the model each may pass at any moment.
+- Time: 15 minutes to start, 10 minutes of grace, 60 minutes until a quiet chat counts as ended, 6 hours in which Orca says nothing, 10 minutes after `failed`, and the age at which an answer is too old. In the model each may pass at any moment.
 - What the owner chooses after 3 lost or failed runs.
 - The order of jobs, `below`, jobs that only read a pull request, the limit on workers, paused boxes, settings, notes, and `hold`.
 - Two scans of one station at once. The server starts the next one after the last one ended.
