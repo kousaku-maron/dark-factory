@@ -60,6 +60,13 @@ picks $A/crazy-diamond/README.md $A/tests/test-bot-config-forms.sh $A/tests/test
 picks $A/harvest/assets/flow.svg
 picks README.md
 picks apps/bot-network/README.md
+FACTORY="apps/dark-factory/tests/test-dark-factory.sh apps/dark-factory/tests/test-install.sh apps/dark-factory/tests/test-server.sh apps/dark-factory/tests/test-stuck.sh"
+# shellcheck disable=SC2086 # entry points hold no spaces
+{
+  picks apps/dark-factory/src/main.blood $FACTORY
+  picks apps/dark-factory/VERSION $FACTORY dev/test-release-dark-factory.sh
+}
+picks apps/dark-factory/README.md dev/test-release-dark-factory.sh
 picks dev/flow-picture.mjs
 picks dev/flow-picture/harvest.mjs
 picks .github/scripts/auto-merge-gate.sh dev/test-auto-merge.sh
