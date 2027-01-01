@@ -136,6 +136,50 @@ class Scan(JobCase):
         self.assertEqual(self.agent_run(), ([], ["hold_expired"], []))
         self.assertEqual(self.states(), {fix(1): "ready"})
 
+    def hold(self, target):
+        """Holds the target for 2 hours, and returns what jobs.py says of a PR under it."""
+        r = self.run_script("state.py", "hold", REPO, target, "--for", "2h")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return f"held: {REPO} {target} until {json.loads(r.stdout)['until']}"
+
+    def test_a_held_pr_without_a_change_is_blocked_until_its_hold_is_over(self):
+        for target in ("1", "feature/1"):
+            for end in ("release", "expire"):
+                with self.subTest(target=target, end=end):
+                    held = self.hold(target)
+                    for flags in ((), ("--look",)):
+                        jobs = self.scan(*flags)
+                        self.assertEqual(list(jobs), [fix(1)])
+                        self.assertEqual([jobs[fix(1)][k] for k in ("state", "waits_for_owner", "reason")],
+                                         ["blocked", True, held])
+                    self.assertIn(held, self.take(fix(1), code=3))
+                    if end == "expire":
+                        self.edit_state("holds.json", lambda h: h["holds"][f"{REPO} {target}"].update(until=minutes_ago(1)))
+                        self.assertEqual(self.states(), {tell("holds"): "ready"})
+                    self.assertEqual(self.run_script("state.py", "release", REPO, target).returncode, 0)
+                    self.assertEqual(self.scan(), {})
+
+    def test_the_job_of_a_held_pr_is_as_old_as_its_hold(self):
+        self.hold("1")
+        self.edit_state("holds.json", lambda h: h["holds"][f"{REPO} 1"].update(held_at="2026-12-14T00:00:00+00:00"))
+        self.assertEqual(self.scan()[fix(1)]["since_seconds"], 1797206400)
+
+    def test_a_held_pr_that_exclude_matches_is_blocked_too(self):
+        self.config(exclude={"labels": ["wip"]})
+        self.set_prs(pr_node(1, labels=["wip"]), pr_node(2, labels=["wip"]))
+        self.hold("1")
+        self.assertEqual(self.states(), {fix(1): "blocked"})
+
+    def test_a_held_pr_without_a_change_holds_up_no_other_pr(self):
+        self.write_config(dict(base_config(), max_parallel_workers="1"))
+        self.set_prs(*stack(1, 2, 3, pr2=CONFLICT))
+        self.hold("1")
+        self.hold("3")
+        self.assertEqual(self.states(), {fix(1): "blocked", fix(2): "ready", fix(3): "blocked"})
+        self.take(fix(2))
+        self.assertEqual(self.agent_run()[0], [key(2)])
+        self.assertEqual(self.states(), {fix(1): "blocked", fix(2): "running", fix(3): "blocked"})
+
     def test_a_round_limit_is_told_once_and_waits_for_the_owner(self):
         self.config(round_limits={"total": "1"})
         self.write_json("state/crazy-diamond/rounds.json", {"prs": {key(1): {
@@ -201,6 +245,14 @@ class Asked(JobCase):
         self.owner_answers()
         self.assertEqual(self.scan(), {})
         self.owner_answers()
+
+    def test_a_hold_does_not_hide_the_question(self):
+        self.leave_the_failure()
+        self.ask(1)
+        self.assertEqual(self.run_script("state.py", "hold", REPO, "1", "--for", "2h").returncode, 0)
+        self.assertEqual(self.states(), {fix(1): "asking"})
+        self.owner_answers()
+        self.assertEqual(self.states(), {fix(1): "blocked"})
 
     def test_a_new_commit_ends_it(self):
         self.leave_the_failure()
