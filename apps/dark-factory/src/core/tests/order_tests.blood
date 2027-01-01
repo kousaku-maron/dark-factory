@@ -35,6 +35,19 @@ test "pause and resume take one name" {
     assert refused(["resume", "my-app", "other"])
 }
 
+test "hold takes a repository, a pull request, and a time, and release the first two" {
+    for pr in ["41", "#41"] {
+        let order = Order.parse(["hold", "OWNER/my-app", pr.clone(), "--for", "90m"])?
+        assert order is .Hold { repository, pr, for_seconds } && repository.full_name() == "OWNER/my-app" && pr == 41 && for_seconds == 5400
+        assert Order.parse(["release", "OWNER/my-app", pr.clone()])? is .Release { repository, pr } && repository.full_name() == "OWNER/my-app" && pr == 41
+    }
+    for wrong in ["0", "#", "-1", "##41", "fix/*", ""] {
+        assert refused(["hold", "OWNER/my-app", wrong.clone(), "--for", "90m"]) && refused(["release", "OWNER/my-app", wrong.clone()])
+    }
+    for wrong in ["0m", "25h", "90", ""] { assert refused(["hold", "OWNER/my-app", "41", "--for", wrong.clone()]) }
+    assert refused(["hold", "OWNER/my-app", "41"]) && refused(["hold", "my-app", "41", "--for", "1h"]) && refused(["release", "OWNER/my-app"])
+}
+
 test "serve is started by a person, by a service manager, or by the supervisor" {
     assert Order.parse(["serve"])? is .Serve(supervisor) && supervisor.is_none()
     assert Order.parse(["serve", "--supervise"])? is .Supervise

@@ -29,6 +29,9 @@ pub fn job_report(order: ReportOrder) -> u8 needs { std.sys.Stdio, std.sys.Env, 
         if !box.work.has_run(report.run) { continue }
         let work = box.work.clone()
         let changed = work.report(report, chat, all, seconds_of(std.sys.Clock.wall())) catch { NotCurrent { why } => return refuse(report, why) }
+        if changed && !report.notes.is_empty() && (work.about(report.id).runs.any { r => r.subject.commit().is_none() }) {
+            fail CouldNot { why: "nothing was recorded, because a note is about a commit, and ${report.id} names no pull request with its commit. Report it without --note" }
+        }
         if changed { home.write_work(box.name, work)? }
         return TAKEN
     }

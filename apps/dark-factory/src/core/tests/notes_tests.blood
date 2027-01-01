@@ -1,0 +1,87 @@
+namespace dark_factory
+
+priv fn done_with(repository: str, pr: i64, notes: Vec<(str, str)>, at_seconds: i64) -> JobRun fails { std.json.Bad } {
+    let left: Vec<Note> = []
+    for (kind, data) in notes { left.push(Note { kind: kind.clone(), data: std.json.decode<std.json.Value>("\"$data\"")? }) }
+    JobRun {
+        id: "moody-blues.verify/$repository/pr-$pr"
+        run: "r-$pr-$at_seconds"
+        station: MOODY_BLUES
+        bot: "bot:abc"
+        subject: Subject { repository: .Some(repository.clone()), pr: .Some(pr), sha: .Some("sha$pr"), issue: .None, ticket: .None }
+        needs_worker: true
+        pr_access: .Reads
+        handed_at_seconds: AT_NOON
+        started_at_seconds: .None
+        chat: .None
+        dispatch: .None
+        inputs: ["i"]
+        tried: ["i"]
+        failures: 0
+        before: []
+        state: .Done { at_seconds, inputs: ["i"], result: .None, notes: left }
+    }
+}
+
+priv fn notes_of_runs(runs: Vec<JobRun>) -> Notes {
+    let notes = Notes { kept: [] }
+    let _ = notes.take_in(Work { runs: runs.clone() })
+    notes
+}
+
+priv fn texts(notes: Notes) -> Vec<str> { ["${k.repository}#${k.pr} ${k.sha} ${k.kind} ${k.data.encode()}" for k in notes.kept] }
+
+test "the notes of the runs that are done are taken in, each kind for itself" {
+    let working = done_with(HERE, 42, [("verification", "x")], AT_NOON)?
+    working.state = .Working(AT_NOON)
+    let no_commit = done_with(HERE, 43, [("verification", "x")], AT_NOON)?
+    no_commit.subject.sha = .None
+    let run = done_with(HERE, 41, [("verification", "a"), ("size", "b")], AT_NOON)?
+    assert texts(notes_of_runs([working, no_commit.clone(), run.clone()])) == ["$HERE#41 sha41 verification \"a\"", "$HERE#41 sha41 size \"b\""]
+    assert run.subject.commit().is_some() && no_commit.subject.commit().is_none()
+}
+
+test "the newer note about the same commit wins, whichever file has it" {
+    let old = done_with(HERE, 41, [("verification", "old")], AT_NOON)?
+    let new = done_with("owner/MY-APP", 41, [("verification", "new")], AT_NOON + 1)?
+    for (kept, reported, changes) in [(old.clone(), new.clone(), true), (new.clone(), old.clone(), false), (new.clone(), new.clone(), false)] {
+        let notes = notes_of_runs([kept.clone()])
+        assert notes.take_in(Work { runs: [reported.clone()] }) == changes
+        assert texts(notes) == ["owner/MY-APP#41 sha41 verification \"new\""]
+    }
+    let pushed = done_with(HERE, 41, [("verification", "pushed")], AT_NOON + 2)?
+    pushed.subject.sha = .Some("other")
+    assert notes_of_runs([old, pushed]).kept.len() == 2
+}
+
+test "a station is told the notes of both files, and only those of its repository" {
+    let config = config_of("repository: owner/my-app\nsource: github\nbot: \"bot:abc\"\nstations:\n  crazy-diamond:\n")?
+    let kept = notes_of_runs([done_with(HERE, 41, [("verification", "a")], 1798787000)?, done_with("OWNER/old", 41, [("verification", "b")], AT_NOON)?])
+    let work = Work { runs: [done_with(HERE, 42, [("size", "c")], 1798787060)?] }
+    let call = CRAZY_DIAMOND.call(config.context("my-app", config.assignments[0], "/m"), "/g", work, kept, false, AT_NOON)
+    let told = std.text.join([
+        "\"notes\":[{\"kind\":\"verification\",\"pr\":41,\"sha\":\"sha41\",\"at\":\"${github_time(1798787000)}\",\"data\":\"a\"},"
+        "{\"kind\":\"size\",\"pr\":42,\"sha\":\"sha42\",\"at\":\"${github_time(1798787060)}\",\"data\":\"c\"}]"
+    ], "")
+    assert std.json.encode(call).contains(told) && std.json.encode(call.for_publish()).contains(told)
+}
+
+test "only the notes of a pull request that is not listed can go" {
+    let notes = notes_of_runs([
+        done_with(HERE, 41, [("verification", "a")], AT_NOON)?
+        done_with(HERE, 42, [("verification", "b"), ("size", "c")], AT_NOON)?
+        done_with("OWNER/old", 41, [("verification", "d")], AT_NOON)?
+    ])
+    let missing = notes.not_in(Listed { repository: "owner/My-App", pulls: [ListedPull { number: 41 }] })
+    assert ["${p.repository}#${p.pr}" for p in missing] == ["${std.text.ascii_lower_str(HERE)}#42", "owner/old#41"]
+    notes.drop_of([missing[0].clone()])
+    assert texts(notes) == ["$HERE#41 sha41 verification \"a\"", "OWNER/old#41 sha41 verification \"d\""]
+}
+
+test "notes.json is read as it was written, and nothing else is" {
+    let notes = notes_of_runs([done_with(HERE, 41, [("verification", "a")], AT_NOON)?])
+    let text = std.json.encode(notes)
+    assert text == "[{\"repository\":\"$HERE\",\"pr\":41,\"sha\":\"sha41\",\"kind\":\"verification\",\"at_seconds\":$AT_NOON,\"data\":\"a\"}]"
+    assert texts(Notes.parse(text)?) == texts(notes)
+    assert (try Notes.parse("{}")).is_err()
+}

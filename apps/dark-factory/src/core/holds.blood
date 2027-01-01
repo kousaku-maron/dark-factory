@@ -1,0 +1,47 @@
+/// The pull requests that somebody works on, so that no new job that changes one of them goes out.
+namespace dark_factory
+
+/// At most one for each pull request.
+@derive(Eq, std.Json)
+pub struct Hold {
+    pub repository: str
+    pub pr: i64
+    pub until_seconds: i64
+}
+
+pub fn holds_of(text: str) -> Vec<Hold> fails { BadValue } {
+    std.json.decode<Vec<Hold>>(text) catch { bad => fail BadValue { why: bad.format() } }
+}
+
+pub fn Hold.is_on(h: Hold, repository: Repository, pr: i64) -> bool { h.pr == pr && repository.is_named(h.repository) }
+
+pub fn holds_at(holds: Vec<Hold>, now_seconds: i64) -> Vec<Hold> { [h.clone() for h in holds if h.until_seconds > now_seconds] }
+
+pub fn without_hold(holds: Vec<Hold>, repository: Repository, pr: i64) -> Vec<Hold> { [h.clone() for h in holds if !h.is_on(repository, pr)] }
+
+pub fn Hold.time_text(h: Hold, now: Now) -> str { "until ${local_time(h.until_seconds, now)}, for ${duration(h.left(now.seconds))}" }
+
+/// The clock may have gone on since the holds were read.
+priv fn Hold.left(h: Hold, now_seconds: i64) -> i64 { std.num.max(h.until_seconds - now_seconds, 0) }
+
+pub fn with_holds(boxes: Vec<BoxView>, holds: Vec<Hold>, now_seconds: i64) -> Vec<BoxView> {
+    let changed = [b.clone() for b in boxes]
+    for box in mut changed {
+        if box.repository is .Some(repository) { box.holds = [h.clone() for h in holds_at(holds, now_seconds) if repository.is_named(h.repository)] }
+    }
+    changed
+}
+
+pub fn BoxView.hold_on(box: BoxView, pr: i64) -> Option<Hold> { box.holds.find { h => h.pr == pr } }
+
+/// A job that names no repository belongs to the one of its box.
+fn BoxView.holds_back(box: BoxView, job: Job, now_seconds: i64) -> Option<str> {
+    if job.pr_access != .Changes { return .None }
+    let .Some(pr) = job.subject.pr else { return .None }
+    let .Some(hold) = box.hold_on(pr) else { return .None }
+    .Some("PR #$pr is on hold for ${duration(hold.left(now_seconds))} more")
+}
+
+fn BoxView.holds_text(box: BoxView, now: Now) -> str {
+    std.text.join(["  on hold: PR #${h.pr} ${h.time_text(now)}. No job that changes it is handed out.\n" for h in box.holds], "")
+}
