@@ -74,6 +74,22 @@ test "doctor takes --json or nothing" {
     assert refused(["doctor", "my-app"])
 }
 
+test "wrapper parses check, init, and sync" {
+    assert Order.parse(["wrapper", "check"])? is .Wrapper { order: .Check { dir, json } } && dir == "." && !json
+    assert Order.parse(["wrapper", "check", "--json", "/tmp/w"])? is .Wrapper { order: .Check { dir, json } } && dir == "/tmp/w" && json
+    assert Order.parse(["wrapper", "sync", "/tmp/w", "--force", "--json"])? is .Wrapper { order: .Sync { dir, force, json } } && dir == "/tmp/w" && force && json
+    assert Order.parse(["wrapper", "sync"])? is .Wrapper { order: .Sync { dir, force, json } } && dir == "." && !force && !json
+    assert Order.parse(["wrapper", "init", "/tmp/w", "my-app", "--clone", "https://github.com/<org>/my-app.git", "--no-git-init", "--json"])?
+        is .Wrapper { order: .Init { dir, target_repo, clone_url, no_git_init, json } }
+        && dir == "/tmp/w" && target_repo == "my-app" && clone_url == .Some("https://github.com/<org>/my-app.git") && no_git_init && json
+    assert refused(["wrapper"])
+    assert refused(["wrapper", "unknown"])
+    assert refused(["wrapper", "check", "a", "b"])
+    assert refused(["wrapper", "init", "/tmp/w"])
+    assert refused(["wrapper", "init", "/tmp/w", "a/b"])
+    assert refused(["wrapper", "init", "/tmp/w", "my-app", "--clone"])
+}
+
 test "anything else is refused" {
     assert refused(["setup"])
     assert refused(["update", "now"])

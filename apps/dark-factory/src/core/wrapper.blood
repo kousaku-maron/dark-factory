@@ -1,0 +1,615 @@
+/// Pure model, checksum, hook matcher, and formatting for `dark-factory wrapper`.
+/// `src/outside/wrapper.blood` reads the disk and delegates init/sync to `pstack-out-of-tree`.
+namespace dark_factory
+
+pub const AGENTS_BEGIN: str = "<!-- pstack-out-of-tree:begin"
+pub const AGENTS_END: str = "<!-- pstack-out-of-tree:end -->"
+pub const GATE_SCRIPT: str = "scripts/agent-hooks/pre-tool-use"
+pub const WORKTREE_SCRIPT: str = "scripts/claude-hooks/worktree-create"
+pub const OPENCODE_SCRIPT: str = "scripts/opencode/pre-tool-use.mjs"
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum OverlayState {
+    There
+    Missing
+    Broken
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum WrapperPartKind {
+    Shim
+    AgentsBlock
+    ClaudeBridge
+    Hook
+    GitHooks
+    Playbook
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum WrapperPartState {
+    Current
+    Outdated
+    Edited
+    WrongTarget
+    LocalCopy
+    Missing
+    Broken
+    NotGit
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum WrapperTrouble {
+    OverlayMissing
+    OverlayLinkBroken
+    WrapperMissing
+    WrapperMarkerMissing
+    TargetRepoUnset
+    ShimMissing
+    ShimDrifted
+    AgentsMissing
+    AgentsMarkersInvalid
+    AgentsBlockOutdated
+    AgentsBlockEdited
+    ClaudeBridgeMissing
+    ClaudeBridgeInvalid
+    HookMissing
+    HookEntryMissing
+    HookMatcherGap
+    GitHooksMissing
+    GitHooksWrongTarget
+    PlaybookMissing
+    PlaybookBroken
+    PlaybookWrongTarget
+    PlaybookLocalCopy
+}
+
+@derive(std.Json)
+pub struct WrapperPart {
+    pub kind: WrapperPartKind
+    pub path: str
+    pub state: WrapperPartState
+    pub target: Option<str> = .None
+    pub expected: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct WrapperProblem {
+    pub name: WrapperTrouble
+    pub path: str
+    pub what: str
+    pub fix: str
+}
+
+@derive(std.Json)
+pub struct WrapperReport {
+    pub wrapper: str
+    pub target_repo: Option<str>
+    pub overlay: str
+    pub overlay_state: OverlayState
+    pub parts: Vec<WrapperPart>
+    pub problems: Vec<WrapperProblem>
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum WrapperAction {
+    Init
+    Sync
+}
+
+@derive(std.Json)
+pub struct WrapperActionReport {
+    pub action: WrapperAction
+    pub ok: bool
+    pub exit_code: i64
+    pub wrapper: str
+    pub target_repo: Option<str>
+    pub overlay: str
+    pub overlay_state: OverlayState
+    pub skipped: Vec<str>
+    pub output: str
+    pub parts: Vec<WrapperPart>
+    pub problems: Vec<WrapperProblem>
+}
+
+pub struct HookSpec {
+    pub rel: str
+    pub required_scripts: Vec<str>
+    pub mcp_prefix: Option<str>
+    pub extra_tools: Vec<str>
+    pub whole_match: bool
+}
+
+pub fn hook_specs() -> Vec<HookSpec> {
+    [
+        HookSpec {
+            rel: ".claude/settings.json"
+            required_scripts: [WORKTREE_SCRIPT, GATE_SCRIPT]
+            mcp_prefix: .Some("mcp__github__")
+            extra_tools: []
+            whole_match: false
+        }
+        HookSpec {
+            rel: ".codex/hooks.json"
+            required_scripts: [GATE_SCRIPT]
+            mcp_prefix: .Some("mcp__github__")
+            extra_tools: []
+            whole_match: false
+        }
+        HookSpec {
+            rel: ".agents/hooks.json"
+            required_scripts: [GATE_SCRIPT]
+            mcp_prefix: .Some("mcp_github_")
+            extra_tools: ["call_mcp_tool", "invoke_subagent"]
+            whole_match: true
+        }
+        HookSpec {
+            rel: ".opencode/plugins/pstack-out-of-tree.js"
+            required_scripts: [OPENCODE_SCRIPT]
+            mcp_prefix: .None
+            extra_tools: []
+            whole_match: false
+        }
+    ]
+}
+
+pub fn WrapperPartKind.word(k: WrapperPartKind) -> str {
+    match k {
+        .Shim => "shim",
+        .AgentsBlock => "agents",
+        .ClaudeBridge => "claude",
+        .Hook => "hook",
+        .GitHooks => "git_hooks",
+        .Playbook => "playbook",
+    }
+}
+
+pub fn WrapperPartState.label(s: WrapperPartState) -> str {
+    match s {
+        .Current => "current",
+        .Outdated => "outdated",
+        .Edited => "edited",
+        .WrongTarget => "wrong target",
+        .LocalCopy => "local copy",
+        .Missing => "missing",
+        .Broken => "broken",
+        .NotGit => "not a git repo",
+    }
+}
+
+/// Computes the POSIX.2 `cksum` CRC-32 used by `install.sh` for the managed `AGENTS.md` block.
+pub fn posix_cksum(text: str) -> u32 {
+    let crc: u32 = 0
+    for b in std.bytes.of_str(text) {
+        crc = cksum_byte(crc, b)
+    }
+    let n = text.len()
+    while n > 0 {
+        crc = cksum_byte(crc, (n & 0xff).to_u8())
+        n = n >> 8
+    }
+    crc ^ 0xffffffff
+}
+
+priv fn cksum_byte(crc: u32, b: u8) -> u32 {
+    let c = crc ^ (b.to_u32() << 24)
+    for _ in 0..8 {
+        if (c & 0x80000000) != 0 {
+            c = (c << 1) ^ 0x04c11db7
+        } else {
+            c = c << 1
+        }
+    }
+    c
+}
+
+/// Parses `target_repo=<name>` from `.pstack-wrapper`, matching `install.sh`.
+pub fn parse_target_repo(text: str) -> Option<str> {
+    for line in text.lines() {
+        let eq = line.find("=") catch { NotFound => continue }
+        let key = line[0..eq].trim()
+        if key == "target_repo" {
+            let value = line[eq + 1..line.len()].trim()
+            return if value.is_empty() { .None } else { .Some(value.clone()) }
+        }
+    }
+    .None
+}
+
+pub fn check_agents_block(wrapper: str, target_repo: str, template_text: str, actual_text: Option<str>, program: str) -> (WrapperPart, Option<WrapperProblem>) {
+    let want_template = template_text.replace("__TARGET_REPO__", target_repo)
+    let want_body = agents_block_body(want_template)
+    let want_sum = posix_cksum(want_body)
+    let expected = "cksum=$want_sum"
+    let path = "AGENTS.md"
+    let .Some(actual) = actual_text else {
+        return (
+            WrapperPart { kind: .AgentsBlock, path: path.clone(), state: .Missing, target: .None, expected: .Some(expected) },
+            .Some(WrapperProblem {
+                name: .AgentsMissing
+                path
+                what: "$wrapper/AGENTS.md is missing."
+                fix: "$program wrapper sync ${quoted(wrapper)}"
+            }),
+        )
+    }
+    let begins = agents_marker_count(AGENTS_BEGIN, actual)
+    let ends = agents_marker_count(AGENTS_END, actual)
+    if begins != 1 || ends != 1 {
+        return (
+            WrapperPart { kind: .AgentsBlock, path: path.clone(), state: .Edited, target: .Some("begin=$begins end=$ends"), expected: .Some(expected) },
+            .Some(WrapperProblem {
+                name: .AgentsMarkersInvalid
+                path
+                what: "$wrapper/AGENTS.md must contain exactly one '$AGENTS_BEGIN' line and one '$AGENTS_END' line (found $begins and $ends)."
+                fix: "restore both marker lines in $wrapper/AGENTS.md, then run $program wrapper sync --force ${quoted(wrapper)}"
+            }),
+        )
+    }
+    let have_body = agents_block_body(actual)
+    let have_sum = posix_cksum(have_body)
+    let stored = stored_cksum(actual)
+    let target = match stored {
+        .Some(s) => "cksum=$s"
+        .None => "cksum=none (body=$have_sum)"
+    }
+    if have_body == want_body {
+        if stored == .Some(want_sum) {
+            return (WrapperPart { kind: .AgentsBlock, path, state: .Current, target: .Some(target), expected: .Some(expected) }, .None)
+        }
+        return (
+            WrapperPart { kind: .AgentsBlock, path: path.clone(), state: .Outdated, target: .Some(target), expected: .Some(expected.clone()) },
+            .Some(WrapperProblem {
+                name: .AgentsBlockOutdated
+                path
+                what: "The managed block header in $wrapper/AGENTS.md does not record $expected."
+                fix: "$program wrapper sync ${quoted(wrapper)}"
+            }),
+        )
+    }
+    if stored == .Some(have_sum) {
+        return (
+            WrapperPart { kind: .AgentsBlock, path: path.clone(), state: .Outdated, target: .Some(target), expected: .Some(expected.clone()) },
+            .Some(WrapperProblem {
+                name: .AgentsBlockOutdated
+                path
+                what: "The managed block in $wrapper/AGENTS.md is outdated (cksum=$have_sum, template is $expected)."
+                fix: "$program wrapper sync ${quoted(wrapper)}"
+            }),
+        )
+    }
+    (
+        WrapperPart { kind: .AgentsBlock, path: path.clone(), state: .Edited, target: .Some(target), expected: .Some(expected.clone()) },
+        .Some(WrapperProblem {
+            name: .AgentsBlockEdited
+            path
+            what: "The managed block in $wrapper/AGENTS.md was edited locally (body=$have_sum, template is $expected)."
+            fix: "move local edits into Project Notes, then run $program wrapper sync --force ${quoted(wrapper)}"
+        }),
+    )
+}
+
+pub fn agents_marker_count(marker: str, text: str) -> u64 {
+    let n: u64 = 0
+    for line in text.lines() {
+        if line.starts_with(marker) { n += 1 }
+    }
+    n
+}
+
+pub fn agents_block_body(text: str) -> str {
+    let inside = false
+    let body = ""
+    for line in text.lines() {
+        if line.starts_with(AGENTS_END) { inside = false }
+        if inside {
+            body.push(line)
+            body.push("\n")
+        }
+        if line.starts_with(AGENTS_BEGIN) { inside = true }
+    }
+    body
+}
+
+priv fn stored_cksum(text: str) -> Option<u32> {
+    for line in text.lines() {
+        if !line.starts_with(AGENTS_BEGIN) { continue }
+        let at = line.find("cksum=") catch { NotFound => return .None }
+        let rest = line[at + 6..line.len()].clone()
+        let end: u64 = 0
+        while end < rest.len() && rest.byte(end) >= '0' && rest.byte(end) <= '9' { end += 1 }
+        if end == 0 { return .None }
+        let value = std.num.parse_u32(rest[0..end].clone()) catch { _ => return .None }
+        return .Some(value)
+    }
+    .None
+}
+
+pub fn check_claude_bridge(wrapper: str, same_as_agents: bool, content: Option<str>, program: str) -> (WrapperPart, Option<WrapperProblem>) {
+    let path = "CLAUDE.md"
+    let expected = "@AGENTS.md"
+    if same_as_agents {
+        return (WrapperPart { kind: .ClaudeBridge, path, state: .Current, target: .Some("AGENTS.md"), expected: .Some(expected) }, .None)
+    }
+    let .Some(text) = content else {
+        return (
+            WrapperPart { kind: .ClaudeBridge, path: path.clone(), state: .Missing, target: .None, expected: .Some(expected) },
+            .Some(WrapperProblem {
+                name: .ClaudeBridgeMissing
+                path
+                what: "$wrapper/CLAUDE.md is missing."
+                fix: "$program wrapper sync ${quoted(wrapper)}"
+            }),
+        )
+    }
+    if has_agents_import(text) {
+        return (WrapperPart { kind: .ClaudeBridge, path, state: .Current, target: .Some(expected.clone()), expected: .Some(expected) }, .None)
+    }
+    (
+        WrapperPart { kind: .ClaudeBridge, path: path.clone(), state: .Edited, target: .None, expected: .Some(expected) },
+        .Some(WrapperProblem {
+            name: .ClaudeBridgeInvalid
+            path
+            what: "$wrapper/CLAUDE.md does not import @AGENTS.md, so Claude Code will not read AGENTS.md."
+            fix: "add an '@AGENTS.md' line to $wrapper/CLAUDE.md"
+        }),
+    )
+}
+
+priv fn has_agents_import(text: str) -> bool {
+    for raw in text.lines() {
+        let line = trim_end_ws(raw)
+        if line == "@AGENTS.md" { return true }
+    }
+    false
+}
+
+priv fn trim_end_ws(text: str) -> str {
+    let end = text.len()
+    while end > 0 && is_space(text.byte(end - 1)) { end -= 1 }
+    text[0..end].clone()
+}
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' }
+
+pub fn check_shim(wrapper: str, name: str, template_text: str, actual_text: Option<str>, program: str) -> (WrapperPart, Option<WrapperProblem>) {
+    let rel = "scripts/$name"
+    let expected = "wrapper-template/$rel"
+    let .Some(actual) = actual_text else {
+        return (
+            WrapperPart { kind: .Shim, path: rel.clone(), state: .Missing, target: .None, expected: .Some(expected) },
+            .Some(WrapperProblem {
+                name: .ShimMissing
+                path: rel.clone()
+                what: "$wrapper/$rel is missing."
+                fix: "$program wrapper sync ${quoted(wrapper)}"
+            }),
+        )
+    }
+    if actual == template_text {
+        return (WrapperPart { kind: .Shim, path: rel, state: .Current, target: .Some(expected.clone()), expected: .Some(expected) }, .None)
+    }
+    (
+        WrapperPart { kind: .Shim, path: rel.clone(), state: .Outdated, target: .Some("differs"), expected: .Some(expected.clone()) },
+        .Some(WrapperProblem {
+            name: .ShimDrifted
+            path: rel
+            what: "$wrapper/scripts/$name differs from $expected."
+            fix: "$program wrapper sync --force ${quoted(wrapper)}"
+        }),
+    )
+}
+
+pub fn check_hook(wrapper: str, spec: HookSpec, template_text: str, actual_text: Option<str>, program: str) -> (WrapperPart, Option<WrapperProblem>) {
+    let rel = spec.rel.clone()
+    let expected = "wrapper-template/$rel"
+    let .Some(actual) = actual_text else {
+        return (
+            WrapperPart { kind: .Hook, path: rel.clone(), state: .Missing, target: .None, expected: .Some(expected) },
+            .Some(WrapperProblem {
+                name: .HookMissing
+                path: rel.clone()
+                what: "$wrapper/$rel is missing."
+                fix: "$program wrapper sync ${quoted(wrapper)}"
+            }),
+        )
+    }
+    if actual == template_text {
+        return (WrapperPart { kind: .Hook, path: rel, state: .Current, target: .Some(expected.clone()), expected: .Some(expected) }, .None)
+    }
+    let missing: Vec<str> = []
+    for script in spec.required_scripts {
+        if !actual.contains(script) { missing.push(script.clone()) }
+    }
+    if !missing.is_empty() {
+        return (
+            WrapperPart { kind: .Hook, path: rel.clone(), state: .Edited, target: .Some("missing: ${std.text.join(missing, ", ")}"), expected: .Some(expected.clone()) },
+            .Some(WrapperProblem {
+                name: .HookEntryMissing
+                path: rel
+                what: "$wrapper/${spec.rel} does not register ${std.text.join(missing, " ")}."
+                fix: "add the matching entries from $expected to $wrapper/${spec.rel} by hand"
+            }),
+        )
+    }
+    if spec.mcp_prefix is .Some(prefix) {
+        let src_matchers = gate_matchers(template_text)
+        let probe = "${prefix}create_pull_request"
+        if matchers_cover_tool(src_matchers, probe, spec.whole_match) {
+            let have_matchers = gate_matchers(actual)
+            if !have_matchers.is_empty() {
+                let tools: Vec<str> = []
+                for extra in spec.extra_tools { tools.push(extra.clone()) }
+                for suffix in ["create_pull_request", "update_pull_request", "pull_request_review_write", "issue_write", "add_issue_comment", "add_comment_to_pending_review"] {
+                    tools.push("$prefix$suffix")
+                }
+                for tool in tools {
+                    if !matchers_cover_tool(have_matchers, tool, spec.whole_match) {
+                        let shown = std.text.join(have_matchers, " ")
+                        let want = std.text.join(src_matchers, " ")
+                        let what = if tool == "invoke_subagent" {
+                            "$wrapper/$rel runs $GATE_SCRIPT only for \"$shown\", so the gate never sees invoke_subagent Workspace modes."
+                        } else {
+                            "$wrapper/$rel runs $GATE_SCRIPT only for \"$shown\", so the gate never sees pull request and issue text sent through MCP tools."
+                        }
+                        return (
+                            WrapperPart { kind: .Hook, path: rel.clone(), state: .Edited, target: .Some(shown), expected: .Some(want.clone()) },
+                            .Some(WrapperProblem {
+                                name: .HookMatcherGap
+                                path: rel
+                                what
+                                fix: "set that entry's matcher in $wrapper/${spec.rel} to \"$want\" by hand"
+                            }),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    (WrapperPart { kind: .Hook, path: rel, state: .Current, target: .Some("customized"), expected: .Some(expected) }, .None)
+}
+
+pub fn check_git_hooks(wrapper: str, is_git: bool, current: Option<str>, current_real: Option<str>, expected: str, expected_real: Option<str>, program: str) -> (WrapperPart, Option<WrapperProblem>) {
+    let path = ".git/config (core.hooksPath)"
+    if !is_git {
+        return (WrapperPart { kind: .GitHooks, path, state: .NotGit, target: .None, expected: .Some(expected.clone()) }, .None)
+    }
+    let .Some(cur) = current else {
+        return (
+            WrapperPart { kind: .GitHooks, path: path.clone(), state: .Missing, target: .None, expected: .Some(expected.clone()) },
+            .Some(WrapperProblem {
+                name: .GitHooksMissing
+                path
+                what: "$wrapper does not set core.hooksPath to $expected."
+                fix: "$program wrapper sync ${quoted(wrapper)}"
+            }),
+        )
+    }
+    let same = cur == expected || (current_real is .Some(cr) && expected_real is .Some(er) && cr == er)
+    if same {
+        return (WrapperPart { kind: .GitHooks, path, state: .Current, target: .Some(cur.clone()), expected: .Some(expected.clone()) }, .None)
+    }
+    (
+        WrapperPart { kind: .GitHooks, path: path.clone(), state: .WrongTarget, target: .Some(cur.clone()), expected: .Some(expected.clone()) },
+        .Some(WrapperProblem {
+            name: .GitHooksWrongTarget
+            path
+            what: "$wrapper sets core.hooksPath=$cur instead of $expected."
+            fix: "$program wrapper sync --force ${quoted(wrapper)}"
+        }),
+    )
+}
+
+pub fn check_playbook_link(wrapper: str, name: str, expected: str, expected_real: Option<str>, link_target: Option<str>, resolved: Option<str>, is_regular: bool, program: str) -> (WrapperPart, Option<WrapperProblem>) {
+    let rel = ".agents/playbooks/$name"
+    if link_target is .Some(raw) {
+        let .Some(res) = resolved else {
+            return (
+                WrapperPart { kind: .Playbook, path: rel.clone(), state: .Broken, target: .Some(raw.clone()), expected: .Some(expected.clone()) },
+                .Some(WrapperProblem {
+                    name: .PlaybookBroken
+                    path: rel
+                    what: "$wrapper/.agents/playbooks/$name leads to $raw, which is missing."
+                    fix: "$program wrapper sync ${quoted(wrapper)}"
+                }),
+            )
+        }
+        let target_ok = match expected_real {
+            .Some(er) => res == er
+            .None => res == expected
+        }
+        if target_ok {
+            return (WrapperPart { kind: .Playbook, path: rel, state: .Current, target: .Some(raw.clone()), expected: .Some(expected.clone()) }, .None)
+        }
+        return (
+            WrapperPart { kind: .Playbook, path: rel.clone(), state: .WrongTarget, target: .Some(raw.clone()), expected: .Some(expected.clone()) },
+            .Some(WrapperProblem {
+                name: .PlaybookWrongTarget
+                path: rel
+                what: "$wrapper/.agents/playbooks/$name points to $raw instead of $expected."
+                fix: "$program wrapper sync ${quoted(wrapper)}"
+            }),
+        )
+    }
+    if is_regular {
+        return (
+            WrapperPart { kind: .Playbook, path: rel.clone(), state: .LocalCopy, target: .None, expected: .Some(expected.clone()) },
+            .Some(WrapperProblem {
+                name: .PlaybookLocalCopy
+                path: rel
+                what: "$wrapper/.agents/playbooks/$name is a regular file, not a symlink."
+                fix: "$program wrapper sync --force ${quoted(wrapper)}"
+            }),
+        )
+    }
+    (
+        WrapperPart { kind: .Playbook, path: rel.clone(), state: .Missing, target: .None, expected: .Some(expected.clone()) },
+        .Some(WrapperProblem {
+            name: .PlaybookMissing
+            path: rel
+            what: "$wrapper/.agents/playbooks/$name is missing."
+            fix: "$program wrapper sync ${quoted(wrapper)}"
+        }),
+    )
+}
+
+pub fn wrapper_skipped_lines(stderr: str) -> Vec<str> {
+    let skipped: Vec<str> = []
+    for line in stderr.lines() {
+        if line.starts_with("SKIP: ") {
+            skipped.push(line[6..line.len()].trim().clone())
+        }
+    }
+    skipped
+}
+
+pub fn WrapperReport.text(r: WrapperReport) -> str {
+    let target = r.target_repo ?? "unset"
+    let overlay_label = match r.overlay_state {
+        .There => r.overlay.clone(),
+        .Missing => "${r.overlay} (missing)",
+        .Broken => "${r.overlay} (broken link)",
+    }
+    let text = "Wrapper: ${r.wrapper} (target_repo=$target)\n"
+    text.push("Overlay: $overlay_label\n")
+    if !r.parts.is_empty() {
+        text.push("\nParts:\n")
+        for p in r.parts {
+            let line = "  ${pad(p.kind.word(), 10)}${pad(p.state.label(), 16)}${p.path}"
+            if p.target is .Some(t) { line.push(" -> $t") }
+            text.push("$line\n")
+        }
+    }
+    if r.problems.is_empty() {
+        text.push("\nNo problem found.\n")
+    } else {
+        text.push("\nProblems:\n")
+        for p in r.problems {
+            text.push("- ${p.what}\n  Fix: ${p.fix}\n")
+        }
+    }
+    text
+}
+
+pub fn WrapperActionReport.text(r: WrapperActionReport) -> str {
+    let verb = match r.action { .Init => "init", .Sync => "sync" }
+    let text = ""
+    if !r.output.is_empty() {
+        text.push("${r.output.trim()}\n\n")
+    }
+    let status_word = if r.ok { "ok" } else { "failed (exit ${r.exit_code})" }
+    text.push("Wrapper $verb: $status_word\n")
+    if !r.skipped.is_empty() {
+        text.push("Skipped:\n")
+        for s in r.skipped { text.push("- $s\n") }
+    }
+    if !r.problems.is_empty() {
+        text.push("\nProblems:\n")
+        for p in r.problems { text.push("- ${p.what}\n  Fix: ${p.fix}\n") }
+    }
+    text
+}

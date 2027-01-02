@@ -15,6 +15,11 @@ Usage: dark-factory COMMAND
   job report JOB STATE --run N ...  say how a job goes: started, working, asking, done, or failed (the bots run this)
   job show JOB                      show what is recorded about a job
   doctor [--json]                   check that all is connected right, and how to fix what is not. It changes nothing
+  wrapper check [DIR] [--json]      check a pstack-out-of-tree wrapper without changing it
+  wrapper init DIR REPO [--clone URL] [--no-git-init] [--json]
+                                    initialize a pstack-out-of-tree wrapper for REPO
+  wrapper sync [DIR] [--force] [--json]
+                                    sync shims, managed AGENTS.md block, hooks, and playbooks into a wrapper
   check                             read the config.yaml of each box and show what is wrong
   update [VERSION]                  change to the newest version, or to the one you name, such as 0.0.1
   version                           show the installed version
@@ -22,6 +27,12 @@ Usage: dark-factory COMMAND
   serve --supervise                 the server for a service manager: it starts again after a failure and after an update
   help                              show this text
 """
+
+pub enum WrapperOrder {
+    Check { dir: str, json: bool }
+    Init { dir: str, target_repo: str, clone_url: Option<str>, no_git_init: bool, json: bool }
+    Sync { dir: str, force: bool, json: bool }
+}
 
 pub enum Order {
     FactoryAdd { repository: Repository, bot: Bot }
@@ -36,6 +47,7 @@ pub enum Order {
     JobReport { report: ReportOrder }
     JobShow { id: str }
     Doctor { json: bool }
+    Wrapper { order: WrapperOrder }
     Check
     Update { version: Option<str> }
     Version
@@ -65,6 +77,7 @@ pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
     if first == "job" && count >= 2 && args[1] == "report" { return .JobReport(ReportOrder.parse(args.slice(2, count))?) }
     if first == "job" && count >= 2 && args[1] == "show" { return .JobShow(shown_job(args.slice(2, count))?) }
     if first == "doctor" && (count == 1 || (count == 2 && args[1] == "--json")) { return .Doctor(count == 2) }
+    if first == "wrapper" && count >= 2 { return .Wrapper { order: parse_wrapper_order(args.slice(1, count))? } }
     if first == "status" {
         if count == 1 { return .Status { name: .None, json: false } }
         if count == 2 {
@@ -103,4 +116,73 @@ priv fn is_version(text: str) -> bool {
     let parts = text.split(".")
     for part in parts { if part.is_empty() || ![c for c in std.bytes.of_str(part) if c < '0' || c > '9'].is_empty() { return false } }
     parts.len() == 3
+}
+
+priv fn parse_wrapper_order(args: Vec<str>) -> WrapperOrder fails { BadValue } {
+    let sub = args[0].clone()
+    let rest = args.slice(1, args.len())
+    if sub == "check" {
+        let dir: Option<str> = .None
+        let json = false
+        for a in rest {
+            if a == "--json" {
+                json = true
+            } else if a.starts_with("-") || dir.is_some() {
+                fail BadValue { why: "unexpected argument \"$a\" for wrapper check" }
+            } else {
+                dir = .Some(a.clone())
+            }
+        }
+        return .Check { dir: dir ?? ".", json }
+    }
+    if sub == "sync" {
+        let dir: Option<str> = .None
+        let force = false
+        let json = false
+        for a in rest {
+            if a == "--force" {
+                force = true
+            } else if a == "--json" {
+                json = true
+            } else if a.starts_with("-") || dir.is_some() {
+                fail BadValue { why: "unexpected argument \"$a\" for wrapper sync" }
+            } else {
+                dir = .Some(a.clone())
+            }
+        }
+        return .Sync { dir: dir ?? ".", force, json }
+    }
+    if sub == "init" {
+        let positional: Vec<str> = []
+        let clone_url: Option<str> = .None
+        let no_git_init = false
+        let json = false
+        let i: u64 = 0
+        while i < rest.len() {
+            let a = rest[i].clone()
+            if a == "--clone" {
+                if i + 1 >= rest.len() || rest[i + 1].is_empty() { fail BadValue { why: "--clone requires a URL" } }
+                clone_url = .Some(rest[i + 1].clone())
+                i += 2
+            } else if a == "--no-git-init" {
+                no_git_init = true
+                i += 1
+            } else if a == "--json" {
+                json = true
+                i += 1
+            } else if a.starts_with("-") {
+                fail BadValue { why: "unknown option \"$a\" for wrapper init" }
+            } else {
+                positional.push(a)
+                i += 1
+            }
+        }
+        if positional.len() != 2 { fail BadValue { why: "wrapper init requires <dir> and <target-repo>" } }
+        let target = positional[1].clone()
+        if target.is_empty() || target.contains("/") || target == "." || target == ".." {
+            fail BadValue { why: "target repo must be a simple directory name (got \"$target\")" }
+        }
+        return .Init { dir: positional[0].clone(), target_repo: target, clone_url, no_git_init, json }
+    }
+    fail BadValue { why: "there is no command \"wrapper $sub\"" }
 }

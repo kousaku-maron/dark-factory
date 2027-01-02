@@ -1,0 +1,128 @@
+namespace dark_factory
+
+test "posix_cksum matches POSIX cksum output" {
+    assert posix_cksum("") == 4294967295
+    assert posix_cksum("hello\n") == 3015617425
+    assert posix_cksum("line1\nline2\n") == 1776605154
+}
+
+test "parse_target_repo reads trimmed target_repo" {
+    assert parse_target_repo("# comment\ntarget_repo=my-app\n") == .Some("my-app")
+    assert parse_target_repo("  target_repo =  demo-repo  \n") == .Some("demo-repo")
+    assert parse_target_repo("target_repo=\n") == .None
+    assert parse_target_repo("# nothing here\n") == .None
+}
+
+test "check_agents_block detects current, outdated, locally edited, missing, and bad markers" {
+    let tmpl = "<!-- pstack-out-of-tree:begin (managed) -->\n# Wrapper (__TARGET_REPO__)\n<!-- pstack-out-of-tree:end -->\n"
+    let want_body = "# Wrapper (my-app)\n"
+    let want_sum = posix_cksum(want_body)
+    let ok_doc = "<!-- pstack-out-of-tree:begin cksum=$want_sum (managed) -->\n# Wrapper (my-app)\n<!-- pstack-out-of-tree:end -->\n\n## Project Notes\n"
+    let (p_ok, prob_ok) = check_agents_block("/w", "my-app", tmpl, .Some(ok_doc), "dark-factory")
+    assert p_ok.state == .Current && prob_ok.is_none()
+
+    // Old body whose stored cksum matches the old body -> upstream updated, safe to sync.
+    let old_body = "# Wrapper (my-app) old\n"
+    let old_sum = posix_cksum(old_body)
+    let old_doc = "<!-- pstack-out-of-tree:begin cksum=$old_sum (managed) -->\n$old_body<!-- pstack-out-of-tree:end -->\n"
+    let (p_old, prob_old) = check_agents_block("/w", "my-app", tmpl, .Some(old_doc), "dark-factory")
+    assert p_old.state == .Outdated && prob_old is .Some(prob) && prob.name == .AgentsBlockOutdated
+
+    // Body edited without updating cksum -> local edit, needs --force.
+    let edited_doc = "<!-- pstack-out-of-tree:begin cksum=$want_sum (managed) -->\n# Wrapper (my-app) hacked\n<!-- pstack-out-of-tree:end -->\n"
+    let (p_ed, prob_ed) = check_agents_block("/w", "my-app", tmpl, .Some(edited_doc), "dark-factory")
+    assert p_ed.state == .Edited && prob_ed is .Some(prob) && prob.name == .AgentsBlockEdited
+
+    // Missing file and missing marker.
+    let (p_miss, prob_miss) = check_agents_block("/w", "my-app", tmpl, .None, "dark-factory")
+    assert p_miss.state == .Missing && prob_miss is .Some(prob) && prob.name == .AgentsMissing
+
+    let (p_bad, prob_bad) = check_agents_block("/w", "my-app", tmpl, .Some("# no markers\n"), "dark-factory")
+    assert p_bad.state == .Edited && prob_bad is .Some(prob) && prob.name == .AgentsMarkersInvalid
+}
+
+test "check_claude_bridge handles symlink, @AGENTS.md, missing, and invalid" {
+    assert check_claude_bridge("/w", true, .None, "df").0.state == .Current
+    assert check_claude_bridge("/w", false, .Some("@AGENTS.md\n"), "df").0.state == .Current
+    assert check_claude_bridge("/w", false, .Some("notes\n@AGENTS.md   \n"), "df").0.state == .Current
+    assert check_claude_bridge("/w", false, .None, "df").1 is .Some(p) && p.name == .ClaudeBridgeMissing
+    assert check_claude_bridge("/w", false, .Some("# custom\n"), "df").1 is .Some(p) && p.name == .ClaudeBridgeInvalid
+}
+
+test "gate_matchers and matcher_covers_tool match claude, codex, and antigravity rules" {
+    let claude = """
+    {"hooks":{"PreToolUse":[{"matcher":"Bash|mcp__.*(pull_request|issue|pending_review)","hooks":[{"type":"command","command":"scripts/agent-hooks/pre-tool-use claude"}]}]}}
+    """
+    let ms = gate_matchers(claude)
+    assert ms == ["Bash|mcp__.*(pull_request|issue|pending_review)"]
+    assert matchers_cover_tool(ms, "mcp__github__create_pull_request", false)
+    assert matchers_cover_tool(ms, "mcp__github__add_comment_to_pending_review", false)
+    assert !matchers_cover_tool(ms, "Read", false)
+
+    let narrow: Vec<str> = ["Bash"]
+    assert !matchers_cover_tool(narrow, "mcp__github__create_pull_request", false)
+
+    let agy: Vec<str> = ["run_command|call_mcp_tool|mcp_.*(pull_request|issue|pending_review).*|invoke_subagent"]
+    assert matchers_cover_tool(agy, "call_mcp_tool", true)
+    assert matchers_cover_tool(agy, "invoke_subagent", true)
+    assert matchers_cover_tool(agy, "mcp_github_issue_write", true)
+    assert !matchers_cover_tool(["run_command|call_mcp_tool|mcp_.*(pull_request|issue|pending_review).*"], "invoke_subagent", true)
+    assert matcher_covers_tool("Bash|Read", "Read", true)
+    assert !matcher_covers_tool("Bash|Read", "ReadFile", true)
+    assert matcher_covers_tool("*", "anything", true)
+}
+
+test "check_hook reports missing file, missing script entry, matcher gap, and customized valid hook" {
+    let specs = hook_specs()
+    let claude_spec = specs[0]
+    let tmpl = """
+    {"hooks":{"WorktreeCreate":[{"hooks":[{"type":"command","command":"scripts/claude-hooks/worktree-create"}]}],"PreToolUse":[{"matcher":"Bash|mcp__.*(pull_request|issue|pending_review)","hooks":[{"type":"command","command":"scripts/agent-hooks/pre-tool-use claude"}]}]}}
+    """
+    assert check_hook("/w", claude_spec, tmpl, .None, "df").1 is .Some(p) && p.name == .HookMissing
+    assert check_hook("/w", claude_spec, tmpl, .Some(tmpl.clone()), "df").0.state == .Current
+
+    let no_wt = """
+    {"hooks":{"PreToolUse":[{"matcher":"Bash|mcp__.*(pull_request|issue|pending_review)","hooks":[{"type":"command","command":"scripts/agent-hooks/pre-tool-use claude"}]}]}}
+    """
+    assert check_hook("/w", claude_spec, tmpl, .Some(no_wt), "df").1 is .Some(p) && p.name == .HookEntryMissing
+
+    let gap = """
+    {"hooks":{"WorktreeCreate":[{"hooks":[{"type":"command","command":"scripts/claude-hooks/worktree-create"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"scripts/agent-hooks/pre-tool-use claude"}]}]}}
+    """
+    assert check_hook("/w", claude_spec, tmpl, .Some(gap), "df").1 is .Some(p) && p.name == .HookMatcherGap
+
+    let custom_ok = """
+    {"env":{"X":"1"},"hooks":{"WorktreeCreate":[{"hooks":[{"type":"command","command":"scripts/claude-hooks/worktree-create"}]}],"PreToolUse":[{"matcher":"Bash|mcp__.*(pull_request|issue|pending_review)","hooks":[{"type":"command","command":"scripts/agent-hooks/pre-tool-use claude"}]}]}}
+    """
+    assert check_hook("/w", claude_spec, tmpl, .Some(custom_ok), "df").1.is_none()
+}
+
+test "check_git_hooks and check_playbook_link cover all states" {
+    assert check_git_hooks("/w", false, .None, .None, "/o/git-hooks", .Some("/o/git-hooks"), "df").0.state == .NotGit
+    assert check_git_hooks("/w", true, .None, .None, "/o/git-hooks", .Some("/o/git-hooks"), "df").1 is .Some(p) && p.name == .GitHooksMissing
+    assert check_git_hooks("/w", true, .Some("/o/git-hooks"), .Some("/o/git-hooks"), "/o/git-hooks", .Some("/o/git-hooks"), "df").0.state == .Current
+    assert check_git_hooks("/w", true, .Some("/other"), .Some("/other"), "/o/git-hooks", .Some("/o/git-hooks"), "df").1 is .Some(p) && p.name == .GitHooksWrongTarget
+
+    assert check_playbook_link("/w", "a.md", "/o/playbooks/a.md", .Some("/o/playbooks/a.md"), .Some("/o/playbooks/a.md"), .Some("/o/playbooks/a.md"), false, "df").0.state == .Current
+    assert check_playbook_link("/w", "a.md", "/o/playbooks/a.md", .Some("/o/playbooks/a.md"), .Some("/gone"), .None, false, "df").1 is .Some(p) && p.name == .PlaybookBroken
+    assert check_playbook_link("/w", "a.md", "/o/playbooks/a.md", .Some("/o/playbooks/a.md"), .Some("/other/a.md"), .Some("/other/a.md"), false, "df").1 is .Some(p) && p.name == .PlaybookWrongTarget
+    assert check_playbook_link("/w", "a.md", "/o/playbooks/a.md", .Some("/o/playbooks/a.md"), .None, .None, true, "df").1 is .Some(p) && p.name == .PlaybookLocalCopy
+    assert check_playbook_link("/w", "a.md", "/o/playbooks/a.md", .Some("/o/playbooks/a.md"), .None, .None, false, "df").1 is .Some(p) && p.name == .PlaybookMissing
+}
+
+test "wrapper_skipped_lines extracts SKIP lines and report encodes JSON" {
+    let skipped = wrapper_skipped_lines("note\nSKIP: one thing\nSKIP: two thing  \n")
+    assert skipped == ["one thing", "two thing"]
+    let report = WrapperReport {
+        wrapper: "/w"
+        target_repo: .Some("my-app")
+        overlay: "/o"
+        overlay_state: .There
+        parts: [WrapperPart { kind: .Shim, path: "scripts/guardrail-runner.sh", state: .Current }]
+        problems: []
+    }
+    let encoded = std.json.encode(report)
+    assert encoded.contains("\"overlay_state\":\"there\"")
+    assert encoded.contains("\"kind\":\"shim\"")
+    assert encoded.contains("\"state\":\"current\"")
+}

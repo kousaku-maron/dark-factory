@@ -1,0 +1,304 @@
+/// Read-only inspection of a `pstack-out-of-tree` wrapper, and non-interactive init/sync via the overlay's scripts.
+namespace dark_factory
+
+pub fn overlay_dir() -> str needs { std.sys.Env } fails { CouldNot } {
+    if std.sys.Env.var_non_empty("PSTACK_OUT_OF_TREE_DIR") is .Some(dir) {
+        return std.path.normalize(dir)
+    }
+    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(cfg) {
+        return std.path.normalize(std.path.join(cfg, "pstack-out-of-tree"))
+    }
+    std.path.normalize(std.path.join(std.path.join(user_home()?, ".config"), "pstack-out-of-tree"))
+}
+
+priv fn inspect_overlay(overlay: str) -> (OverlayState, Option<str>, Option<WrapperProblem>) needs { std.sys.Fs } {
+    let link = read_link_opt(overlay)
+    let resolved = resolve_existing(overlay)
+    if resolved is .Some(real) {
+        let ok = leads_somewhere("$real/scripts/install.sh")
+            && leads_somewhere("$real/scripts/init-wrapper.sh")
+            && leads_somewhere("$real/wrapper-template")
+            && leads_somewhere("$real/playbooks")
+        if ok {
+            return (.There, .Some(real), .None)
+        }
+        return (
+            .Missing,
+            .None,
+            .Some(WrapperProblem {
+                name: .OverlayMissing
+                path: overlay.clone()
+                what: "$overlay is missing required pstack-out-of-tree scripts or templates."
+                fix: "run ./apps/pstack-out-of-tree/scripts/install.sh from a dark-factory checkout"
+            }),
+        )
+    }
+    if link is .Some(target) {
+        return (
+            .Broken,
+            .None,
+            .Some(WrapperProblem {
+                name: .OverlayLinkBroken
+                path: overlay.clone()
+                what: "$overlay points to $target, which is missing."
+                fix: "run ./apps/pstack-out-of-tree/scripts/install.sh from a dark-factory checkout"
+            }),
+        )
+    }
+    (
+        .Missing,
+        .None,
+        .Some(WrapperProblem {
+            name: .OverlayMissing
+            path: overlay.clone()
+            what: "pstack-out-of-tree overlay was not found at $overlay."
+            fix: "run ./apps/pstack-out-of-tree/scripts/install.sh from a dark-factory checkout (or set PSTACK_OUT_OF_TREE_DIR)"
+        }),
+    )
+}
+
+/// Inspects a wrapper repository without modifying any file.
+pub fn inspect_wrapper(wrapper_arg: str, program: str) -> WrapperReport needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CouldNot } {
+    let overlay = overlay_dir()?
+    let wrapper = std.path.normalize(resolve_opt(wrapper_arg) ?? wrapper_arg.clone())
+    let (overlay_state, overlay_real, overlay_problem) = inspect_overlay(overlay)
+    let parts: Vec<WrapperPart> = []
+    let problems: Vec<WrapperProblem> = []
+    if overlay_problem is .Some(p) { problems.push(p) }
+    if !leads_somewhere(wrapper) {
+        problems.push(WrapperProblem {
+            name: .WrapperMissing
+            path: wrapper.clone()
+            what: "Wrapper directory $wrapper does not exist."
+            fix: "$program wrapper init ${quoted(wrapper)} <target-repo>"
+        })
+        return WrapperReport { wrapper, target_repo: .None, overlay, overlay_state, parts, problems }
+    }
+    let marker_path = "$wrapper/.pstack-wrapper"
+    let .Some(marker_text) = read_text_opt(marker_path) else {
+        problems.push(WrapperProblem {
+            name: .WrapperMarkerMissing
+            path: ".pstack-wrapper"
+            what: "$marker_path was not found. Pass a valid wrapper repository root."
+            fix: "$program wrapper init ${quoted(wrapper)} <target-repo>"
+        })
+        return WrapperReport { wrapper, target_repo: .None, overlay, overlay_state, parts, problems }
+    }
+    let target_repo = parse_target_repo(marker_text)
+    if target_repo.is_none() {
+        problems.push(WrapperProblem {
+            name: .TargetRepoUnset
+            path: ".pstack-wrapper"
+            what: "target_repo is not set in $marker_path."
+            fix: "set target_repo=<repo-dir-name> in $marker_path"
+        })
+    }
+    let .Some(root) = overlay_real else {
+        return WrapperReport { wrapper, target_repo, overlay, overlay_state, parts, problems }
+    }
+
+    // 1. Shims under wrapper-template/scripts/*
+    let shim_names = list_files("$root/wrapper-template/scripts")
+    for name in shim_names {
+        let tmpl = read_text_opt("$root/wrapper-template/scripts/$name") ?? ""
+        let actual = read_text_opt("$wrapper/scripts/$name")
+        let (part, problem) = check_shim(wrapper, name, tmpl, actual, program)
+        parts.push(part)
+        if problem is .Some(p) { problems.push(p) }
+    }
+
+    // 2. AGENTS.md managed block
+    if target_repo is .Some(repo) {
+        let tmpl = read_text_opt("$root/wrapper-template/AGENTS.md") ?? ""
+        let actual = read_text_opt("$wrapper/AGENTS.md")
+        let (part, problem) = check_agents_block(wrapper, repo, tmpl, actual, program)
+        parts.push(part)
+        if problem is .Some(p) { problems.push(p) }
+    }
+
+    // 3. CLAUDE.md bridge
+    let claude_path = "$wrapper/CLAUDE.md"
+    let agents_real = resolve_existing("$wrapper/AGENTS.md")
+    let claude_real = resolve_existing(claude_path)
+    let same_as_agents = read_link_opt(claude_path).is_some()
+        && claude_real is .Some(cr)
+        && agents_real is .Some(ar)
+        && cr == ar
+    let (claude_part, claude_problem) = check_claude_bridge(wrapper, same_as_agents, read_text_opt(claude_path), program)
+    parts.push(claude_part)
+    if claude_problem is .Some(p) { problems.push(p) }
+
+    // 4. Harness hook files
+    for spec in hook_specs() {
+        let tmpl = read_text_opt("$root/wrapper-template/${spec.rel}") ?? ""
+        let actual = read_text_opt("$wrapper/${spec.rel}")
+        let (part, problem) = check_hook(wrapper, spec, tmpl, actual, program)
+        parts.push(part)
+        if problem is .Some(p) { problems.push(p) }
+    }
+
+    // 5. Git hooksPath
+    let is_git = std.sys.Fs.exists("$wrapper/.git") ?? false
+    let expected_hooks = "$root/scripts/git-hooks"
+    let expected_hooks_real = resolve_existing(expected_hooks)
+    let current_hooks: Option<str> = if is_git { read_git_hooks_path(wrapper) } else { .None }
+    let current_hooks_real: Option<str> = match current_hooks {
+        .Some(raw) => {
+            let joined = if raw.starts_with("/") { raw.clone() } else { std.path.join(wrapper, raw.clone()) }
+            resolve_existing(joined)
+        }
+        .None => .None,
+    }
+    let (git_part, git_problem) = check_git_hooks(wrapper, is_git, current_hooks, current_hooks_real, expected_hooks, expected_hooks_real, program)
+    parts.push(git_part)
+    if git_problem is .Some(p) { problems.push(p) }
+
+    // 6. Playbook symlinks
+    let pb_names = list_md_files("$root/playbooks")
+    for name in pb_names {
+        let expected = "$root/playbooks/$name"
+        let expected_real = resolve_existing(expected)
+        let dst = "$wrapper/.agents/playbooks/$name"
+        let link = read_link_opt(dst)
+        let resolved: Option<str> = if link.is_some() { resolve_existing(dst) } else { .None }
+        let is_regular = link.is_none() && (std.sys.Fs.exists(dst) ?? false)
+        let (part, problem) = check_playbook_link(wrapper, name, expected, expected_real, link, resolved, is_regular, program)
+        parts.push(part)
+        if problem is .Some(p) { problems.push(p) }
+    }
+    for name in list_entries("$wrapper/.agents/playbooks") {
+        if pb_names.contains(name) { continue }
+        let dst = "$wrapper/.agents/playbooks/$name"
+        if read_link_opt(dst) is .Some(raw) && resolve_existing(dst).is_none() {
+            let rel = ".agents/playbooks/$name"
+            parts.push(WrapperPart { kind: .Playbook, path: rel.clone(), state: .Broken, target: .Some(raw.clone()), expected: .None })
+            problems.push(WrapperProblem {
+                name: .PlaybookBroken
+                path: rel
+                what: "$dst leads to $raw, which is missing."
+                fix: "delete ${quoted(dst)}"
+            })
+        }
+    }
+
+    WrapperReport { wrapper, target_repo, overlay, overlay_state, parts, problems }
+}
+
+pub fn run_wrapper_init(wrapper_arg: str, target_repo: str, clone_url: Option<str>, no_git_init: bool, program: str) -> WrapperActionReport needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CouldNot } {
+    let overlay = overlay_dir()?
+    let (overlay_state, overlay_real, overlay_problem) = inspect_overlay(overlay)
+    let wrapper = std.path.normalize(resolve_opt(wrapper_arg) ?? wrapper_arg.clone())
+    let .Some(root) = overlay_real else {
+        let problems: Vec<WrapperProblem> = []
+        if overlay_problem is .Some(p) { problems.push(p) }
+        return WrapperActionReport { action: .Init, ok: false, exit_code: 1, wrapper, target_repo: .Some(target_repo.clone()), overlay, overlay_state, skipped: [], output: "", parts: [], problems }
+    }
+    let args: Vec<str> = ["$root/scripts/init-wrapper.sh", wrapper_arg.clone(), target_repo.clone()]
+    if clone_url is .Some(url) {
+        args.push("--clone")
+        args.push(url.clone())
+    }
+    if no_git_init { args.push("--no-git-init") }
+    let (code, stdout, stderr) = run_bash_script(args)?
+    let report = inspect_wrapper(wrapper_arg, program)?
+    let output = join_output(stdout, stderr)
+    WrapperActionReport {
+        action: .Init
+        ok: code == 0
+        exit_code: code
+        wrapper: report.wrapper
+        target_repo: report.target_repo
+        overlay: report.overlay
+        overlay_state: report.overlay_state
+        skipped: wrapper_skipped_lines(stderr)
+        output
+        parts: report.parts
+        problems: report.problems
+    }
+}
+
+pub fn run_wrapper_sync(wrapper_arg: str, force: bool, program: str) -> WrapperActionReport needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CouldNot } {
+    let overlay = overlay_dir()?
+    let (overlay_state, overlay_real, overlay_problem) = inspect_overlay(overlay)
+    let wrapper = std.path.normalize(resolve_opt(wrapper_arg) ?? wrapper_arg.clone())
+    let .Some(root) = overlay_real else {
+        let problems: Vec<WrapperProblem> = []
+        if overlay_problem is .Some(p) { problems.push(p) }
+        return WrapperActionReport { action: .Sync, ok: false, exit_code: 1, wrapper, target_repo: .None, overlay, overlay_state, skipped: [], output: "", parts: [], problems }
+    }
+    let args: Vec<str> = ["$root/scripts/install.sh", "--wrapper", wrapper_arg.clone()]
+    if force { args.push("--force") }
+    let (code, stdout, stderr) = run_bash_script(args)?
+    let report = inspect_wrapper(wrapper_arg, program)?
+    let output = join_output(stdout, stderr)
+    WrapperActionReport {
+        action: .Sync
+        ok: code == 0
+        exit_code: code
+        wrapper: report.wrapper
+        target_repo: report.target_repo
+        overlay: report.overlay
+        overlay_state: report.overlay_state
+        skipped: wrapper_skipped_lines(stderr)
+        output
+        parts: report.parts
+        problems: report.problems
+    }
+}
+
+priv fn run_bash_script(args: Vec<str>) -> (i64, str, str) needs { std.sys.Process } fails { CouldNot } {
+    let cmd = std.sys.command("bash")
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, 120_000_000_000)
+    let output = run_with_input(cmd, "") catch {
+        std.sys.IoError { kind, .. } => fail CouldNot { why: "bash ${args[0]}: ${kind.message()}" },
+    }
+    let code: i64 = match output.status {
+        .Code(c) => c.to_i64(),
+        _ => 1,
+    }
+    (code, output.stdout, output.stderr)
+}
+
+priv fn read_git_hooks_path(wrapper: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    for a in ["-C", wrapper.clone(), "config", "--local", "--get", "core.hooksPath"] { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, 10_000_000_000)
+    let output = std.sys.Process.run_status(cmd) catch { _ => return .None }
+    match output.status {
+        .Code(0) => {
+            let value = output.stdout.trim()
+            if value.is_empty() { .None } else { .Some(value.clone()) }
+        }
+        _ => .None,
+    }
+}
+
+priv fn join_output(stdout: str, stderr: str) -> str {
+    let out = stdout.trim()
+    let err = stderr.trim()
+    if out.is_empty() { return err.clone() }
+    if err.is_empty() { return out.clone() }
+    "$out\n$err"
+}
+
+priv fn list_files(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { _ => return [] }
+    let names = [e.name.clone() for e in entries if e.kind is .File]
+    names.sort()
+    names
+}
+
+priv fn list_md_files(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { _ => return [] }
+    let names = [e.name.clone() for e in entries if e.name.ends_with(".md") && !(e.kind is .Dir)]
+    names.sort()
+    names
+}
+
+priv fn list_entries(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { _ => return [] }
+    let names = [e.name.clone() for e in entries]
+    names.sort()
+    names
+}

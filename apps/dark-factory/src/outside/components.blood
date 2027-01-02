@@ -147,22 +147,22 @@ priv fn normalize_link(link_path: str, link_raw: str) -> str {
     std.path.normalize(joined)
 }
 
-priv fn read_link_opt(path: str) -> Option<str> needs { std.sys.Fs } {
+fn read_link_opt(path: str) -> Option<str> needs { std.sys.Fs } {
     let target = std.sys.Fs.read_link(path) catch { std.sys.IoError { .. } => return .None }
     .Some(target)
 }
 
-priv fn resolve_opt(path: str) -> Option<str> needs { std.sys.Fs } {
+fn resolve_opt(path: str) -> Option<str> needs { std.sys.Fs } {
     let end = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return .None }
     .Some(end)
 }
 
-priv fn resolve_existing(path: str) -> Option<str> needs { std.sys.Fs } {
+fn resolve_existing(path: str) -> Option<str> needs { std.sys.Fs } {
     let end = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return .None }
     if std.sys.Fs.exists(end) ?? false { .Some(end) } else { .None }
 }
 
-priv fn read_text_opt(path: str) -> Option<str> needs { std.sys.Fs } {
+fn read_text_opt(path: str) -> Option<str> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(path) catch { _ => return .None }
     .Some(text)
 }

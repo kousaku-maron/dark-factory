@@ -1,0 +1,23 @@
+namespace dark_factory
+
+pub fn wrapper(order: WrapperOrder) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, CouldNot } {
+    let home = Home.find(STATIONS)?
+    let program = home.program()
+    match order {
+        .Check { dir, json } => {
+            let report = inspect_wrapper(dir, program)?
+            std.sys.Stdio.write_out(if json { "${std.json.encode(report)}\n" } else { report.text() })?
+            if report.problems.is_empty() { 0 } else { 1 }
+        }
+        .Init { dir, target_repo, clone_url, no_git_init, json } => {
+            let report = run_wrapper_init(dir, target_repo, clone_url, no_git_init, program)?
+            std.sys.Stdio.write_out(if json { "${std.json.encode(report)}\n" } else { report.text() })?
+            if report.ok { 0 } else { 1 }
+        }
+        .Sync { dir, force, json } => {
+            let report = run_wrapper_sync(dir, force, program)?
+            std.sys.Stdio.write_out(if json { "${std.json.encode(report)}\n" } else { report.text() })?
+            if report.ok { 0 } else { 1 }
+        }
+    }
+}
