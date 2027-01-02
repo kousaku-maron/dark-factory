@@ -352,7 +352,7 @@ python3 scripts/aerosmith/jobs.py --home . retry <id>    # `stuck` の issue を
 
 - `scan` は `pending.json` を書かず、PC の混み具合も見ない。1 回しか見つからない変更と出来事は、`take` がエージェントに渡すまで `state.json`（`untold`）に残る。Automation を有効に戻したときは、precheck が渡す。
 - `source: github` のとき、`scan` は、前に読んだときから変わった issue だけを詳しく読む。だから、何も変わっていない回は、開いている issue が何件あっても、GitHub に数回しか聞かない。変わったと見るのは、issue の更新日時が変わったとき、issue につながる PR の更新日時が変わったとき、リポジトリの別の開いた PR がその issue の作業をすると書いたとき。どれにも表れない変化、たとえばほかのリポジトリの PR が issue の番号を書いたことは、`scan` を 1 分ごとに動かしていれば 10 分以内に見つかる。precheck は、毎回すべての issue を詳しく読む。
-- `take` は、もう始められない仕事が 1 つでもあれば、理由を出して終了コード 3 で終わり、何も変えない。エージェントが作業中、worker の枠が空いていない、仕事がもうない、のどれかである。`source: github` のときは、先にその仕事の issue を GitHub から読む。もう拾う issue でないときと、GitHub が全部は答えなかったときも、終了コード 3 で終わる。
+- `take` は、もう始められない仕事が 1 つでもあれば、理由を出して終了コード 3 で終わり、何も変えない。エージェントが作業中、worker の枠が空いていない、仕事がもうない、のどれかである。`source: github` のときは、先にその仕事の issue を GitHub から読む。GitHub が全部は答えなかったときも何も変えずに終了コード 3 で終わる。もう拾う issue でないと分かったときは、終了コード 3 で終わり、`pending.json` もチケット・タスク・作業束の状態も変えずに、その issue の `issue_reads` の記録だけを外して次の `scan` で読み直す。
 - precheck の停止も 1 つの仕事になる。それを `take` すると `pending.json` がない状態になるので、エージェントは `stop.json` の内容を Orca の項目に書く。質問を1日に1回もう一度知らせるのも、1つの仕事になる。ほかの仕事と一緒に `take` すると、同じ実行の最初に知らせる。
 - `take` は、選ばれた修理の作業束の id を `pending.json` の `first` に書く。エージェントがこれから作る作業束の id も書く。`state.py next` はこれを先に始める。その後も枠が空いていて PC に余裕がある限り、エージェントは待っているほかの作業束も古い順に始める。precheck は `first` を空にする。
 - `source: github` のとき、`scan` は `stuck` も出す。まだ拾う issue なのに、bot がオーナーに聞かずに止めたものと、一部だけ直した PR がマージされて開いたままのもの。それぞれに `id`、理由の `reason`、`version` がある。`version` は、`retry` の後にまた止まったときと、issue が閉じられて開き直されたときに変わる。bot が自分でオーナーに聞く issue と、記録だけにした issue は出ない。precheck が止まっている間は、`stuck` を出さない。

@@ -4,8 +4,10 @@
     jobs.py [--home DIR] scan [--look]   reads and records what precheck.py does, and prints every job there is now, but
                                          writes no pending.json and does not ask machine_gate.py. --look writes nothing
     jobs.py [--home DIR] take <id>...    writes the pending.json that precheck.py would write for these jobs alone, and names
-                                         the bundles that start before older ones; exit 3 and no change when one of them
-                                         cannot start any more. It reads the issues of these jobs from GitHub for that
+                                         the bundles that start before older ones; exit 3 when one of them cannot start
+                                         any more. It reads the issues of these jobs from GitHub for that, and when one is
+                                         no longer one to work on, forgets only its saved read in issue_reads so the next
+                                         scan reads it again
     jobs.py [--home DIR] retry <id>      opens an issue of `stuck` again, as state.py reopen-task does, also while an agent
                                          is at work; exit 3 and no change when it is not stuck any more
 
@@ -294,7 +296,8 @@ def take(home, ids):
 
 def check_issues_anew(cfg, state, ids):
     """Raises Refused unless each issue from GitHub that these jobs start work on is still one to take. It is read here,
-    because `scan` may have gone by an earlier read."""
+    because `scan` may have gone by an earlier read. When any issue is no longer one to take, forgets its unchanged
+    `issue_reads` entry before refusing so the next `scan` reads it again instead of waiting for READ_AGAIN_AFTER."""
     saved = work_ledger.read_ledger(state)
     if cfg.source != aerosmith.GITHUB or saved is None or state_files.read_json(state.stop):
         return
@@ -304,9 +307,38 @@ def check_issues_anew(cfg, state, ids):
         verdicts = issue_source.verdicts_now(cfg, saved, sorted(numbers))
     except github.GhError as e:
         raise Refused(f"GitHub gave no complete answer about the issues: {e}") from None
-    for number, verdict in verdicts.items():
-        if verdict.action != issue_trust.TAKE:
-            raise Refused(f"issue {number} is no longer one to work on: {issues.reasons_text(verdict)}")
+    refused = [(number, verdict) for number, verdict in verdicts.items() if verdict.action != issue_trust.TAKE]
+    if refused:
+        forget_issue_reads(cfg, state, saved, [number for number, _ in refused])
+        number, verdict = refused[0]
+        raise Refused(f"issue {number} is no longer one to work on: {issues.reasons_text(verdict)}")
+
+
+def forget_issue_reads(cfg, state, before, numbers):
+    """Deletes the `issue_reads` entries of these issues when they still equal what `before` held, leaving the rest of
+    state.json alone."""
+    before_reads = before.get("issue_reads")
+    if not isinstance(before_reads, dict):
+        return
+    tids = {}
+    for number in numbers:
+        tid = work_ledger.issue_id(cfg.repository, number)
+        if tid in before_reads:
+            tids[tid] = before_reads[tid]
+    if not tids:
+        return
+    with state_writer.locked(state) as writer:
+        latest = work_ledger.read_ledger(state)
+        if latest is None or latest.get("source") != cfg.source:
+            return
+        reads = latest.get("issue_reads")
+        if not isinstance(reads, dict):
+            return
+        drop = [tid for tid, old in tids.items() if tid in reads and reads[tid] == old]
+        if drop:
+            for tid in drop:
+                del reads[tid]
+            writer.write_ledger(latest)
 
 
 def write_batch(writer, cfg, state, ledger, launch, chosen):
