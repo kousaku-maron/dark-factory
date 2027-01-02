@@ -524,9 +524,29 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 
 `main` にある物をリリースするときは、`VERSION` の番号を上げる PR をマージします。workflow が [`build.sh`](./build.sh) で Linux 用と macOS 用を組み立て、`v0.0.2` のようなタグと Release を作り、前の版から入った PR の一覧を載せます。ほかの変更ではリリースしません。番号を下げる PR は CI で落ちます。もうリリースした番号は上書きせず、workflow が失敗します。
 
+`Publish dark-factory` は両方の組み立てが終わってから動くので、どちらかが失敗したりキャンセルされたりすると、もう片方も公開されません。runner の開始待ちと公開を含めると、30分以上かかることがあります（実測では、Ubuntu が21分07秒、macOS が開始待ち5分02秒・実行27分41秒で、公開前までに32分43秒かかりました）。
+
+### macOS の runner が空いておらずキャンセルされたときのリリース
+
+GitHub に `macos-15` の空きがないと、`Build dark-factory (macos-15)` が始まらないままキャンセルされることがあります（たとえば15分ほど待った後）。そのとき `Publish dark-factory` は飛ばされ、Linux 用も公開されません。
+
+`VERSION` は上げません。実行の番号 `<番号>` をアドレス `.../actions/runs/<番号>` から取り、キャンセルされた job に runner が付いていなかったこと（`runner_id` が `0` か `null`）を確かめます。
+
+```bash
+gh api repos/kousaku-maron/dark-factory/actions/runs/<番号>/jobs --jq '.jobs[] | {name, conclusion, runner_id}'
+```
+
+空きができたら、同じ実行の失敗した job をやり直します（GitHub の実行画面で **Re-run failed jobs** を押しても構いません）。
+
+```bash
+gh run rerun <番号> --repo kousaku-maron/dark-factory --failed
+```
+
+やり直しで両方の組み立てが通り、その後の `Publish dark-factory` が 403 か 404 で失敗したら、その実行を使って[403 か 404 の手順](#workflow-が-403-か-404-で失敗したときのリリース)に従います。
+
 ### workflow が 403 か 404 で失敗したときのリリース
 
-マージしてから workflow が終わるまで、10分ほどかかります。その間に別の PR が `main` の `.github/workflows/` を変えると、`Publish dark-factory` の job が 403 か 404 で失敗することがあります。workflow のファイルが `main` と違うコミットをリリースするには、workflow を変える権限を持つトークンが要り、workflow のトークンにはこの権限を付けられません。GitHub の REST API の文書の「Create a release」に書いてあります。違いが残る間は、job をやり直しても失敗します。
+マージしてから workflow が終わるまで、runner の開始待ちと公開を含めて30分以上かかることがあります。その間に別の PR が `main` の `.github/workflows/` を変えると、`Publish dark-factory` の job が 403 か 404 で失敗することがあります。workflow のファイルが `main` と違うコミットをリリースするには、workflow を変える権限を持つトークンが要り、workflow のトークンにはこの権限を付けられません。GitHub の REST API の文書の「Create a release」に書いてあります。違いが残る間は、job をやり直しても失敗します。
 
 `VERSION` は上げません。失敗した実行が組み立ててテストしたファイルを、自分の `gh` のログインでリリースします。GitHub がこのファイルを残すのは 90 日間です。
 
