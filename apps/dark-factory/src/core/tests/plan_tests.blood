@@ -161,3 +161,23 @@ test "an old answer keeps the place in the line for room only when nothing else 
         assert !keeps_place(other, [])
     }
 }
+
+test "plan passes each job priority to the line and saves the next job priority" {
+    let high = fix_of_pr(10)
+    high.priority = 10
+    let low = fix_of_pr(40)
+    low.priority = 40
+    let boxes: Vec<BoxView> = [box_of("my-app", [read_of(CRAZY_DIAMOND, [low.clone(), high.clone()])])]
+
+    let turn = Turn.empty()
+    turn.waiting.insert("chat", Waiting { since: AT_NOON.to_f64() - 100.0, asked: AT_NOON.to_f64() - 10.0, priority: 20 })
+    let line = Line.of(turn, roomy(64.0), boxes, [], AT_NOON.to_f64())
+    let result = plan(boxes, [], .None, AT_NOON, mut line)
+    assert [if p.verdict is .Wait(_) { "${p.job.id}: wait" } else { "${p.job.id}: start" } for p in result] ==
+        ["fix-10: start", "fix-40: wait"]
+
+    let crowded = Line.of(Turn.empty(), roomy(1.0), boxes, [], AT_NOON.to_f64())
+    let _ = plan(boxes, [], .None, AT_NOON, mut crowded)
+    let .Some(left) = crowded.left(.Server) else { assert false }
+    assert left.waiting.get_cloned("dark-factory") == .Some(Waiting { since: AT_NOON.to_f64(), asked: AT_NOON.to_f64(), priority: 10 })
+}

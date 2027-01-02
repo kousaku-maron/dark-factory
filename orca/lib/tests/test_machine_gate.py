@@ -367,6 +367,73 @@ class AskForWorker(Case):
         for who in "bca":
             self.assert_starts(self.ask(START, who, after=60))
 
+    def test_lower_priority_starts_before_older_lower_urgency_and_ties_are_fifo(self):
+        self.assertEqual(self.ask(RESERVE, "low", self.SHORT, priority=40), self.WAITS_FOR_MEMORY)
+        self.assertEqual(self.ask(RESERVE, "normal-old", self.SHORT, after=1, priority=30), self.WAITS_FOR_MEMORY)
+        self.assertEqual(self.ask(RESERVE, "normal-new", self.SHORT, after=1, priority=30), self.WAITS_FOR_MEMORY)
+        self.assertEqual(self.ask(RESERVE, "urgent", self.SHORT, after=1, priority=10), self.WAITS_FOR_MEMORY)
+        for who, p in (("low", 40), ("normal-old", 30), ("normal-new", 30)):
+            self.assertEqual(self.ask(RESERVE, who, after=10, priority=p), self.BEHIND)
+        self.assert_starts(self.ask(START, "urgent", after=10, priority=10))
+        self.assertEqual(self.ask(RESERVE, "normal-new", after=60, priority=30), self.BEHIND)
+        self.assert_starts(self.ask(START, "normal-old", priority=30))
+        self.assert_starts(self.ask(START, "normal-new", after=60, priority=30))
+        self.assert_starts(self.ask(START, "low", after=60, priority=40))
+
+    def test_missing_or_invalid_priority_defaults_to_30(self):
+        saved = {"who": None, "until": 0, "no_room": {},
+                 "waiting": {"legacy": {"since": NOW - 60, "asked": NOW - 10},
+                             "nullp": {"since": NOW - 50, "asked": NOW - 10, "priority": None},
+                             "boolp": {"since": NOW - 40, "asked": NOW - 10, "priority": True},
+                             "strp": {"since": NOW - 30, "asked": NOW - 10, "priority": "10"}}}
+        with open(self.place.worker_turn, "w", encoding="utf-8") as f:
+            json.dump(saved, f)
+        self.assertEqual(self.ask(LOOK, "same", priority=30), self.BEHIND)
+        self.assert_starts(self.ask(LOOK, "higher", priority=20))
+        turn = machine_gate.Turn.of(saved)
+        self.assertEqual({k: v.priority for k, v in turn.waiting.items()},
+                         {"legacy": 30, "nullp": 30, "boolp": 30, "strp": 30})
+
+    def test_reask_updates_priority_and_keeps_since(self):
+        self.ask(RESERVE, "a", self.SHORT, priority=30)
+        self.ask(RESERVE, "b", self.SHORT, after=10, priority=20)
+        self.assertEqual(self.ask(RESERVE, "a", after=10, priority=30), self.BEHIND)
+        self.assert_starts(self.ask(RESERVE, "a", after=10, priority=10))
+        with open(self.place.worker_turn, encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["waiting"]["b"]["since"], NOW + 10)
+        self.assertEqual(saved["waiting"]["b"]["priority"], 20)
+        # Re-asking with a worse priority falls behind.
+        self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=130, priority=10), self.WAITS_FOR_MEMORY)
+        self.assertEqual(self.ask(RESERVE, "a", after=10, priority=40), self.BEHIND)
+        with open(self.place.worker_turn, encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["waiting"]["a"]["priority"], 40)
+        self.assertEqual(saved["waiting"]["a"]["since"], NOW + 160)
+
+    def test_priority_cli_flag_and_default(self):
+        self.assertEqual(self.said_by("--who", "default", free=1), (1, self.WAITS_FOR_MEMORY.why))
+        with open(self.place.worker_turn, encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["waiting"]["default"]["priority"], 30)
+        self.assertEqual(self.said_by("--who", "low", "--priority", "40", free=1), (1, self.WAITS_FOR_MEMORY.why))
+        self.assertEqual(self.said_by("--who", "default"), (0, "there is room"))
+        self.later(60)
+        self.assertEqual(self.said_by("--who", "urgent", "--priority", "10", "--look"), (0, "there is room"))
+        self.assertEqual(self.said_by("--who", "low", "--priority", "40"), (0, "there is room"))
+        self.later(60)
+        self.assertEqual(self.said_by("--who", "urgent", "--priority", "10", free=1), (1, self.WAITS_FOR_MEMORY.why))
+        self.assertEqual(self.said_by("--who", "normal", "--priority", "30"), (1, self.BEHIND.why))
+        self.assertEqual(self.said_by("--who", "urgent", "--priority", "10"), (0, "there is room"))
+
+    def test_soon_respects_priority(self):
+        self.ask(RESERVE, "first", priority=20)
+        self.ask(LOOK, "higher", priority=10)
+        self.assertTrue(self.soon)
+        self.ask(RESERVE, "urgent-waiter", self.SHORT, priority=10)
+        self.ask(LOOK, "lower", priority=30)
+        self.assertFalse(self.soon)
+
     def test_one_that_waits_holds_the_others_up_for_5_minutes_after_it_asked(self):
         self.ask(RESERVE, "a", self.SHORT)
         self.assertEqual(self.ask(RESERVE, "a", self.SHORT, after=600), self.WAITS_FOR_MEMORY)

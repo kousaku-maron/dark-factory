@@ -577,8 +577,25 @@ next 1
 free_memory 64
 said="$(python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who x --look)" && fail "the other one does not see that dark-factory waits: $said"
 [[ "$said" == *"another one has waited longer"* ]] || fail "machine_gate.py cannot read the line for workers: $said: $(cat "$SANDBOX/gate/worker-turn")"
+# dark-factory wrote fix-60's priority (1), so a higher priority beats it while default (30) waits.
+python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who urgent --priority 0 --look >"$SANDBOX/said" || fail "higher priority did not beat dark-factory: $(cat "$SANDBOX/said")"
+grep -q '"priority":1' "$SANDBOX/gate/worker-turn" || fail "worker-turn lacks job priority: $(cat "$SANDBOX/gate/worker-turn")"
 next 0
 python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who x --look >"$SANDBOX/said" || fail "dark-factory did not leave the line: $(cat "$SANDBOX/said")"
+
+# Reverse boundary: machine_gate.py writes priority 0, so dark-factory's priority-1 job waits behind it.
+free_memory 1
+exits 1 python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who urgent --priority 0
+free_memory 64
+write_jobs crazy-diamond "$(job fix 62 ready)"
+run_one_turn
+next 1
+says "No job may start now."
+exits 0 "$COMMAND" status my-app
+lists "crazy-diamond fix PR #62 waiting 10 min another one has waited longer for room"
+exits 0 python3 "$PACKAGE/../../orca/lib/machine_gate.py" worker --who urgent --priority 0
+write_jobs crazy-diamond
+rm "$SANDBOX/gate/worker-turn"
 
 # What the skill of a station does when it starts its worker, once the minute after the last start is over.
 starts_worker() {

@@ -4,6 +4,7 @@
 namespace dark_factory
 
 const OUR_NAME: str = "dark-factory"
+const DEFAULT_PRIORITY: i64 = 30
 const GB: f64 = 1_073_741_824.0
 const WORKER_MEMORY: f64 = 3.0 * GB
 const BUSY_MEMORY: f64 = 5.0
@@ -17,9 +18,14 @@ const KEEPS_PLACE: f64 = 7200.0
 pub struct Waiting {
     pub since: f64
     pub asked: f64
+    pub priority: i64 = 30
 }
 
 priv fn Waiting.asked_within(w: Waiting, seconds: f64, now: f64) -> bool { now >= w.asked && now - w.asked < seconds }
+
+priv fn goes_before(a: Waiting, b: Waiting) -> bool {
+    a.priority < b.priority || (a.priority == b.priority && a.since < b.since)
+}
 
 @derive(std.Json)
 pub struct Turn {
@@ -31,8 +37,36 @@ pub struct Turn {
 
 pub fn Turn.empty() -> Turn { Turn { who: .None, until: 0.0, no_room: Map.new(), waiting: Map.new() } }
 
+@derive(Copy, Eq, std.Json)
+priv struct SavedWaiting {
+    since: f64
+    asked: f64
+    priority: Option<i64> = .None
+}
+
+@derive(std.Json)
+priv struct SavedTurn {
+    who: Option<str>
+    until: f64 = 0.0
+    no_room: Map<str, SavedWaiting> = Map.new()
+    waiting: Map<str, SavedWaiting> = Map.new()
+}
+
+priv fn to_waitings(saved: Map<str, SavedWaiting>) -> Map<str, Waiting> {
+    let out: Map<str, Waiting> = Map.new()
+    for who in saved.keys_view() {
+        if saved.get_cloned(who) is .Some(w) {
+            out.insert(who.clone(), Waiting { since: w.since, asked: w.asked, priority: w.priority ?? DEFAULT_PRIORITY })
+        }
+    }
+    out
+}
+
 /// A file that was cut off counts as empty, as it does in machine_gate.py.
-pub fn Turn.parse(text: str) -> Turn { std.json.decode<Turn>(text) ?? Turn.empty() }
+pub fn Turn.parse(text: str) -> Turn {
+    let .Ok(saved) = try std.json.decode<SavedTurn>(text) else { return Turn.empty() }
+    Turn { who: saved.who.clone(), until: saved.until, no_room: to_waitings(saved.no_room), waiting: to_waitings(saved.waiting) }
+}
 
 /// Whether somebody has just started a worker or is about to. A turn that starts in the future is of before the clock went back.
 priv fn Turn.is_kept(t: Turn, now: f64) -> bool { t.until - LONGEST_TURN <= now && now < t.until }
@@ -111,18 +145,23 @@ pub fn Line.of(turn: Turn, machine: Machine, boxes: Vec<BoxView>, handed: Vec<Ha
 }
 
 priv fn our_place(waits: Map<str, Waiting>, now: f64) -> Waiting {
-    if waits.get_cloned(OUR_NAME) is .Some(w) && w.asked_within(KEEPS_PLACE, now) { return Waiting { since: w.since, asked: now } }
-    Waiting { since: now, asked: now }
+    if waits.get_cloned(OUR_NAME) is .Some(w) && w.asked_within(KEEPS_PLACE, now) {
+        return Waiting { since: w.since, asked: now, priority: w.priority }
+    }
+    Waiting { since: now, asked: now, priority: DEFAULT_PRIORITY }
 }
 
-pub fn Line.ask(mut l: Line) -> Verdict {
-    let answer = l.decide()
+pub fn Line.ask(mut l: Line, priority: i64) -> Verdict {
+    let answer = l.decide(priority)
     let yes = answer is .Start(_)
-    if l.first_answer.is_none() { l.first_answer = .Some(yes) }
+    if l.first_answer.is_none() {
+        l.first_answer = .Some(yes)
+        if !yes { l.place.priority = priority }
+    }
     if yes {
         l.expected += 1
         l.idle = false
-        l.place = Waiting { since: l.now, asked: l.now }
+        l.place = Waiting { since: l.now, asked: l.now, priority: DEFAULT_PRIORITY }
         l.no_room = l.place
     }
     answer
@@ -132,7 +171,7 @@ pub fn Line.ask(mut l: Line) -> Verdict {
 /// hold the others up.
 pub fn Line.keep_place(mut l: Line) { l.keeps = true }
 
-priv fn Line.decide(mut l: Line) -> Verdict {
+priv fn Line.decide(mut l: Line, priority: i64) -> Verdict {
     l.short = false
     if l.machine.open { return .Start("DARK_FACTORY_GATE is set") }
     let .Some(memory) = l.machine.memory else { return .Start("the free memory cannot be read") }
@@ -142,7 +181,7 @@ priv fn Line.decide(mut l: Line) -> Verdict {
         if l.idle && l.now - l.no_room.since >= LONGEST_WAIT { return .Start("there was no room for too long, $free") }
         return .Wait("$short ($free)")
     }
-    if !l.is_first() { return .Wait("another one has waited longer for room") }
+    if !l.is_first(priority) { return .Wait("another one has waited longer for room") }
     .Start(free)
 }
 
@@ -155,10 +194,11 @@ priv fn Line.short_of(l: Line, memory: Memory) -> Option<str> {
     .None
 }
 
-priv fn Line.is_first(l: Line) -> bool {
+priv fn Line.is_first(l: Line, priority: i64) -> bool {
+    let mine = Waiting { since: l.place.since, asked: l.now, priority }
     for who in l.turn.waiting.keys_view() {
         if who == OUR_NAME { continue }
-        if l.turn.waiting.get_cloned(who) is .Some(w) && w.asked_within(HOLDS_UP, l.now) && w.since < l.place.since { return false }
+        if l.turn.waiting.get_cloned(who) is .Some(w) && w.asked_within(HOLDS_UP, l.now) && goes_before(w, mine) { return false }
     }
     true
 }
@@ -195,6 +235,6 @@ priv fn with_ours(waits: Map<str, Waiting>, ours: Option<Waiting>, now: f64) -> 
         if who == OUR_NAME { continue }
         if waits.get_cloned(who) is .Some(w) && w.asked_within(KEEPS_PLACE, now) { left.insert(who.clone(), w) }
     }
-    if ours is .Some(w) { left.insert(OUR_NAME.clone(), Waiting { since: w.since, asked: w.asked }) }
+    if ours is .Some(w) { left.insert(OUR_NAME.clone(), Waiting { since: w.since, asked: w.asked, priority: w.priority }) }
     left
 }

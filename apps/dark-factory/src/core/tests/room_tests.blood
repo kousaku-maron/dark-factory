@@ -2,9 +2,9 @@ namespace dark_factory
 
 const T: f64 = 1_767_225_600.25
 
-priv fn in_line(who: str, since: f64, asked: f64) -> Turn {
+priv fn in_line(who: str, since: f64, asked: f64, priority: i64 = 30) -> Turn {
     let turn = Turn.empty()
-    turn.waiting.insert(who.clone(), Waiting { since: T - since, asked: T - asked })
+    turn.waiting.insert(who.clone(), Waiting { since: T - since, asked: T - asked, priority })
     turn
 }
 
@@ -12,9 +12,9 @@ priv fn line_in(turn: Turn, machine: Machine) -> Line { Line.of(turn, machine, [
 
 priv fn says(verdict: Verdict) -> str { match verdict { .Start(why) => "yes: $why", .Wait(why) => "no: $why" } }
 
-priv fn asks(turn: Turn, machine: Machine) -> str {
+priv fn asks(turn: Turn, machine: Machine, priority: i64 = 30) -> str {
     let line = line_in(turn, machine)
-    says(line.ask())
+    says(line.ask(priority))
 }
 
 test "the one that waited longest and still asks goes first" {
@@ -22,10 +22,44 @@ test "the one that waited longest and still asks goes first" {
     assert asks(in_line("x", 60.0, 10.0), roomy(9.0)) == other
     assert asks(in_line("x", 900.0, 300.0), roomy(9.0)) == "yes: 9.0 GB of memory free, 0 workers expected"
     let turn = in_line("x", 60.0, 10.0)
-    turn.waiting.insert("dark-factory", Waiting { since: T - 90.0, asked: T - 70.0 })
+    turn.waiting.insert("dark-factory", Waiting { since: T - 90.0, asked: T - 70.0, priority: 30 })
     let line = line_in(turn, roomy(64.0))
-    assert says(line.ask()).starts_with("yes: ")
-    assert says(line.ask()) == other
+    assert says(line.ask(30)).starts_with("yes: ")
+    assert says(line.ask(30)) == other
+}
+
+test "lower priority goes first, and same priority stays first in first out" {
+    let other = "no: another one has waited longer for room"
+    // x waited longer, but priority 10 beats 30.
+    assert asks(in_line("x", 600.0, 10.0, 30), roomy(9.0), 10).starts_with("yes: ")
+    // x waited less, but priority 10 beats 30.
+    let turn = in_line("x", 10.0, 5.0, 10)
+    turn.waiting.insert("dark-factory", Waiting { since: T - 600.0, asked: T - 60.0, priority: 30 })
+    assert asks(turn, roomy(9.0), 30) == other
+    // Same priority: older since wins.
+    let same_older = in_line("x", 90.0, 10.0, 20)
+    same_older.waiting.insert("dark-factory", Waiting { since: T - 60.0, asked: T - 30.0, priority: 20 })
+    assert asks(same_older, roomy(9.0), 20) == other
+    let same_newer = in_line("x", 60.0, 10.0, 20)
+    same_newer.waiting.insert("dark-factory", Waiting { since: T - 90.0, asked: T - 30.0, priority: 20 })
+    assert asks(same_newer, roomy(9.0), 20).starts_with("yes: ")
+    // Stale high-priority waiter does not hold others up.
+    assert asks(in_line("x", 900.0, 300.0, 10), roomy(9.0), 40).starts_with("yes: ")
+}
+
+test "first waiting ask sets our saved priority and later asks do not overwrite it" {
+    let line = line_in(Turn.empty(), roomy(1.0))
+    assert says(line.ask(10)).starts_with("no: ")
+    assert says(line.ask(40)).starts_with("no: ")
+    let .Some(left) = line.left(.Server) else { assert false }
+    assert left.waiting.get_cloned("dark-factory") == .Some(Waiting { since: T, asked: T, priority: 10 })
+
+    // Re-asking with a different priority updates the saved priority while keeping since.
+    let prev = in_line("dark-factory", 90.0, 60.0, 10)
+    let again = line_in(prev, roomy(1.0))
+    let _ = again.ask(40)
+    let .Some(updated) = again.left(.Server) else { assert false }
+    assert updated.waiting.get_cloned("dark-factory") == .Some(Waiting { since: T - 90.0, asked: T, priority: 40 })
 }
 
 test "a turn that somebody keeps takes the memory of one worker" {
@@ -53,33 +87,33 @@ test "a busy machine" {
 
 test "without room for half an hour, one starts when nothing runs" {
     let turn = Turn.empty()
-    turn.no_room.insert("dark-factory", Waiting { since: T - 1800.0, asked: T - 60.0 })
+    turn.no_room.insert("dark-factory", Waiting { since: T - 1800.0, asked: T - 60.0, priority: 30 })
     let line = line_in(turn, roomy(1.0))
-    assert says(line.ask()).starts_with("yes: there was no room for too long")
-    assert says(line.ask()).starts_with("no: ")
+    assert says(line.ask(30)).starts_with("yes: there was no room for too long")
+    assert says(line.ask(30)).starts_with("no: ")
     let running = box_of("my-app", [read_of(HARVEST, [as_state(fix_of_pr(1), .Running)])])
     let other = Line.of(turn, roomy(1.0), [running], [], T)
-    assert says(other.ask()).starts_with("no: ")
+    assert says(other.ask(30)).starts_with("no: ")
 }
 
 test "a refusal keeps our place, and a yes gives it up once the bot has the job" {
     let place = in_line("dark-factory", 90.0, 60.0)
     place.until = T - 1.0
     let refused = line_in(place, roomy(1.0))
-    let _ = refused.ask()
+    let _ = refused.ask(20)
     for asker in [Asker.Server, .Bot] {
         let .Some(left) = refused.left(asker) else { assert false }
-        assert left.waiting.get_cloned("dark-factory") == .Some(Waiting { since: T - 90.0, asked: T })
-        assert left.no_room.get_cloned("dark-factory") == .Some(Waiting { since: T, asked: T })
+        assert left.waiting.get_cloned("dark-factory") == .Some(Waiting { since: T - 90.0, asked: T, priority: 20 })
+        assert left.no_room.get_cloned("dark-factory") == .Some(Waiting { since: T, asked: T, priority: 30 })
         assert left.until == T - 1.0
     }
     assert refused.left(.Look).is_none()
 
     let granted = line_in(place, roomy(4.0))
-    let _ = granted.ask()
+    let _ = granted.ask(20)
     assert granted.left(.Server).is_none()
     assert granted.left(.Bot) is .Some(left) && left.waiting.len() == 0
-    let _ = granted.ask()
+    let _ = granted.ask(20)
     assert granted.left(.Server).is_none()
     assert granted.left(.Bot) is .Some(left) && left.waiting.len() == 0
 
@@ -91,7 +125,7 @@ test "a refusal keeps our place, and a yes gives it up once the bot has the job"
 test "a job that a bot has not started yet is not held up by our place" {
     for (phase, enters) in [(Phase.Taken, false), (Phase.Started { at_seconds: AT_NOON }, true)] {
         let line = Line.of(Turn.empty(), roomy(1.0), [], [handed_job(fix_of_pr(1), CRAZY_DIAMOND, 60, phase)], T)
-        assert says(line.ask()).starts_with("no: ")
+        assert says(line.ask(30)).starts_with("no: ")
         for asker in [Asker.Server, .Bot] {
             assert (line.left(asker) is .Some(left) && left.waiting.contains("dark-factory")) == enters
         }
@@ -105,7 +139,7 @@ priv fn says_beside(run: JobRun) -> str {
     let box = box_of("my-app", [read])
     box.runs = [run.clone()]
     let line = Line.of(Turn.empty(), roomy(6.0), [box], [], T)
-    says(line.ask())
+    says(line.ask(30))
 }
 
 test "a run in work.json takes the memory of its worker until two minutes after its start" {
@@ -131,7 +165,7 @@ priv fn lines_up(job: Job, reason: Option<str>, age: i64) -> bool {
     let read = read_of(CRAZY_DIAMOND, [other])
     read.read_at_seconds = AT_NOON - age
     let line = Line.of(Turn.empty(), roomy(1.0), [box_of("my-app", [read])], [], T)
-    let _ = line.ask()
+    let _ = line.ask(30)
     line.left(.Server) is .Some(left) && left.waiting.contains("dark-factory")
 }
 
@@ -146,7 +180,15 @@ test "a job that runs without its worker yet is not held up by our place" {
 }
 
 test "the file of machine_gate.py" {
-    let turn = Turn.parse("{\"who\": null, \"until\": 0, \"no_room\": {}, \"waiting\": {\"/a b\": {\"since\": 1767225500.5, \"asked\": 1767225600}}}")
-    assert asks(turn, roomy(9.0)) == "no: another one has waited longer for room"
+    let old = Turn.parse("{\"who\": null, \"until\": 0, \"no_room\": {}, \"waiting\": {\"/a b\": {\"since\": 1767225500.5, \"asked\": 1767225600}}}")
+    assert old.waiting.get_cloned("/a b") == .Some(Waiting { since: 1767225500.5, asked: 1767225600.0, priority: 30 })
+    assert asks(old, roomy(9.0), 30) == "no: another one has waited longer for room"
+    assert asks(old, roomy(9.0), 20).starts_with("yes: ")
+    let with_priority = Turn.parse("{\"who\": null, \"until\": 0, \"no_room\": {}, \"waiting\": {\"/a b\": {\"since\": 1767225599.0, \"asked\": 1767225600, \"priority\": 10}}}")
+    assert asks(with_priority, roomy(9.0), 20) == "no: another one has waited longer for room"
+    assert asks(with_priority, roomy(9.0), 10) == "no: another one has waited longer for room"
+    assert asks(with_priority, roomy(9.0), 9).starts_with("yes: ")
+    let with_null = Turn.parse("{\"who\": null, \"until\": 0, \"no_room\": {}, \"waiting\": {\"/a b\": {\"since\": 1767225500.5, \"asked\": 1767225600, \"priority\": null}}}")
+    assert with_null.waiting.get_cloned("/a b") == .Some(Waiting { since: 1767225500.5, asked: 1767225600.0, priority: 30 })
     assert Turn.parse("{\"who\": nu").waiting.len() == 0
 }

@@ -38,7 +38,7 @@ pub fn plan(boxes: Vec<BoxView>, handed: Vec<Handed>, bot: Option<str>, now_seco
             if obstacle.only_old && job.needs_worker { line.keep_place() }
             Verdict.Wait(obstacle.why)
         } else if job.needs_worker {
-            match line.ask() {
+            match line.ask(job.priority) {
                 .Start(why) => Verdict.Start("${order_text(job, now_seconds)}, $why"),
                 .Wait(why) => Verdict.Wait(why),
             }

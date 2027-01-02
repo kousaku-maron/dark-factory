@@ -66,7 +66,7 @@ test "a job on hold keeps no place in the line for room" {
     let box = box_of("my-app", [old])
     for (seconds, keeps) in [(0i64, true), (60, false)] {
         let turn = Turn.empty()
-        turn.waiting.insert("dark-factory", Waiting { since: AT_NOON.to_f64() - 1200.0, asked: AT_NOON.to_f64() - 400.0 })
+        turn.waiting.insert("dark-factory", Waiting { since: AT_NOON.to_f64() - 1200.0, asked: AT_NOON.to_f64() - 400.0, priority: 30 })
         let boxes: Vec<BoxView> = [held(box, [hold_of(HERE, 41, seconds)])]
         let line = Line.of(turn, roomy(1.0), boxes, [], AT_NOON.to_f64())
         let _ = plan(boxes, [], .None, AT_NOON, mut line)

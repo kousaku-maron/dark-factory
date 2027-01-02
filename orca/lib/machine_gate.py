@@ -476,29 +476,34 @@ class WorkerAnswer(Answer):
 
 @dataclasses.dataclass(frozen=True)
 class Waiting:
-    """Since when one waits. In line, it holds the others up only for minutes after it asked, so that a machine with
-    room does not stand still. Its wait counts on for longer, so that one that asks each half hour finds it."""
+    """Since when one waits and its priority (lower goes first). Holds others up briefly after its last ask."""
     since: float
     asked: float  # the last time
+    priority: int = 30
 
     def asked_within(self, seconds, now):
         return 0 <= now - self.asked < seconds
 
 
-def _with_ask(waits, who, now, limits):
+def _waiting(saved):
+    priority = saved.get("priority")
+    return Waiting(saved["since"], saved["asked"], priority if type(priority) is int else DEFAULT_PRIORITY)
+
+
+def _with_ask(waits, who, now, limits, priority=30):
     """waits, {who: Waiting}, now that who asks: without those that have gone, and with who, since now when it is new."""
     here = {one: wait for one, wait in waits.items() if wait.asked_within(limits.worker_place, now)}
-    return {**here, who: Waiting(here[who].since if who in here else now, now)}
+    return {**here, who: Waiting(here[who].since if who in here else now, now, priority)}
 
 
 NO_NAME = ""  # in line, all that ask without a name are one
+DEFAULT_PRIORITY = 30  # normal work; lower goes first
 
 
 @dataclasses.dataclass(frozen=True)
 class Turn:
-    """What the last one that asked left. Until `until`, only `who` may start a worker, or nobody when who is None,
-    because one has just started. no_room: the Waiting of each one with no worker that has found the memory or the CPU
-    short. waiting: the Waiting of each one that was told to wait and has got no yes since."""
+    """What the last asker left. Until `until`, only `who` may start (or nobody when None, right after a start).
+    no_room: idle askers short of room. waiting: askers told to wait with no yes since."""
     who: str | None = None
     until: float = 0
     no_room: dict = dataclasses.field(default_factory=dict)
@@ -506,7 +511,7 @@ class Turn:
 
     @classmethod
     def of(cls, saved):
-        no_room, waiting = ({who: Waiting(**wait) for who, wait in saved.get(name, {}).items()}
+        no_room, waiting = ({who: _waiting(wait) for who, wait in saved.get(name, {}).items()}
                             for name in ("no_room", "waiting"))
         return cls(saved.get("who"), saved.get("until", 0), no_room, waiting)
 
@@ -529,9 +534,8 @@ def read_cpu():
 
 
 def next_in_line(waiting):
-    """Which of those in waiting, {who: Waiting}, starts the next worker: the one that has waited longest. Nothing else
-    puts them in an order."""
-    return min(waiting, key=lambda who: waiting[who].since)
+    """Which of those in waiting, {who: Waiting}, starts the next worker: lowest priority, then waited longest."""
+    return min(waiting, key=lambda who: (waiting[who].priority, waiting[who].since))
 
 
 def _short_of(memory, cpu, limits):
@@ -545,14 +549,13 @@ def _short_of(memory, cpu, limits):
     return None
 
 
-def decide_worker(step, turn, who, idle, memory, cpu, now, limits=LIMITS):
-    """(WorkerAnswer, the Turn it leaves). memory: None when it cannot be read. Then a turn is of no use, because it
-    only waits until the memory of a new worker shows. cpu: None when it cannot be read. Then only the memory counts."""
+def decide_worker(step, turn, who, idle, memory, cpu, now, limits=LIMITS, priority=DEFAULT_PRIORITY):
+    """(WorkerAnswer, next Turn). memory None skips room check; cpu None checks memory only."""
     if memory is None:
         return WorkerAnswer(True, "the free memory cannot be read"), turn
     short = _short_of(memory, cpu, limits)
     me = who or NO_NAME
-    no_room, waiting = (_with_ask(waits, me, now, limits) for waits in (turn.no_room, turn.waiting))
+    no_room, waiting = (_with_ask(waits, me, now, limits, priority) for waits in (turn.no_room, turn.waiting))
     since = no_room[me].since
     if not (short and idle):
         del no_room[me]
@@ -581,7 +584,7 @@ def decide_worker(step, turn, who, idle, memory, cpu, now, limits=LIMITS):
 
 
 def ask_for_worker(step, who=None, idle=False, place=None, read=read_memory, read_busy=read_cpu, limits=LIMITS,
-                   wall=time.time):
+                   wall=time.time, priority=DEFAULT_PRIORITY):
     """The WorkerAnswer to whether one more AI worker may start now. who: a name of the one that asks, or the folder an
     Automation keeps its state in. RESERVE needs it. idle: it has work, and none of its workers run. Then short memory
     or CPU keeps it waiting for worker_longest_wait, and no longer, or it would never start on a machine that has no
@@ -604,7 +607,7 @@ def ask_for_worker(step, who=None, idle=False, place=None, read=read_memory, rea
         with open(place.worker_turn, "a+", encoding="utf-8") as f:
             _lock_soon(f)
             f.seek(0)
-            answer, turn = decide_worker(step, Turn.of(parse(f.read())), who, idle, memory, cpu, wall(), limits)
+            answer, turn = decide_worker(step, Turn.of(parse(f.read())), who, idle, memory, cpu, wall(), limits, priority)
             if step != LOOK:
                 f.truncate(0)
                 f.write(json.dumps(dataclasses.asdict(turn)))
@@ -772,11 +775,10 @@ def main(limits=LIMITS):
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("check", help="exits 0: this Python can run the gate")
     actions.add_parser("report", help="sums up the logs")
-    worker = actions.add_parser("worker", help="exits 0 when one more AI worker may start now, and the next one then "
-                                "waits a minute; exits 1 when it has to wait, and holds the others up for 5 minutes")
+    worker = actions.add_parser("worker", help="exits 0 when a worker may start, 1 when it must wait")
     worker.add_argument("--who", help="a name of your own, the same each time you ask: your place in line")
-    worker.add_argument("--running", action="store_true", help="a worker of yours runs already, so no start after "
-                        "half an hour without room")
+    worker.add_argument("--priority", type=int, default=DEFAULT_PRIORITY, help="lower goes first (default 30)")
+    worker.add_argument("--running", action="store_true", help="skip the 30-minute wait limit when a worker runs")
     worker.add_argument("--look", action="store_true", help="only ask")
     actions.add_parser("run", help="waits for a turn and runs the command").add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -784,7 +786,7 @@ def main(limits=LIMITS):
         return exit_code(run(args.command, Place(), Machine(), limits))
     if args.action == "worker":
         answer = ask_for_worker(LOOK if args.look else START, args.who, idle=bool(args.who) and not args.running,
-                                limits=limits)
+                                limits=limits, priority=args.priority)
         print(answer)
         return 0 if answer.start else 1
     if args.action == "report":
