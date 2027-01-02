@@ -1,0 +1,511 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Tests dev/cleanup-worktrees.py against real temporary git repositories,
+# linked worktrees, and a stubbed gh CLI.
+#
+#   ./dev/test-cleanup-worktrees.sh
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+. "$SCRIPT_DIR/lib/system-bash.sh"
+TOOL="$SCRIPT_DIR/cleanup-worktrees.py"
+
+SANDBOX="$(mktemp -d)"
+trap 'rm -rf "$SANDBOX"' EXIT
+export HOME="$SANDBOX/home"
+mkdir -p "$HOME" "$SANDBOX/bin"
+
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME="Test User"
+export GIT_AUTHOR_EMAIL="test@example.com"
+export GIT_COMMITTER_NAME="Test User"
+export GIT_COMMITTER_EMAIL="test@example.com"
+export PATH="$SANDBOX/bin:$PATH"
+
+cat >"$SANDBOX/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ -n "${FAKE_GH_FAIL:-}" ]]; then
+  echo "simulated gh failure" >&2
+  exit 1
+fi
+if [[ -n "${FAKE_GH_ARGS_LOG:-}" ]]; then
+  printf '%s\n' "$*" >>"$FAKE_GH_ARGS_LOG"
+fi
+cat "${FAKE_GH_JSON:?FAKE_GH_JSON is not set}"
+EOF
+chmod +x "$SANDBOX/bin/gh"
+
+FAILURES=0
+
+pass() {
+  echo "ok   - $1"
+}
+
+fail() {
+  echo "FAIL - $1" >&2
+  FAILURES=$((FAILURES + 1))
+}
+
+assert_eq() {
+  local desc="$1" got="$2" want="$3"
+  if [[ "$got" == "$want" ]]; then
+    pass "$desc"
+  else
+    fail "$desc (got '$got', want '$want')"
+  fi
+}
+
+assert_exists() {
+  local desc="$1" path="$2"
+  if [[ -e "$path" ]]; then
+    pass "$desc"
+  else
+    fail "$desc (missing: $path)"
+  fi
+}
+
+assert_missing() {
+  local desc="$1" path="$2"
+  if [[ ! -e "$path" ]]; then
+    pass "$desc"
+  else
+    fail "$desc (still exists: $path)"
+  fi
+}
+
+assert_branch_exists() {
+  local desc="$1" repo="$2" branch="$3"
+  if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+    pass "$desc"
+  else
+    fail "$desc (branch missing: $branch)"
+  fi
+}
+
+assert_branch_missing() {
+  local desc="$1" repo="$2" branch="$3"
+  if ! git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+    pass "$desc"
+  else
+    fail "$desc (branch still exists: $branch)"
+  fi
+}
+
+json_query() {
+  local json_file="$1" expr="$2"
+  python3 - "$json_file" "$expr" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    data = json.load(fh)
+expr = sys.argv[2]
+print(eval(expr, {"__builtins__": {}}, {"data": data}))
+PY
+}
+
+decision_field() {
+  local json_file="$1" kind="$2" target="$3" field="$4"
+  python3 - "$json_file" "$kind" "$target" "$field" <<'PY'
+import json
+import os
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    data = json.load(fh)
+kind, target, field = sys.argv[2], sys.argv[3], sys.argv[4]
+target_real = os.path.realpath(target) if kind == "worktree" else target
+for item in data["decisions"]:
+    item_target = os.path.realpath(item["target"]) if kind == "worktree" else item["target"]
+    if item["kind"] == kind and item_target == target_real:
+        val = item.get(field)
+        print("" if val is None else val)
+        sys.exit(0)
+print("MISSING")
+sys.exit(0)
+PY
+}
+
+make_commit() {
+  local dir="$1" file="$2" content="$3" msg="$4"
+  mkdir -p "$(dirname -- "$dir/$file")"
+  printf '%s\n' "$content" >"$dir/$file"
+  git -C "$dir" add -- "$file"
+  git -C "$dir" commit -q -m "$msg"
+}
+
+commit_sha() {
+  git -C "$1" rev-parse HEAD
+}
+
+add_pr() {
+  local file="$1" number="$2" state="$3" branch="$4" oid="$5" cross="${6:-false}"
+  python3 - "$file" "$number" "$state" "$branch" "$oid" "$cross" <<'PY'
+import json
+import os
+import sys
+
+path, num, state, branch, oid, cross = sys.argv[1:7]
+if os.path.exists(path):
+    with open(path, "r", encoding="utf-8") as fh:
+        items = json.load(fh)
+else:
+    items = []
+items.append(
+    {
+        "number": int(num),
+        "state": state,
+        "headRefName": branch,
+        "headRefOid": oid,
+        "isCrossRepository": cross == "true",
+        "url": f"https://github.com/acme/app/pull/{num}",
+    }
+)
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(items, fh, indent=2)
+PY
+}
+
+# Build a real bare remote, primary clone, and linked worktrees covering every scenario.
+ORIGIN="$SANDBOX/origin.git"
+REPO="$SANDBOX/main-repo"
+WT_DIR="$SANDBOX/wts"
+PR_JSON="$SANDBOX/prs.json"
+mkdir -p "$WT_DIR"
+printf '[]\n' >"$PR_JSON"
+
+git init --bare -q "$ORIGIN"
+git -C "$ORIGIN" symbolic-ref HEAD refs/heads/main
+git clone -q "$ORIGIN" "$REPO"
+git -C "$REPO" checkout -q -b main
+make_commit "$REPO" "README.md" "base" "initial commit"
+git -C "$REPO" push -q -u origin main
+git -C "$REPO" remote set-head origin main
+MAIN_SHA="$(commit_sha "$REPO")"
+
+# Fake PR marking main as MERGED must never remove main or primary worktree.
+add_pr "$PR_JSON" 1 MERGED main "$MAIN_SHA"
+
+# Custom --base branch.
+git -C "$REPO" branch base-release main
+add_pr "$PR_JSON" 2 MERGED base-release "$MAIN_SHA"
+
+# Remote HEAD branch detection (also test with a second branch set as origin/HEAD later).
+git -C "$REPO" branch trunk-head main
+git -C "$REPO" push -q origin trunk-head
+add_pr "$PR_JSON" 3 MERGED trunk-head "$MAIN_SHA"
+
+# 1. Merged PR worktree with slash branch name and spaces in path (regular merge).
+WT_MERGED="$WT_DIR/wt merged regular"
+git -C "$REPO" worktree add -q -b aerosmith/issue-123-1 "$WT_MERGED" main
+make_commit "$WT_MERGED" "merged.txt" "ok" "merged regular"
+git -C "$WT_MERGED" push -q -u origin aerosmith/issue-123-1
+MERGED_SHA="$(commit_sha "$WT_MERGED")"
+add_pr "$PR_JSON" 10 MERGED aerosmith/issue-123-1 "$MERGED_SHA"
+git -C "$REPO" merge -q --no-ff aerosmith/issue-123-1 -m "merge PR 10"
+git -C "$REPO" push -q origin main
+
+# 2. Squash-merged PR worktree where origin/<branch> was deleted.
+WT_SQUASH="$WT_DIR/wt-squash"
+git -C "$REPO" worktree add -q -b feat/squash "$WT_SQUASH" main
+make_commit "$WT_SQUASH" "squash.txt" "sq" "squash commit"
+git -C "$WT_SQUASH" push -q -u origin feat/squash
+SQUASH_SHA="$(commit_sha "$WT_SQUASH")"
+add_pr "$PR_JSON" 11 MERGED feat/squash "$SQUASH_SHA"
+git -C "$ORIGIN" update-ref -d refs/heads/feat/squash
+git -C "$REPO" fetch -q --prune origin
+
+# 3. Closed PR worktree matching headRefOid.
+WT_CLOSED="$WT_DIR/wt-closed"
+git -C "$REPO" worktree add -q -b feat/closed "$WT_CLOSED" main
+make_commit "$WT_CLOSED" "closed.txt" "cl" "closed commit"
+git -C "$WT_CLOSED" push -q -u origin feat/closed
+CLOSED_SHA="$(commit_sha "$WT_CLOSED")"
+add_pr "$PR_JSON" 12 CLOSED feat/closed "$CLOSED_SHA"
+
+# 4. Standalone local branches for MERGED and CLOSED PRs.
+git -C "$REPO" branch solo/merged main
+SOLO_MERGED_SHA="$(git -C "$REPO" rev-parse solo/merged)"
+add_pr "$PR_JSON" 13 MERGED solo/merged "$SOLO_MERGED_SHA"
+
+git -C "$REPO" branch solo/closed main
+SOLO_CLOSED_SHA="$(git -C "$REPO" rev-parse solo/closed)"
+add_pr "$PR_JSON" 14 CLOSED solo/closed "$SOLO_CLOSED_SHA"
+
+# 5. Current worktree (invoked from its subdirectory) with MERGED PR.
+WT_CURRENT="$WT_DIR/wt-current"
+git -C "$REPO" worktree add -q -b feat/current "$WT_CURRENT" main
+mkdir -p "$WT_CURRENT/sub/dir"
+make_commit "$WT_CURRENT" "current.txt" "cur" "current commit"
+CURRENT_SHA="$(commit_sha "$WT_CURRENT")"
+add_pr "$PR_JSON" 15 MERGED feat/current "$CURRENT_SHA"
+
+# 6. Dirty staged, unstaged, and untracked worktrees (each separate).
+WT_STAGED="$WT_DIR/wt-staged"
+git -C "$REPO" worktree add -q -b feat/staged "$WT_STAGED" main
+make_commit "$WT_STAGED" "a.txt" "one" "staged base"
+STAGED_SHA="$(commit_sha "$WT_STAGED")"
+add_pr "$PR_JSON" 16 MERGED feat/staged "$STAGED_SHA"
+printf 'staged\n' >"$WT_STAGED/staged.txt"
+git -C "$WT_STAGED" add staged.txt
+
+WT_UNSTAGED="$WT_DIR/wt-unstaged"
+git -C "$REPO" worktree add -q -b feat/unstaged "$WT_UNSTAGED" main
+make_commit "$WT_UNSTAGED" "b.txt" "one" "unstaged base"
+UNSTAGED_SHA="$(commit_sha "$WT_UNSTAGED")"
+add_pr "$PR_JSON" 17 MERGED feat/unstaged "$UNSTAGED_SHA"
+printf 'modified\n' >"$WT_UNSTAGED/b.txt"
+
+WT_UNTRACKED="$WT_DIR/wt-untracked"
+git -C "$REPO" worktree add -q -b feat/untracked "$WT_UNTRACKED" main
+make_commit "$WT_UNTRACKED" "c.txt" "one" "untracked base"
+UNTRACKED_SHA="$(commit_sha "$WT_UNTRACKED")"
+add_pr "$PR_JSON" 18 MERGED feat/untracked "$UNTRACKED_SHA"
+printf 'untracked\n' >"$WT_UNTRACKED/new.txt"
+
+# 7. Hidden edits: skip-worktree and assume-unchanged.
+WT_SKIP="$WT_DIR/wt-skip-worktree"
+git -C "$REPO" worktree add -q -b feat/skip "$WT_SKIP" main
+make_commit "$WT_SKIP" "skip.txt" "one" "skip base"
+SKIP_SHA="$(commit_sha "$WT_SKIP")"
+add_pr "$PR_JSON" 19 MERGED feat/skip "$SKIP_SHA"
+git -C "$WT_SKIP" update-index --skip-worktree skip.txt
+
+WT_ASSUME="$WT_DIR/wt-assume-unchanged"
+git -C "$REPO" worktree add -q -b feat/assume "$WT_ASSUME" main
+make_commit "$WT_ASSUME" "assume.txt" "one" "assume base"
+ASSUME_SHA="$(commit_sha "$WT_ASSUME")"
+add_pr "$PR_JSON" 20 MERGED feat/assume "$ASSUME_SHA"
+git -C "$WT_ASSUME" update-index --assume-unchanged assume.txt
+
+# 8. Locked worktree.
+WT_LOCKED="$WT_DIR/wt-locked"
+git -C "$REPO" worktree add -q -b feat/locked "$WT_LOCKED" main
+make_commit "$WT_LOCKED" "locked.txt" "one" "locked base"
+LOCKED_SHA="$(commit_sha "$WT_LOCKED")"
+add_pr "$PR_JSON" 21 MERGED feat/locked "$LOCKED_SHA"
+git -C "$REPO" worktree lock --reason "in use" "$WT_LOCKED"
+
+# 9. In-progress operation (MERGE_HEAD).
+WT_MERGEOP="$WT_DIR/wt-mergeop"
+git -C "$REPO" worktree add -q -b feat/mergeop "$WT_MERGEOP" main
+make_commit "$WT_MERGEOP" "op.txt" "one" "op base"
+MERGEOP_SHA="$(commit_sha "$WT_MERGEOP")"
+add_pr "$PR_JSON" 22 MERGED feat/mergeop "$MERGEOP_SHA"
+WT_MERGEOP_GITDIR="$(git -C "$WT_MERGEOP" rev-parse --git-dir)"
+case "$WT_MERGEOP_GITDIR" in
+  /*) ;;
+  *) WT_MERGEOP_GITDIR="$WT_MERGEOP/$WT_MERGEOP_GITDIR" ;;
+esac
+printf '%s\n' "$MAIN_SHA" >"$WT_MERGEOP_GITDIR/MERGE_HEAD"
+
+# 10. Detached HEAD worktree.
+WT_DETACHED="$WT_DIR/wt-detached"
+git -C "$REPO" worktree add -q --detach "$WT_DETACHED" main
+
+# 11. Unpushed commits vs origin/<branch> (even if PR matches local SHA).
+WT_UNPUSHED="$WT_DIR/wt-unpushed"
+git -C "$REPO" worktree add -q -b feat/unpushed "$WT_UNPUSHED" main
+make_commit "$WT_UNPUSHED" "u.txt" "1" "pushed base"
+git -C "$WT_UNPUSHED" push -q -u origin feat/unpushed
+make_commit "$WT_UNPUSHED" "u.txt" "2" "unpushed commit"
+UNPUSHED_SHA="$(commit_sha "$WT_UNPUSHED")"
+add_pr "$PR_JSON" 23 MERGED feat/unpushed "$UNPUSHED_SHA"
+
+# 12. Diverged from origin/<branch> (even if PR matches local SHA).
+WT_DIVERGED="$WT_DIR/wt-diverged"
+git -C "$REPO" worktree add -q -b feat/diverged "$WT_DIVERGED" main
+make_commit "$WT_DIVERGED" "d.txt" "remote" "remote commit"
+git -C "$WT_DIVERGED" push -q -u origin feat/diverged
+git -C "$WT_DIVERGED" reset -q --hard HEAD~1
+make_commit "$WT_DIVERGED" "d.txt" "local" "local diverged commit"
+DIVERGED_SHA="$(commit_sha "$WT_DIVERGED")"
+add_pr "$PR_JSON" 24 MERGED feat/diverged "$DIVERGED_SHA"
+
+# 13. Branch with OPEN PR after an older MERGED PR.
+git -C "$REPO" branch feat/reopened main
+REOPENED_SHA="$(git -C "$REPO" rev-parse feat/reopened)"
+add_pr "$PR_JSON" 25 MERGED feat/reopened "$REOPENED_SHA"
+add_pr "$PR_JSON" 26 OPEN feat/reopened "$REOPENED_SHA"
+
+# 14. Branch with NO PR.
+git -C "$REPO" branch feat/no-pr main
+
+# 15. Branch with only a cross-repository (fork) MERGED PR.
+git -C "$REPO" branch feat/fork-only main
+FORK_SHA="$(git -C "$REPO" rev-parse feat/fork-only)"
+add_pr "$PR_JSON" 27 MERGED feat/fork-only "$FORK_SHA" true
+
+# 16. Branch with local commit added after merge (PR headRefOid mismatch).
+WT_MISMATCH="$WT_DIR/wt-mismatch"
+git -C "$REPO" worktree add -q -b feat/mismatch "$WT_MISMATCH" main
+make_commit "$WT_MISMATCH" "m.txt" "1" "before merge"
+MISMATCH_PR_SHA="$(commit_sha "$WT_MISMATCH")"
+add_pr "$PR_JSON" 28 MERGED feat/mismatch "$MISMATCH_PR_SHA"
+make_commit "$WT_MISMATCH" "m.txt" "2" "after merge"
+
+# 17. Branch whose configured upstream differs from origin/<branch> and has unpushed commit.
+git -C "$REPO" remote add upstream https://github.com/acme/app.git
+WT_UPSTREAM="$WT_DIR/wt-upstream"
+git -C "$REPO" worktree add -q -b feat/upstream "$WT_UPSTREAM" main
+make_commit "$WT_UPSTREAM" "up.txt" "1" "upstream base"
+UPSTREAM_BASE_SHA="$(commit_sha "$WT_UPSTREAM")"
+git -C "$REPO" update-ref refs/remotes/upstream/feat-track "$UPSTREAM_BASE_SHA"
+git -C "$WT_UPSTREAM" branch --set-upstream-to=upstream/feat-track
+make_commit "$WT_UPSTREAM" "up.txt" "2" "ahead of upstream"
+UPSTREAM_HEAD_SHA="$(commit_sha "$WT_UPSTREAM")"
+add_pr "$PR_JSON" 29 MERGED feat/upstream "$UPSTREAM_HEAD_SHA"
+
+# 18. Rename/copy porcelain status check + custom remote failure/success check.
+# Rename in a clean-looking worktree must also be preserved.
+WT_RENAME="$WT_DIR/wt-rename"
+git -C "$REPO" worktree add -q -b feat/rename "$WT_RENAME" main
+make_commit "$WT_RENAME" "old.txt" "rename content" "add old"
+RENAME_SHA="$(commit_sha "$WT_RENAME")"
+add_pr "$PR_JSON" 30 MERGED feat/rename "$RENAME_SHA"
+git -C "$WT_RENAME" mv old.txt new.txt
+
+# Test gh failure and invalid JSON fail closed.
+OUT_ERR="$SANDBOX/err.txt"
+if FAKE_GH_FAIL=1 FAKE_GH_JSON="$PR_JSON" python3 "$TOOL" --repo "$REPO" --apply >"$SANDBOX/out.txt" 2>"$OUT_ERR"; then
+  fail "gh failure should exit non-zero"
+else
+  pass "gh failure exits non-zero"
+fi
+assert_exists "gh failure deletes no worktree" "$WT_MERGED"
+
+INVALID_JSON="$SANDBOX/invalid.json"
+printf '{not json\n' >"$INVALID_JSON"
+if FAKE_GH_JSON="$INVALID_JSON" python3 "$TOOL" --repo "$REPO" --apply >"$SANDBOX/out.txt" 2>"$OUT_ERR"; then
+  fail "invalid JSON should exit non-zero"
+else
+  pass "invalid JSON exits non-zero"
+fi
+assert_exists "invalid JSON deletes no worktree" "$WT_MERGED"
+
+# Switch origin/HEAD temporarily to trunk-head to verify dynamic remote HEAD protection.
+git -C "$REPO" remote set-head origin trunk-head
+
+# Run default (implicit dry-run) and explicit --dry-run from subdirectory of WT_CURRENT.
+DRY_JSON="$SANDBOX/dry.json"
+(cd "$WT_CURRENT/sub/dir" && FAKE_GH_JSON="$PR_JSON" python3 "$TOOL" --repo "$REPO" --base base-release --json >"$DRY_JSON")
+assert_eq "dry-run mode" "$(json_query "$DRY_JSON" 'data["mode"]')" "dry-run"
+assert_eq "dry-run removes count" "$(json_query "$DRY_JSON" 'data["summary"]["remove"]')" "5"
+assert_eq "dry-run removed count" "$(json_query "$DRY_JSON" 'data["summary"]["removed"]')" "0"
+assert_eq "dry-run error count" "$(json_query "$DRY_JSON" 'data["summary"]["error"]')" "0"
+assert_exists "default dry-run preserves merged worktree" "$WT_MERGED"
+assert_branch_exists "default dry-run preserves solo merged branch" "$REPO" solo/merged
+
+EXPLICIT_DRY="$SANDBOX/explicit-dry.txt"
+(cd "$WT_CURRENT/sub/dir" && FAKE_GH_JSON="$PR_JSON" python3 "$TOOL" --repo "$REPO" --base base-release --dry-run >"$EXPLICIT_DRY")
+if grep -q '^mode: dry-run$' "$EXPLICIT_DRY" && grep -q '^remove ' "$EXPLICIT_DRY"; then
+  pass "explicit --dry-run reports mode and remove candidates"
+else
+  fail "explicit --dry-run output unexpected"
+fi
+assert_exists "explicit --dry-run preserves squash worktree" "$WT_SQUASH"
+
+# Verify every keep reason in dry-run JSON.
+assert_eq "primary worktree kept" "$(decision_field "$DRY_JSON" worktree "$REPO" reason)" "primary-worktree"
+assert_eq "current worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_CURRENT" reason)" "current-worktree"
+assert_eq "staged worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_STAGED" reason)" "uncommitted-changes"
+assert_eq "unstaged worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_UNSTAGED" reason)" "uncommitted-changes"
+assert_eq "untracked worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_UNTRACKED" reason)" "untracked-files"
+assert_eq "skip-worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_SKIP" reason)" "hidden-changes"
+assert_eq "assume-unchanged kept" "$(decision_field "$DRY_JSON" worktree "$WT_ASSUME" reason)" "hidden-changes"
+assert_eq "locked worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_LOCKED" reason)" "locked-worktree"
+assert_eq "merge-op worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_MERGEOP" reason)" "operation-in-progress:MERGE_HEAD"
+assert_eq "detached worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_DETACHED" reason)" "detached-head"
+assert_eq "unpushed worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_UNPUSHED" reason)" "unpushed-commits"
+assert_eq "diverged worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_DIVERGED" reason)" "diverged-from-remote"
+assert_eq "rename worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_RENAME" reason)" "uncommitted-changes"
+assert_eq "mismatch worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_MISMATCH" reason)" "pr-head-mismatch"
+assert_eq "upstream unpushed worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_UPSTREAM" reason)" "unpushed-commits"
+assert_eq "base-release kept" "$(decision_field "$DRY_JSON" branch base-release reason)" "protected-branch"
+assert_eq "trunk-head kept" "$(decision_field "$DRY_JSON" branch trunk-head reason)" "protected-branch"
+assert_eq "reopened PR branch kept" "$(decision_field "$DRY_JSON" branch feat/reopened reason)" "open-pr"
+assert_eq "no-pr branch kept" "$(decision_field "$DRY_JSON" branch feat/no-pr reason)" "no-pr"
+assert_eq "fork-only PR branch kept" "$(decision_field "$DRY_JSON" branch feat/fork-only reason)" "no-pr"
+assert_eq "merged worktree marked remove" "$(decision_field "$DRY_JSON" worktree "$WT_MERGED" action)" "remove"
+assert_eq "squash worktree marked remove" "$(decision_field "$DRY_JSON" worktree "$WT_SQUASH" action)" "remove"
+assert_eq "closed worktree marked remove" "$(decision_field "$DRY_JSON" worktree "$WT_CLOSED" action)" "remove"
+assert_eq "solo merged marked remove" "$(decision_field "$DRY_JSON" branch solo/merged action)" "remove"
+assert_eq "solo closed marked remove" "$(decision_field "$DRY_JSON" branch solo/closed action)" "remove"
+
+# Apply cleanup from subdirectory of WT_CURRENT with --repo pointing at primary REPO.
+APPLY_JSON="$SANDBOX/apply.json"
+(cd "$WT_CURRENT/sub/dir" && FAKE_GH_JSON="$PR_JSON" python3 "$TOOL" --repo "$REPO" --base base-release --apply --json >"$APPLY_JSON")
+assert_eq "apply mode" "$(json_query "$APPLY_JSON" 'data["mode"]')" "apply"
+assert_eq "apply removed count" "$(json_query "$APPLY_JSON" 'data["summary"]["removed"]')" "5"
+assert_eq "apply error count" "$(json_query "$APPLY_JSON" 'data["summary"]["error"]')" "0"
+
+# Verify removed targets are gone.
+assert_missing "merged worktree removed" "$WT_MERGED"
+assert_branch_missing "merged slash branch removed" "$REPO" aerosmith/issue-123-1
+assert_missing "squash worktree removed" "$WT_SQUASH"
+assert_branch_missing "squash branch removed" "$REPO" feat/squash
+assert_missing "closed worktree removed" "$WT_CLOSED"
+assert_branch_missing "closed branch removed" "$REPO" feat/closed
+assert_branch_missing "solo merged branch removed" "$REPO" solo/merged
+assert_branch_missing "solo closed branch removed" "$REPO" solo/closed
+
+# Verify preserved targets remain intact.
+assert_exists "primary worktree preserved" "$REPO"
+assert_branch_exists "main branch preserved" "$REPO" main
+assert_branch_exists "base-release branch preserved" "$REPO" base-release
+assert_branch_exists "trunk-head branch preserved" "$REPO" trunk-head
+assert_exists "current worktree preserved" "$WT_CURRENT"
+assert_branch_exists "current branch preserved" "$REPO" feat/current
+assert_exists "staged worktree preserved" "$WT_STAGED"
+assert_branch_exists "staged branch preserved" "$REPO" feat/staged
+assert_exists "unstaged worktree preserved" "$WT_UNSTAGED"
+assert_branch_exists "unstaged branch preserved" "$REPO" feat/unstaged
+assert_exists "untracked worktree preserved" "$WT_UNTRACKED"
+assert_branch_exists "untracked branch preserved" "$REPO" feat/untracked
+assert_exists "skip-worktree preserved" "$WT_SKIP"
+assert_branch_exists "skip-worktree branch preserved" "$REPO" feat/skip
+assert_exists "assume-unchanged preserved" "$WT_ASSUME"
+assert_branch_exists "assume-unchanged branch preserved" "$REPO" feat/assume
+assert_exists "locked worktree preserved" "$WT_LOCKED"
+assert_branch_exists "locked branch preserved" "$REPO" feat/locked
+assert_exists "mergeop worktree preserved" "$WT_MERGEOP"
+assert_branch_exists "mergeop branch preserved" "$REPO" feat/mergeop
+assert_exists "detached worktree preserved" "$WT_DETACHED"
+assert_exists "unpushed worktree preserved" "$WT_UNPUSHED"
+assert_branch_exists "unpushed branch preserved" "$REPO" feat/unpushed
+assert_exists "diverged worktree preserved" "$WT_DIVERGED"
+assert_branch_exists "diverged branch preserved" "$REPO" feat/diverged
+assert_exists "rename worktree preserved" "$WT_RENAME"
+assert_branch_exists "rename branch preserved" "$REPO" feat/rename
+assert_exists "mismatch worktree preserved" "$WT_MISMATCH"
+assert_branch_exists "mismatch branch preserved" "$REPO" feat/mismatch
+assert_exists "upstream worktree preserved" "$WT_UPSTREAM"
+assert_branch_exists "upstream branch preserved" "$REPO" feat/upstream
+assert_branch_exists "reopened branch preserved" "$REPO" feat/reopened
+assert_branch_exists "no-pr branch preserved" "$REPO" feat/no-pr
+assert_branch_exists "fork-only branch preserved" "$REPO" feat/fork-only
+
+# Idempotency: second --apply removes nothing and exits 0.
+APPLY2_JSON="$SANDBOX/apply2.json"
+(cd "$WT_CURRENT/sub/dir" && FAKE_GH_JSON="$PR_JSON" python3 "$TOOL" --repo "$REPO" --base base-release --apply --json >"$APPLY2_JSON")
+assert_eq "second apply removed count" "$(json_query "$APPLY2_JSON" 'data["summary"]["removed"]')" "0"
+assert_eq "second apply remove count" "$(json_query "$APPLY2_JSON" 'data["summary"]["remove"]')" "0"
+assert_eq "second apply error count" "$(json_query "$APPLY2_JSON" 'data["summary"]["error"]')" "0"
+
+# Custom --remote passes --repo owner/name to gh.
+GH_ARGS_LOG="$SANDBOX/gh-args.log"
+EMPTY_JSON="$SANDBOX/empty.json"
+printf '[]\n' >"$EMPTY_JSON"
+FAKE_GH_ARGS_LOG="$GH_ARGS_LOG" FAKE_GH_JSON="$EMPTY_JSON" python3 "$TOOL" --repo "$REPO" --remote upstream --dry-run >"$SANDBOX/upstream-out.txt"
+if grep -q -- '--repo acme/app' "$GH_ARGS_LOG"; then
+  pass "custom --remote passes GitHub slug to gh"
+else
+  fail "custom --remote did not pass '--repo acme/app' to gh"
+fi
+
+if [[ "$FAILURES" -gt 0 ]]; then
+  echo "test-cleanup-worktrees: $FAILURES failure(s)." >&2
+  exit 1
+fi
+echo "test-cleanup-worktrees: all passed."
