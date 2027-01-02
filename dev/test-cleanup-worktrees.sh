@@ -29,6 +29,9 @@ if [[ -n "${FAKE_GH_FAIL:-}" ]]; then
   echo "simulated gh failure" >&2
   exit 1
 fi
+if [[ -n "${FAKE_GH_HOOK:-}" ]]; then
+  bash "$FAKE_GH_HOOK"
+fi
 if [[ -n "${FAKE_GH_ARGS_LOG:-}" ]]; then
   printf '%s\n' "$*" >>"$FAKE_GH_ARGS_LOG"
 fi
@@ -89,6 +92,25 @@ assert_branch_missing() {
     pass "$desc"
   else
     fail "$desc (branch still exists: $branch)"
+  fi
+}
+
+assert_branch_config_missing() {
+  local desc="$1" repo="$2" branch="$3"
+  if ! git -C "$repo" config --local --get "branch.$branch.remote" >/dev/null 2>&1 \
+    && ! git -C "$repo" config --local --get "branch.$branch.merge" >/dev/null 2>&1; then
+    pass "$desc"
+  else
+    fail "$desc (branch config still exists for: $branch)"
+  fi
+}
+
+assert_branch_config_exists() {
+  local desc="$1" repo="$2" branch="$3"
+  if git -C "$repo" config --local --get "branch.$branch.remote" >/dev/null 2>&1; then
+    pass "$desc"
+  else
+    fail "$desc (branch config missing for: $branch)"
   fi
 }
 
@@ -478,10 +500,13 @@ assert_eq "apply error count" "$(json_query "$APPLY_JSON" 'data["summary"]["erro
 # Verify removed targets are gone.
 assert_missing "merged worktree removed" "$WT_MERGED"
 assert_branch_missing "merged slash branch removed" "$REPO" aerosmith/issue-123-1
+assert_branch_config_missing "merged slash branch config removed" "$REPO" aerosmith/issue-123-1
 assert_missing "squash worktree removed" "$WT_SQUASH"
 assert_branch_missing "squash branch removed" "$REPO" feat/squash
+assert_branch_config_missing "squash branch config removed" "$REPO" feat/squash
 assert_missing "closed worktree removed" "$WT_CLOSED"
 assert_branch_missing "closed branch removed" "$REPO" feat/closed
+assert_branch_config_missing "closed branch config removed" "$REPO" feat/closed
 assert_branch_missing "solo merged branch removed" "$REPO" solo/merged
 assert_branch_missing "solo closed branch removed" "$REPO" solo/closed
 assert_missing "track-main worktree removed" "$WT_TRACK_MAIN"
@@ -544,6 +569,316 @@ if grep -q -- '--repo acme/app' "$GH_ARGS_LOG"; then
 else
   fail "custom --remote did not pass '--repo acme/app' to gh"
 fi
+
+# Race condition tests: commits added after probing (during gh pr list) must never be deleted.
+RACE_PR_JSON="$SANDBOX/race-prs.json"
+printf '[]\n' >"$RACE_PR_JSON"
+
+WT_RACE="$WT_DIR/wt-race"
+git -C "$REPO" worktree add -q -b feat/race-wt "$WT_RACE" main
+make_commit "$WT_RACE" "race.txt" "before" "race wt base"
+RACE_WT_OLD_SHA="$(commit_sha "$WT_RACE")"
+add_pr "$RACE_PR_JSON" 40 MERGED feat/race-wt "$RACE_WT_OLD_SHA"
+
+git -C "$REPO" branch solo/race-branch main
+SOLO_RACE_OLD_SHA="$(git -C "$REPO" rev-parse solo/race-branch)"
+add_pr "$RACE_PR_JSON" 41 MERGED solo/race-branch "$SOLO_RACE_OLD_SHA"
+
+RACE_WT_SHA_FILE="$SANDBOX/race-wt-new-sha.txt"
+SOLO_RACE_SHA_FILE="$SANDBOX/solo-race-new-sha.txt"
+RACE_HOOK="$SANDBOX/race-hook.sh"
+cat >"$RACE_HOOK" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'after\n' >"$WT_RACE/race.txt"
+git -C "$WT_RACE" add -- race.txt
+git -C "$WT_RACE" commit -q -m "commit during gh pr list"
+git -C "$WT_RACE" rev-parse HEAD >"$RACE_WT_SHA_FILE"
+
+SOLO_TREE="\$(git -C "$REPO" rev-parse "$SOLO_RACE_OLD_SHA^{tree}")"
+SOLO_NEW_SHA="\$(printf 'advance solo branch during gh pr list\n' | git -C "$REPO" commit-tree "\$SOLO_TREE" -p "$SOLO_RACE_OLD_SHA")"
+git -C "$REPO" update-ref refs/heads/solo/race-branch "\$SOLO_NEW_SHA" "$SOLO_RACE_OLD_SHA"
+printf '%s\n' "\$SOLO_NEW_SHA" >"$SOLO_RACE_SHA_FILE"
+EOF
+
+RACE_JSON="$SANDBOX/race.json"
+RACE_ERR="$SANDBOX/race.err"
+if FAKE_GH_HOOK="$RACE_HOOK" FAKE_GH_JSON="$RACE_PR_JSON" python3 "$TOOL" --repo "$REPO" --base base-release --apply --json >"$RACE_JSON" 2>"$RACE_ERR"; then
+  fail "race apply should exit non-zero"
+else
+  pass "race apply exits non-zero"
+fi
+
+RACE_WT_NEW_SHA="$(cat "$RACE_WT_SHA_FILE")"
+SOLO_RACE_NEW_SHA="$(cat "$SOLO_RACE_SHA_FILE")"
+
+assert_eq "race worktree reported error" "$(decision_field "$RACE_JSON" worktree "$WT_RACE" action)" "error"
+RACE_WT_REASON="$(decision_field "$RACE_JSON" worktree "$WT_RACE" reason)"
+case "$RACE_WT_REASON" in
+  worktree-head-changed:*) pass "race worktree reason reports head change" ;;
+  *) fail "race worktree reason unexpected (got '$RACE_WT_REASON')" ;;
+esac
+assert_exists "race worktree preserved" "$WT_RACE"
+assert_branch_exists "race worktree branch preserved" "$REPO" feat/race-wt
+if git -C "$REPO" show-ref --verify --quiet refs/heads/feat/race-wt; then
+  assert_eq "race worktree branch points to new commit" "$(git -C "$REPO" rev-parse refs/heads/feat/race-wt)" "$RACE_WT_NEW_SHA"
+else
+  fail "race worktree branch points to new commit (branch missing)"
+fi
+
+assert_eq "race solo branch reported error" "$(decision_field "$RACE_JSON" branch solo/race-branch action)" "error"
+RACE_SOLO_REASON="$(decision_field "$RACE_JSON" branch solo/race-branch reason)"
+case "$RACE_SOLO_REASON" in
+  branch-delete-failed:*) pass "race solo branch reason reports delete failure" ;;
+  *) fail "race solo branch reason unexpected (got '$RACE_SOLO_REASON')" ;;
+esac
+assert_branch_exists "race solo branch preserved" "$REPO" solo/race-branch
+if git -C "$REPO" show-ref --verify --quiet refs/heads/solo/race-branch; then
+  assert_eq "race solo branch points to new commit" "$(git -C "$REPO" rev-parse refs/heads/solo/race-branch)" "$SOLO_RACE_NEW_SHA"
+else
+  fail "race solo branch points to new commit (branch missing)"
+fi
+
+# Commit landing between worktree HEAD check and branch delete must preserve the branch and new commit.
+WT_MID_RACE="$WT_DIR/wt-mid-race"
+git -C "$REPO" worktree add -q -b feat/mid-race "$WT_MID_RACE" main
+make_commit "$WT_MID_RACE" "mid.txt" "before" "mid race base"
+MID_OLD_SHA="$(commit_sha "$WT_MID_RACE")"
+MID_RACE_OUT="$SANDBOX/mid-race.txt"
+if python3 - "$TOOL" "$REPO" "$WT_MID_RACE" "$MID_OLD_SHA" >"$MID_RACE_OUT" <<'PY'
+import importlib.util
+import subprocess
+import sys
+
+tool_path, repo_root, wt_path, old_sha = sys.argv[1:5]
+spec = importlib.util.spec_from_file_location("cleanup_worktrees", tool_path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+
+orig_run_cmd = mod._run_cmd
+injected = {"done": False}
+
+def wrapped_run_cmd(args, cwd=None):
+    proc = orig_run_cmd(args, cwd=cwd)
+    if (
+        not injected["done"]
+        and len(args) >= 5
+        and args[3] == "worktree"
+        and args[4] == "remove"
+        and proc.returncode == 0
+    ):
+        injected["done"] = True
+        tree = orig_run_cmd(["git", "-C", repo_root, "rev-parse", f"{old_sha}^{{tree}}"]).stdout.strip()
+        commit = subprocess.run(
+            ["git", "-C", repo_root, "commit-tree", tree, "-p", old_sha],
+            input="commit after worktree remove\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        subprocess.run(
+            ["git", "-C", repo_root, "update-ref", "refs/heads/feat/mid-race", commit, old_sha],
+            check=True,
+        )
+        print(f"NEW_SHA={commit}")
+    return proc
+
+mod._run_cmd = wrapped_run_cmd
+decision = mod.Decision("worktree", wt_path, "feat/mid-race", "remove", "merged-pr", expected_sha=old_sha)
+result = mod._apply_decisions(repo_root, [decision])[0]
+print(f"ACTION={result.action}")
+print(f"REASON={result.reason}")
+PY
+then
+  pass "mid-race check executed"
+else
+  fail "mid-race check exited non-zero"
+fi
+MID_ACTION="$(sed -n 's/^ACTION=//p' "$MID_RACE_OUT")"
+MID_REASON="$(sed -n 's/^REASON=//p' "$MID_RACE_OUT")"
+MID_NEW_SHA="$(sed -n 's/^NEW_SHA=//p' "$MID_RACE_OUT")"
+if [[ -n "$MID_ACTION" ]]; then
+  assert_eq "mid-race worktree reported error" "$MID_ACTION" "error"
+  case "$MID_REASON" in
+    branch-delete-failed:*) pass "mid-race worktree reason reports delete failure" ;;
+    *) fail "mid-race worktree reason unexpected (got '$MID_REASON')" ;;
+  esac
+else
+  fail "mid-race check failed to execute (likely missing Decision.expected_sha)"
+fi
+assert_branch_exists "mid-race branch preserved" "$REPO" feat/mid-race
+if [[ -n "$MID_NEW_SHA" ]] && git -C "$REPO" show-ref --verify --quiet refs/heads/feat/mid-race; then
+  assert_eq "mid-race branch points to new commit" "$(git -C "$REPO" rev-parse refs/heads/feat/mid-race)" "$MID_NEW_SHA"
+else
+  fail "mid-race branch points to new commit (branch missing or commit not injected)"
+fi
+
+# Sibling branch config (solo/cfg vs solo/cfg.sub): deleting solo/cfg removes only its own section.
+CFG_PR_JSON="$SANDBOX/cfg-prs.json"
+printf '[]\n' >"$CFG_PR_JSON"
+git -C "$REPO" branch solo/cfg main
+CFG_SHA="$(git -C "$REPO" rev-parse solo/cfg)"
+git -C "$REPO" config --local branch.solo/cfg.remote origin
+git -C "$REPO" config --local branch.solo/cfg.merge refs/heads/solo/cfg
+git -C "$REPO" config --local branch.solo/cfg.sub.remote origin
+git -C "$REPO" config --local branch.solo/cfg.sub.merge refs/heads/solo/cfg.sub
+add_pr "$CFG_PR_JSON" 42 MERGED solo/cfg "$CFG_SHA"
+CFG_JSON="$SANDBOX/cfg.json"
+FAKE_GH_JSON="$CFG_PR_JSON" python3 "$TOOL" --repo "$REPO" --base base-release --apply --json >"$CFG_JSON"
+assert_eq "solo cfg branch removed" "$(decision_field "$CFG_JSON" branch solo/cfg action)" "removed"
+assert_branch_missing "solo cfg ref removed" "$REPO" solo/cfg
+assert_branch_config_missing "solo cfg config removed" "$REPO" solo/cfg
+assert_branch_config_exists "solo cfg.sub config preserved" "$REPO" solo/cfg.sub
+
+# Checked-out race (standalone branch opened without new commit during gh pr list).
+CO_REPO="$SANDBOX/co-repo"
+CO_WT="$SANDBOX/co-wt"
+CO_PR_JSON="$SANDBOX/co-prs.json"
+printf '[]\n' >"$CO_PR_JSON"
+git clone -q "$ORIGIN" "$CO_REPO"
+git -C "$CO_REPO" checkout -q main
+git -C "$CO_REPO" branch solo/co-linked main
+git -C "$CO_REPO" branch solo/co-primary main
+CO_LINKED_SHA="$(git -C "$CO_REPO" rev-parse solo/co-linked)"
+CO_PRIMARY_SHA="$(git -C "$CO_REPO" rev-parse solo/co-primary)"
+git -C "$CO_REPO" config --local branch.solo/co-linked.remote origin
+git -C "$CO_REPO" config --local branch.solo/co-linked.merge refs/heads/solo/co-linked
+git -C "$CO_REPO" config --local branch.solo/co-primary.remote origin
+git -C "$CO_REPO" config --local branch.solo/co-primary.merge refs/heads/solo/co-primary
+add_pr "$CO_PR_JSON" 50 MERGED solo/co-linked "$CO_LINKED_SHA"
+add_pr "$CO_PR_JSON" 51 MERGED solo/co-primary "$CO_PRIMARY_SHA"
+
+CO_HOOK="$SANDBOX/co-hook.sh"
+cat >"$CO_HOOK" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+git -C "$CO_REPO" worktree add -q "$CO_WT" solo/co-linked
+git -C "$CO_REPO" checkout -q solo/co-primary
+EOF
+
+CO_JSON="$SANDBOX/co.json"
+CO_ERR="$SANDBOX/co.err"
+if FAKE_GH_HOOK="$CO_HOOK" FAKE_GH_JSON="$CO_PR_JSON" python3 "$TOOL" --repo "$CO_REPO" --apply --json >"$CO_JSON" 2>"$CO_ERR"; then
+  fail "checked-out race apply should exit non-zero"
+else
+  pass "checked-out race apply exits non-zero"
+fi
+
+assert_eq "co-linked reported error" "$(decision_field "$CO_JSON" branch solo/co-linked action)" "error"
+assert_branch_exists "co-linked branch preserved" "$CO_REPO" solo/co-linked
+assert_eq "co-linked ref unchanged" "$(git -C "$CO_REPO" rev-parse refs/heads/solo/co-linked)" "$CO_LINKED_SHA"
+assert_eq "co-linked worktree HEAD still attached" "$(git -C "$CO_WT" symbolic-ref HEAD)" "refs/heads/solo/co-linked"
+assert_branch_config_exists "co-linked config preserved" "$CO_REPO" solo/co-linked
+
+assert_eq "co-primary reported error" "$(decision_field "$CO_JSON" branch solo/co-primary action)" "error"
+assert_branch_exists "co-primary branch preserved" "$CO_REPO" solo/co-primary
+assert_eq "co-primary ref unchanged" "$(git -C "$CO_REPO" rev-parse refs/heads/solo/co-primary)" "$CO_PRIMARY_SHA"
+assert_eq "co-primary worktree HEAD still attached" "$(git -C "$CO_REPO" symbolic-ref HEAD)" "refs/heads/solo/co-primary"
+assert_branch_config_exists "co-primary config preserved" "$CO_REPO" solo/co-primary
+
+# Worktree branch opened in another worktree between worktree remove and branch delete must stay intact.
+WT_MID_CO="$WT_DIR/wt-mid-co"
+WT_MID_CO_NEW="$WT_DIR/wt-mid-co-new"
+git -C "$REPO" worktree add -q -b feat/mid-co "$WT_MID_CO" main
+make_commit "$WT_MID_CO" "mid-co.txt" "before" "mid co base"
+MID_CO_SHA="$(commit_sha "$WT_MID_CO")"
+MID_CO_OUT="$SANDBOX/mid-co.txt"
+python3 - "$TOOL" "$REPO" "$WT_MID_CO" "$WT_MID_CO_NEW" "$MID_CO_SHA" >"$MID_CO_OUT" <<'PY'
+import importlib.util
+import subprocess
+import sys
+
+tool_path, repo_root, wt_path, new_wt_path, old_sha = sys.argv[1:6]
+spec = importlib.util.spec_from_file_location("cleanup_worktrees", tool_path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+
+orig_run_cmd = mod._run_cmd
+injected = {"done": False}
+
+def wrapped_run_cmd(args, cwd=None):
+    proc = orig_run_cmd(args, cwd=cwd)
+    if (
+        not injected["done"]
+        and len(args) >= 5
+        and args[3] == "worktree"
+        and args[4] == "remove"
+        and proc.returncode == 0
+    ):
+        injected["done"] = True
+        subprocess.run(["git", "-C", repo_root, "worktree", "add", "-q", new_wt_path, "feat/mid-co"], check=True)
+    return proc
+
+mod._run_cmd = wrapped_run_cmd
+decision = mod.Decision("worktree", wt_path, "feat/mid-co", "remove", "merged-pr", expected_sha=old_sha)
+result = mod._apply_decisions(repo_root, [decision])[0]
+print(f"ACTION={result.action}")
+print(f"REASON={result.reason}")
+PY
+MID_CO_ACTION="$(sed -n 's/^ACTION=//p' "$MID_CO_OUT")"
+MID_CO_REASON="$(sed -n 's/^REASON=//p' "$MID_CO_OUT")"
+assert_eq "mid-checkout worktree reported error" "$MID_CO_ACTION" "error"
+case "$MID_CO_REASON" in
+  branch-delete-failed:*) pass "mid-checkout reason reports delete failure" ;;
+  *) fail "mid-checkout reason unexpected (got '$MID_CO_REASON')" ;;
+esac
+assert_branch_exists "mid-checkout branch preserved" "$REPO" feat/mid-co
+assert_eq "mid-checkout ref unchanged" "$(git -C "$REPO" rev-parse refs/heads/feat/mid-co)" "$MID_CO_SHA"
+assert_eq "mid-checkout new worktree HEAD attached" "$(git -C "$WT_MID_CO_NEW" symbolic-ref HEAD)" "refs/heads/feat/mid-co"
+
+# Branch under active rebase or bisect (detached HEAD) must not be deleted.
+WT_RB_GUARD="$WT_DIR/wt-rb-guard"
+git -C "$REPO" worktree add -q -b feat/rb-guard "$WT_RB_GUARD" main
+RB_GUARD_SHA="$(commit_sha "$WT_RB_GUARD")"
+git -C "$WT_RB_GUARD" checkout -q --detach
+RB_GUARD_GITDIR="$(git -C "$WT_RB_GUARD" rev-parse --git-dir)"
+case "$RB_GUARD_GITDIR" in
+  /*) ;;
+  *) RB_GUARD_GITDIR="$WT_RB_GUARD/$RB_GUARD_GITDIR" ;;
+esac
+mkdir -p "$RB_GUARD_GITDIR/rebase-merge"
+printf 'refs/heads/feat/rb-guard\n' >"$RB_GUARD_GITDIR/rebase-merge/head-name"
+RB_GUARD_ERR="$(python3 - "$TOOL" "$REPO" "$RB_GUARD_SHA" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("cleanup_worktrees", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+print(mod._delete_branch(sys.argv[2], "feat/rb-guard", sys.argv[3]) or "")
+PY
+)"
+case "$RB_GUARD_ERR" in
+  branch-delete-failed:*) pass "rebase-merge branch delete refused" ;;
+  *) fail "rebase-merge branch delete unexpected (got '$RB_GUARD_ERR')" ;;
+esac
+assert_branch_exists "rebase-merge branch preserved" "$REPO" feat/rb-guard
+
+WT_BI_GUARD="$WT_DIR/wt-bi-guard"
+git -C "$REPO" worktree add -q -b feat/bi-guard "$WT_BI_GUARD" main
+BI_GUARD_SHA="$(commit_sha "$WT_BI_GUARD")"
+git -C "$WT_BI_GUARD" checkout -q --detach
+BI_GUARD_GITDIR="$(git -C "$WT_BI_GUARD" rev-parse --git-dir)"
+case "$BI_GUARD_GITDIR" in
+  /*) ;;
+  *) BI_GUARD_GITDIR="$WT_BI_GUARD/$BI_GUARD_GITDIR" ;;
+esac
+printf 'feat/bi-guard\n' >"$BI_GUARD_GITDIR/BISECT_START"
+BI_GUARD_ERR="$(python3 - "$TOOL" "$REPO" "$BI_GUARD_SHA" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("cleanup_worktrees", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+print(mod._delete_branch(sys.argv[2], "feat/bi-guard", sys.argv[3]) or "")
+PY
+)"
+case "$BI_GUARD_ERR" in
+  branch-delete-failed:*) pass "bisect branch delete refused" ;;
+  *) fail "bisect branch delete unexpected (got '$BI_GUARD_ERR')" ;;
+esac
+assert_branch_exists "bisect branch preserved" "$REPO" feat/bi-guard
 
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "test-cleanup-worktrees: $FAILURES failure(s)." >&2

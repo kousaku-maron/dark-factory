@@ -12,6 +12,11 @@ import sys
 from dataclasses import asdict, dataclass, replace
 from typing import Callable, Optional
 
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cleanup_branch import delete_branch_at_sha
+
 IN_PROGRESS_MARKERS = (
     "MERGE_HEAD",
     "rebase-merge",
@@ -69,6 +74,7 @@ class Decision:
     action: str
     reason: str
     pr: Optional[PrInfo] = None
+    expected_sha: Optional[str] = None
 
 
 def _norm_path(path: str) -> str:
@@ -341,7 +347,7 @@ def decide_worktree(
         prs_by_branch,
         is_ancestor,
     )
-    return Decision("worktree", wt.path, wt.branch, action, reason, pr)
+    return Decision("worktree", wt.path, wt.branch, action, reason, pr, expected_sha=branch_ref.sha)
 
 
 def plan_cleanup(
@@ -378,14 +384,15 @@ def plan_cleanup(
     for name in sorted(branches):
         if name in checked_out:
             continue
+        branch_ref = branches[name]
         action, reason, pr = check_branch_safety(
-            branches[name],
+            branch_ref,
             remote,
             effective_protected,
             prs_by_branch,
             is_ancestor,
         )
-        decisions.append(Decision("branch", name, name, action, reason, pr))
+        decisions.append(Decision("branch", name, name, action, reason, pr, expected_sha=branch_ref.sha))
 
     return decisions
 
@@ -615,6 +622,22 @@ def _fetch_prs(primary_root: str, remote: str) -> dict[str, list[PrInfo]]:
     return parse_prs(proc.stdout)
 
 
+def _check_worktree_head(wt_path: str, expected_sha: Optional[str]) -> Optional[str]:
+    if not expected_sha:
+        return "worktree-head-check-failed: missing expected commit SHA"
+    proc = _run_cmd(["git", "-C", wt_path, "rev-parse", "--verify", "HEAD"])
+    if proc.returncode != 0:
+        return f"worktree-head-check-failed: {proc.stderr.strip() or 'git rev-parse HEAD failed'}"
+    current_sha = proc.stdout.strip()
+    if current_sha.lower() != expected_sha.lower():
+        return f"worktree-head-changed: expected {expected_sha}, got {current_sha}"
+    return None
+
+
+def _delete_branch(primary_root: str, branch: str, expected_sha: Optional[str]) -> Optional[str]:
+    return delete_branch_at_sha(primary_root, branch, expected_sha, _run_cmd, parse_worktrees)
+
+
 def _apply_decisions(primary_root: str, decisions: list[Decision]) -> list[Decision]:
     updated: list[Decision] = []
     for decision in decisions:
@@ -623,6 +646,10 @@ def _apply_decisions(primary_root: str, decisions: list[Decision]) -> list[Decis
             continue
 
         if decision.kind == "worktree":
+            head_err = _check_worktree_head(decision.target, decision.expected_sha)
+            if head_err is not None:
+                updated.append(replace(decision, action="error", reason=head_err))
+                continue
             wt_proc = _run_cmd(["git", "-C", primary_root, "worktree", "remove", decision.target])
             if wt_proc.returncode != 0:
                 err = wt_proc.stderr.strip() or "worktree remove failed"
@@ -631,17 +658,15 @@ def _apply_decisions(primary_root: str, decisions: list[Decision]) -> list[Decis
             if decision.branch is None:
                 updated.append(replace(decision, action="removed"))
                 continue
-            br_proc = _run_cmd(["git", "-C", primary_root, "branch", "-D", "--", decision.branch])
-            if br_proc.returncode != 0:
-                err = br_proc.stderr.strip() or "branch delete failed"
-                updated.append(replace(decision, action="error", reason=f"branch-delete-failed: {err}"))
+            br_err = _delete_branch(primary_root, decision.branch, decision.expected_sha)
+            if br_err is not None:
+                updated.append(replace(decision, action="error", reason=br_err))
                 continue
             updated.append(replace(decision, action="removed"))
         else:
-            br_proc = _run_cmd(["git", "-C", primary_root, "branch", "-D", "--", decision.target])
-            if br_proc.returncode != 0:
-                err = br_proc.stderr.strip() or "branch delete failed"
-                updated.append(replace(decision, action="error", reason=f"branch-delete-failed: {err}"))
+            br_err = _delete_branch(primary_root, decision.target, decision.expected_sha)
+            if br_err is not None:
+                updated.append(replace(decision, action="error", reason=br_err))
                 continue
             updated.append(replace(decision, action="removed"))
     return updated
