@@ -207,6 +207,8 @@ dark-factory update
 | 箱の Bot と、そのホームにある持ち場ごとのスクリプトとスキル | `bot_missing`、`script_missing`、`script_link_broken`、`skill_missing`、`skill_link_broken` |
 | Bot ごとの[仕事を取りに行く Automation](#箱を切り替える) と、動いている箱では持ち場の前の Automation | `automation_missing`、`automation_off`、`old_automation_on`、`orca_failed` |
 
+持ち場ごとに、スクリプトとスキルの問題は1つにまとめて出します。dark-factory のフォルダを動かした後のように、リンクが両方切れているときも1つです。そのときの名前は `script_link_broken` で、直し方には、`install.sh` を動かす前に消す物がすべて並びます。
+
 `--json` はオブジェクトを1つ出します。`boxes` は調べた箱で、`problems` は問題がなければ空です。問題の名前は変わりません。問題の中の `boxes`、`stations`、`bot` は、どの箱、持ち場、Bot の話かを示します。PC 全体の話なら、空か `null` です。
 
 ```json

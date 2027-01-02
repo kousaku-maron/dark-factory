@@ -48,9 +48,31 @@ test "a station that two boxes share is looked at once" {
     assert duties.len() == 1
     assert duties[0].stations == [HARVEST, AEROSMITH]
     let home = BotHome { path: "/b", name: "b" }
-    assert duties[0].script_finding(HARVEST, home, .Missing) is .Some(one) && one.boxes == ["a", "b"]
-    assert duties[0].skill_finding(AEROSMITH, home, .Missing) is .Some(one) && one.boxes == ["a"]
-    assert duties[0].script_finding(HARVEST, home, .There).is_none()
+    assert duties[0].files_finding(HARVEST, home, .Missing, .There) is .Some(one) && one.boxes == ["a", "b"]
+    assert duties[0].files_finding(AEROSMITH, home, .There, .Missing) is .Some(one) && one.boxes == ["a"]
+}
+
+test "the script and the skill of a station are one problem, whose fix deletes each broken one" {
+    let duty = duties_of([serving("a", false, [HARVEST])])[0].clone()
+    let home = BotHome { path: "/b", name: "b" }
+    let script = FileState.Broken { at: "/b/scripts/harvest", target: "/c/scripts" }
+    let skill = FileState.Broken { at: "/b/skills/harvest", target: "/c/SKILL.md" }
+    let install = HARVEST.install_step(home)
+    for (script, skill, name, fix) in [
+        (script.clone(), skill.clone(), Trouble.ScriptLinkBroken, "delete '/b/scripts/harvest' and '/b/skills/harvest'. Then $install"),
+        (script.clone(), .Missing, .ScriptLinkBroken, "delete '/b/scripts/harvest'. Then $install"),
+        (.Missing, skill.clone(), .SkillLinkBroken, "delete '/b/skills/harvest'. Then $install"),
+        (script.clone(), .There, .ScriptLinkBroken, "delete '/b/scripts/harvest'. Then $install"),
+        (.There, skill.clone(), .SkillLinkBroken, "delete '/b/skills/harvest'. Then $install"),
+        (.Missing, .Missing, .ScriptMissing, install.clone()),
+        (.Missing, .There, .ScriptMissing, install.clone()),
+        (.There, .Missing, .SkillMissing, install.clone()),
+    ] {
+        assert duty.files_finding(HARVEST, home, script, skill) is .Some(one) && one.name == name && one.fix == fix
+    }
+    assert duty.files_finding(HARVEST, home, .There, .There).is_none()
+    assert duty.files_finding(HARVEST, home, script, skill) is .Some(one) &&
+        one.what == "/b/scripts/harvest leads to /c/scripts, which is not there, /b/skills/harvest leads to /c/SKILL.md, which is not there, and bot:abc runs harvest with them."
 }
 
 test "in JSON a program finds the name, whom it is about, what is wrong, and the fix" {

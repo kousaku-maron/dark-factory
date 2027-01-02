@@ -205,6 +205,8 @@ It looks from your terminal, and also at what the server last read, as long as t
 | The bots of each box, and the script and the skill of each station in their homes | `bot_missing`, `script_missing`, `script_link_broken`, `skill_missing`, `skill_link_broken` |
 | The Automation of each bot that [asks for work](#switch-a-box-over), and in a box that is not paused the old ones of its stations | `automation_missing`, `automation_off`, `old_automation_on`, `orca_failed` |
 
+A station gets one problem for its script and its skill, also when both links are broken, as after you moved the dark-factory folder. The name is then `script_link_broken`, and the fix names all that you have to delete before you run `install.sh`.
+
 `--json` prints one object. `boxes` lists the boxes that it looked at, and `problems` is empty when all is well. The names stay the same. `boxes`, `stations`, and `bot` of a problem say whom it is about, and are empty or `null` when it is about the whole PC:
 
 ```json
