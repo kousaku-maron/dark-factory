@@ -7,7 +7,7 @@ priv fn read_tickets(home: Home, read: SourceRead, of: DatabaseRows, mut kept: V
     let read_at = github_time(seconds_of(std.sys.Clock.wall()))
     let found = home.read_rows(read.source, of, home.pages_before(read, of, kept)) catch {
         stopped => {
-            keep(mut kept, of, stopped.pages)
+            keep(mut kept, of, stopped.pages, read_at)
             let others: Vec<str> = []
             for box in read.boxes {
                 let .Some(mapping) = box.mapping else { continue }
@@ -18,7 +18,7 @@ priv fn read_tickets(home: Home, read: SourceRead, of: DatabaseRows, mut kept: V
             return
         }
     }
-    keep(mut kept, of, found.pages())
+    keep(mut kept, of, found.pages(), read_at)
     for box in read.boxes {
         let .Some(mapping) = box.mapping else { continue }
         try { home.write_tickets(box.name, found.file_for(mapping, of, read_at)?)? } catch {
@@ -38,12 +38,12 @@ priv fn Home.pages_before(home: Home, read: SourceRead, of: DatabaseRows, kept: 
         newest = file.read_at.clone()
         pages = file.pages()
     }
-    pages
+    reusable_pages(pages, newest)
 }
 
-priv fn keep(mut kept: Vec<KeptPages>, of: DatabaseRows, pages: Vec<TicketPage>) {
+priv fn keep(mut kept: Vec<KeptPages>, of: DatabaseRows, pages: Vec<TicketPage>, read_at: str) {
     kept.retain { k => k.of != of }
-    kept.push(KeptPages { of: of.clone(), pages: pages.clone() })
+    kept.push(KeptPages { of: of.clone(), pages: reusable_pages(pages, read_at) })
 }
 
 /// Says it once and writes it for each of these boxes.

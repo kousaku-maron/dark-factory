@@ -69,3 +69,30 @@ test "a box with a wrong mapping hears of that also when the read stopped" {
     assert known.for_box(Mapping { title: "Name", ..fitting() }).why.contains("\"Name\"")
     assert stopped(false, 1, "[]").for_box(wrong).why == "no login"
 }
+
+priv fn page_at(id: str, edited_at: str) -> TicketPage {
+    TicketPage { id: id.clone(), edited_at: edited_at.clone(), body: "body", complete: true }
+}
+
+test "only pages edited strictly before the reuse window before read_at are kept" {
+    let read_at = "2027-01-01T00:01:00Z"
+    let pages: Vec<TicketPage> = [
+        page_at("very_old", "2026-12-31T00:00:00.000Z"),
+        page_at("just_old", "2026-12-31T23:59:59.999Z"),
+        page_at("offset_old", "2027-01-01T00:59:59.999+01:00"),
+        page_at("exact_edge", "2027-01-01T00:00:00.000Z"),
+        page_at("inside_edge", "2027-01-01T00:00:00.001Z"),
+        page_at("offset_recent", "2027-01-01T01:00:00.000+01:00"),
+        page_at("just_before", "2027-01-01T00:00:59.999Z"),
+        page_at("same_plain", "2027-01-01T00:01:00Z"),
+        page_at("same_ms", "2027-01-01T00:01:00.000Z"),
+        page_at("same_subsec", "2027-01-01T00:01:00.250Z"),
+        page_at("after", "2027-01-01T00:01:05.000Z"),
+        page_at("empty", ""),
+        page_at("bad", "not-a-time"),
+    ]
+    let kept = [p.id.clone() for p in reusable_pages(pages, read_at)]
+    assert kept == ["very_old", "just_old", "offset_old"]
+    assert reusable_pages(pages, "not-a-time").is_empty()
+    assert reusable_pages(pages, "").is_empty()
+}

@@ -1,0 +1,127 @@
+namespace dark_factory
+
+priv fn ticket_source() -> Source {
+    Source { name: "team", kind: .Notion, connection: .Some("Team"), pace: Pace { every_seconds: 1800, timeout_seconds: 30 } }
+}
+
+priv fn ticket_mapping() -> Mapping {
+    Mapping { title: "Name", status: "Status", assignee: .None, urls: [] }
+}
+
+priv fn ticket_read(box_name: str, of: DatabaseRows) -> SourceRead {
+    SourceRead { source: ticket_source(), subject: .Rows(of.clone()), boxes: [ReadBox { name: box_name.clone(), mapping: .Some(ticket_mapping()) }] }
+}
+
+priv fn ticket_page(id: str, edited_at: str, body: str) -> TicketPage {
+    TicketPage { id: id.clone(), edited_at: edited_at.clone(), body: body.clone(), complete: true }
+}
+
+priv fn ticket_file(of: DatabaseRows, read_at: str, rows: Vec<Ticket>) -> TicketsFile {
+    TicketsFile {
+        of: of.clone()
+        read_at: read_at.clone()
+        columns: [Column { name: "Name", kind: "title", options: [] }, Column { name: "Status", kind: "status", options: [] }]
+        rows: rows.clone()
+    }
+}
+
+priv fn ticket_row(id: str, edited_at: str, body: str) -> Ticket {
+    Ticket {
+        id: id.clone()
+        url: "https://n/$id"
+        title: "T"
+        status: "Todo"
+        assignees: []
+        urls: []
+        edited_at: edited_at.clone()
+        properties: Map.new()
+        body: body.clone()
+        complete: true
+    }
+}
+
+priv fn write_fake_notion_rows(home: Home, asked_path: str, reply: str, exit_code: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "${home.path}/current/lib"
+    std.sys.Fs.make_dir_all(dir)?
+    let script = "import sys\ndata = sys.stdin.read()\nwith open(${std.json.encode(asked_path)}, 'w', encoding='utf-8') as f:\n    f.write(data)\nsys.stdout.write(${std.json.encode(reply)})\nsys.exit($exit_code)\n"
+    std.sys.Fs.write("$dir/notion_rows.py", std.bytes.of_str(script))?
+}
+
+priv fn asked_page_ids(asked_path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let question = std.json.decode<RowsQuestion>(std.sys.Fs.read_text(asked_path)?)?
+    [p.id.clone() for p in question.pages]
+}
+
+priv fn found_json(pages: Vec<TicketPage>) -> str {
+    let rows = [FoundRow { id: p.id.clone(), url: "https://n/${p.id}", edited_at: p.edited_at.clone(), properties: Map.new(), body: p.body.clone(), complete: p.complete } for p in pages]
+    let columns: Vec<Column> = [Column { name: "Name", kind: "title", options: [] }, Column { name: "Status", kind: "status", options: [] }]
+    std.json.encode(FoundRows { columns, rows })
+}
+
+priv fn stopped_json(pages: Vec<TicketPage>) -> str {
+    "{\"stop\": {\"why\": \"stopped\", \"fix\": \"retry\"}, \"too_slow\": false, \"left\": 1, \"columns\": [], \"pages\": ${std.json.encode(pages)}}"
+}
+
+priv fn ms_time(seconds: i64, ms: i64) -> str {
+    let stamp = std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: seconds * 1_000_000_000 }, 0), "%FT%T")
+    let pad = if ms < 10 { "00$ms" } else if ms < 100 { "0$ms" } else { "$ms" }
+    "${stamp}.${pad}Z"
+}
+
+test "read_tickets drops recent, future, and unreadable pages on success and on StoppedRead" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("read-tickets")?
+        defer { let _ = try std.r#test.TempDir.close(move folder) }
+        let home = Home { path: folder.path(), known: [] }
+        std.sys.Fs.make_dir_all("${home.box_folder("my-app")}/outside")?
+        let asked_path = "${folder.path()}/asked.json"
+        let of = DatabaseRows { database: "d1", view: .None }
+        let read = ticket_read("my-app", of)
+        let now = seconds_of(std.sys.Clock.wall())
+        let pages: Vec<TicketPage> = [
+            ticket_page("old", ms_time(now - 600, 0), "v1"),
+            ticket_page("recent", ms_time(now - 10, 0), "v1"),
+            ticket_page("future", ms_time(now + 60, 0), "v1"),
+            ticket_page("unreadable", "", "v1"),
+        ]
+
+        // On success, kept holds only the old page, while outside/tickets.json keeps all rows.
+        let kept: Vec<KeptPages> = []
+        write_fake_notion_rows(home, asked_path, found_json(pages), 0)?
+        read_tickets(home, read, of, mut kept)
+        assert kept.len() == 1 && [p.id.clone() for p in kept[0].pages] == ["old"]
+        let .Some(saved) = home.read_tickets_file("my-app", of) else { std.test.fail_msg("no tickets.json"); return }
+        assert saved.rows.len() == 4
+
+        // On StoppedRead, kept also drops recent, future, and unreadable pages.
+        let stopped_kept: Vec<KeptPages> = []
+        write_fake_notion_rows(home, asked_path, stopped_json(pages), 1)?
+        read_tickets(home, read, of, mut stopped_kept)
+        assert stopped_kept.len() == 1 && [p.id.clone() for p in stopped_kept[0].pages] == ["old"]
+    }
+}
+
+test "read_tickets after a restart filters the newest tickets.json against its own read_at" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("read-tickets-restart")?
+        defer { let _ = try std.r#test.TempDir.close(move folder) }
+        let home = Home { path: folder.path(), known: [] }
+        std.sys.Fs.make_dir_all("${home.box_folder("my-app")}/outside")?
+        let asked_path = "${folder.path()}/asked.json"
+        let of = DatabaseRows { database: "d1", view: .None }
+        let read = ticket_read("my-app", of)
+        let read_at = "2027-01-01T00:01:00Z"
+        let rows: Vec<Ticket> = [
+            ticket_row("old", "2026-12-31T23:59:59.999Z", "v1"),
+            ticket_row("edge", "2027-01-01T00:00:00.000Z", "v1"),
+            ticket_row("same", "2027-01-01T00:01:00.000Z", "v1"),
+            ticket_row("after", "2027-01-01T00:01:10.000Z", "v1"),
+            ticket_row("bad", "", "v1"),
+        ]
+        home.write_tickets("my-app", ticket_file(of, read_at, rows))?
+        write_fake_notion_rows(home, asked_path, found_json([]), 0)?
+        let kept: Vec<KeptPages> = []
+        read_tickets(home, read, of, mut kept)
+        assert asked_page_ids(asked_path)? == ["old"]
+    }
+}

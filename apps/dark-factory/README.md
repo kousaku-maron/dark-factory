@@ -245,7 +245,7 @@ When `tickets` of a box names a source of the kind `notion`, the server reads th
 | `view` | The address of a saved view of it. Then only the rows of this view are read. When you leave it out, all rows are |
 | `mapping` | Which column has the `title`, the `status` (of the type Status), the `assignee` (of the type Person), and the `urls`. You may leave out `assignee` and `urls` |
 
-- The database needs a property of the type "Last edited time", which may stay hidden. The server reads the text of a ticket again only when that time changed.
+- The database needs a property of the type "Last edited time", which may stay hidden. The server reads the text of a ticket again when that time changed, when it was unreadable, or when it was within 60 seconds before the start of the previous read or later.
 - Boxes with the same source, database, and view share one read, also when their `mapping` differs.
 - Notion is read apart from GitHub, so a slow Notion does not hold up GitHub. Several databases are read one after the other.
 - **The file always has all rows.** When a read does not get them all, the file from before stays, and `status` shows the connection and what to do. The first read of a large database can take longer than `timeout`. The next one then goes on from there, or write a longer `timeout`.
