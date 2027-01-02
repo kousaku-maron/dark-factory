@@ -28,7 +28,7 @@ test "a report that comes while Orca is asked stays, and the other run is lost" 
         let home = Home { path: folder.path(), known: [] }
         std.sys.Fs.make_dir_all(home.box_folder("my-app"))?
         home.write_work("my-app", Work { runs: [a_run("fix-1", "r1"), a_run("fix-2", "r2"), a_run("fix-3", "r3")] })?
-        let news = News { signs: [Sign { run: run.clone(), ended_since: .Some(0), silent_since: .None } for run in ["r1", "r2", "r3"]] }
+        let news = News { signs: [Sign { run: run.clone(), ended: .Some(Span { since: 0, at: 3001 }), silent: .None } for run in ["r1", "r2", "r3"]] }
 
         let reported = home.read_work("my-app")?
         assert reported.report(Report { id: "fix-1", run: "r1", said: .Done(["ci"]) }, .None, [], 3000)?
@@ -68,9 +68,28 @@ priv struct Day {
     workers: u64 = 1
     /// How many questions wait, each of which makes the server read an item.
     questions: u64 = 0
+    /// If set, answers take this long starting at `slow_from` awake seconds.
+    slow_from: Option<i64> = .None
+    slow_takes: i64 = 20
+    /// If set, answers to workers after the first take this long from `slow_from` onward.
+    others_slow_only: bool = false
+    /// Extra wall-clock jump (seconds) applied when answering `r1` once `awake >= short_sleep_at`.
+    short_sleep_at: Option<i64> = .None
+    short_sleep_secs: i64 = 0
 }
 
-priv fn Day.slept(d: Day, awake: i64) -> i64 { if d.sleeps_at is .Some(at) && awake >= at { NIGHT } else { 0 } }
+priv fn Day.slept(d: Day, awake: i64) -> i64 {
+    let night = if d.sleeps_at is .Some(at) && awake >= at { NIGHT } else { 0 }
+    let short = if d.short_sleep_at is .Some(at) && awake >= at { d.short_sleep_secs } else { 0 }
+    night + short
+}
+
+priv fn Day.takes(d: Day, args: Vec<str>, awake: i64) -> i64 {
+    if is_from(d.slow_from, awake) {
+        if !d.others_slow_only || !args.contains("ctx_r0") { return d.slow_takes }
+    }
+    d.answer_takes
+}
 
 priv fn is_from(at: Option<i64>, awake: i64) -> bool { if at is .Some(from) { awake >= from } else { false } }
 
@@ -94,7 +113,8 @@ priv layer Pc(move day: Day): std.sys.Clock, std.sys.Process {
     fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
     fn sleep(d: std.time.Duration) { let _ = passed(awake, d.ns / SECOND_OF_PC) }
     fn run_status(cmd: std.sys.Command) -> std.sys.Output {
-        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: day.answer(cmd.args, passed(awake, day.answer_takes)), stderr: "" }
+        let takes = day.takes(cmd.args, passed(awake, 0))
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: day.answer(cmd.args, passed(awake, takes)), stderr: "" }
     }
     fn self_path() -> str { "" }
     fn pid() -> u32 { 1 }
@@ -164,4 +184,41 @@ test "on a PC that stays awake, a worker that ended is lost after 10 minutes, al
     assert lost_at(Day { ends_at: .Some(0), answer_takes: 20, questions: 20 }, 30)? == 5 * 60 + 2 * 20 + 6 * 20 * 20
     // 5 pauses, and 2 answers about each of 20 workers.
     assert lost_at(Day { ends_at: .Some(0), answer_takes: 20, workers: 20 }, 30)? == 5 * 60 + 2 * 20 * 20
+}
+
+test "a fast first poll followed by slow other workers on the second poll does not lose worker A early" {
+    let slow_second = Day {
+        answer_takes: 1
+        workers: 16
+        slow_from: .Some(300)
+        slow_takes: 20
+        others_slow_only: true
+    }
+    // Orca finds A again 8 minutes after waking; the second poll asks A at ~5m17s and finishes at ~10m17s.
+    assert lost_at(Day { sleeps_at: .Some(0), ..slow_second }, 30)? == NEVER
+    // If A truly ended, it is not lost on the second poll (~10m17s); it waits until its own answers are 10 minutes apart.
+    // On poll 2, r15's own answers are 601s apart (617 - 16), so r15 is already lost and skipped on poll 3 (1218 - 20 = 1198).
+    assert lost_at(Day { ends_at: .Some(0), ..slow_second }, 30)? == 1198
+}
+
+test "a sleep shorter than 5 minutes while waiting for another worker does not lose worker A early" {
+    let short_sleep = Day {
+        sleeps_at: .Some(0)
+        answer_takes: 1
+        workers: 2
+        short_sleep_at: .Some(304)
+        short_sleep_secs: 298
+    }
+    assert lost_at(short_sleep, 30)? == NEVER
+}
+
+test "a sleep of a night while waiting for another worker drops the earlier worker's pre-sleep answer" {
+    let night_between = Day {
+        sleeps_at: .Some(0)
+        answer_takes: 1
+        workers: 2
+        short_sleep_at: .Some(2)
+        short_sleep_secs: NIGHT
+    }
+    assert lost_at(night_between, 30)? == NEVER
 }

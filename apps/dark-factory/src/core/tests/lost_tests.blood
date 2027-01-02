@@ -21,7 +21,7 @@ priv fn found(w: Work, lives: Vec<Life>, first: i64, last: i64) -> str {
     let now = first
     let turn: u64 = 0
     while true {
-        signs = signs_after(signs, [("r1", lives[std.num.min(turn, lives.len() - 1)])], now)
+        signs = signs_after(signs, [("r1", lives[std.num.min(turn, lives.len() - 1)], now)])
         if now >= last { break }
         let _ = work.learn(News { signs: signs.clone() }, now)
         now = std.num.min(now + 5 * MINUTE, last)
@@ -37,7 +37,7 @@ priv fn found_in_chats(w: Work, chats: Vec<Chat>, first: i64, last: i64) -> str 
     let signs: Vec<Sign> = []
     let now = first
     while true {
-        signs = signs_after(signs, [("r1", work.runs[0].life_in(chats, now))], now)
+        signs = signs_after(signs, [("r1", work.runs[0].life_in(chats, now), now)])
         let _ = work.learn(News { signs: signs.clone() }, now)
         if now >= last { return now_of(work) }
         now = std.num.min(now + 5 * MINUTE, last)
@@ -98,7 +98,7 @@ test "a worker that ended without a report is lost 10 minutes later, and goes ou
     let ended = AT_NOON + HOUR
     assert found(w, [.Ended], ended, ended + 10 * MINUTE - 1) == "working"
     assert found(w, [.Ended], ended, ended + 10 * MINUTE) == WORKER_ENDED
-    let _ = w.learn(News { signs: [Sign { run: "r1", ended_since: .Some(ended), silent_since: .None }] }, ended + 10 * MINUTE)
+    let _ = w.learn(News { signs: [Sign { run: "r1", ended: .Some(Span { since: ended, at: ended + 10 * MINUTE }), silent: .None }] }, ended + 10 * MINUTE)
     assert w.standing(ID, ["ci"], ended + 10 * MINUTE) == .Free
 }
 
@@ -168,16 +168,16 @@ test "after the PC went down there are no signs, and Orca gets 10 more minutes" 
 }
 
 test "the signs of a run that is not at work any more go" {
-    let signs = signs_after([], [("r1", .Ended), ("r2", .Unknown)], AT_NOON)
+    let signs = signs_after([], [("r1", .Ended, AT_NOON), ("r2", .Unknown, AT_NOON)])
     assert signs.len() == 2
-    assert signs_after(signs, [("r2", .Unknown)], AT_NOON + MINUTE) == [Sign { run: "r2", ended_since: .None, silent_since: .Some(AT_NOON) }]
+    assert signs_after(signs, [("r2", .Unknown, AT_NOON + MINUTE)]) == [Sign { run: "r2", ended: .None, silent: .Some(Span { since: AT_NOON, at: AT_NOON + MINUTE }) }]
 }
 
 test "a report that came before the news is left alone" {
     let now = AT_NOON + 24 * HOUR
     for sign in [
-        Sign { run: "r1", ended_since: .Some(AT_NOON), silent_since: .None },
-        Sign { run: "r1", ended_since: .None, silent_since: .Some(AT_NOON) },
+        Sign { run: "r1", ended: .Some(Span { since: AT_NOON, at: now }), silent: .None },
+        Sign { run: "r1", ended: .None, silent: .Some(Span { since: AT_NOON, at: now }) },
     ] {
         for said in [Said.Done(["ci"]), .Failed("x"), .Asking { item: 88, inputs: ["ci"] }, .Working([])] {
             let w = with_worker()?
