@@ -174,7 +174,7 @@ dark-factory update
 |---|---|
 | `factory add <OWNER/REPO> --bot <ID>` | リポジトリの名前で箱を作り、5つの持ち場を全部入れる。[外部の接続](#外部の接続)の設定がなければ、それも作る。今ある箱は上書きしない |
 | `factory remove <名前>` | 箱のフォルダを、設定ごと消す |
-| `status [名前]` | サーバーの版と最後に動いた時刻、箱ごとの担当の Bot、リポジトリを読めたか、箱の仕事、問題と直し方を出す |
+| `status [名前] [--json]` | サーバーの版と最後に動いた時刻、入っている版と `current/` の持ち場、箱ごとの担当の Bot、各 Bot の持ち場の `scripts/` と `skills/` の向き先と古くなっているもの・`current/` 外のもの、リポジトリを読めたか、箱の仕事、問題と直し方を出す。何も変えない。`--json` を付けると、プログラム向けに1つのオブジェクト（`server`、`installed`、`boxes`、`bots`、`outdated`、`problems`）で出す |
 | `resume <名前>` | 箱が仕事を渡すようにする |
 | `pause <名前>` | 仕事を渡すのをやめる。Bot がもう受け取った仕事は続く |
 | `hold <OWNER/REPO> <PR> --for <時間>` | [あなたが作業している間](#作業している-pr-を止めておく)、その PR を変える仕事を渡さない |
@@ -507,6 +507,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 ./apps/dark-factory/tests/test-server.sh         # serve、serve --supervise、update
 ./apps/dark-factory/tests/test-dark-factory.sh   # 箱、持ち場、仕事
 ./apps/dark-factory/tests/test-stuck.sh          # 止まった物と落ちたままの CI を見つけ、聞き、答えのとおりに動かす
+./apps/dark-factory/tests/test-status.sh         # status と status --json。配布物の持ち場と Bot の向き先を確かめる
 ./apps/dark-factory/tests/test-doctor.sh         # doctor。1つずつ悪くして確かめる
 ./apps/dark-factory/tests/test-github-read.sh    # サーバーが持ち場のために GitHub から読む物。3分かかる
 ./apps/dark-factory/tests/test-notion-read.sh    # サーバーが持ち場のために Notion から読む物。5分かかる

@@ -14,7 +14,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let text = match order {
             .FactoryAdd { repository, bot } => factory_add(repository, bot)?,
             .FactoryRemove(name) => factory_remove(name)?,
-            .Status(name) => status(name)?,
+            .Status { name, json } => status(name, json)?,
             .Pause(name) => pause(name)?,
             .Resume(name) => resume(name)?,
             .Hold { repository, pr, for_seconds } => return hold(repository, pr, for_seconds)?,

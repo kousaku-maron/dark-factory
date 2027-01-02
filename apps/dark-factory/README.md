@@ -172,7 +172,7 @@ This changes to the newest version on [GitHub Releases](https://github.com/kousa
 |---|---|
 | `factory add <OWNER/REPO> --bot <ID>` | Creates the box, named after the repository, with all five stations, and the [settings of the sources](#the-sources) when there are none. It never overwrites a box |
 | `factory remove <name>` | Deletes the folder of the box, with its settings |
-| `status [name]` | Shows the version of the server and when it last ran, the bots in charge of each box, whether the server could read the repository, the jobs of each box, and each problem with its fix |
+| `status [name] [--json]` | Shows the version of the server and when it last ran, the installed version and the stations under `current/`, the bots in charge of each box, each bot's station `scripts/` and `skills/` targets and which ones are outdated or outside `current/`, whether the server could read the repository, the jobs of each box, and each problem with its fix. It changes nothing. With `--json` it prints one object (`server`, `installed`, `boxes`, `bots`, `outdated`, and `problems`) for a program |
 | `resume <name>` | Lets the box hand out jobs |
 | `pause <name>` | Stops that. Jobs that a bot already has go on |
 | `hold <OWNER/REPO> <PR> --for <time>` | Hands out no job that changes this pull request [while you work on it](#hold-a-pull-request-while-you-work-on-it) |
@@ -505,6 +505,7 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-server.sh         # serve, serve --supervise, and update
 ./apps/dark-factory/tests/test-dark-factory.sh   # the boxes, the stations, and the jobs
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
+./apps/dark-factory/tests/test-status.sh         # status and status --json, with installed stations and bot links
 ./apps/dark-factory/tests/test-doctor.sh         # doctor, with one thing after the other wrong
 ./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes three minutes
 ./apps/dark-factory/tests/test-notion-read.sh    # what the server reads of Notion for the stations. Takes five minutes

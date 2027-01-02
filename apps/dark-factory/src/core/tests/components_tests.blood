@@ -1,0 +1,93 @@
+namespace dark_factory
+
+priv fn home_paths() -> HomePaths {
+    HomePaths {
+        raw: "/f/.dark-factory"
+        real: "/real/.dark-factory"
+        version: .Some("0.2.0")
+        current_real: .Some("/real/.dark-factory/versions/0.2.0")
+    }
+}
+
+test "classify_target distinguishes current, outdated version, direct version, outside current, and broken" {
+    let h = home_paths()
+    assert classify_target(h, HARVEST, .Script, "/f/.dark-factory/current/stations/harvest/scripts", .Some("/real/.dark-factory/versions/0.2.0/stations/harvest/scripts"), true) == (.Current, .Some("0.2.0"))
+    assert classify_target(h, HARVEST, .Script, "/real/.dark-factory/current/stations/harvest/scripts", .Some("/real/.dark-factory/versions/0.2.0/stations/harvest/scripts"), true) == (.Current, .Some("0.2.0"))
+    assert classify_target(h, HARVEST, .Skill, "/f/.dark-factory/current/stations/harvest/skills/harvest/SKILL.md", .Some("/real/.dark-factory/versions/0.2.0/stations/harvest/skills/harvest/SKILL.md"), true) == (.Current, .Some("0.2.0"))
+    assert classify_target(h, HARVEST, .Skill, "/f/.dark-factory/current/stations/harvest/skills/harvest", .Some("/real/.dark-factory/versions/0.2.0/stations/harvest/skills/harvest"), true) == (.Current, .Some("0.2.0"))
+    // Wrong station under current/ is misaligned.
+    assert classify_target(h, HARVEST, .Script, "/f/.dark-factory/current/stations/aerosmith/scripts", .Some("/real/.dark-factory/versions/0.2.0/stations/aerosmith/scripts"), true) == (.OutsideCurrent, .Some("0.2.0"))
+    // Older version under versions/ is outdated.
+    assert classify_target(h, HARVEST, .Script, "/f/.dark-factory/versions/0.1.0/stations/harvest/scripts", .Some("/real/.dark-factory/versions/0.1.0/stations/harvest/scripts"), true) == (.OutdatedVersion, .Some("0.1.0"))
+    assert classify_target(h, HARVEST, .Skill, "/real/.dark-factory/versions/0.1.0/stations/harvest/skills/harvest/SKILL.md", .Some("/real/.dark-factory/versions/0.1.0/stations/harvest/skills/harvest/SKILL.md"), true) == (.OutdatedVersion, .Some("0.1.0"))
+    // Same version under versions/ bypasses current/ and breaks on the next update.
+    assert classify_target(h, HARVEST, .Script, "/f/.dark-factory/versions/0.2.0/stations/harvest/scripts", .Some("/real/.dark-factory/versions/0.2.0/stations/harvest/scripts"), true) == (.OutsideCurrent, .Some("0.2.0"))
+    // Checkout outside dark-factory home.
+    assert classify_target(h, HARVEST, .Script, "/work/repo/orca/automations/harvest/scripts", .Some("/work/repo/orca/automations/harvest/scripts"), true) == (.OutsideCurrent, .None)
+    // Broken link keeps the version from its path when it had one.
+    assert classify_target(h, HARVEST, .Script, "/f/.dark-factory/versions/0.1.0/stations/harvest/scripts", .None, false) == (.Broken, .Some("0.1.0"))
+    assert classify_target(h, HARVEST, .Skill, "/work/repo/SKILL.md", .None, false) == (.Broken, .None)
+}
+
+test "installed_text and outdated_items show bundle stations and missing ones" {
+    let ok_bundle = Installed {
+        version: .Some("0.2.0")
+        current_state: .There
+        current_link: .Some("versions/0.2.0")
+        current_path: .Some("/h/versions/0.2.0")
+        stations: [
+            BundleStation { name: "aerosmith", script: true, skill: true }
+            BundleStation { name: "harvest", script: true, skill: false }
+            BundleStation { name: "moody-blues", script: false, skill: false }
+        ]
+    }
+    let parts = StatusParts { home_path: "/h", installed: ok_bundle, bots: [] }
+    assert installed_text(parts) == """
+Installed: version 0.2.0 (current -> versions/0.2.0)
+  stations       aerosmith, harvest (no skill) (missing: moody-blues)
+
+"""
+    let items = outdated_items(parts)
+    assert items.len() == 2
+    assert items[0].kind == .Bundle && items[0].stations == ["harvest"] && items[0].what.contains("missing skill")
+    assert items[1].kind == .Bundle && items[1].stations == ["moody-blues"] && items[1].what.contains("missing script and skill")
+}
+
+test "parts_text and status_view expose bot links and outdated items in both text and JSON" {
+    let ins = Installed {
+        version: .Some("0.2.0")
+        current_state: .There
+        current_link: .Some("versions/0.2.0")
+        current_path: .Some("/h/versions/0.2.0")
+        stations: [BundleStation { name: "harvest", script: true, skill: true }]
+    }
+    let bot = BotParts {
+        bot: "bot:abc"
+        name: .Some("Worker")
+        home: .Some("/b/worker")
+        missing: .None
+        missing_fix: .None
+        boxes: ["my-app"]
+        stations: ["harvest"]
+        parts: [
+            BotPart { station: "harvest", kind: .Script, path: "/b/worker/scripts/harvest", state: .Current, target: .Some("/h/current/stations/harvest/scripts"), resolved: .Some("/h/versions/0.2.0/stations/harvest/scripts"), version: .Some("0.2.0"), boxes: ["my-app"] }
+            BotPart { station: "harvest", kind: .Skill, path: "/b/worker/skills/harvest/SKILL.md", state: .OutdatedVersion, target: .Some("/h/versions/0.1.0/stations/harvest/skills/harvest/SKILL.md"), resolved: .Some("/h/versions/0.1.0/stations/harvest/skills/harvest/SKILL.md"), version: .Some("0.1.0"), boxes: ["my-app"] }
+        ]
+    }
+    let parts = StatusParts { home_path: "/h", installed: ins, bots: [bot] }
+    let file = ConfigFile { name: "my-app", path: "/h/factories/my-app/config.yaml", text: .Ok("repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations:\n  harvest:\n"), sources: sources_file(SOURCES) }
+    let seen = Seen { boxes: [], handed: [], turn: Turn.empty(), machine: roomy(16.0) }
+    let view = status_view([file], sources_file(SOURCES), Server { runs: true, last: .Some(State { version: "0.2.0", ran_at_seconds: 1_767_225_600, factories: [] }), gave_up: .None, installed: .Some("0.2.0") }, seen, Now { seconds: 1_767_225_600, zone_seconds: 0 }, "/h/bin/dark-factory", SAMPLES, .Some(parts))
+    assert view.text.contains("Installed: version 0.2.0 (current -> versions/0.2.0)\n  stations       harvest\n")
+    assert view.text.contains("Parts:\n  bot:abc (Worker, /b/worker)\n")
+    assert view.text.contains("harvest        script  current           -> /h/current/stations/harvest/scripts\n")
+    assert view.text.contains("harvest        skill   outdated (0.1.0)  -> /h/versions/0.1.0/stations/harvest/skills/harvest/SKILL.md\n")
+    assert view.text.contains("\nOutdated:\n- bot:abc harvest skill points to version 0.1.0")
+    assert view.report.outdated.len() == 1
+    assert view.report.outdated[0].kind == .Skill && view.report.outdated[0].state == .OutdatedVersion
+    assert view.report.problems.is_empty()
+    let encoded = std.json.encode(view.report)
+    assert encoded.contains("\"current_state\":\"there\"")
+    assert encoded.contains("\"state\":\"outdated_version\"")
+    assert encoded.contains("\"state\":\"current\"")
+}
