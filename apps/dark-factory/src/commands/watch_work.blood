@@ -130,9 +130,9 @@ priv fn WorkWatch.lives_in(mut w: WorkWatch, boxes: Vec<BoxWork>) -> Vec<(str, L
                     }
                     chats.insert(r.bot.clone(), (got, seen_at))
                 }
-                if chats.lookup(r.bot) is .Some((.Some(known), seen_at)) {
-                    life = r.life_in(known, seen_at)
+                if chats.lookup(r.bot) is .Some((got, seen_at)) {
                     at = seen_at
+                    if got is .Some(known) { life = r.life_in(known, seen_at) }
                 }
             }
             lives.push((r.run.clone(), life, at))

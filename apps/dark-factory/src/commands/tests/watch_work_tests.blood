@@ -21,6 +21,27 @@ priv fn a_run(id: str, run: str) -> JobRun {
     }
 }
 
+priv fn a_chat_run(id: str, run: str) -> JobRun {
+    JobRun {
+        id: id.clone()
+        run: run.clone()
+        station: Station { name: "moody-blues" }
+        bot: "bot:abc"
+        subject: Subject { repository: .None, pr: .None, sha: .None, issue: .None, ticket: .None }
+        needs_worker: false
+        pr_access: .Reads
+        handed_at_seconds: 0
+        started_at_seconds: .Some(0)
+        chat: .Some("chat_$run")
+        dispatch: .None
+        inputs: []
+        tried: []
+        failures: 0
+        before: []
+        state: .Working(0)
+    }
+}
+
 test "a report that comes while Orca is asked stays, and the other run is lost" {
     provide { std.sys.Host } {
         let folder = std.r#test.TempDir.with_prefix("watch-work")?
@@ -76,6 +97,8 @@ priv struct Day {
     /// Extra wall-clock jump (seconds) applied when answering `r1` once `awake >= short_sleep_at`.
     short_sleep_at: Option<i64> = .None
     short_sleep_secs: i64 = 0
+    /// If true, runs have only a chat and no worker dispatch.
+    chat_only: bool = false
 }
 
 priv fn Day.slept(d: Day, awake: i64) -> i64 {
@@ -137,7 +160,8 @@ priv fn lost_at(day: Day, turns: u64) -> i64 fails { std.sys.IoError, CouldNot }
         let home = Home { path: "/home", known: [] }
         std.sys.Fs.make_dir_all(home.box_folder("my-app"))?
         let asked = JobQuestion { id: "fix-9", run: "r9", item: 1, subject: a_run("fix-9", "r9").subject, inputs: [], is_open: true, said: [] }
-        home.write_work("my-app", Work { runs: [a_run("fix-$i", "r$i") for i in 0..day.workers], questions: [asked.clone() for _ in 0..day.questions] })?
+        let runs = [if day.chat_only { a_chat_run("fix-$i", "r$i") } else { a_run("fix-$i", "r$i") } for i in 0..day.workers]
+        home.write_work("my-app", Work { runs, questions: [asked.clone() for _ in 0..day.questions] })?
         let watch = WorkWatch {}
         for _ in 0..turns {
             watch.take_turn(home)
@@ -221,4 +245,26 @@ test "a sleep of a night while waiting for another worker drops the earlier work
         short_sleep_secs: NIGHT
     }
     assert lost_at(night_between, 30)? == NEVER
+}
+
+test "for a chat-only run, the 6 hours without an answer of Orca start again after a night during a failed lookup" {
+    let first_poll_sleep = Day { chat_only: true, silent_from: .Some(0), sleeps_at: .Some(3) }
+    assert lost_at(first_poll_sleep, 6)? == NEVER
+    let first_lost = lost_at(first_poll_sleep, 430)?
+    assert first_lost != NEVER && first_lost - 3 >= 6 * 3600
+
+    let later_poll_sleep = Day { chat_only: true, silent_from: .Some(0), sleeps_at: .Some(3663) }
+    let later_lost = lost_at(later_poll_sleep, 430)?
+    assert later_lost != NEVER && later_lost - 3663 >= 6 * 3600
+}
+
+test "a slow failed chat lookup without a sleep records the post-call time" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, Pc(Day { silent_from: .Some(0), answer_takes: 20, chat_only: true }) } {
+        let home = Home { path: "/home", known: [] }
+        std.sys.Fs.make_dir_all(home.box_folder("my-app"))?
+        home.write_work("my-app", Work { runs: [a_chat_run("fix-0", "r0")] })?
+        let watch = WorkWatch {}
+        watch.take_turn(home)
+        assert watch.signs == [Sign { run: "r0", ended: .None, silent: .Some(Span { since: SWITCHED_ON + 20, at: SWITCHED_ON + 20 }) }]
+    }
 }
