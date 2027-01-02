@@ -10,10 +10,15 @@ test "factory add takes a repository and a bot" {
     assert refused(["factory", "add", "OWNER/my-app", "--bot", ""])
 }
 
-test "status takes one name or none" {
-    assert Order.parse(["status"])? is .Status(name) && name.is_none()
-    assert Order.parse(["status", "my-app"])? is .Status(name) && name == .Some("my-app")
+test "status takes one name, --json, or both" {
+    assert Order.parse(["status"])? is .Status { name, json } && name.is_none() && !json
+    assert Order.parse(["status", "--json"])? is .Status { name, json } && name.is_none() && json
+    assert Order.parse(["status", "my-app"])? is .Status { name, json } && name == .Some("my-app") && !json
+    assert Order.parse(["status", "my-app", "--json"])? is .Status { name, json } && name == .Some("my-app") && json
+    assert Order.parse(["status", "--json", "my-app"])? is .Status { name, json } && name == .Some("my-app") && json
+    assert refused(["status", "--other"])
     assert refused(["status", "my-app", "other"])
+    assert refused(["status", "my-app", "--json", "extra"])
 }
 
 test "job next takes a bot, and shows only when asked to" {

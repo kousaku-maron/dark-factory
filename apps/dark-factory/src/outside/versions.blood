@@ -17,6 +17,11 @@ pub fn own_version() -> str needs { std.sys.Fs, std.sys.Process } { version_of(s
 /// The file `name` of the version that this program belongs to.
 pub fn beside(program: str, name: str) -> str { std.path.join(std.path.parent(program) ?? "", name) }
 
+pub fn version_in_dir(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(std.path.join(dir, "VERSION")) catch { _ => return .None }
+    .Some(text.trim())
+}
+
 priv fn version_of(program: str) -> Option<str> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(beside(program, "VERSION")) catch { _ => return .None }
     .Some(text.trim())

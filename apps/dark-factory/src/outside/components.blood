@@ -1,0 +1,168 @@
+/// Read-only inspection of the installed dark-factory bundle (`current/`) and each bot's station scripts and skills.
+namespace dark_factory
+
+pub fn Home.inspect_installed(h: Home) -> Installed needs { std.sys.Fs } {
+    let home_raw = std.path.normalize(h.path)
+    let cur_path = "$home_raw/current"
+    let current_link = read_link_opt(cur_path)
+    let current_real = resolve_existing(cur_path)
+    let current_state = if current_real.is_some() {
+        LinkState.There
+    } else if current_link.is_some() {
+        LinkState.Broken
+    } else {
+        LinkState.Missing
+    }
+    let version: Option<str> = if h.installed_version() is .Some(v) {
+        .Some(v)
+    } else if current_real is .Some(r) {
+        version_in_dir(r)
+    } else {
+        .None
+    }
+    let stations: Vec<BundleStation> = []
+    for t in h.known {
+        let name = t.station.name.clone()
+        let (script, skill) = if current_real is .Some(r) {
+            (
+                leads_somewhere("$r/stations/$name/${strip_station_prefix(t.station.jobs_script(), name)}"),
+                leads_somewhere("$r/stations/$name/${t.station.skill()}"),
+            )
+        } else {
+            (false, false)
+        }
+        stations.push(BundleStation { name, script, skill })
+    }
+    Installed { version, current_state, current_link, current_path: current_real, stations }
+}
+
+priv fn strip_station_prefix(rel: str, station: str) -> str {
+    let prefix = "scripts/$station/"
+    if rel.starts_with(prefix) { "scripts/${rel[prefix.len()..rel.len()].clone()}" } else { rel.clone() }
+}
+
+pub fn inspect_bots(home: Home, installed: Installed, duties: Vec<Duty>) -> Vec<BotParts> needs { std.sys.Env, std.sys.Fs } {
+    let raw = std.path.normalize(home.path)
+    let real = resolve_opt(home.path) ?? raw.clone()
+    let paths = HomePaths { raw, real, version: installed.version.clone(), current_real: installed.current_path.clone() }
+    let bots_dir = bots_folder() catch { CouldNot { why } => {
+        return [missing_bot(d, Failure { why: why.clone(), fix: "set HOME to the home folder that holds .orca/bots" }) for d in duties]
+    } }
+    let result: Vec<BotParts> = []
+    for duty in duties {
+        let bot = bot_home(bots_dir, duty.bot) catch { failure => {
+            result.push(missing_bot(duty, failure))
+            continue
+        } }
+        let parts: Vec<BotPart> = []
+        for station in duty.stations {
+            let boxes = [b.name.clone() for b in duty.boxes_with(station)]
+            parts.push(inspect_script(paths, bot, station, boxes.clone()))
+            parts.push(inspect_skill(paths, bot, station, boxes))
+        }
+        result.push(BotParts {
+            bot: duty.bot.clone()
+            name: .Some(bot.name.clone())
+            home: .Some(bot.path.clone())
+            missing: .None
+            missing_fix: .None
+            boxes: [b.name.clone() for b in duty.boxes]
+            stations: [s.name.clone() for s in duty.stations]
+            parts
+        })
+    }
+    result
+}
+
+priv fn missing_bot(duty: Duty, failure: Failure) -> BotParts {
+    BotParts {
+        bot: duty.bot.clone()
+        name: .None
+        home: .None
+        missing: .Some(failure.why.clone())
+        missing_fix: .Some(failure.fix.clone())
+        boxes: [b.name.clone() for b in duty.boxes]
+        stations: [s.name.clone() for s in duty.stations]
+        parts: []
+    }
+}
+
+priv fn inspect_script(paths: HomePaths, bot: BotHome, station: Station, boxes: Vec<str>) -> BotPart needs { std.sys.Fs } {
+    let dir = "${bot.path}/scripts/${station.name}"
+    let jobs = "${bot.path}/${station.jobs_script()}"
+    if read_link_opt(dir) is .Some(link_raw) {
+        return inspect_link(paths, station, .Script, dir, link_raw, jobs, boxes)
+    }
+    if leads_somewhere(jobs) {
+        return BotPart { station: station.name.clone(), kind: .Script, path: dir, state: .LocalCopy, target: .None, resolved: .None, version: .None, boxes: boxes.clone() }
+    }
+    if read_link_opt("${bot.path}/scripts") is .Some(parent_link) && !leads_somewhere("${bot.path}/scripts") {
+        let norm = normalize_link("${bot.path}/scripts", parent_link)
+        return BotPart { station: station.name.clone(), kind: .Script, path: "${bot.path}/scripts", state: .Broken, target: .Some(parent_link), resolved: resolve_opt("${bot.path}/scripts"), version: version_in_path(paths, norm), boxes: boxes.clone() }
+    }
+    BotPart { station: station.name.clone(), kind: .Script, path: dir, state: .Missing, target: .None, resolved: .None, version: .None, boxes: boxes.clone() }
+}
+
+priv fn inspect_skill(paths: HomePaths, bot: BotHome, station: Station, boxes: Vec<str>) -> BotPart needs { std.sys.Fs } {
+    let dir = "${bot.path}/skills/${station.name}"
+    let file = "${bot.path}/${station.skill()}"
+    if read_link_opt(dir) is .Some(link_raw) {
+        return inspect_link(paths, station, .Skill, dir, link_raw, file, boxes)
+    }
+    if read_link_opt(file) is .Some(link_raw) {
+        return inspect_link(paths, station, .Skill, file, link_raw, file, boxes)
+    }
+    let text = read_text_opt(file)
+    let .Some(content) = text else {
+        if read_link_opt("${bot.path}/skills") is .Some(parent_link) && !leads_somewhere("${bot.path}/skills") {
+            let norm = normalize_link("${bot.path}/skills", parent_link)
+            return BotPart { station: station.name.clone(), kind: .Skill, path: "${bot.path}/skills", state: .Broken, target: .Some(parent_link), resolved: resolve_opt("${bot.path}/skills"), version: version_in_path(paths, norm), boxes: boxes.clone() }
+        }
+        return BotPart { station: station.name.clone(), kind: .Skill, path: file, state: .Missing, target: .None, resolved: .None, version: .None, boxes: boxes.clone() }
+    }
+    if skill_source(content) is .Some(source) {
+        let norm = std.path.normalize(source)
+        let resolved = resolve_existing(source)
+        let (state, version) = classify_target(paths, station, .Skill, norm, resolved.clone(), resolved.is_some())
+        return BotPart { station: station.name.clone(), kind: .Skill, path: file, state, target: .Some(source), resolved, version, boxes: boxes.clone() }
+    }
+    BotPart { station: station.name.clone(), kind: .Skill, path: file, state: .LocalCopy, target: .None, resolved: .None, version: .None, boxes: boxes.clone() }
+}
+
+priv fn inspect_link(paths: HomePaths, station: Station, kind: PartKind, link_path: str, link_raw: str, must_exist: str, boxes: Vec<str>) -> BotPart needs { std.sys.Fs } {
+    let norm = normalize_link(link_path, link_raw)
+    let resolved = resolve_existing(link_path)
+    if resolved.is_none() {
+        return BotPart { station: station.name.clone(), kind, path: link_path.clone(), state: .Broken, target: .Some(link_raw.clone()), resolved: .None, version: version_in_path(paths, norm), boxes: boxes.clone() }
+    }
+    if !leads_somewhere(must_exist) {
+        return BotPart { station: station.name.clone(), kind, path: link_path.clone(), state: .Missing, target: .Some(link_raw.clone()), resolved, version: version_in_path(paths, norm), boxes: boxes.clone() }
+    }
+    let (state, version) = classify_target(paths, station, kind, norm, resolved.clone(), true)
+    BotPart { station: station.name.clone(), kind, path: link_path.clone(), state, target: .Some(link_raw.clone()), resolved, version, boxes: boxes.clone() }
+}
+
+priv fn normalize_link(link_path: str, link_raw: str) -> str {
+    let joined = if link_raw.starts_with("/") { link_raw.clone() } else { std.path.join(std.path.parent(link_path) ?? "", link_raw.clone()) }
+    std.path.normalize(joined)
+}
+
+priv fn read_link_opt(path: str) -> Option<str> needs { std.sys.Fs } {
+    let target = std.sys.Fs.read_link(path) catch { std.sys.IoError { .. } => return .None }
+    .Some(target)
+}
+
+priv fn resolve_opt(path: str) -> Option<str> needs { std.sys.Fs } {
+    let end = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return .None }
+    .Some(end)
+}
+
+priv fn resolve_existing(path: str) -> Option<str> needs { std.sys.Fs } {
+    let end = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return .None }
+    if std.sys.Fs.exists(end) ?? false { .Some(end) } else { .None }
+}
+
+priv fn read_text_opt(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return .None }
+    .Some(text)
+}

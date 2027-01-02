@@ -10,7 +10,7 @@ pub fn is_installed(command: str) -> bool needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// Whether something is at the path, and at its end when it is a link.
-priv fn leads_somewhere(path: str) -> bool needs { std.sys.Fs } {
+pub fn leads_somewhere(path: str) -> bool needs { std.sys.Fs } {
     let end = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return false }
     std.sys.Fs.exists(end) ?? false
 }

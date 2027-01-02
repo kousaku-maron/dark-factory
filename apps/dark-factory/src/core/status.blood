@@ -9,9 +9,51 @@ pub struct Now {
     pub zone_seconds: i64
 }
 
+@derive(std.Json)
 pub struct Problem {
+    pub boxes: Vec<str> = []
+    pub stations: Vec<str> = []
+    pub bot: Option<str> = .None
     pub what: str
     pub fix: str
+}
+
+@derive(std.Json)
+pub struct StatusServer {
+    pub runs: bool
+    pub version: Option<str>
+    pub last_ran_at_seconds: Option<i64>
+    pub gave_up: Option<GaveUp>
+}
+
+@derive(std.Json)
+pub struct StatusStation {
+    pub station: str
+    pub bot: str
+}
+
+@derive(std.Json)
+pub struct StatusBox {
+    pub name: str
+    pub repository: Option<str>
+    pub paused: Option<bool>
+    pub access: Option<str>
+    pub stations: Vec<StatusStation>
+}
+
+@derive(std.Json)
+pub struct StatusReport {
+    pub server: StatusServer
+    pub installed: Option<Installed>
+    pub boxes: Vec<StatusBox>
+    pub bots: Vec<BotParts>
+    pub outdated: Vec<Outdated>
+    pub problems: Vec<Problem>
+}
+
+pub struct StatusView {
+    pub text: str
+    pub report: StatusReport
 }
 
 /// What the server, its supervisor, and install.sh left in the home.
@@ -23,20 +65,52 @@ pub struct Server {
 }
 
 pub fn status_text(files: Vec<ConfigFile>, sources: SourcesFile, server: Server, seen: Seen, now: Now, program: str, known: [Traits]) -> str {
+    status_view(files, sources, server, seen, now, program, known, .None).text
+}
+
+pub fn status_view(files: Vec<ConfigFile>, sources: SourcesFile, server: Server, seen: Seen, now: Now, program: str, known: [Traits], parts: Option<StatusParts>) -> StatusView {
     let problems: Vec<Problem> = []
     let text = server_text(server, now, program, mut problems)
+    if parts is .Some(p) { text.push(installed_text(p)) }
     if sources_problem(sources) is .Some(problem) { problems.push(problem) }
     if files.is_empty() { text.push("\nThere is no box yet. Add one: $program factory add OWNER/REPO --bot ID\n") }
+    let report_boxes: Vec<StatusBox> = []
     for file in files {
         let reading = Reading.of(file, server.last, known)
-        text.push(box_text(file, reading, program, mut problems))
+        let (box_str, report_box) = box_view(file, reading, seen, program, mut problems)
+        text.push(box_str)
+        report_boxes.push(report_box)
         if reading.in_force.is_some() { text.push(jobs_text(file.name, seen, now, program, mut problems)) }
-        for f in seen.failed_reads { if f.box_name == file.name { problems.push(f.problem(now)) } }
+        for f in seen.failed_reads {
+            if f.box_name == file.name {
+                let p = f.problem(now)
+                problems.push(Problem { boxes: [file.name.clone()], what: p.what, fix: p.fix })
+            }
+        }
     }
-    if problems.is_empty() { return text }
-    text.push("\nProblems:\n")
-    for problem in problems { text.push("- ${problem.what}\n  Fix: ${problem.fix}\n") }
-    text
+    let (installed, bots, outdated): (Option<Installed>, Vec<BotParts>, Vec<Outdated>) = match parts {
+        .Some(p) => {
+            let items = outdated_items(p)
+            text.push(parts_text(p.bots))
+            text.push(outdated_text(items))
+            (.Some(p.installed.clone()), p.bots.clone(), items)
+        }
+        .None => (.None, [], []),
+    }
+    if !problems.is_empty() {
+        text.push("\nProblems:\n")
+        for problem in problems { text.push("- ${problem.what}\n  Fix: ${problem.fix}\n") }
+    }
+    let report_server = StatusServer {
+        runs: server.runs
+        version: if server.last is .Some(s) { .Some(s.version.clone()) } else { .None }
+        last_ran_at_seconds: if server.last is .Some(s) { .Some(s.ran_at_seconds) } else { .None }
+        gave_up: server.gave_up.clone()
+    }
+    StatusView {
+        text
+        report: StatusReport { server: report_server, installed, boxes: report_boxes, bots, outdated, problems }
+    }
 }
 
 priv fn server_text(server: Server, now: Now, program: str, mut problems: Vec<Problem>) -> str {
@@ -94,20 +168,32 @@ pub fn config_problem(file: ConfigFile, reading: Reading) -> Option<Problem> {
     .Some(Problem { what: mistake.text(file.path), fix: "write it right and save the file. $until" })
 }
 
-priv fn box_text(file: ConfigFile, reading: Reading, program: str, mut problems: Vec<Problem>) -> str {
-    if config_problem(file, reading) is .Some(problem) { problems.push(problem) }
-    let .Some(in_force) = reading.in_force else { return "\n${file.name}: does not run\n" }
+priv fn box_view(file: ConfigFile, reading: Reading, seen: Seen, program: str, mut problems: Vec<Problem>) -> (str, StatusBox) {
+    if config_problem(file, reading) is .Some(problem) {
+        problems.push(Problem { boxes: [file.name.clone()], what: problem.what, fix: problem.fix })
+    }
+    let .Some(in_force) = reading.in_force else {
+        return ("\n${file.name}: does not run\n", StatusBox { name: file.name.clone(), repository: .None, paused: .None, access: .None, stations: [] })
+    }
     let repository = in_force.config.repository.full_name()
+    let access_words: Option<str> = .None
     let access = if reading.access is .Some(access) {
         let (words, fix) = explain_for_box(access, file, in_force.config, program)
-        if fix is .Some(fix) { problems.push(Problem { what: "${file.name}: $words.", fix }) }
+        if fix is .Some(fix) { problems.push(Problem { boxes: [file.name.clone()], what: "${file.name}: $words.", fix }) }
+        access_words = .Some(words.clone())
         words
     } else {
         "not checked yet"
     }
+    let paused: Option<bool> = .None
+    for b in seen.boxes { if b.name == file.name { paused = .Some(b.paused) } }
     let text = "\n${file.name}\n  repository     $repository ($access)\n"
-    for a in in_force.config.assignments { text.push("  ${pad(a.station.name, STATION_WIDTH)}${a.bot.id}\n") }
-    text
+    let stations: Vec<StatusStation> = []
+    for a in in_force.config.assignments {
+        text.push("  ${pad(a.station.name, STATION_WIDTH)}${a.bot.id}\n")
+        stations.push(StatusStation { station: a.station.name.clone(), bot: a.bot.id.clone() })
+    }
+    (text, StatusBox { name: file.name.clone(), repository: .Some(repository), paused, access: access_words, stations })
 }
 
 pub fn pad(name: str, width: u64) -> str {

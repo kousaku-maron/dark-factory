@@ -1,0 +1,352 @@
+/// The installed dark-factory bundle and each bot's station scripts and skills, and which ones are missing, broken,
+/// outdated, or not pointing into `current/`. Pure data and formatting; `src/outside/components.blood` inspects the disk.
+namespace dark_factory
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum LinkState {
+    There
+    Missing
+    Broken
+}
+
+@derive(std.Json)
+pub struct BundleStation {
+    pub name: str
+    pub script: bool
+    pub skill: bool
+}
+
+@derive(std.Json)
+pub struct Installed {
+    pub version: Option<str>
+    pub current_state: LinkState
+    pub current_link: Option<str>
+    pub current_path: Option<str>
+    pub stations: Vec<BundleStation>
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PartKind {
+    Script
+    Skill
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PartState {
+    Current
+    OutdatedVersion
+    OutsideCurrent
+    LocalCopy
+    Missing
+    Broken
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum OutdatedKind {
+    Current
+    Bundle
+    Bot
+    Script
+    Skill
+}
+
+@derive(std.Json)
+pub struct BotPart {
+    pub station: str
+    pub kind: PartKind
+    pub path: str
+    pub state: PartState
+    pub target: Option<str>
+    pub resolved: Option<str>
+    pub version: Option<str>
+    pub boxes: Vec<str>
+}
+
+@derive(std.Json)
+pub struct BotParts {
+    pub bot: str
+    pub name: Option<str>
+    pub home: Option<str>
+    pub missing: Option<str>
+    pub missing_fix: Option<str>
+    pub boxes: Vec<str>
+    pub stations: Vec<str>
+    pub parts: Vec<BotPart>
+}
+
+@derive(std.Json)
+pub struct Outdated {
+    pub kind: OutdatedKind
+    pub state: PartState
+    pub boxes: Vec<str> = []
+    pub stations: Vec<str> = []
+    pub bot: Option<str> = .None
+    pub what: str
+    pub fix: str
+}
+
+/// What `src/outside/components.blood` passes to `status_view`.
+pub struct StatusParts {
+    pub home_path: str
+    pub installed: Installed
+    pub bots: Vec<BotParts>
+}
+
+/// Both the configured and symlink-resolved dark-factory home paths, so symlinked temp dirs still match.
+pub struct HomePaths {
+    pub raw: str
+    pub real: str
+    pub version: Option<str>
+    pub current_real: Option<str>
+}
+
+pub fn PartKind.word(k: PartKind) -> str {
+    match k {
+        .Script => "script",
+        .Skill => "skill",
+    }
+}
+
+pub fn PartState.label(s: PartState, version: Option<str>) -> str {
+    match s {
+        .Current => "current",
+        .OutdatedVersion => if version is .Some(v) { "outdated ($v)" } else { "outdated" },
+        .OutsideCurrent => if version is .Some(v) { "outside current ($v)" } else { "outside current" },
+        .LocalCopy => "local copy",
+        .Missing => "missing",
+        .Broken => "broken",
+    }
+}
+
+/// Classifies a symlink target or skill stub source relative to `<home>/current/` and `<home>/versions/<v>/`.
+/// `norm_target` must be lexically normalized (without dereferencing `current`).
+pub fn classify_target(home: HomePaths, station: Station, kind: PartKind, norm_target: str, resolved: Option<str>, target_exists: bool) -> (PartState, Option<str>) {
+    if !target_exists { return (.Broken, version_in_path(home, norm_target)) }
+    let expected_rel = match kind {
+        .Script => "stations/${station.name}/scripts",
+        .Skill => "stations/${station.name}/${station.skill()}",
+    }
+    let expected_dir = "stations/${station.name}/skills/${station.name}"
+    if after_current(home, norm_target) is .Some(rest) {
+        let rel_ok = rest == expected_rel || (kind == .Skill && rest == expected_dir)
+        let real_ok = match (home.current_real, resolved) {
+            (.Some(cur), .Some(res)) => res == "$cur/$expected_rel" || (kind == .Skill && res == "$cur/$expected_dir"),
+            _ => true,
+        }
+        return if rel_ok && real_ok { (.Current, home.version.clone()) } else { (.OutsideCurrent, home.version.clone()) }
+    }
+    if version_in_path(home, norm_target) is .Some(found) {
+        return classify_version(home.version, found)
+    }
+    if resolved is .Some(res) && version_in_path(home, res) is .Some(found) {
+        return classify_version(home.version, found)
+    }
+    (.OutsideCurrent, .None)
+}
+
+priv fn classify_version(current_version: Option<str>, found: str) -> (PartState, Option<str>) {
+    if current_version is .Some(cur) && cur != found { (.OutdatedVersion, .Some(found.clone())) } else { (.OutsideCurrent, .Some(found.clone())) }
+}
+
+priv fn after_current(home: HomePaths, norm_path: str) -> Option<str> {
+    for base in [home.raw.clone(), home.real.clone()] {
+        let prefix = "$base/current/"
+        if norm_path.starts_with(prefix) { return .Some(norm_path[prefix.len()..norm_path.len()].clone()) }
+    }
+    .None
+}
+
+/// Extracts `<version>` from `<home>/versions/<version>/...`.
+pub fn version_in_path(home: HomePaths, norm_path: str) -> Option<str> {
+    for base in [home.raw.clone(), home.real.clone()] {
+        let prefix = "$base/versions/"
+        if norm_path.starts_with(prefix) {
+            let rest = norm_path[prefix.len()..norm_path.len()].clone()
+            let version = rest.split("/")[0].clone()
+            if !version.is_empty() { return .Some(version) }
+        }
+    }
+    .None
+}
+
+pub fn outdated_items(parts: StatusParts) -> Vec<Outdated> {
+    let items: Vec<Outdated> = []
+    let installed = parts.installed
+    match installed.current_state {
+        .Missing => items.push(Outdated {
+            kind: .Current
+            state: .Missing
+            what: "${parts.home_path}/current is missing."
+            fix: "run dark-factory update (or install.sh) to set up current"
+        }),
+        .Broken => items.push(Outdated {
+            kind: .Current
+            state: .Broken
+            what: "${parts.home_path}/current points to ${installed.current_link ?? "unknown"}, which is missing."
+            fix: "run dark-factory update (or install.sh) to restore current"
+        }),
+        .There => {
+            for bs in installed.stations {
+                if bs.script && bs.skill { continue }
+                let lacking: Vec<str> = []
+                if !bs.script { lacking.push("script") }
+                if !bs.skill { lacking.push("skill") }
+                items.push(Outdated {
+                    kind: .Bundle
+                    state: .Missing
+                    stations: [bs.name.clone()]
+                    what: "current/stations/${bs.name} is missing ${std.text.join(lacking, " and ")}."
+                    fix: "run dark-factory update to install a bundle with all stations"
+                })
+            }
+        }
+    }
+    for bp in parts.bots {
+        if bp.missing is .Some(why) {
+            items.push(Outdated {
+                kind: .Bot
+                state: .Missing
+                boxes: bp.boxes.clone()
+                stations: bp.stations.clone()
+                bot: .Some(bp.bot.clone())
+                what: "${bp.bot}: $why."
+                fix: bp.missing_fix.clone() ?? "check the bot ID in config.yaml"
+            })
+            continue
+        }
+        for p in bp.parts {
+            if p.state == .Current { continue }
+            let want = part_expected(parts.home_path, p.station, p.kind)
+            let kind = match p.kind { .Script => OutdatedKind.Script, .Skill => OutdatedKind.Skill }
+            let (what, fix) = part_message(bp.bot, p, want, installed.version)
+            items.push(Outdated {
+                kind
+                state: p.state
+                boxes: p.boxes.clone()
+                stations: [p.station.clone()]
+                bot: .Some(bp.bot.clone())
+                what
+                fix
+            })
+        }
+    }
+    items
+}
+
+priv fn part_expected(home_path: str, station: str, kind: PartKind) -> str {
+    match kind {
+        .Script => "$home_path/current/stations/$station/scripts",
+        .Skill => "$home_path/current/stations/$station/skills/$station/SKILL.md",
+    }
+}
+
+priv fn part_message(bot: str, part: BotPart, want: str, current_version: Option<str>) -> (str, str) {
+    let word = part.kind.word()
+    let target = part.target.clone() ?? "unknown"
+    let align = "point it to $want so updates keep it in sync"
+    match part.state {
+        .Current => ("", ""),
+        .OutdatedVersion => {
+            let cur = current_version ?? "current"
+            ("$bot ${part.station} $word points to version ${part.version ?? "unknown"} ($target), not $cur.", align)
+        }
+        .OutsideCurrent => {
+            if part.version is .Some(v) {
+                ("$bot ${part.station} $word points directly to versions/$v ($target), bypassing current.", align)
+            } else {
+                ("$bot ${part.station} $word points outside current ($target).", align)
+            }
+        }
+        .LocalCopy => ("$bot ${part.station} $word (${part.path}) is a local copy, not linked to current.", "replace it with a link or stub pointing to $want so updates keep it in sync")
+        .Missing => ("$bot ${part.station} $word (${part.path}) is missing.", "link or install it from $want")
+        .Broken => ("$bot ${part.station} $word (${part.path}) leads to $target, which is missing.", "delete ${quoted(part.path)} and link or install it from $want")
+    }
+}
+
+pub fn installed_text(parts: StatusParts) -> str {
+    let ins = parts.installed
+    let version = ins.version ?? "unknown"
+    let current = match ins.current_state {
+        .There => {
+            if ins.current_link is .Some(link) {
+                "current -> $link"
+            } else {
+                "current at ${parts.home_path}/current"
+            }
+        }
+        .Broken => "current -> ${ins.current_link ?? "unknown"} is broken",
+        .Missing => "current is missing",
+    }
+    let text = if ins.version.is_none() && ins.current_state == .Missing {
+        "Installed: not found\n"
+    } else {
+        "Installed: version $version ($current)\n"
+    }
+    if ins.current_state != .There {
+        text.push("  ${pad("stations", STATION_WIDTH)}none (not in current/stations)\n")
+        return text
+    }
+    let present: Vec<str> = []
+    let missing: Vec<str> = []
+    for bs in ins.stations {
+        if bs.script && bs.skill {
+            present.push(bs.name.clone())
+        } else if bs.script {
+            present.push("${bs.name} (no skill)")
+        } else if bs.skill {
+            present.push("${bs.name} (no script)")
+        } else {
+            missing.push(bs.name.clone())
+        }
+    }
+    let summary = if present.is_empty() { "none" } else { std.text.join(present, ", ") }
+    if !missing.is_empty() { summary.push(" (missing: ${std.text.join(missing, ", ")})") }
+    text.push("  ${pad("stations", STATION_WIDTH)}$summary\n")
+    text
+}
+
+pub fn parts_text(bots: Vec<BotParts>) -> str {
+    if bots.is_empty() { return "" }
+    let text = "\nParts:\n"
+    for bp in bots {
+        if bp.missing is .Some(why) {
+            text.push("  ${bp.bot} (missing: $why)\n")
+            continue
+        }
+        let header = match (bp.name, bp.home) {
+            (.Some(n), .Some(h)) => "${bp.bot} ($n, $h)",
+            (.None, .Some(h)) => "${bp.bot} ($h)",
+            _ => bp.bot.clone(),
+        }
+        text.push("  $header\n")
+        let state_width: u64 = 17
+        for p in bp.parts {
+            let label = p.state.label(p.version)
+            state_width = std.num.max(state_width, label.len() + 2)
+        }
+        for p in bp.parts {
+            let label = p.state.label(p.version)
+            let arrow = if p.target is .Some(t) { "-> $t" } else { "" }
+            let line = "    ${pad(p.station, STATION_WIDTH)}${pad(p.kind.word(), 8)}${pad(label, state_width)}$arrow"
+            text.push("${trim_end_spaces(line)}\n")
+        }
+    }
+    text
+}
+
+pub fn outdated_text(items: Vec<Outdated>) -> str {
+    if items.is_empty() { return "" }
+    let text = "\nOutdated:\n"
+    for item in items { text.push("- ${item.what}\n  Fix: ${item.fix}\n") }
+    text
+}
+
+priv fn trim_end_spaces(line: str) -> str {
+    let end = line.len()
+    while end > 0 && line.byte(end - 1) == ' ' { end -= 1 }
+    line[0..end].clone()
+}

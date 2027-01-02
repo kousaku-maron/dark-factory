@@ -5,7 +5,7 @@ Usage: dark-factory COMMAND
 
   factory add OWNER/REPO --bot ID   add a box for a repository
   factory remove NAME               delete a box
-  status [NAME]                     show how the server and the boxes go, and how to fix what is wrong
+  status [NAME] [--json]            show how the server, the installed parts, and the boxes go, and how to fix what is wrong
   pause NAME                        hand out no job of a box, and only show the order it would choose
   resume NAME                       hand out the jobs of a box to its bots
   hold OWNER/REPO PR --for TIME     hand out no new job that changes a pull request, for a time such as 90m, up to 24h
@@ -26,7 +26,7 @@ Usage: dark-factory COMMAND
 pub enum Order {
     FactoryAdd { repository: Repository, bot: Bot }
     FactoryRemove { name: str }
-    Status { name: Option<str> }
+    Status { name: Option<str>, json: bool }
     Pause { name: str }
     Resume { name: str }
     Hold { repository: Repository, pr: i64, for_seconds: i64 }
@@ -65,7 +65,15 @@ pub fn Order.parse(args: Vec<str>) -> Order fails { BadValue } {
     if first == "job" && count >= 2 && args[1] == "report" { return .JobReport(ReportOrder.parse(args.slice(2, count))?) }
     if first == "job" && count >= 2 && args[1] == "show" { return .JobShow(shown_job(args.slice(2, count))?) }
     if first == "doctor" && (count == 1 || (count == 2 && args[1] == "--json")) { return .Doctor(count == 2) }
-    if first == "status" && count <= 2 { return .Status(args.get_cloned(1)) }
+    if first == "status" {
+        if count == 1 { return .Status { name: .None, json: false } }
+        if count == 2 {
+            if args[1] == "--json" { return .Status { name: .None, json: true } }
+            if !args[1].starts_with("-") { return .Status { name: .Some(args[1].clone()), json: false } }
+        }
+        if count == 3 && args[2] == "--json" && !args[1].starts_with("-") { return .Status { name: .Some(args[1].clone()), json: true } }
+        if count == 3 && args[1] == "--json" && !args[2].starts_with("-") { return .Status { name: .Some(args[2].clone()), json: true } }
+    }
     if first == "serve" && count == 2 && args[1] == "--supervise" { return .Supervise }
     if first == "serve" && count == 3 && args[1] == "--supervised" {
         let pid = std.num.parse_u64(args[2].clone()) ?? 0

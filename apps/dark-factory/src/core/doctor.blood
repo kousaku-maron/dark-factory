@@ -136,7 +136,7 @@ pub fn duties_of(boxes: Vec<BoxView>) -> Vec<Duty> {
 }
 
 /// The boxes that have this station of this bot.
-priv fn Duty.boxes_with(d: Duty, station: Station) -> Vec<BoxView> {
+pub fn Duty.boxes_with(d: Duty, station: Station) -> Vec<BoxView> {
     [b.clone() for b in d.boxes if b.assignments.any { a => a.station == station && a.bot.id == d.bot }]
 }
 
