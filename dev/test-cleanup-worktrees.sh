@@ -880,6 +880,139 @@ case "$BI_GUARD_ERR" in
 esac
 assert_branch_exists "bisect branch preserved" "$REPO" feat/bi-guard
 
+# Ignored files and nested worktrees must be preserved on both dry-run and --apply.
+if python3 - "$SCRIPT_DIR/lib/cleanup_worktree.py" <<'PY'
+import os
+import sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from cleanup_worktree import find_nested_worktree_indices, is_nested_under, parse_status_z
+
+assert parse_status_z("") == (False, False, False)
+assert parse_status_z("!! .env\0") == (False, False, True)
+assert parse_status_z("!! __pycache__/\0") == (False, False, True)
+assert parse_status_z("?? new.txt\0!! .env\0") == (False, True, True)
+assert parse_status_z("R  new\0old\0!! .env\0") == (True, False, True)
+assert parse_status_z("C  copy\0src\0") == (True, False, False)
+assert parse_status_z("X\0") == (True, False, False)
+assert is_nested_under("/tmp/wt", "/tmp/wt/sub/child") is True
+assert is_nested_under("/tmp/wt", "/tmp/wt") is False
+assert is_nested_under("/tmp/wt", "/tmp/wt-other") is False
+assert find_nested_worktree_indices(["/tmp/wt", "/tmp/wt-other", "/tmp/wt/child"]) == {0}
+PY
+then
+  pass "cleanup_worktree helpers handle ignored and nested entries"
+else
+  fail "cleanup_worktree helper assertions failed"
+fi
+
+IGN_ORIGIN="$SANDBOX/ign-origin.git"
+IGN_REPO="$SANDBOX/ign-repo"
+IGN_WT_DIR="$SANDBOX/ign-wts"
+IGN_PR_JSON="$SANDBOX/ign-prs.json"
+mkdir -p "$IGN_WT_DIR"
+printf '[]\n' >"$IGN_PR_JSON"
+
+git init --bare -q "$IGN_ORIGIN"
+git -C "$IGN_ORIGIN" symbolic-ref HEAD refs/heads/main
+git clone -q "$IGN_ORIGIN" "$IGN_REPO"
+git -C "$IGN_REPO" checkout -q -b main
+make_commit "$IGN_REPO" ".gitignore" $'.env\n__pycache__/\n.claude/\nother-repo/\n' "add gitignore"
+git -C "$IGN_REPO" push -q -u origin main
+git -C "$IGN_REPO" remote set-head origin main
+
+# (1) Merged worktree with ignored .env file.
+WT_IGN_ENV="$IGN_WT_DIR/wt-env"
+git -C "$IGN_REPO" worktree add -q -b feat/ign-env "$WT_IGN_ENV" main
+printf 'SECRET=value\n' >"$WT_IGN_ENV/.env"
+add_pr "$IGN_PR_JSON" 60 MERGED feat/ign-env "$(commit_sha "$WT_IGN_ENV")"
+
+# (2) Merged worktree with temporary cache (__pycache__) only.
+WT_IGN_CACHE="$IGN_WT_DIR/wt-cache"
+git -C "$IGN_REPO" worktree add -q -b feat/ign-cache "$WT_IGN_CACHE" main
+mkdir -p "$WT_IGN_CACHE/__pycache__"
+printf 'bytecode\n' >"$WT_IGN_CACHE/__pycache__/mod.pyc"
+add_pr "$IGN_PR_JSON" 61 MERGED feat/ign-cache "$(commit_sha "$WT_IGN_CACHE")"
+
+# (3) Merged worktree containing a nested registered worktree under ignored .claude/worktrees/ with uncommitted changes.
+WT_IGN_PARENT="$IGN_WT_DIR/wt-parent"
+git -C "$IGN_REPO" worktree add -q -b feat/ign-parent "$WT_IGN_PARENT" main
+WT_IGN_CHILD="$WT_IGN_PARENT/.claude/worktrees/child"
+mkdir -p "$(dirname -- "$WT_IGN_CHILD")"
+git -C "$IGN_REPO" worktree add -q -b feat/ign-child "$WT_IGN_CHILD" main
+printf 'uncommitted wip\n' >"$WT_IGN_CHILD/wip.txt"
+add_pr "$IGN_PR_JSON" 62 MERGED feat/ign-parent "$(commit_sha "$WT_IGN_PARENT")"
+add_pr "$IGN_PR_JSON" 63 MERGED feat/ign-child "$(commit_sha "$WT_IGN_CHILD")"
+
+# (4) Merged worktree containing an ignored standalone clone.
+WT_IGN_CLONE="$IGN_WT_DIR/wt-clone"
+git -C "$IGN_REPO" worktree add -q -b feat/ign-clone "$WT_IGN_CLONE" main
+git clone -q "$IGN_ORIGIN" "$WT_IGN_CLONE/other-repo"
+add_pr "$IGN_PR_JSON" 64 MERGED feat/ign-clone "$(commit_sha "$WT_IGN_CLONE")"
+
+# (5) Control: clean merged worktree with a sibling sharing its path prefix.
+WT_IGN_CLEAN="$IGN_WT_DIR/wt-clean"
+git -C "$IGN_REPO" worktree add -q -b feat/ign-clean "$WT_IGN_CLEAN" main
+add_pr "$IGN_PR_JSON" 65 MERGED feat/ign-clean "$(commit_sha "$WT_IGN_CLEAN")"
+WT_IGN_CLEAN_SIBLING="$IGN_WT_DIR/wt-clean-sibling"
+git -C "$IGN_REPO" worktree add -q -b feat/ign-clean-sibling "$WT_IGN_CLEAN_SIBLING" main
+
+IGN_DRY_JSON="$SANDBOX/ign-dry.json"
+FAKE_GH_JSON="$IGN_PR_JSON" python3 "$TOOL" --repo "$IGN_REPO" --dry-run --json >"$IGN_DRY_JSON"
+assert_eq "ign dry-run mode" "$(json_query "$IGN_DRY_JSON" 'data["mode"]')" "dry-run"
+assert_eq "ign dry-run env action" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_ENV" action)" "keep"
+assert_eq "ign dry-run env reason" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_ENV" reason)" "ignored-files"
+assert_eq "ign dry-run cache action" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_CACHE" action)" "keep"
+assert_eq "ign dry-run cache reason" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_CACHE" reason)" "ignored-files"
+assert_eq "ign dry-run parent action" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_PARENT" action)" "keep"
+assert_eq "ign dry-run parent reason" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_PARENT" reason)" "nested-worktree"
+assert_eq "ign dry-run child action" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_CHILD" action)" "keep"
+assert_eq "ign dry-run child reason" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_CHILD" reason)" "untracked-files"
+assert_eq "ign dry-run clone action" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_CLONE" action)" "keep"
+assert_eq "ign dry-run clone reason" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_CLONE" reason)" "ignored-files"
+assert_eq "ign dry-run clean action" "$(decision_field "$IGN_DRY_JSON" worktree "$WT_IGN_CLEAN" action)" "remove"
+assert_eq "ign dry-run remove count" "$(json_query "$IGN_DRY_JSON" 'data["summary"]["remove"]')" "1"
+
+IGN_APPLY_JSON="$SANDBOX/ign-apply.json"
+FAKE_GH_JSON="$IGN_PR_JSON" python3 "$TOOL" --repo "$IGN_REPO" --apply --json >"$IGN_APPLY_JSON"
+assert_eq "ign apply mode" "$(json_query "$IGN_APPLY_JSON" 'data["mode"]')" "apply"
+assert_eq "ign apply env action" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_ENV" action)" "keep"
+assert_eq "ign apply env reason" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_ENV" reason)" "ignored-files"
+assert_eq "ign apply cache action" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_CACHE" action)" "keep"
+assert_eq "ign apply cache reason" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_CACHE" reason)" "ignored-files"
+assert_eq "ign apply parent action" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_PARENT" action)" "keep"
+assert_eq "ign apply parent reason" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_PARENT" reason)" "nested-worktree"
+assert_eq "ign apply child action" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_CHILD" action)" "keep"
+assert_eq "ign apply child reason" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_CHILD" reason)" "untracked-files"
+assert_eq "ign apply clone action" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_CLONE" action)" "keep"
+assert_eq "ign apply clone reason" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_CLONE" reason)" "ignored-files"
+assert_eq "ign apply clean action" "$(decision_field "$IGN_APPLY_JSON" worktree "$WT_IGN_CLEAN" action)" "removed"
+assert_eq "ign apply removed count" "$(json_query "$IGN_APPLY_JSON" 'data["summary"]["removed"]')" "1"
+assert_eq "ign apply error count" "$(json_query "$IGN_APPLY_JSON" 'data["summary"]["error"]')" "0"
+
+assert_exists "ign env worktree preserved" "$WT_IGN_ENV"
+assert_exists "ign env file preserved" "$WT_IGN_ENV/.env"
+assert_branch_exists "ign env branch preserved" "$IGN_REPO" feat/ign-env
+assert_exists "ign cache worktree preserved" "$WT_IGN_CACHE"
+assert_exists "ign cache file preserved" "$WT_IGN_CACHE/__pycache__/mod.pyc"
+assert_branch_exists "ign cache branch preserved" "$IGN_REPO" feat/ign-cache
+assert_exists "ign parent worktree preserved" "$WT_IGN_PARENT"
+assert_branch_exists "ign parent branch preserved" "$IGN_REPO" feat/ign-parent
+assert_exists "ign child worktree preserved" "$WT_IGN_CHILD"
+assert_exists "ign child wip file preserved" "$WT_IGN_CHILD/wip.txt"
+assert_branch_exists "ign child branch preserved" "$IGN_REPO" feat/ign-child
+if git -C "$IGN_REPO" worktree list --porcelain | grep -q '^prunable'; then
+  fail "ign nested child worktree should not be prunable"
+else
+  pass "ign nested child worktree not prunable"
+fi
+assert_exists "ign clone worktree preserved" "$WT_IGN_CLONE"
+assert_exists "ign clone git dir preserved" "$WT_IGN_CLONE/other-repo/.git"
+assert_branch_exists "ign clone branch preserved" "$IGN_REPO" feat/ign-clone
+assert_missing "ign clean worktree removed" "$WT_IGN_CLEAN"
+assert_branch_missing "ign clean branch removed" "$IGN_REPO" feat/ign-clean
+assert_exists "ign clean sibling preserved" "$WT_IGN_CLEAN_SIBLING"
+assert_branch_exists "ign clean sibling branch preserved" "$IGN_REPO" feat/ign-clean-sibling
+
 if [[ "$FAILURES" -gt 0 ]]; then
   echo "test-cleanup-worktrees: $FAILURES failure(s)." >&2
   exit 1
