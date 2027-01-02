@@ -186,6 +186,9 @@ This changes to the newest version on [GitHub Releases](https://github.com/kousa
 | `version` | Shows the installed version |
 | `context <name> <station>` | For the stations, not for you: prints as JSON what the settings of the box say to this station, and in which folder of its bot its own files are |
 | `doctor [--json]` | Checks that [all is connected right](#check-that-all-is-connected), and shows each problem with its fix. It changes nothing and asks nothing. With `--json` it prints the same for a program |
+| `wrapper check [DIR] [--json]` | Checks a `pstack-out-of-tree` wrapper (default `.`) without changing anything: its shim scripts, managed `AGENTS.md` block, `CLAUDE.md` bridge, hook files and gate matchers, git `core.hooksPath`, and playbook links. Uses `PSTACK_OUT_OF_TREE_DIR` or `${XDG_CONFIG_HOME:-~/.config}/pstack-out-of-tree`. Exits with 1 when it finds a problem |
+| `wrapper init DIR REPO [--clone URL] [--no-git-init] [--json]` | Creates a new `pstack-out-of-tree` wrapper for `REPO` by running the overlay's `scripts/init-wrapper.sh`, then reports the same read-only check result. Never prompts |
+| `wrapper sync [DIR] [--force] [--json]` | Syncs shims, managed `AGENTS.md` block, `CLAUDE.md` bridge, hook files, git `core.hooksPath`, and playbook links via the overlay's `scripts/install.sh --wrapper`, then reports the check result. With `--json` it returns `action`, `ok`, `exit_code`, `skipped`, `output`, `parts`, and `problems`. Never prompts |
 | `check` | Says which settings of a box or of the sources cannot be read. `update` asks the new version this before it replaces the old one |
 
 The exit code is 0 when the command did it, 1 when it could not, and 2 when you called it in a wrong way. `job next` also exits with 1 when the bot has nothing to do now, so `job next --peek` works as the precheck of an Automation. `job report` exits with 3 when it refuses a report because the run is not the current one: the bot then stops, and writes, pushes, and answers nothing more. An exit code of 1 or 2 is no reason for the bot to stop its job. `doctor` exits with 1 when it found a problem. `serve` exits with 3 when another server runs already. `hold` exits with 3 when a job that changes the pull request is [already out](#hold-a-pull-request-while-you-work-on-it).
@@ -507,6 +510,7 @@ You need the version of Blood that [`workspace.blood`](./workspace.blood) names,
 ./apps/dark-factory/tests/test-stuck.sh          # finds what is stuck and CI that stays red, asks, and does what the owner answers
 ./apps/dark-factory/tests/test-status.sh         # status and status --json, with installed stations and bot links
 ./apps/dark-factory/tests/test-doctor.sh         # doctor, with one thing after the other wrong
+./apps/dark-factory/tests/test-wrapper.sh        # wrapper check, init, and sync against isolated homes
 ./apps/dark-factory/tests/test-github-read.sh    # what the server reads of GitHub for the stations. Takes three minutes
 ./apps/dark-factory/tests/test-notion-read.sh    # what the server reads of Notion for the stations. Takes five minutes
 ```

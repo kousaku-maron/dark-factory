@@ -188,6 +188,9 @@ dark-factory update
 | `version` | 入っている版を出す |
 | `context <名前> <持ち場>` | 人ではなく持ち場が使う。箱の設定のうちその持ち場に渡す物と、担当の Bot のどのフォルダに持ち場の記憶があるかを、JSON で出す |
 | `doctor [--json]` | [正しくつながっているか](#正しくつながっているかを調べる)を調べ、問題ごとに直し方を出す。何も変えず、何も聞かない。`--json` を付けると、同じ結果をプログラム向けに出す |
+| `wrapper check [DIR] [--json]` | `pstack-out-of-tree` の wrapper（省くと `.`）を何も変えずに調べる。中継スクリプト、`AGENTS.md` の管理ブロック、`CLAUDE.md` の読み込み、hook ファイルと gate matcher、git の `core.hooksPath`、playbook のリンクを見る。overlay は `PSTACK_OUT_OF_TREE_DIR` か `${XDG_CONFIG_HOME:-~/.config}/pstack-out-of-tree` を使う。問題を見つけたら 1 で終わる |
+| `wrapper init DIR REPO [--clone URL] [--no-git-init] [--json]` | overlay の `scripts/init-wrapper.sh` で `REPO` 用の `pstack-out-of-tree` wrapper を作り、続けて同じ読み取り専用の検査結果を出す。対話では止まらない |
+| `wrapper sync [DIR] [--force] [--json]` | overlay の `scripts/install.sh --wrapper` で中継スクリプト、`AGENTS.md` の管理ブロック、`CLAUDE.md` の読み込み、hook ファイル、git の `core.hooksPath`、playbook のリンクを同期し、続けて検査結果を出す。`--json` では `action`、`ok`、`exit_code`、`skipped`、`output`、`parts`、`problems` を返す。対話では止まらない |
 | `check` | 箱と外部の接続の設定のうち、読めない物を出す。`update` は、入れ替える前に新しい版でこれを確かめる |
 
 終了コードは、できたら 0、できなかったら 1、使い方が違えば 2 です。`job next` は、今 Bot がすることがないときも 1 で終わります。そのため、`job next --peek` を Automation の事前チェックに使えます。`job report` は、もう今の回ではない仕事の報告を断るときに 3 で終わります。このとき Bot は、書き込みも push も返事もせずに止まります。1 と 2 は、Bot が仕事を止める理由にはなりません。`doctor` は、問題を見つけたら 1 で終わります。`serve` は、もうサーバーが動いているときは 3 で終わります。`hold` は、その PR を変える仕事を[もう渡している](#作業している-pr-を止めておく)ときは 3 で終わります。
@@ -509,6 +512,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 ./apps/dark-factory/tests/test-stuck.sh          # 止まった物と落ちたままの CI を見つけ、聞き、答えのとおりに動かす
 ./apps/dark-factory/tests/test-status.sh         # status と status --json。配布物の持ち場と Bot の向き先を確かめる
 ./apps/dark-factory/tests/test-doctor.sh         # doctor。1つずつ悪くして確かめる
+./apps/dark-factory/tests/test-wrapper.sh        # wrapper check・init・sync を隔離したホームで確かめる
 ./apps/dark-factory/tests/test-github-read.sh    # サーバーが持ち場のために GitHub から読む物。3分かかる
 ./apps/dark-factory/tests/test-notion-read.sh    # サーバーが持ち場のために Notion から読む物。5分かかる
 ```
