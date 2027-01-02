@@ -14,7 +14,6 @@ from typing import Callable, Optional
 
 IN_PROGRESS_MARKERS = (
     "MERGE_HEAD",
-    "REBASE_HEAD",
     "rebase-merge",
     "rebase-apply",
     "CHERRY_PICK_HEAD",
@@ -275,9 +274,11 @@ def check_branch_safety(
         return "keep", reason, None
 
     expected_remote_ref = f"refs/remotes/{remote}/{branch.name}"
+    protected_remote_refs = {f"refs/remotes/{remote}/{name}" for name in protected_branches}
     if (
         branch.upstream_sha
         and branch.upstream_ref != expected_remote_ref
+        and branch.upstream_ref not in protected_remote_refs
         and branch.upstream_sha.lower() != branch.sha.lower()
     ):
         reason = (
@@ -413,6 +414,8 @@ def _run_cmd(
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
 

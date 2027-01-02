@@ -366,6 +366,38 @@ RENAME_SHA="$(commit_sha "$WT_RENAME")"
 add_pr "$PR_JSON" 30 MERGED feat/rename "$RENAME_SHA"
 git -C "$WT_RENAME" mv old.txt new.txt
 
+# 19. Branch tracking origin/main (behind moved origin/main) with exact MERGED PR.
+WT_TRACK_MAIN="$WT_DIR/wt-track-main"
+git -C "$REPO" worktree add -q --track -b feat/track-main "$WT_TRACK_MAIN" origin/main
+make_commit "$WT_TRACK_MAIN" "tm.txt" "tm" "track main commit"
+TRACK_MAIN_SHA="$(commit_sha "$WT_TRACK_MAIN")"
+add_pr "$PR_JSON" 31 MERGED feat/track-main "$TRACK_MAIN_SHA"
+
+# 20. Real in-progress rebase (rebase-merge dir) is kept; stale REBASE_HEAD alone is removable.
+WT_REBASE_ACTIVE="$WT_DIR/wt-rebase-active"
+git -C "$REPO" worktree add -q -b feat/rebase-active "$WT_REBASE_ACTIVE" main
+make_commit "$WT_REBASE_ACTIVE" "ra.txt" "1" "rebase active base"
+REBASE_ACTIVE_SHA="$(commit_sha "$WT_REBASE_ACTIVE")"
+add_pr "$PR_JSON" 32 MERGED feat/rebase-active "$REBASE_ACTIVE_SHA"
+WT_REBASE_ACTIVE_GITDIR="$(git -C "$WT_REBASE_ACTIVE" rev-parse --git-dir)"
+case "$WT_REBASE_ACTIVE_GITDIR" in
+  /*) ;;
+  *) WT_REBASE_ACTIVE_GITDIR="$WT_REBASE_ACTIVE/$WT_REBASE_ACTIVE_GITDIR" ;;
+esac
+mkdir -p "$WT_REBASE_ACTIVE_GITDIR/rebase-merge"
+
+WT_REBASE_STALE="$WT_DIR/wt-rebase-stale"
+git -C "$REPO" worktree add -q -b feat/rebase-stale "$WT_REBASE_STALE" main
+make_commit "$WT_REBASE_STALE" "rs.txt" "1" "rebase stale base"
+REBASE_STALE_SHA="$(commit_sha "$WT_REBASE_STALE")"
+add_pr "$PR_JSON" 33 MERGED feat/rebase-stale "$REBASE_STALE_SHA"
+WT_REBASE_STALE_GITDIR="$(git -C "$WT_REBASE_STALE" rev-parse --git-dir)"
+case "$WT_REBASE_STALE_GITDIR" in
+  /*) ;;
+  *) WT_REBASE_STALE_GITDIR="$WT_REBASE_STALE/$WT_REBASE_STALE_GITDIR" ;;
+esac
+printf '%s\n' "$MAIN_SHA" >"$WT_REBASE_STALE_GITDIR/REBASE_HEAD"
+
 # Test gh failure and invalid JSON fail closed.
 OUT_ERR="$SANDBOX/err.txt"
 if FAKE_GH_FAIL=1 FAKE_GH_JSON="$PR_JSON" python3 "$TOOL" --repo "$REPO" --apply >"$SANDBOX/out.txt" 2>"$OUT_ERR"; then
@@ -391,7 +423,7 @@ git -C "$REPO" remote set-head origin trunk-head
 DRY_JSON="$SANDBOX/dry.json"
 (cd "$WT_CURRENT/sub/dir" && FAKE_GH_JSON="$PR_JSON" python3 "$TOOL" --repo "$REPO" --base base-release --json >"$DRY_JSON")
 assert_eq "dry-run mode" "$(json_query "$DRY_JSON" 'data["mode"]')" "dry-run"
-assert_eq "dry-run removes count" "$(json_query "$DRY_JSON" 'data["summary"]["remove"]')" "5"
+assert_eq "dry-run removes count" "$(json_query "$DRY_JSON" 'data["summary"]["remove"]')" "7"
 assert_eq "dry-run removed count" "$(json_query "$DRY_JSON" 'data["summary"]["removed"]')" "0"
 assert_eq "dry-run error count" "$(json_query "$DRY_JSON" 'data["summary"]["error"]')" "0"
 assert_exists "default dry-run preserves merged worktree" "$WT_MERGED"
@@ -432,12 +464,15 @@ assert_eq "squash worktree marked remove" "$(decision_field "$DRY_JSON" worktree
 assert_eq "closed worktree marked remove" "$(decision_field "$DRY_JSON" worktree "$WT_CLOSED" action)" "remove"
 assert_eq "solo merged marked remove" "$(decision_field "$DRY_JSON" branch solo/merged action)" "remove"
 assert_eq "solo closed marked remove" "$(decision_field "$DRY_JSON" branch solo/closed action)" "remove"
+assert_eq "track-main merged worktree marked remove" "$(decision_field "$DRY_JSON" worktree "$WT_TRACK_MAIN" action)" "remove"
+assert_eq "rebase-active worktree kept" "$(decision_field "$DRY_JSON" worktree "$WT_REBASE_ACTIVE" reason)" "operation-in-progress:rebase-merge"
+assert_eq "rebase-stale worktree marked remove" "$(decision_field "$DRY_JSON" worktree "$WT_REBASE_STALE" action)" "remove"
 
 # Apply cleanup from subdirectory of WT_CURRENT with --repo pointing at primary REPO.
 APPLY_JSON="$SANDBOX/apply.json"
 (cd "$WT_CURRENT/sub/dir" && FAKE_GH_JSON="$PR_JSON" python3 "$TOOL" --repo "$REPO" --base base-release --apply --json >"$APPLY_JSON")
 assert_eq "apply mode" "$(json_query "$APPLY_JSON" 'data["mode"]')" "apply"
-assert_eq "apply removed count" "$(json_query "$APPLY_JSON" 'data["summary"]["removed"]')" "5"
+assert_eq "apply removed count" "$(json_query "$APPLY_JSON" 'data["summary"]["removed"]')" "7"
 assert_eq "apply error count" "$(json_query "$APPLY_JSON" 'data["summary"]["error"]')" "0"
 
 # Verify removed targets are gone.
@@ -449,6 +484,12 @@ assert_missing "closed worktree removed" "$WT_CLOSED"
 assert_branch_missing "closed branch removed" "$REPO" feat/closed
 assert_branch_missing "solo merged branch removed" "$REPO" solo/merged
 assert_branch_missing "solo closed branch removed" "$REPO" solo/closed
+assert_missing "track-main worktree removed" "$WT_TRACK_MAIN"
+assert_branch_missing "track-main branch removed" "$REPO" feat/track-main
+assert_missing "rebase-stale worktree removed" "$WT_REBASE_STALE"
+assert_branch_missing "rebase-stale branch removed" "$REPO" feat/rebase-stale
+assert_exists "rebase-active worktree preserved" "$WT_REBASE_ACTIVE"
+assert_branch_exists "rebase-active branch preserved" "$REPO" feat/rebase-active
 
 # Verify preserved targets remain intact.
 assert_exists "primary worktree preserved" "$REPO"
