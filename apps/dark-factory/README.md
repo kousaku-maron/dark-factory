@@ -521,9 +521,29 @@ The file [`VERSION`](./VERSION) is the only place that says the version. For now
 
 To release what is in `main`, merge a pull request that raises `VERSION`. The workflow then builds it for Linux and for macOS with [`build.sh`](./build.sh) and makes the tag and the release, such as `v0.0.2`, with a list of the pull requests since the one before. Other changes release nothing. A pull request that lowers the version fails in CI, and a version that is released already is never replaced: the workflow fails.
 
+Both builds must finish before `Publish dark-factory` runs, so if either one fails or is cancelled, neither OS is released. Including waiting for a runner and publishing, a run can take more than 30 minutes (in one measured run, Ubuntu took 21 minutes 07 seconds, and macOS waited 5 minutes 02 seconds and ran for 27 minutes 41 seconds, for 32 minutes 43 seconds before publishing).
+
+### Release a version when a macOS runner is unavailable
+
+When GitHub has no free `macos-15` runner, `Build dark-factory (macos-15)` can be cancelled before it starts (for example, after waiting about 15 minutes). `Publish dark-factory` is then skipped, so the Linux build is not released either.
+
+Do not raise `VERSION`. Take the number `<number>` from the run's address, `.../actions/runs/<number>`, and check that the cancelled job never got a runner (`runner_id` is `0` or `null`):
+
+```bash
+gh api repos/kousaku-maron/dark-factory/actions/runs/<number>/jobs --jq '.jobs[] | {name, conclusion, runner_id}'
+```
+
+Then rerun the failed jobs of the same run once a runner is available (or click **Re-run failed jobs** on the run's page on GitHub):
+
+```bash
+gh run rerun <number> --repo kousaku-maron/dark-factory --failed
+```
+
+If both builds pass on the rerun and `Publish dark-factory` then fails with 403 or 404, follow [the 403 or 404 steps](#release-a-version-when-the-workflow-fails-with-403-or-404) using that run.
+
 ### Release a version when the workflow fails with 403 or 404
 
-The workflow needs about 10 minutes after the merge. When another pull request changes `.github/workflows/` on `main` in that time, the job `Publish dark-factory` can fail with 403 or 404. GitHub lets a token release a commit whose workflow files differ from those on `main` only when the token may change workflows, and the token of a workflow never may. "Create a release" in GitHub's REST API documentation says so. While the files differ, a new try of the job fails too.
+The workflow can take more than 30 minutes after the merge, including waiting for a runner and publishing. When another pull request changes `.github/workflows/` on `main` in that time, the job `Publish dark-factory` can fail with 403 or 404. GitHub lets a token release a commit whose workflow files differ from those on `main` only when the token may change workflows, and the token of a workflow never may. "Create a release" in GitHub's REST API documentation says so. While the files differ, a new try of the job fails too.
 
 Do not raise `VERSION`. Release the files that the failed run built and tested, with your own login of `gh`. GitHub keeps them for 90 days.
 
