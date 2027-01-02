@@ -5,10 +5,10 @@ set -euo pipefail
 # on a machine of GitHub Actions. The checksums are pinned, because what this compiler builds is what people install.
 # After a change of the version, take the new ones from SHA256SUMS.txt of that release of Blood.
 
-VERSION=0.0.26
+VERSION=0.0.30
 case "$(uname -s)" in
-  Linux) SYSTEM=linux-x86_64 SHA256=48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6 ;;
-  Darwin) SYSTEM=macos-arm64 SHA256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 ;;
+  Linux) SYSTEM=linux-x86_64 SHA256=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab ;;
+  Darwin) SYSTEM=macos-arm64 SHA256=302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed ;;
 esac
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"

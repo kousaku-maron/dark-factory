@@ -72,6 +72,7 @@ test "each value of YAML is the same in JSON" {
     assert settings_of("    a: [1, -2, 0.5, true, null, yes, \"1\", 2026-01-01]\n    b: {c: {d: []}, e: }\n    f: |\n      1\n      \"2\"\n") ==
         "{\"a\":[1,-2,0.5,true,null,\"yes\",\"1\",\"2026-01-01\"],\"b\":{\"c\":{\"d\":[]},\"e\":null},\"f\":\"1\\n\\\"2\\\"\\n\"}}"
     for broken in ["1e85841", ".nan", "12345678901234567890123"] { assert settings_of("    sha: \"$broken\"\n") == "{\"sha\":\"$broken\"}}" }
+    assert settings_of("    sha: !!str 12345678901234567890123\n") == "{\"sha\":\"12345678901234567890123\"}}"
 }
 
 test "a mistake in the box is shown where it is, with how to write it right" {
@@ -109,7 +110,7 @@ test "a box without any registered source says how to register one" {
 }
 
 test "what JSON cannot hold is a mistake, and so is an alias, which could have no end" {
-    for (value, says) in [("1e85841", "Put it in quotes"), (".nan", "Put it in quotes"), ("12345678901234567890123", "Put it in quotes"), ("&a [*a]", "an alias")] {
+    for (value, says) in [("1e85841", "Put it in quotes"), (".nan", "Put it in quotes"), ("12345678901234567890123", "Put it in quotes"), ("0x10000000000000000", "Put it in quotes"), ("&a [*a]", "an alias")] {
         let found = context_of("repository: OWNER/my-app\nsource: github\nbot: bot:abc\nstations: {harvest: {sha: $value}}\n", "harvest")
         std.test.assert_msg(found.contains(says), "$value gives: $found")
     }

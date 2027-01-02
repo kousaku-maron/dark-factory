@@ -497,7 +497,7 @@ The code is in [Blood](https://github.com/anomalyco/blood), in one package for e
 
 Put a test in the `tests/` folder of its package, such as `src/core/tests/`. Blood does not read a `.blood` file outside these packages, and says nothing of it, so `test-dark-factory.sh` fails when there is one. It needs no Blood for that.
 
-You need the version of Blood that [`workspace.blood`](./workspace.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer. On macOS, the Command Line Tools of Xcode 16.3 or newer have it. The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
+You need the version of Blood that [`workspace.blood`](./workspace.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer (on Linux arm64, Clang 18 or newer; on macOS arm64, Apple Clang 17 or newer, which the Command Line Tools of Xcode 16.3 or newer have). The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
 
 ```bash
 ./apps/dark-factory/setup.sh                     # builds this clone and installs it as a version of its own
