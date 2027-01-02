@@ -2,8 +2,8 @@
 set -eu
 
 # Installs the newest dark-factory, or the version you name, for this user, on Linux with x86-64 and on macOS
-# with Apple silicon. It puts the command in place and does nothing else. Everything is fetched and tried before the
-# installed version is touched.
+# with Apple silicon. It puts the command and the stations in place and does nothing else. Everything is fetched and
+# tried before the installed version is touched, and one change of the link `current` switches to the new one.
 #
 #   install.sh [VERSION]            also says what to do next
 #   install.sh --update [VERSION]   what `dark-factory update` runs
@@ -30,6 +30,11 @@ sha256() { if [ "$sum" = shasum ]; then shasum -a 256; else sha256sum; fi; }
 lock() { # lock FILE: until this script ends, because the lock belongs to the open file
   exec 9>"$1"
   if [ "$locker" = perl ]; then perl -e 'flock(STDIN, 2) or die "flock: $!\n"' <&9; else flock 9; fi
+}
+
+# Renames a link over another one in one step. A plain mv would move it into the folder that the other one points to.
+replace_link() { # replace_link NEW OLD
+  if [ "$locker" = perl ]; then perl -e 'rename($ARGV[0], $ARGV[1]) or die "rename: $!\n"' "$1" "$2"; else mv -fT "$1" "$2"; fi
 }
 
 # Sets $called to what starts the command from now on.
@@ -100,11 +105,13 @@ main() {
   mkdir -p "$versions" "$home/bin"
   lock "$versions/.lock"
   before="$(readlink "$home/bin/dark-factory" || true)"
+  case "$before" in "" | /*) ;; *) before="$home/bin/$before" ;; esac
   if [ -n "$before" ]; then installed="$(cat "${before%/*}/VERSION" 2>/dev/null || true)"; fi
   # What a run left that was killed.
-  rm -rf "${versions:?}"/.new.*
+  rm -rf "${versions:?}"/.new.* || true
   work="$(mktemp -d "$versions/.new.XXXXXX")"
-  trap 'rm -rf "${work:?}"' EXIT
+  # A program of the version from before may still write into what is deleted here. The next run deletes the rest.
+  trap 'rm -rf "${work:?}" || true' EXIT
   trap 'exit 1' HUP INT TERM
 
   fetch "$ARCHIVE"
@@ -123,10 +130,14 @@ main() {
   # Also when this version is there already, because a file of it can be broken.
   if [ -e "$target" ]; then mv "$target" "$work/before"; fi
   mv "$work/version" "$target"
-  ln -s "$target/dark-factory" "$work/link"
+  ln -s "versions/$version" "$work/current"
+  replace_link "$work/current" "$home/current" || stop "$home/current could not be changed to version $version."
+  ln -s ../current/dark-factory "$work/link"
   mv -f "$work/link" "$home/bin/dark-factory"
   for other in "$versions"/*; do
-    if [ "$other" != "$target" ]; then rm -rf "${other:?}"; fi
+    if [ "$other" != "$target" ] && ! rm -rf "${other:?}"; then
+      say "$other could not be deleted. The next run deletes it."
+    fi
   done
 
   if [ "$installed" = "$version" ]; then

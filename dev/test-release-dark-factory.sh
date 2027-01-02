@@ -14,7 +14,8 @@ SANDBOX="$(mktemp -d)"
 trap 'rm -rf "${SANDBOX:?}"' EXIT
 export HOME="$SANDBOX/home" SANDBOX RUNNER_TEMP="$SANDBOX/temp" GH_REPO=o/r
 export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.com
-mkdir -p "$HOME" "$RUNNER_TEMP" "$SANDBOX/bin" "$SANDBOX/files" "$SANDBOX/repo/.github/scripts" "$SANDBOX/repo/apps/dark-factory"
+mkdir -p "$HOME" "$RUNNER_TEMP" "$SANDBOX/bin" "$SANDBOX/files" "$SANDBOX/repo/.github/scripts" "$SANDBOX/repo/apps/dark-factory" \
+  "$SANDBOX/repo/orca/automations" "$SANDBOX/repo/orca/lib"
 touch "$SANDBOX/files/archive" "$SANDBOX/files/install.sh"
 cat >"$SANDBOX/bin/gh" <<'GH'
 #!/bin/sh
@@ -59,6 +60,8 @@ git tag v0.0.1
 
 merge 2 "Fix the server" apps/dark-factory/main.blood x
 merge 3 "Change something else" other.txt x
+merge 11 "Change a station" orca/automations/station.py x
+merge 12 "Change what they share" orca/lib/part.py x
 run 0 check
 run 1 publish "$SANDBOX/files"
 says "dark-factory 0.0.1 is released already, so 0.0.1 is not."
@@ -84,6 +87,8 @@ run 0 publish "$SANDBOX/files"
 equal "the changes since 0.0.1" "$(grep '^- ' "$RUNNER_TEMP/notes.md")" "- 0.0.10 を出す (#6)
 - 0.0.9 を出す (#5)
 - Change it without a merge (#4)
+- Change what they share (#12)
+- Change a station (#11)
 - Fix the server (#2)"
 git tag v0.0.10
 

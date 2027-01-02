@@ -65,7 +65,7 @@ NEWEST="$SANDBOX/releases/latest/download"
 release() { # release VERSION: the same program as another version, and the newest
   mkdir -p "$NEWEST" "$SANDBOX/releases/download/v$1"
   echo "$1" >"$SANDBOX/version/VERSION"
-  tar -czf "$NEWEST/$ARCHIVE" -C "$SANDBOX/version" dark-factory install.sh VERSION
+  tar -czf "$NEWEST/$ARCHIVE" -C "$SANDBOX/version" dark-factory install.sh VERSION stations lib
   (cd "$NEWEST" && sha256sum "$ARCHIVE" >"$ARCHIVE.sha256")
   cp "$NEWEST/"* "$SANDBOX/releases/download/v$1/"
 }
@@ -81,6 +81,13 @@ release 0.1.0
 exits 1 "$SANDBOX/version/dark-factory" update
 says "there is nothing to update"
 exits 0 sh "$SANDBOX/built/install.sh"
+mkdir "$SANDBOX/bot"
+count=0
+for jobs in "$ROOT"/current/stations/*/scripts/jobs.py; do
+  exits 0 python3 "$jobs" --home "$SANDBOX/bot" scan --look
+  count=$((count + 1))
+done
+equal "the stations that start" "$count" 5
 exits 0 dark-factory factory add OWNER/my-app --bot bot:abc
 CONFIG="$ROOT/factories/my-app/config.yaml"
 cp "$CONFIG" "$SANDBOX/right"

@@ -54,7 +54,7 @@ NEWEST="$RELEASES/latest/download"
 export DARK_FACTORY_RELEASES="file://$RELEASES"
 release() { # release VERSION [EXIT CODE OF CHECK]: a new newest release, as GitHub Releases shows it
   rm -rf "${SANDBOX:?}/version"
-  mkdir -p "$SANDBOX/version" "$NEWEST" "$RELEASES/download/v$1"
+  mkdir -p "$SANDBOX/version/stations" "$NEWEST" "$RELEASES/download/v$1"
   cat >"$SANDBOX/version/dark-factory" <<FAKE
 #!/bin/sh
 echo "$1 \$*" >>"\$SANDBOX/calls"
@@ -64,12 +64,19 @@ FAKE
   chmod +x "$SANDBOX/version/dark-factory"
   cp "$INSTALL" "$SANDBOX/version/"
   echo "$1" >"$SANDBOX/version/VERSION"
-  tar -czf "$NEWEST/$ARCHIVE" -C "$SANDBOX/version" dark-factory install.sh VERSION
+  echo "$1" >"$SANDBOX/version/stations/version"
+  tar -czf "$NEWEST/$ARCHIVE" -C "$SANDBOX/version" dark-factory install.sh VERSION stations
   (cd "$NEWEST" && sha256sum "$ARCHIVE" >"$ARCHIVE.sha256")
   cp "$NEWEST/"* "$RELEASES/download/v$1/"
 }
 ROOT="$HOME/.dark-factory"
-files() { (cd "$HOME" && find . ! -name .lock | sort && find . -type f ! -name .lock -exec cksum {} + | sort && readlink .local/bin/dark-factory .dark-factory/bin/dark-factory); }
+files() { (cd "$HOME" && find . ! -name .lock | sort && find . -type f ! -name .lock -exec cksum {} + | sort && readlink .local/bin/dark-factory .dark-factory/bin/dark-factory .dark-factory/current); }
+runs() { # runs VERSION: the command and the stations are both of this version
+  exits 0 dark-factory status
+  says "version $1 says status"
+  equal "the version of the stations" "$(cat "$ROOT/current/stations/version")" "$1"
+  equal "the link current" "$(readlink "$ROOT/current")" "versions/$1"
+}
 
 release 0.1.0
 echo "# mine" >"$HOME/.bashrc"
@@ -81,14 +88,15 @@ silent_on "PATH"
 equal "what was called" "$(cat "$SANDBOX/calls")" "0.1.0 check"
 equal "what is there" "$(cd "$HOME" && find . ! -type d | LC_ALL=C sort)" "./.bashrc
 ./.dark-factory/bin/dark-factory
+./.dark-factory/current
 ./.dark-factory/versions/.lock
 ./.dark-factory/versions/0.1.0/VERSION
 ./.dark-factory/versions/0.1.0/dark-factory
 ./.dark-factory/versions/0.1.0/install.sh
+./.dark-factory/versions/0.1.0/stations/version
 ./.local/bin/dark-factory"
 cd "$SANDBOX/elsewhere"
-exits 0 dark-factory status
-says "version 0.1.0 says status"
+runs 0.1.0
 first="$(files)"
 exits 0 sh "$INSTALL"
 says "dark-factory 0.1.0 is installed already."
@@ -108,16 +116,14 @@ release 0.2.0
 exits 0 sh "$ROOT/versions/0.1.0/install.sh" --update
 says "dark-factory 0.2.0 is installed and replaces 0.1.0."
 silent_on "What to do next"
-exits 0 dark-factory status
-says "version 0.2.0 says status"
+runs 0.2.0
 equal "the versions" "$(ls "$ROOT/versions")" 0.2.0
 [[ -s "$ROOT/factories/my-app/config.yaml" ]] || fail "the settings of a box are gone"
 
 exits 0 sh "$ROOT/versions/0.2.0/install.sh" --update 0.1.0
 says "dark-factory 0.1.0 is installed and replaces 0.2.0."
 equal "the versions after going back" "$(ls "$ROOT/versions")" 0.1.0
-exits 0 dark-factory status
-says "version 0.1.0 says status"
+runs 0.1.0
 exits 0 sh -s 0.2.0 <"$INSTALL"
 says "dark-factory 0.2.0 is installed and replaces 0.1.0."
 says "What to do next"
@@ -149,6 +155,33 @@ stays "$ARCHIVE could not be fetched"
 release 0.3.0/x
 stays "does not say which version it is"
 echo "test-install: updating, and each way it can fail, passed."
+
+# What the first update from 0.0.1 leaves, because the install.sh of 0.0.1 makes it.
+rm "$ROOT/current" "$ROOT/bin/dark-factory"
+ln -s "$ROOT/versions/0.2.0/dark-factory" "$ROOT/bin/dark-factory"
+release 0.3.0
+mkdir -p "$ROOT/current/folder"
+exits 1 sh "$INSTALL" --update
+says "$ROOT/current could not be changed to version 0.3.0."
+says "The installed version 0.2.0 stays."
+exits 0 dark-factory status
+says "version 0.2.0 says status"
+rmdir "$ROOT/current/folder" "$ROOT/current"
+exits 0 sh "$INSTALL" --update
+says "dark-factory 0.3.0 is installed and replaces 0.2.0."
+runs 0.3.0
+
+# A folder that only root can delete.
+mkdir "$ROOT/versions/0.3.0/kept"
+touch "$ROOT/versions/0.3.0/kept/file"
+chmod 500 "$ROOT/versions/0.3.0/kept"
+release 0.4.0
+exits 0 sh "$INSTALL" --update
+runs 0.4.0
+if [[ -d "$ROOT/versions/0.3.0/kept" ]]; then chmod 700 "$ROOT/versions/0.3.0/kept"; fi
+exits 0 sh "$INSTALL" --update
+equal "the versions after the next run" "$(ls "$ROOT/versions")" 0.4.0
+echo "test-install: the links and the version from before passed."
 
 release 0.3.0
 rm "$HOME/.local/bin/dark-factory"

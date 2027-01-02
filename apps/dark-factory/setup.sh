@@ -14,7 +14,7 @@ if [[ $# -ne 0 ]]; then
   exit 1
 fi
 version="$(cat "$HERE/VERSION")-dev+$(git -C "$HERE" rev-parse --short HEAD)"
-if [[ -n "$(git -C "$HERE" status --porcelain -- "$HERE")" ]]; then version="$version.$(date +%Y%m%d%H%M%S)"; fi
+if [[ -n "$(git -C "$HERE" status --porcelain -- "$HERE" "$HERE/../../orca/automations" "$HERE/../../orca/lib")" ]]; then version="$version.$(date +%Y%m%d%H%M%S)"; fi
 releases="$(mktemp -d)"
 trap 'rm -rf "${releases:?}"' EXIT
 "$HERE/build.sh" "$releases/latest/download" "$version"

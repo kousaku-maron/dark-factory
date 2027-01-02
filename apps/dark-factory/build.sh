@@ -9,7 +9,7 @@ set -euo pipefail
 #
 # DARK_FACTORY_BLOOD names another Blood than ~/.blood/toolchains/v<version>/blood.
 # Exit 1: wrong usage, or a system that install.sh does not know. Exit 2: Blood is missing or of another version.
-# Exit 3: the build failed.
+# Exit 3: the build failed, or the stations could not be copied.
 
 case "$(uname -s) $(uname -m)" in
   "Linux x86_64") ARCHIVE=dark-factory-linux-x86_64.tar.gz sum=(sha256sum) ;;
@@ -50,9 +50,10 @@ if ! (cd "$work/package" && BLOOD_CPU=generic BLOOD_NO_RELR=1 "$blood" build dar
 fi
 cp "$HERE/install.sh" "$work/version/"
 echo "$version" >"$work/version/VERSION"
+"$HERE/copy-stations.sh" "$work/version" || exit 3
 
 mkdir -p "$1"
 # Without COPYFILE_DISABLE the tar of macOS adds a ._ file for each file with extended attributes.
-COPYFILE_DISABLE=1 tar -czf "$1/$ARCHIVE" -C "$work/version" dark-factory install.sh VERSION
+COPYFILE_DISABLE=1 tar -czf "$1/$ARCHIVE" -C "$work/version" dark-factory install.sh VERSION stations lib
 (cd "$1" && "${sum[@]}" "$ARCHIVE" >"$ARCHIVE.sha256")
 cp "$HERE/install.sh" "$1/"
