@@ -47,6 +47,8 @@ pub fn server_read_findings(reads: Vec<ServerRead>, failed: Vec<BoxFailure>, box
             if read.failure is .Some(failure) { add_failure(mut findings, box.name, read, failure, next_try(boxes, box.assignments[i], failure), found) }
         }
     }
+    // Only now is it known which boxes share a problem.
+    for f in mut findings { if f.name == .JobsNotRead { f.what = "${std.text.join(f.boxes, ", ")}: ${f.what}" } }
     findings
 }
 
@@ -101,24 +103,24 @@ priv fn longest_without_python(boxes: Vec<BoxView>) -> i64 {
     longest
 }
 
-/// A station of a bot answers for all boxes at once, and without python3 none of them answers.
+/// Boxes whose station fails for the same reason and needs the same fix are one problem, and so are all that lack python3.
 priv fn add_failure(mut findings: Vec<Finding>, box_name: str, read: StationJobs, failure: Failure, again: str, found: Vec<Finding>) {
     if failure.no_python && is_found(found, .PythonMissing, box_name) || read.lacks_its_home(box_name, found) { return }
-    let name = if failure.no_python { Trouble.PythonMissing } else { Trouble.JobsNotRead }
-    for f in mut findings {
-        if f.name != name || !failure.no_python && !f.is_about(read) { continue }
-        if !f.boxes.contains(box_name) { f.boxes.push(box_name.clone()) }
-        if !f.stations.contains(read.station.name) { f.stations.push(read.station.name.clone()) }
-        return
-    }
-    let about = Finding { name, boxes: [box_name.clone()], stations: [read.station.name.clone()], what: "", fix: "" }
+    let about = Finding { name: .PythonMissing, boxes: [box_name.clone()], stations: [read.station.name.clone()], what: "", fix: "" }
     if failure.no_python {
         about.what = "The server did not find python3, so it cannot read the jobs of the stations. $again"
         about.fix = "put python3 into the PATH of the server: $SAME_PATH"
     } else {
+        about.name = .JobsNotRead
         about.bot = .Some(read.bot.clone())
-        about.what = "The server could not read the jobs of ${read.station.name} of ${read.bot}: ${failure.why}. $again"
+        about.what = "the server could not read the jobs of ${read.station.name} of ${read.bot}: ${failure.why}. $again"
         about.fix = "$DIFFERS ${failure.fix}"
+    }
+    for f in mut findings {
+        if f.name != about.name || f.what != about.what || f.fix != about.fix { continue }
+        if !f.boxes.contains(box_name) { f.boxes.push(box_name.clone()) }
+        if !f.stations.contains(read.station.name) { f.stations.push(read.station.name.clone()) }
+        return
     }
     findings.push(about)
 }
