@@ -39,12 +39,12 @@ pub fn jobs_text(name: str, seen: Seen, now: Now, program: str, mut problems: Ve
             let asked = if read.asked_at_seconds == 0 { "" } else { ", asked ${ago(now, read.asked_at_seconds)}" }
             let last = if read.read_at_seconds == 0 { "" } else { ", last read ${ago(now, read.read_at_seconds)}" }
             lines.push("    ${pad("", NUMBER_WIDTH)}${pad(read.station.name, STATION_WIDTH)}cannot be read$asked$last\n")
-            problems.push(Problem { what: "$name: the jobs of ${read.station.name} cannot be read: ${failure.why}.", fix: failure.fix.clone() })
+            problems.push(Problem { boxes: [name.clone()], stations: [read.station.name.clone()], what: "$name: the jobs of ${read.station.name} cannot be read: ${failure.why}.", fix: failure.fix.clone() })
         } else if read.read_at_seconds > 0 {
             oldest = .Some(std.num.min(oldest ?? std.i64.MAX, read.read_at_seconds))
         }
         if read.publish_failure is .Some(failure) {
-            problems.push(Problem { what: "$name: ${read.station.name} could not write to the outside: ${failure.why}.", fix: failure.fix.clone() })
+            problems.push(Problem { boxes: [name.clone()], stations: [read.station.name.clone()], what: "$name: ${read.station.name} could not write to the outside: ${failure.why}.", fix: failure.fix.clone() })
         }
     }
     let read = if oldest is .Some(at) { ", read ${ago(now, at)}" } else { "" }
