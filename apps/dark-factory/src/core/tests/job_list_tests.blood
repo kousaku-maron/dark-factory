@@ -63,3 +63,23 @@ test "a box without jobs, and one that was not read yet" {
     let unread = StationJobs.unread(assigned(HARVEST, "bot:abc"))
     assert list_text(box_of("my-app", [unread]), []) == "  jobs: not read yet\n"
 }
+
+test "job read and publish failures carry their box and station" {
+    let read_failed = StationJobs.unread(assigned(HARVEST, "bot:other"))
+    read_failed.asked_at_seconds = AT_NOON - 3
+    read_failed.failure = .Some(Failure { why: "no bot has the ID bot:other", fix: "check the bot ID" })
+    let publish_failed = read_of(CRAZY_DIAMOND, [])
+    publish_failed.publish_failure = .Some(Failure { why: "gh is not logged in", fix: "run `gh auth login`" })
+    let box = box_of("my-app", [read_failed, publish_failed])
+    let file = ConfigFile { name: "my-app", path: "/f/my-app/config.yaml", text: .Ok(EACH), sources: sources_file(SOURCES) }
+    let state = State { version: "12", ran_at_seconds: AT_NOON, factories: [] }
+    let seen = Seen { boxes: [box], handed: [], turn: Turn.empty(), machine: roomy(7.0) }
+    let view = status_view([file], sources_file(SOURCES), Server { runs: true, last: .Some(state), gave_up: .None, installed: .None }, seen, Now { seconds: AT_NOON, zone_seconds: 0 }, "/f/bin/dark-factory", SAMPLES, .None)
+    assert view.report.problems.len() == 2
+    assert view.report.problems[0].boxes == ["my-app"]
+    assert view.report.problems[0].stations == ["harvest"]
+    assert view.report.problems[0].what == "my-app: the jobs of harvest cannot be read: no bot has the ID bot:other."
+    assert view.report.problems[1].boxes == ["my-app"]
+    assert view.report.problems[1].stations == ["crazy-diamond"]
+    assert view.report.problems[1].what == "my-app: crazy-diamond could not write to the outside: gh is not logged in."
+}
