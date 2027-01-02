@@ -13,12 +13,10 @@ pub fn Home.inspect_installed(h: Home) -> Installed needs { std.sys.Fs } {
     } else {
         LinkState.Missing
     }
-    let version: Option<str> = if h.installed_version() is .Some(v) {
+    let version: Option<str> = if current_real is .Some(r) && version_in_dir(r) is .Some(v) {
         .Some(v)
-    } else if current_real is .Some(r) {
-        version_in_dir(r)
     } else {
-        .None
+        h.installed_version()
     }
     let stations: Vec<BundleStation> = []
     for t in h.known {

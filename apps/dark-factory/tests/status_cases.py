@@ -215,6 +215,35 @@ class Status(unittest.TestCase):
         self.assertEqual(data["outdated"][0]["kind"], "current")
         self.assertEqual(data["outdated"][0]["state"], "missing")
 
+    def test_current_version_wins_over_stale_bin_link(self):
+        # Old version 0.1.0 kept on disk beside 0.2.0; bin/dark-factory still points to 0.1.0 while current -> 0.2.0.
+        self.install("0.1.0", ALL_STATIONS, link_current=False)
+        bin_link = os.path.join(self.home, "bin", "dark-factory")
+        os.unlink(bin_link)
+        os.symlink(os.path.join(self.home, "versions", "0.1.0", "dark-factory"), bin_link)
+        # Keep aerosmith script and harvest skill on current/; point aerosmith skill -> versions/0.1.0 and harvest script -> versions/0.2.0.
+        write(os.path.join(self.bot, "skills", "aerosmith", "SKILL.md"), skill_stub(os.path.join(self.home, "versions", "0.1.0", "stations", "aerosmith", "skills", "aerosmith", "SKILL.md")))
+        os.unlink(os.path.join(self.bot, "scripts", "harvest"))
+        os.symlink(os.path.join(self.home, "versions", "0.2.0", "stations", "harvest", "scripts"), os.path.join(self.bot, "scripts", "harvest"))
+
+        text, data = self.status_both()
+        self.assertEqual(data["installed"]["version"], "0.2.0")
+        self.assertIn("Installed: version 0.2.0 (current -> versions/0.2.0)", text)
+        parts = {(p["station"], p["kind"]): p for p in data["bots"][0]["parts"]}
+        self.assertEqual((parts[("aerosmith", "script")]["state"], parts[("aerosmith", "script")]["version"]), ("current", "0.2.0"))
+        self.assertEqual((parts[("harvest", "skill")]["state"], parts[("harvest", "skill")]["version"]), ("current", "0.2.0"))
+        self.assertEqual((parts[("aerosmith", "skill")]["state"], parts[("aerosmith", "skill")]["version"]), ("outdated_version", "0.1.0"))
+        self.assertEqual((parts[("harvest", "script")]["state"], parts[("harvest", "script")]["version"]), ("outside_current", "0.2.0"))
+        self.assertIn("points to version 0.1.0", text)
+        self.assertIn("not 0.2.0.", text)
+        self.assertIn("points directly to versions/0.2.0", text)
+
+        # When current/VERSION cannot be read, fall back to the executable's VERSION.
+        os.unlink(os.path.join(self.home, "versions", "0.2.0", "VERSION"))
+        text, data = self.status_both()
+        self.assertEqual(data["installed"]["version"], "0.1.0")
+        self.assertIn("Installed: version 0.1.0 (current -> versions/0.2.0)", text)
+
     def test_missing_bot_and_bad_usage(self):
         self.write_box("my-app", "OWNER/my-app", "bot:nobody", STATIONS)
         self.write_state("0.2.0", "my-app", "OWNER/my-app", "bot:nobody", STATIONS)
