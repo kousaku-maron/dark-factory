@@ -498,7 +498,7 @@ CI がキャンセルされたときなど、どの持ち場の仕事にもな�
 
 テストは、`src/core/tests/` のように、そのパッケージの `tests/` に置きます。パッケージの外に置いた `.blood` ファイルを、Blood は何も言わずに読み飛ばします。そのため、そういうファイルがあると `test-dark-factory.sh` が落ちます。この検査に Blood は要りません。
 
-[`workspace.blood`](./workspace.blood) に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、Clang 16 以上が要ります。macOS では、Xcode 16.3 以上の Command Line Tools に入っています。最初の組み立てでは、Blood の `yaml` の部品を GitHub から取ります。版は `package.lock` で固定しています。
+[`workspace.blood`](./workspace.blood) に書いた版の Blood が `~/.blood/toolchains/v<版>/` にあることと、Clang 16 以上が要ります（Linux arm64 では Clang 18 以上、macOS arm64 では Apple Clang 17 以上。macOS では Xcode 16.3 以上の Command Line Tools に入っています）。最初の組み立てでは、Blood の `yaml` の部品を GitHub から取ります。版は `package.lock` で固定しています。
 
 ```bash
 ./apps/dark-factory/setup.sh                     # このクローンを組み立て、1つの版として入れる

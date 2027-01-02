@@ -31,10 +31,10 @@ struct Pair {
     value: yaml.NodeId
 }
 
-priv fn options() -> yaml.Options { yaml.Options { allow_duplicate_keys: false, validate_aliases: true, ..yaml.Options.default() } }
+priv fn options() -> yaml.Options { yaml.Options { allow_duplicate_keys: false, validate_aliases: true } }
 
 fn SettingsText.parse(text: str) -> SettingsText fails { Mistake } {
-    let doc = yaml.parse_with(text, options()) catch {
+    let doc = yaml.Doc.parse(text, options()) catch {
         yaml.Error { line, col, msg, .. } => fail Mistake {
             at: .Some(Place { line, column: col })
             what: "this is not YAML: $msg. Write each item as `key: value`, indented with spaces"
@@ -46,7 +46,7 @@ fn SettingsText.parse(text: str) -> SettingsText fails { Mistake } {
 /// yaml.Doc does not keep where a node is. A parse that may only read the nodes before this one stops exactly at it.
 fn SettingsText.mistake(s: SettingsText, node: yaml.NodeId, what: str) -> Mistake {
     let only_before = yaml.Options { max_nodes: node.idx.to_u64(), ..options() }
-    let at: Option<Place> = try { yaml.parse_with(s.text, only_before)?; .None } catch {
+    let at: Option<Place> = try { yaml.Doc.parse(s.text, only_before)?; .None } catch {
         yaml.Error { line, col, .. } => .Some(Place { line, column: col })
     }
     Mistake { at, what: what.clone() }
@@ -122,6 +122,38 @@ fn SettingsText.entries(s: SettingsText, pair: Pair, example: str) -> Vec<Entry>
 /// The value as JSON, for somebody who knows what it means.
 fn SettingsText.json(s: SettingsText, pair: Pair) -> std.json.Value fails { Mistake } { s.json_of(pair.value, pair)? }
 
+/// Matches YAML 1.2.2 Core Schema integer syntax (`[-+]?[0-9]+`, `0o[0-7]+`, `0x[0-9a-fA-F]+`).
+priv fn is_yaml_int(text: str) -> bool {
+    let n = text.len()
+    if n == 0 { return false }
+    let first = text.byte(0)
+    if n >= 3 && first == '0' && (text.byte(1) == 'o' || text.byte(1) == 'x') {
+        let oct = text.byte(1) == 'o'
+        for i in 2..n {
+            let b = text.byte(i)
+            let ok = if oct { b >= '0' && b <= '7' } else { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+            if !ok { return false }
+        }
+        return true
+    }
+    let start: u64 = if first == '+' || first == '-' { 1 } else { 0 }
+    if start >= n { return false }
+    for i in start..n {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
+priv fn SettingsText.is_int(s: SettingsText, node: yaml.NodeId, text: str) -> bool {
+    let tagged_int = if s.doc.tag(node) is .Some(tag) {
+        std.bytes.eq(tag, "tag:yaml.org,2002:int")
+    } else {
+        s.doc.scalar_style(node) == .Plain
+    }
+    tagged_int && is_yaml_int(text)
+}
+
 /// An alias is refused, because one that stands for what it is in, or for many others, has no end.
 priv fn SettingsText.json_of(s: SettingsText, node: yaml.NodeId, pair: Pair) -> std.json.Value fails { Mistake } {
     match s.doc.kind(node) {
@@ -141,6 +173,10 @@ priv fn SettingsText.json_of(s: SettingsText, node: yaml.NodeId, pair: Pair) -> 
             if s.doc.as_bool(node) is .Some(yes) { return .Bool(yes) }
             if s.doc.as_i64(node) is .Some(number) { return std.json.Value.from_i64(number) }
             let text = s.doc.as_str(node) ?? ""
+            // YAML 1.2.2 Core Schema returns .None from as_f64 for untagged plain integers too.
+            if s.is_int(node, text) {
+                fail s.mistake(node, "$text in ${pair.name} is no number that JSON can hold. Put it in quotes when it is a text")
+            }
             if s.doc.as_f64(node) is .Some(number) {
                 // Without a dot and an exponent it is a whole number too long for 64 bits, which would lose digits.
                 let broken = text.contains(".") || text.contains("e") || text.contains("E")

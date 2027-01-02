@@ -1,6 +1,6 @@
 Package {
     name: "moody_decide"
     entry: "moody_decide.main"
-    toolchain: "0.0.26"
+    toolchain: "0.0.30"
     caps: [.Stdio, .Env]
 }
