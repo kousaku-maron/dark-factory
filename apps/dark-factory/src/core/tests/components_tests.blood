@@ -91,3 +91,43 @@ test "parts_text and status_view expose bot links and outdated items in both tex
     assert encoded.contains("\"state\":\"outdated_version\"")
     assert encoded.contains("\"state\":\"current\"")
 }
+
+test "outdated_items distinguishes current miswiring from direct versions reference" {
+    let ins = Installed {
+        version: .Some("0.2.0")
+        current_state: .There
+        current_link: .Some("versions/0.2.0")
+        current_path: .Some("/real/.dark-factory/versions/0.2.0")
+        stations: [BundleStation { name: "harvest", script: true, skill: true }]
+    }
+    let bot = BotParts {
+        bot: "bot:abc"
+        name: .Some("Worker")
+        home: .Some("/b/worker")
+        missing: .None
+        missing_fix: .None
+        boxes: ["my-app"]
+        stations: ["harvest"]
+        parts: [
+            BotPart { station: "harvest", kind: .Script, path: "/b/worker/scripts/harvest", state: .OutsideCurrent, target: .Some("/f/.dark-factory/current/stations/aerosmith/scripts"), resolved: .Some("/real/.dark-factory/versions/0.2.0/stations/aerosmith/scripts"), version: .Some("0.2.0"), boxes: ["my-app"] }
+            BotPart { station: "harvest", kind: .Script, path: "/b/worker/scripts/harvest", state: .OutsideCurrent, target: .Some("../../../f/.dark-factory/current/stations/aerosmith/scripts"), resolved: .Some("/real/.dark-factory/versions/0.2.0/stations/aerosmith/scripts"), version: .Some("0.2.0"), boxes: ["my-app"] }
+            BotPart { station: "harvest", kind: .Script, path: "/b/worker/scripts/harvest", state: .OutsideCurrent, target: .Some("/real/.dark-factory/current/stations/aerosmith/scripts"), resolved: .Some("/real/.dark-factory/versions/0.2.0/stations/aerosmith/scripts"), version: .Some("0.2.0"), boxes: ["my-app"] }
+            BotPart { station: "harvest", kind: .Script, path: "/b/worker/scripts/harvest", state: .OutsideCurrent, target: .Some("/f/.dark-factory/current/stations/harvest/scripts"), resolved: .Some("/real/.dark-factory/versions/0.2.0/stations/aerosmith/scripts"), version: .Some("0.2.0"), boxes: ["my-app"] }
+            BotPart { station: "harvest", kind: .Skill, path: "/b/worker/skills/harvest/SKILL.md", state: .OutsideCurrent, target: .Some("/f/.dark-factory/current/stations/aerosmith/skills/aerosmith/SKILL.md"), resolved: .Some("/real/.dark-factory/versions/0.2.0/stations/aerosmith/skills/aerosmith/SKILL.md"), version: .Some("0.2.0"), boxes: ["my-app"] }
+            BotPart { station: "harvest", kind: .Script, path: "/b/worker/scripts/harvest", state: .OutsideCurrent, target: .Some("/f/.dark-factory/versions/0.2.0/stations/harvest/scripts"), resolved: .Some("/real/.dark-factory/versions/0.2.0/stations/harvest/scripts"), version: .Some("0.2.0"), boxes: ["my-app"] }
+            BotPart { station: "harvest", kind: .Script, path: "/b/worker/scripts/harvest", state: .OutsideCurrent, target: .Some("../../../f/.dark-factory/versions/0.2.0/stations/harvest/scripts"), resolved: .Some("/real/.dark-factory/versions/0.2.0/stations/harvest/scripts"), version: .Some("0.2.0"), boxes: ["my-app"] }
+            BotPart { station: "harvest", kind: .Script, path: "/b/worker/scripts/harvest", state: .OutsideCurrent, target: .Some("/work/repo/orca/automations/harvest/scripts"), resolved: .Some("/work/repo/orca/automations/harvest/scripts"), version: .None, boxes: ["my-app"] }
+        ]
+    }
+    let parts = StatusParts { home_path: "/f/.dark-factory", home_real: .Some("/real/.dark-factory"), installed: ins, bots: [bot] }
+    let items = outdated_items(parts)
+    assert items.len() == 8
+    assert items[0].what == "bot:abc harvest script points through current to an unexpected target (/f/.dark-factory/current/stations/aerosmith/scripts)."
+    assert items[1].what == "bot:abc harvest script points through current to an unexpected target (../../../f/.dark-factory/current/stations/aerosmith/scripts)."
+    assert items[2].what == "bot:abc harvest script points through current to an unexpected target (/real/.dark-factory/current/stations/aerosmith/scripts)."
+    assert items[3].what == "bot:abc harvest script points through current (/f/.dark-factory/current/stations/harvest/scripts), which resolves to an unexpected target (/real/.dark-factory/versions/0.2.0/stations/aerosmith/scripts)."
+    assert items[4].what == "bot:abc harvest skill points through current to an unexpected target (/f/.dark-factory/current/stations/aerosmith/skills/aerosmith/SKILL.md)."
+    assert items[5].what == "bot:abc harvest script points directly to versions/0.2.0 (/f/.dark-factory/versions/0.2.0/stations/harvest/scripts), bypassing current."
+    assert items[6].what == "bot:abc harvest script points directly to versions/0.2.0 (../../../f/.dark-factory/versions/0.2.0/stations/harvest/scripts), bypassing current."
+    assert items[7].what == "bot:abc harvest script points outside current (/work/repo/orca/automations/harvest/scripts)."
+}

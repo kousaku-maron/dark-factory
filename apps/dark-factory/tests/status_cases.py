@@ -224,3 +224,31 @@ class Status(unittest.TestCase):
         self.assertIn("bot:nobody (missing:", text)
         for bad in (("--bad",), ("a", "b"), ("a", "--json", "c")):
             self.assertEqual(self.run_status(*bad).returncode, 2, bad)
+
+    def test_current_miswiring_vs_direct_version_messages(self):
+        # harvest script -> relative current/ pointing to aerosmith; harvest skill -> abs current/ pointing to aerosmith.
+        harvest_script = os.path.join(self.bot, "scripts", "harvest")
+        os.unlink(harvest_script)
+        rel_wrong = os.path.relpath(os.path.join(self.home, "current", "stations", "aerosmith", "scripts"), os.path.dirname(harvest_script))
+        os.symlink(rel_wrong, harvest_script)
+        write(os.path.join(self.bot, "skills", "harvest", "SKILL.md"), skill_stub(os.path.join(self.home, "current", "stations", "aerosmith", "skills", "aerosmith", "SKILL.md")))
+        # aerosmith script -> direct versions/0.2.0; aerosmith skill -> direct versions/0.2.0.
+        aero_script = os.path.join(self.bot, "scripts", "aerosmith")
+        os.unlink(aero_script)
+        os.symlink(os.path.join(self.home, "versions", "0.2.0", "stations", "aerosmith", "scripts"), aero_script)
+        write(os.path.join(self.bot, "skills", "aerosmith", "SKILL.md"), skill_stub(os.path.join(self.home, "versions", "0.2.0", "stations", "aerosmith", "skills", "aerosmith", "SKILL.md")))
+
+        _, data = self.status_both()
+        by_key = {(o["stations"][0], o["kind"]): o for o in data["outdated"]}
+        self.assertEqual(by_key[("harvest", "script")]["state"], "outside_current")
+        self.assertIn("points through current to an unexpected target", by_key[("harvest", "script")]["what"])
+        self.assertNotIn("bypassing current", by_key[("harvest", "script")]["what"])
+        self.assertEqual(by_key[("harvest", "skill")]["state"], "outside_current")
+        self.assertIn("points through current to an unexpected target", by_key[("harvest", "skill")]["what"])
+        self.assertNotIn("bypassing current", by_key[("harvest", "skill")]["what"])
+        self.assertEqual(by_key[("aerosmith", "script")]["state"], "outside_current")
+        self.assertIn("points directly to versions/0.2.0", by_key[("aerosmith", "script")]["what"])
+        self.assertIn("bypassing current", by_key[("aerosmith", "script")]["what"])
+        self.assertEqual(by_key[("aerosmith", "skill")]["state"], "outside_current")
+        self.assertIn("points directly to versions/0.2.0", by_key[("aerosmith", "skill")]["what"])
+        self.assertIn("bypassing current", by_key[("aerosmith", "skill")]["what"])

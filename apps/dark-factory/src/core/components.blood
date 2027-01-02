@@ -92,6 +92,7 @@ pub struct Outdated {
 /// What `src/outside/components.blood` passes to `status_view`.
 pub struct StatusParts {
     pub home_path: str
+    pub home_real: Option<str> = .None
     pub installed: Installed
     pub bots: Vec<BotParts>
 }
@@ -122,6 +123,19 @@ pub fn PartState.label(s: PartState, version: Option<str>) -> str {
     }
 }
 
+/// Normalizes a symlink target lexically relative to the link's parent directory.
+pub fn normalize_link(link_path: str, link_raw: str) -> str {
+    let joined = if link_raw.starts_with("/") { link_raw.clone() } else { std.path.join(std.path.parent(link_path) ?? "", link_raw.clone()) }
+    std.path.normalize(joined)
+}
+
+priv fn is_expected_rel(station: str, kind: PartKind, rest: str) -> bool {
+    match kind {
+        .Script => rest == "stations/$station/scripts",
+        .Skill => rest == "stations/$station/skills/$station/SKILL.md" || rest == "stations/$station/skills/$station",
+    }
+}
+
 /// Classifies a symlink target or skill stub source relative to `<home>/current/` and `<home>/versions/<v>/`.
 /// `norm_target` must be lexically normalized (without dereferencing `current`).
 pub fn classify_target(home: HomePaths, station: Station, kind: PartKind, norm_target: str, resolved: Option<str>, target_exists: bool) -> (PartState, Option<str>) {
@@ -132,7 +146,7 @@ pub fn classify_target(home: HomePaths, station: Station, kind: PartKind, norm_t
     }
     let expected_dir = "stations/${station.name}/skills/${station.name}"
     if after_current(home, norm_target) is .Some(rest) {
-        let rel_ok = rest == expected_rel || (kind == .Skill && rest == expected_dir)
+        let rel_ok = is_expected_rel(station.name, kind, rest)
         let real_ok = match (home.current_real, resolved) {
             (.Some(cur), .Some(res)) => res == "$cur/$expected_rel" || (kind == .Skill && res == "$cur/$expected_dir"),
             _ => true,
@@ -176,6 +190,13 @@ pub fn version_in_path(home: HomePaths, norm_path: str) -> Option<str> {
 pub fn outdated_items(parts: StatusParts) -> Vec<Outdated> {
     let items: Vec<Outdated> = []
     let installed = parts.installed
+    let home_raw = std.path.normalize(parts.home_path)
+    let home_paths = HomePaths {
+        raw: home_raw.clone()
+        real: parts.home_real.clone() ?? home_raw
+        version: installed.version.clone()
+        current_real: installed.current_path.clone()
+    }
     match installed.current_state {
         .Missing => items.push(Outdated {
             kind: .Current
@@ -222,7 +243,7 @@ pub fn outdated_items(parts: StatusParts) -> Vec<Outdated> {
             if p.state == .Current { continue }
             let want = part_expected(parts.home_path, p.station, p.kind)
             let kind = match p.kind { .Script => OutdatedKind.Script, .Skill => OutdatedKind.Skill }
-            let (what, fix) = part_message(bp.bot, p, want, installed.version)
+            let (what, fix) = part_message(bp.bot, p, want, home_paths)
             items.push(Outdated {
                 kind
                 state: p.state
@@ -244,18 +265,24 @@ priv fn part_expected(home_path: str, station: str, kind: PartKind) -> str {
     }
 }
 
-priv fn part_message(bot: str, part: BotPart, want: str, current_version: Option<str>) -> (str, str) {
+priv fn part_message(bot: str, part: BotPart, want: str, home: HomePaths) -> (str, str) {
     let word = part.kind.word()
     let target = part.target.clone() ?? "unknown"
     let align = "point it to $want so updates keep it in sync"
     match part.state {
         .Current => ("", ""),
         .OutdatedVersion => {
-            let cur = current_version ?? "current"
+            let cur = home.version.clone() ?? "current"
             ("$bot ${part.station} $word points to version ${part.version ?? "unknown"} ($target), not $cur.", align)
         }
         .OutsideCurrent => {
-            if part.version is .Some(v) {
+            if part.target is .Some(raw_target) && after_current(home, normalize_link(part.path, raw_target)) is .Some(rest) {
+                if is_expected_rel(part.station, part.kind, rest) && part.resolved is .Some(res) {
+                    ("$bot ${part.station} $word points through current ($target), which resolves to an unexpected target ($res).", align)
+                } else {
+                    ("$bot ${part.station} $word points through current to an unexpected target ($target).", align)
+                }
+            } else if part.version is .Some(v) {
                 ("$bot ${part.station} $word points directly to versions/$v ($target), bypassing current.", align)
             } else {
                 ("$bot ${part.station} $word points outside current ($target).", align)

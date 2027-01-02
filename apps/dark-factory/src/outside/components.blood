@@ -142,9 +142,8 @@ priv fn inspect_link(paths: HomePaths, station: Station, kind: PartKind, link_pa
     BotPart { station: station.name.clone(), kind, path: link_path.clone(), state, target: .Some(link_raw.clone()), resolved, version, boxes: boxes.clone() }
 }
 
-priv fn normalize_link(link_path: str, link_raw: str) -> str {
-    let joined = if link_raw.starts_with("/") { link_raw.clone() } else { std.path.join(std.path.parent(link_path) ?? "", link_raw.clone()) }
-    std.path.normalize(joined)
+pub fn Home.real_path(h: Home) -> Option<str> needs { std.sys.Fs } {
+    resolve_opt(h.path)
 }
 
 priv fn read_link_opt(path: str) -> Option<str> needs { std.sys.Fs } {

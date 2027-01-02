@@ -14,6 +14,6 @@ pub fn status(name: Option<str>, json: bool) -> str needs { std.sys.Stdio, std.s
     let shown_names = [f.name.clone() for f in files]
     let shown_boxes = [b.clone() for b in boxes if shown_names.contains(b.name)]
     let bots = inspect_bots(home, installed, duties_of(shown_boxes))
-    let view = status_view(files, home.sources_file(), server, seen, now, home.program(), home.known, .Some(StatusParts { home_path: home.path.clone(), installed, bots }))
+    let view = status_view(files, home.sources_file(), server, seen, now, home.program(), home.known, .Some(StatusParts { home_path: home.path.clone(), home_real: home.real_path(), installed, bots }))
     if json { std.json.encode(view.report) } else { view.text }
 }
