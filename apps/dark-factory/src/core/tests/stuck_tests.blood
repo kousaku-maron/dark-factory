@@ -54,10 +54,22 @@ test "the newest run of a check counts, and a status that a station wrote is no 
     assert Ci.of([a_status("deploy", "PENDING", "")]).running
 }
 
+/// As of a pull request on hold.
+priv fn held(job: Job) -> Job {
+    let changed = as_state(job, .Blocked)
+    changed.waits_for_owner = true
+    changed
+}
+
+priv fn question() -> Job {
+    let asks = as_state(verify_of_pr(7), .Asking)
+    asks.needs_worker = false
+    asks.waits_for_owner = true
+    asks
+}
+
 test "a pull request with a job that goes on is not stuck" {
-    let owner_waits = waiting_reader()
-    owner_waits.waits_for_owner = true
-    for job in [fix_of_pr(7), as_state(verify_of_pr(7), .Running), as_state(verify_of_pr(7), .Asking), owner_waits, as_state(fix_of_pr(7), .Blocked)] {
+    for job in [fix_of_pr(7), as_state(verify_of_pr(7), .Running), as_state(verify_of_pr(7), .Asking), held(verify_of_pr(7)), as_state(fix_of_pr(7), .Blocked)] {
         assert a_pull().stuck(cancelled(), box_with([job.clone()]), []).is_none()
     }
     assert a_pull().stuck(passed(), box_with([waiting_reader()]), []).is_none()
@@ -82,6 +94,26 @@ test "the owner who answered a station has decided until the next commit, but no
     let pushed = Pull { sha: "abc", ..a_pull() }
     assert pushed.stuck(passed(), box_with([]), decided).is_some() && decided_after(decided, [pushed], box_with([])).is_empty()
     assert decided_after(decided, [a_pull()], box_with([fix_of_pr(7)])).is_empty()
+}
+
+test "a hold does not undo what the owner decided, whether they answer before it or during it" {
+    let before: Vec<Vec<Job>> = [[question()], [], [held(fix_of_pr(7))], []]
+    let during: Vec<Vec<Job>> = [[question()], [question(), held(fix_of_pr(7))], [held(fix_of_pr(7))], []]
+    for looks in [before, during] {
+        let decided: Vec<Decided> = []
+        for jobs in looks { decided = decided_after(decided, [a_pull()], box_with(jobs.clone())) }
+        assert a_pull().stuck(passed(), box_with([]), decided).is_none()
+        assert a_pull().stuck(cancelled(), box_with([]), decided).is_some()
+    }
+}
+
+test "a hold decides nothing by itself, and a new commit or a job beside it that does not wait for the owner ends a decision" {
+    assert decided_after([], [a_pull()], box_with([held(fix_of_pr(7))])).is_empty()
+    let decided = decided_after([], [a_pull()], box_with([question()]))
+    assert decided_after(decided, [Pull { sha: "abc", ..a_pull() }], box_with([held(fix_of_pr(7))])).is_empty()
+    for job in [verify_of_pr(7), as_state(verify_of_pr(7), .Running), waiting_reader()] {
+        assert decided_after(decided, [a_pull()], box_with([held(fix_of_pr(7)), job.clone()])).is_empty()
+    }
 }
 
 test "nobody can say while a station has no answer that counts" {

@@ -301,6 +301,41 @@ class Asking(Case):
         f.after_an_hour()
         self.assertIn("Asked on item 1", f.next())
 
+    def test_a_hold_does_not_undo_what_the_owner_decided(self):
+        question = job(7, "asking", id="merge-7", needs_worker=False, waits_for_owner=True)
+        on_hold = job(7, "blocked", waits_for_owner=True, reason="it is on hold")
+
+        def decided_and_held(*looks):
+            f = self.factory(pull(7))
+            for jobs in looks:
+                with f.change() as world:
+                    world["stations"]["moody-blues"]["jobs"] = jobs
+                f.turn()
+            return f
+
+        def is_cancelled(world):
+            world["pulls"]["7"]["checks"] = [CANCELLED]
+
+        def has_a_new_commit(world):
+            world["pulls"]["7"]["sha"] = "abc"
+
+        for name, looks in {"answered before the hold": ([question], [], [on_hold], []),
+                            "answered during the hold": ([question], [question, on_hold], [on_hold], [])}.items():
+            for change in (is_cancelled, has_a_new_commit):
+                with self.subTest(name, then=change.__name__):
+                    f = decided_and_held(*looks)
+                    f.after_an_hour()
+                    self.assertEqual(f.next(), "")
+                    self.assertEqual(f.world["items"], {})
+                    with f.change() as world:
+                        change(world)
+                    f.after_an_hour()
+                    self.assertIn("Asked on item 1", f.next())
+        with self.subTest("work that could start came and went"):
+            f = decided_and_held([question], [on_hold], [job(7)], [])
+            f.after_an_hour()
+            self.assertIn("Asked on item 1", f.next())
+
     def test_nothing_is_asked_while_a_station_cannot_say(self):
         def breaks(f):
             with f.change() as world:
