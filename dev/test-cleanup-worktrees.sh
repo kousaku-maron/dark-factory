@@ -881,9 +881,10 @@ esac
 assert_branch_exists "bisect branch preserved" "$REPO" feat/bi-guard
 
 # Ignored files and nested worktrees must be preserved on both dry-run and --apply.
-if python3 - "$SCRIPT_DIR/lib" <<'PY'
+if python3 - "$SCRIPT_DIR/lib/cleanup_worktree.py" <<'PY'
+import os
 import sys
-sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
 from cleanup_worktree import find_nested_worktree_indices, is_nested_under, parse_status_z
 
 assert parse_status_z("") == (False, False, False)
