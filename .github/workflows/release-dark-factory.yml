@@ -40,10 +40,12 @@ jobs:
         include:
           - os: ubuntu-24.04
             files: "*"
+            timeout: 45
           - os: macos-15
             files: dark-factory-macos-*
+            timeout: 60
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read # to check out the code
     steps:
