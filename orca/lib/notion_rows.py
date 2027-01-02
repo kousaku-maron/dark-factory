@@ -88,8 +88,11 @@ def edit_time(value):
     return t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
 
 
-def raw_value(row, name):
-    """Notion gives a property called url or id as `userDefined:<name>`: the plain `url` is the address of the page."""
+def raw_value(row, name, kind=None):
+    """Notion gives a property called url or id as `userDefined:<name>`: the plain `url` is the address of the page.
+    A date property comes as `date:<name>:start`, with optional `date:<name>:end` and `date:<name>:is_datetime`."""
+    if kind == "date" and (f"date:{name}:start" in row or f"date:{name}:end" in row):
+        return [v for v in (row.get(f"date:{name}:start"), row.get(f"date:{name}:end")) if v not in (None, "")]
     return row.get(f"userDefined:{name}", None if name in ("url", "id") else row.get(name))
 
 
@@ -150,7 +153,8 @@ class Database(NotionSession):
             if not page_id:
                 raise unreadable("the rows")
             rows[page_id] = {"id": page_id, "url": url, "edited_at": edit_time(raw_value(row, edited)),
-                             "properties": {c["name"]: strings(raw_value(row, c["name"]), c["kind"]) for c in columns}}
+                             "properties": {c["name"]: strings(raw_value(row, c["name"], c["kind"]), c["kind"])
+                                            for c in columns}}
         return rows
 
     def body(self, page_id):

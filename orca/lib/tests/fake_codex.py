@@ -25,8 +25,8 @@ It also answers the two reads of notion_rows.py:
   notion.change(pages=[{"id", "properties", "content"}]), and these may be in it too: "parent", the id of another data source
   that its ancestor path names, "truncated", and "unknown_block_count".
 A column may also be a status, whose options are in groups as Notion gives them, a person, whose value is a JSON string of a
-list, or a last_edited_time, which only notion.change(pages=[...]) sets. A row has a column called url or id as
-`userDefined:<name>`.
+list, a date, which a row gives as `date:<name>:start`, `date:<name>:end`, and `date:<name>:is_datetime`, or a
+last_edited_time, which only notion.change(pages=[...]) sets. A row has a column called url or id as `userDefined:<name>`.
 
 trouble(on, how, text="") makes what is on, a tool or a JSON-RPC method, go wrong. With text, only a call that has that
 text in its arguments. how is one of
@@ -262,6 +262,24 @@ def create_database(state, args):
     return f'Created database: <database url="{page_url(database)}">\n{source_text(source_id, source)}\n</database>'
 
 
+def row_properties(state, page, shown):
+    props = {}
+    for name in shown:
+        value = page["properties"].get(name)
+        if state["columns"].get(name) == "date":
+            if isinstance(value, dict):
+                props[f"date:{name}:start"] = value.get("start")
+                props[f"date:{name}:end"] = value.get("end")
+                props[f"date:{name}:is_datetime"] = value.get("is_datetime", 0)
+            else:
+                props[f"date:{name}:start"] = value
+                props[f"date:{name}:end"] = None
+                props[f"date:{name}:is_datetime"] = 1 if isinstance(value, str) and "T" in value else 0
+        else:
+            props[f"userDefined:{name}" if name in ("url", "id") else name] = value
+    return props
+
+
 def query(state, args):
     check_keys(args, ("data",))
     data = args["data"]
@@ -276,8 +294,7 @@ def query(state, args):
         listed = state["pages"]
     shown = data.get("filter_properties", list(state["columns"]))
     check(set(shown) <= set(state["columns"]), "filter_properties")
-    rows = [{"url": page_url(p), **{f"userDefined:{name}" if name in ("url", "id") else name: p["properties"].get(name)
-                                     for name in shown}} for p in listed
+    rows = [{"url": page_url(p), **row_properties(state, p, shown)} for p in listed
             if p["id"] not in state["unlisted"] and ("filter" not in data or lets_through(state, data["filter"], p))]
     start = int(data.get("start_cursor", 0))
     end = start + PAGE_SIZE
