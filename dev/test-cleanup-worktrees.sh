@@ -29,6 +29,9 @@ if [[ -n "${FAKE_GH_FAIL:-}" ]]; then
   echo "simulated gh failure" >&2
   exit 1
 fi
+if [[ -n "${FAKE_GH_HOOK:-}" ]]; then
+  bash "$FAKE_GH_HOOK"
+fi
 if [[ -n "${FAKE_GH_ARGS_LOG:-}" ]]; then
   printf '%s\n' "$*" >>"$FAKE_GH_ARGS_LOG"
 fi
@@ -543,6 +546,150 @@ if grep -q -- '--repo acme/app' "$GH_ARGS_LOG"; then
   pass "custom --remote passes GitHub slug to gh"
 else
   fail "custom --remote did not pass '--repo acme/app' to gh"
+fi
+
+# Race condition tests: commits added after probing (during gh pr list) must never be deleted.
+RACE_PR_JSON="$SANDBOX/race-prs.json"
+printf '[]\n' >"$RACE_PR_JSON"
+
+WT_RACE="$WT_DIR/wt-race"
+git -C "$REPO" worktree add -q -b feat/race-wt "$WT_RACE" main
+make_commit "$WT_RACE" "race.txt" "before" "race wt base"
+RACE_WT_OLD_SHA="$(commit_sha "$WT_RACE")"
+add_pr "$RACE_PR_JSON" 40 MERGED feat/race-wt "$RACE_WT_OLD_SHA"
+
+git -C "$REPO" branch solo/race-branch main
+SOLO_RACE_OLD_SHA="$(git -C "$REPO" rev-parse solo/race-branch)"
+add_pr "$RACE_PR_JSON" 41 MERGED solo/race-branch "$SOLO_RACE_OLD_SHA"
+
+RACE_WT_SHA_FILE="$SANDBOX/race-wt-new-sha.txt"
+SOLO_RACE_SHA_FILE="$SANDBOX/solo-race-new-sha.txt"
+RACE_HOOK="$SANDBOX/race-hook.sh"
+cat >"$RACE_HOOK" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'after\n' >"$WT_RACE/race.txt"
+git -C "$WT_RACE" add -- race.txt
+git -C "$WT_RACE" commit -q -m "commit during gh pr list"
+git -C "$WT_RACE" rev-parse HEAD >"$RACE_WT_SHA_FILE"
+
+SOLO_TREE="\$(git -C "$REPO" rev-parse "$SOLO_RACE_OLD_SHA^{tree}")"
+SOLO_NEW_SHA="\$(printf 'advance solo branch during gh pr list\n' | git -C "$REPO" commit-tree "\$SOLO_TREE" -p "$SOLO_RACE_OLD_SHA")"
+git -C "$REPO" update-ref refs/heads/solo/race-branch "\$SOLO_NEW_SHA" "$SOLO_RACE_OLD_SHA"
+printf '%s\n' "\$SOLO_NEW_SHA" >"$SOLO_RACE_SHA_FILE"
+EOF
+
+RACE_JSON="$SANDBOX/race.json"
+RACE_ERR="$SANDBOX/race.err"
+if FAKE_GH_HOOK="$RACE_HOOK" FAKE_GH_JSON="$RACE_PR_JSON" python3 "$TOOL" --repo "$REPO" --base base-release --apply --json >"$RACE_JSON" 2>"$RACE_ERR"; then
+  fail "race apply should exit non-zero"
+else
+  pass "race apply exits non-zero"
+fi
+
+RACE_WT_NEW_SHA="$(cat "$RACE_WT_SHA_FILE")"
+SOLO_RACE_NEW_SHA="$(cat "$SOLO_RACE_SHA_FILE")"
+
+assert_eq "race worktree reported error" "$(decision_field "$RACE_JSON" worktree "$WT_RACE" action)" "error"
+RACE_WT_REASON="$(decision_field "$RACE_JSON" worktree "$WT_RACE" reason)"
+case "$RACE_WT_REASON" in
+  worktree-head-changed:*) pass "race worktree reason reports head change" ;;
+  *) fail "race worktree reason unexpected (got '$RACE_WT_REASON')" ;;
+esac
+assert_exists "race worktree preserved" "$WT_RACE"
+assert_branch_exists "race worktree branch preserved" "$REPO" feat/race-wt
+if git -C "$REPO" show-ref --verify --quiet refs/heads/feat/race-wt; then
+  assert_eq "race worktree branch points to new commit" "$(git -C "$REPO" rev-parse refs/heads/feat/race-wt)" "$RACE_WT_NEW_SHA"
+else
+  fail "race worktree branch points to new commit (branch missing)"
+fi
+
+assert_eq "race solo branch reported error" "$(decision_field "$RACE_JSON" branch solo/race-branch action)" "error"
+RACE_SOLO_REASON="$(decision_field "$RACE_JSON" branch solo/race-branch reason)"
+case "$RACE_SOLO_REASON" in
+  branch-delete-failed:*) pass "race solo branch reason reports delete failure" ;;
+  *) fail "race solo branch reason unexpected (got '$RACE_SOLO_REASON')" ;;
+esac
+assert_branch_exists "race solo branch preserved" "$REPO" solo/race-branch
+if git -C "$REPO" show-ref --verify --quiet refs/heads/solo/race-branch; then
+  assert_eq "race solo branch points to new commit" "$(git -C "$REPO" rev-parse refs/heads/solo/race-branch)" "$SOLO_RACE_NEW_SHA"
+else
+  fail "race solo branch points to new commit (branch missing)"
+fi
+
+# Commit landing between worktree HEAD check and branch delete must preserve the branch and new commit.
+WT_MID_RACE="$WT_DIR/wt-mid-race"
+git -C "$REPO" worktree add -q -b feat/mid-race "$WT_MID_RACE" main
+make_commit "$WT_MID_RACE" "mid.txt" "before" "mid race base"
+MID_OLD_SHA="$(commit_sha "$WT_MID_RACE")"
+MID_RACE_OUT="$SANDBOX/mid-race.txt"
+if python3 - "$TOOL" "$REPO" "$WT_MID_RACE" "$MID_OLD_SHA" >"$MID_RACE_OUT" <<'PY'
+import importlib.util
+import subprocess
+import sys
+
+tool_path, repo_root, wt_path, old_sha = sys.argv[1:5]
+spec = importlib.util.spec_from_file_location("cleanup_worktrees", tool_path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+
+orig_run_cmd = mod._run_cmd
+injected = {"done": False}
+
+def wrapped_run_cmd(args, cwd=None):
+    proc = orig_run_cmd(args, cwd=cwd)
+    if (
+        not injected["done"]
+        and len(args) >= 5
+        and args[3] == "worktree"
+        and args[4] == "remove"
+        and proc.returncode == 0
+    ):
+        injected["done"] = True
+        tree = orig_run_cmd(["git", "-C", repo_root, "rev-parse", f"{old_sha}^{{tree}}"]).stdout.strip()
+        commit = subprocess.run(
+            ["git", "-C", repo_root, "commit-tree", tree, "-p", old_sha],
+            input="commit after worktree remove\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        subprocess.run(
+            ["git", "-C", repo_root, "update-ref", "refs/heads/feat/mid-race", commit, old_sha],
+            check=True,
+        )
+        print(f"NEW_SHA={commit}")
+    return proc
+
+mod._run_cmd = wrapped_run_cmd
+decision = mod.Decision("worktree", wt_path, "feat/mid-race", "remove", "merged-pr", expected_sha=old_sha)
+result = mod._apply_decisions(repo_root, [decision])[0]
+print(f"ACTION={result.action}")
+print(f"REASON={result.reason}")
+PY
+then
+  pass "mid-race check executed"
+else
+  fail "mid-race check exited non-zero"
+fi
+MID_ACTION="$(sed -n 's/^ACTION=//p' "$MID_RACE_OUT")"
+MID_REASON="$(sed -n 's/^REASON=//p' "$MID_RACE_OUT")"
+MID_NEW_SHA="$(sed -n 's/^NEW_SHA=//p' "$MID_RACE_OUT")"
+if [[ -n "$MID_ACTION" ]]; then
+  assert_eq "mid-race worktree reported error" "$MID_ACTION" "error"
+  case "$MID_REASON" in
+    branch-delete-failed:*) pass "mid-race worktree reason reports delete failure" ;;
+    *) fail "mid-race worktree reason unexpected (got '$MID_REASON')" ;;
+  esac
+else
+  fail "mid-race check failed to execute (likely missing Decision.expected_sha)"
+fi
+assert_branch_exists "mid-race branch preserved" "$REPO" feat/mid-race
+if [[ -n "$MID_NEW_SHA" ]] && git -C "$REPO" show-ref --verify --quiet refs/heads/feat/mid-race; then
+  assert_eq "mid-race branch points to new commit" "$(git -C "$REPO" rev-parse refs/heads/feat/mid-race)" "$MID_NEW_SHA"
+else
+  fail "mid-race branch points to new commit (branch missing or commit not injected)"
 fi
 
 if [[ "$FAILURES" -gt 0 ]]; then
