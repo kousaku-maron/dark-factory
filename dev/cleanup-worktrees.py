@@ -12,6 +12,11 @@ import sys
 from dataclasses import asdict, dataclass, replace
 from typing import Callable, Optional
 
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cleanup_branch import delete_branch_at_sha
+
 IN_PROGRESS_MARKERS = (
     "MERGE_HEAD",
     "rebase-merge",
@@ -630,12 +635,7 @@ def _check_worktree_head(wt_path: str, expected_sha: Optional[str]) -> Optional[
 
 
 def _delete_branch(primary_root: str, branch: str, expected_sha: Optional[str]) -> Optional[str]:
-    if not expected_sha:
-        return "branch-delete-failed: missing expected commit SHA"
-    proc = _run_cmd(["git", "-C", primary_root, "update-ref", "-d", f"refs/heads/{branch}", expected_sha])
-    if proc.returncode != 0:
-        return f"branch-delete-failed: {proc.stderr.strip() or 'branch delete failed'}"
-    return None
+    return delete_branch_at_sha(primary_root, branch, expected_sha, _run_cmd, parse_worktrees)
 
 
 def _apply_decisions(primary_root: str, decisions: list[Decision]) -> list[Decision]:
