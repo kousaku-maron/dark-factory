@@ -16,6 +16,7 @@ _LIB_DIR = str(Path(__file__).resolve().parent / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 from cleanup_branch import delete_branch_at_sha
+from cleanup_worktree import find_nested_worktree_indices, parse_status_z
 
 IN_PROGRESS_MARKERS = (
     "MERGE_HEAD",
@@ -62,6 +63,8 @@ class WorktreeInfo:
     dirty_staged_or_unstaged: bool = False
     dirty_untracked: bool = False
     dirty_hidden: bool = False
+    dirty_ignored: bool = False
+    has_nested_worktree: bool = False
     operation_in_progress: Optional[str] = None
     probe_error: Optional[str] = None
 
@@ -139,34 +142,6 @@ def parse_worktrees(
 
     flush()
     return entries
-
-
-def parse_status_z(output: str) -> tuple[bool, bool]:
-    """Return (dirty_staged_or_unstaged, dirty_untracked) from porcelain -z status."""
-    tokens = output.split("\0")
-    dirty_staged_or_unstaged = False
-    dirty_untracked = False
-    idx = 0
-    while idx < len(tokens):
-        entry = tokens[idx]
-        if entry == "":
-            idx += 1
-            continue
-        if len(entry) < 3:
-            dirty_staged_or_unstaged = True
-            idx += 1
-            continue
-        xy = entry[:2]
-        if xy == "??":
-            dirty_untracked = True
-            idx += 1
-        elif "R" in xy or "C" in xy:
-            dirty_staged_or_unstaged = True
-            idx += 2
-        else:
-            dirty_staged_or_unstaged = True
-            idx += 1
-    return dirty_staged_or_unstaged, dirty_untracked
 
 
 def parse_ls_files_v_z(output: str) -> bool:
@@ -319,6 +294,8 @@ def decide_worktree(
         return Decision("worktree", wt.path, None, "keep", "detached-head")
     if not wt.exists:
         return Decision("worktree", wt.path, wt.branch, "keep", "missing-worktree-dir")
+    if wt.has_nested_worktree:
+        return Decision("worktree", wt.path, wt.branch, "keep", "nested-worktree")
     if wt.probe_error:
         return Decision("worktree", wt.path, wt.branch, "keep", "status-check-failed")
     if wt.operation_in_progress:
@@ -335,6 +312,8 @@ def decide_worktree(
         return Decision("worktree", wt.path, wt.branch, "keep", "untracked-files")
     if wt.dirty_hidden:
         return Decision("worktree", wt.path, wt.branch, "keep", "hidden-changes")
+    if wt.dirty_ignored:
+        return Decision("worktree", wt.path, wt.branch, "keep", "ignored-files")
     if branch_ref is None:
         return Decision("worktree", wt.path, wt.branch, "keep", "missing-branch-ref")
     if wt.head_sha is None or wt.head_sha.lower() != branch_ref.sha.lower():
@@ -454,6 +433,7 @@ def _probe_worktree(wt: WorktreeInfo) -> WorktreeInfo:
                 "--porcelain=v1",
                 "-z",
                 "--untracked-files=all",
+                "--ignored=matching",
                 "--ignore-submodules=none",
             ]
         )
@@ -470,7 +450,7 @@ def _probe_worktree(wt: WorktreeInfo) -> WorktreeInfo:
     except OSError as exc:
         return replace(wt, probe_error=str(exc))
 
-    dirty_staged_or_unstaged, dirty_untracked = parse_status_z(status_proc.stdout)
+    dirty_staged_or_unstaged, dirty_untracked, dirty_ignored = parse_status_z(status_proc.stdout)
     dirty_hidden = parse_ls_files_v_z(ls_proc.stdout)
 
     git_dir_raw = git_dir_proc.stdout.strip()
@@ -487,6 +467,7 @@ def _probe_worktree(wt: WorktreeInfo) -> WorktreeInfo:
         dirty_staged_or_unstaged=dirty_staged_or_unstaged,
         dirty_untracked=dirty_untracked,
         dirty_hidden=dirty_hidden,
+        dirty_ignored=dirty_ignored,
         operation_in_progress=op_in_progress,
     )
 
@@ -508,13 +489,16 @@ def _load_worktrees(repo_root: str) -> tuple[str, list[WorktreeInfo]]:
     current_root = _resolve_toplevel(str(Path.cwd()))
 
     parsed = parse_worktrees(proc.stdout, raw_first, None)
+    real_paths = [os.path.realpath(wt.path) for wt in parsed]
+    nested_indices = find_nested_worktree_indices(real_paths)
     normalized: list[WorktreeInfo] = []
-    for wt in parsed:
-        real_wt = os.path.realpath(wt.path)
+    for idx, wt in enumerate(parsed):
+        real_wt = real_paths[idx]
         wt_norm = replace(
             wt,
             is_primary=(real_wt == primary_root),
             is_current=(current_root is not None and real_wt == current_root),
+            has_nested_worktree=(idx in nested_indices),
         )
         normalized.append(_probe_worktree(wt_norm))
     return primary_root, normalized
