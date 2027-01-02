@@ -85,6 +85,17 @@ One file of an Automation writes what it saves (rule 19). In aerosmith, crazy-di
 
 To save something new, add a method for its file to the writer. To put another Automation under the rule, move its writes into one file, build it on `orca/lib/locked_files.py`, which has the lock and the atomic write, and add that file to `WRITERS` in `dev/lib/check-state-writers.py`. The top of that file says what the check finds and what it misses.
 
+## Clean up worktrees and branches
+
+To remove git worktrees and local branches whose pull requests are merged or closed:
+
+```bash
+./dev/clean-worktrees.sh          # dry-run (default): prints what would be removed or kept
+./dev/clean-worktrees.sh --apply  # removes eligible worktrees and local branches
+```
+
+It never removes the main worktree, the current worktree, protected branches (`main`, `master`, the remote default branch, and any `--base` branch), locked or missing (prunable) worktrees, detached HEAD worktrees, worktrees with an in-progress git operation, worktrees with staged, unstaged, or untracked changes, branches with an open or missing PR (fork PRs are ignored), or branches whose local commit is not in the latest merged or closed PR's head or the remote branch. It calls `git worktree remove` without `--force` and exits without deleting anything if `gh` fails.
+
 ## After you open a pull request
 
 CI runs only the tests your change needs on a pull request, and every test on `main`, once an hour on Ubuntu and once a day on macOS. When a test fails on `main`, it opens the issue "Tests fail on main".

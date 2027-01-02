@@ -85,6 +85,17 @@ Automation が保存するものは、1つのファイルだけが書きます�
 
 新しいものを保存するときは、そのファイル用のメソッドを書く側に足します。ほかの Automation もルールの対象にするときは、書き込みを1つのファイルに移し、`dev/lib/check-state-writers.py` の `WRITERS` にそのファイルを足します。ロックと、途中で切れない書き込みは `orca/lib/locked_files.py` にあるので、それを使って作ります。検査が見つけるものと見つけられないものは、同じファイルの冒頭にあります。
 
+## worktree とブランチを片付ける
+
+マージ済みまたはクローズ済みの PR に対応する git worktree とローカルブランチを片付けるときは、次を実行します。
+
+```bash
+./dev/clean-worktrees.sh          # dry-run（既定）: 削除対象と残す理由だけを表示
+./dev/clean-worktrees.sh --apply  # 条件を満たす worktree とローカルブランチを削除
+```
+
+次のものは削除しません: メインの worktree、現在の worktree、保護ブランチ（`main`、`master`、リモートの既定ブランチ、`--base` で指定したブランチ）、ロック済みまたはフォルダが存在しない（prunable）worktree、detached HEAD の worktree、マージやリベースなどの作業途中の worktree、staged・unstaged・untracked の変更がある worktree、PR が `OPEN` または見つからないブランチ（fork からの PR は対象外）、最新のマージ済み・クローズ済み PR の head やリモートブランチに含まれていないコミットを持つブランチ。`git worktree remove` は `--force` なしで実行し、`gh` の取得に失敗した場合は何も削除せずに終了します。
+
 ## PR を出したあと
 
 CI は、PR ではその変更に当たるテストだけを、`main` ではすべてのテストを、Ubuntu で 1 時間に 1 回、macOS で 1 日に 1 回動かします。`main` で落ちると、issue「Tests fail on main」が開きます。
