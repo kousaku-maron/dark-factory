@@ -83,6 +83,41 @@ class NotionRowsTest(unittest.TestCase):
         self.assertEqual((rows[2]["edited_at"], rows[2]["properties"]["Name"], rows[2]["body"], rows[2]["complete"]),
                          ("", [], "", True))
 
+    def test_date_columns_are_read_from_expanded_keys(self):
+        columns = {**COLUMNS, "Due": "date", "期限": "date"}
+        single = ticket(IDS[0])
+        single["properties"].update({"Due": "2027-01-10", "期限": "2027-01-11T09:30:00+09:00"})
+        ranged = ticket(IDS[1])
+        ranged["properties"].update({"Due": {"start": "2027-01-12", "end": "2027-01-15", "is_datetime": 0},
+                                     "期限": {"start": "2027-01-16", "end": None, "is_datetime": 0}})
+        empty = ticket(IDS[2])
+        empty["properties"].update({"Due": "", "期限": None})
+        self.notion.change(columns=columns, pages=[single, ranged, empty])
+        rows = self.rows()
+        self.assertEqual([(r["properties"]["Due"], r["properties"]["期限"]) for r in rows], [
+            (["2027-01-10"], ["2027-01-11T09:30:00+09:00"]),
+            (["2027-01-12", "2027-01-15"], ["2027-01-16"]),
+            ([], []),
+        ])
+
+        # Also check a date column named `url` (expanded key must not collide with the page url),
+        # and a plain date key without the `date:<name>:start` prefix.
+        date_url = ticket(IDS[3])
+        date_url["properties"].update({"url": "2027-02-01"})
+        self.notion.change(columns={"Name": "title", "url": "date", "Edited": "last_edited_time"}, pages=[date_url])
+        [row] = self.rows()
+        self.assertEqual((row["url"], row["properties"]["url"]), (f"https://app.notion.com/p/{IDS[3]}", ["2027-02-01"]))
+
+        sys.path.insert(0, os.path.dirname(SCRIPT))
+        import notion_rows  # noqa: E402
+        self.assertEqual(notion_rows.strings(notion_rows.raw_value({"Due": "2027-03-01"}, "Due", "date"), "date"),
+                         ["2027-03-01"])
+        self.assertEqual(notion_rows.strings(notion_rows.raw_value({"date:Due:start": "2027-03-02"}, "Due", "date"), "date"),
+                         ["2027-03-02"])
+        self.assertEqual(notion_rows.strings(
+            notion_rows.raw_value({"date:Notes:start": "2027-03-02", "Notes": "hello"}, "Notes", "text"), "text"),
+            ["hello"])
+
     def test_values_are_lists_of_strings_and_a_text_is_never_taken_apart(self):
         page = ticket(IDS[0])
         page["properties"].update({"Name": "[1]", "Notes": '["x"]', "Tags": '["a", "b"]', "Owner": '["user://u1"]',
