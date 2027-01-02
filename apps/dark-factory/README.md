@@ -10,7 +10,9 @@
 
 You need:
 
-- Linux or WSL2 on x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12. macOS does not work yet.
+- One of these:
+  - Linux or WSL2 on x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12.
+  - macOS 15 or newer on a Mac with Apple silicon.
 - [`gh`](https://cli.github.com/), logged in with `gh auth login`.
 - `python3`, `git`, and `orca`, which the [Automations](../../orca/README.md) need too.
 
@@ -42,7 +44,7 @@ To be led through these steps and [the switch](#switch-a-box-over) in the chat o
    dark-factory status
    ```
 
-To let the server start with the PC, [register it with systemd](#start-the-server-with-the-pc).
+To let the server start with the PC, [register it with systemd or launchd](#start-the-server-with-the-pc).
 
 This is what a box looks like after somebody added a station and misspelled it. The path is shortened here:
 
@@ -75,7 +77,7 @@ This changes to the newest version on [GitHub Releases](https://github.com/kousa
 
 `serve --supervise` is for a service manager. It starts the server again when it dies, and waits longer each time when it dies again soon. After 6 times within 15 minutes it gives up and ends, and `status` says why.
 
-With systemd:
+### With systemd, on Linux
 
 1. On WSL2, write `systemd=true` under `[boot]` in `/etc/wsl.conf`, and run `wsl --shutdown` in Windows.
 
@@ -112,6 +114,58 @@ With systemd:
 - After the server gave up, start it with `systemctl --user restart dark-factory`.
 - On WSL2 it starts with the Linux distribution, which Windows starts only when something uses it.
 
+### With launchd, on macOS
+
+1. Write the service. Run this in a terminal where `gh`, `git`, `python3`, and `orca` work, because the server finds them on the `PATH` of that terminal. The last line has to say `OK`:
+
+   ```bash
+   mkdir -p ~/Library/LaunchAgents
+   cat > ~/Library/LaunchAgents/dark-factory.plist <<PLIST
+   <?xml version="1.0" encoding="UTF-8"?>
+   <plist version="1.0">
+   <dict>
+     <key>Label</key>
+     <string>dark-factory</string>
+     <key>ProgramArguments</key>
+     <array>
+       <string>$HOME/.dark-factory/bin/dark-factory</string>
+       <string>serve</string>
+       <string>--supervise</string>
+     </array>
+     <key>EnvironmentVariables</key>
+     <dict>
+       <key>PATH</key>
+       <string>$PATH</string>
+     </dict>
+     <key>RunAtLoad</key>
+     <true/>
+     <key>KeepAlive</key>
+     <dict>
+       <key>SuccessfulExit</key>
+       <false/>
+     </dict>
+     <key>StandardOutPath</key>
+     <string>$HOME/Library/Logs/dark-factory.log</string>
+     <key>StandardErrorPath</key>
+     <string>$HOME/Library/Logs/dark-factory.log</string>
+   </dict>
+   </plist>
+   PLIST
+   plutil -lint ~/Library/LaunchAgents/dark-factory.plist
+   ```
+
+2. Start it now and at each login:
+
+   ```bash
+   launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/dark-factory.plist
+   ```
+
+- It starts when you log in, not before, and it stops while the Mac sleeps.
+- When you later install one of these commands somewhere else, run `launchctl bootout "gui/$(id -u)/dark-factory"`, and do both steps again.
+- A login of `gh` that exists only as `GH_TOKEN` in your shell does not reach this server.
+- The log is in `~/Library/Logs/dark-factory.log`.
+- After the server gave up, start it with `launchctl kickstart "gui/$(id -u)/dark-factory"`.
+
 ## Commands
 
 | Command | What it does |
@@ -127,7 +181,7 @@ With systemd:
 | `job report <job> <state> --run <run>` | For the bot, not for you: records how a job goes. The state is `started`, `working`, `asking`, `done`, or `failed`. `<run>` stands for the one time that the job was handed out, so a late report about an earlier time is refused. `asking` also needs `--item` and `--inputs`, `done` needs `--inputs`, and `failed` needs `--why`. `job next` gives no bot a run yet, so for now every report is refused |
 | `job show <job>` | For you: prints as JSON what is recorded about a job in all boxes: how it went, and what the bot asked you about it. It changes nothing. `job next` does not write this record yet, so for now no job is found. To see the jobs that are going on, use `status` |
 | `serve` | Runs the server in this terminal. Ctrl+C stops it. It does not start when another one runs already |
-| `serve --supervise` | The same for systemd and the like: starts the server again when it dies, and changes to the new version after an update |
+| `serve --supervise` | The same for systemd, launchd, and the like: starts the server again when it dies, and changes to the new version after an update |
 | `update [version]` | Changes to the newest version, or to the one you name |
 | `version` | Shows the installed version |
 | `context <name> <station>` | For the stations, not for you: prints as JSON what the settings of the box say to this station, and in which folder of its bot its own files are |
@@ -316,7 +370,7 @@ These rules look only at what a station says about a job, never at which station
 5. Of the jobs that are left, the one with the smaller priority number goes first, then the one that has waited longer. The station sets the priority: repair a broken pull request or merge one that you allowed, then verify or ask you about a merge, then sort what is left after a merge, then fix new issues.
 6. A job that needs a worker also waits for a free place at its station and for room on the PC.
 
-There is one line for the room on the PC, for all boxes and for the workers that you start by hand with [`machine_gate.py`](../../orca/README.md). The limits are the same as there. The memory of a new worker shows only after a while, so each job that was just handed out counts as 3 GB. While a bot has not started a job that it got, `dark-factory` keeps no place in the line for the jobs that are left, because that place would hold up the worker of that job. They line up again once the station shows that the worker started. A station that has only passed the job on to its agent says `running` with a reason, and `running` without one from the start of the worker.
+There is one line for the room on the PC, for all boxes and for the workers that you start by hand with [`machine_gate.py`](../../orca/README.md). The limits are the same as there, and so is what counts as free memory on Linux and on macOS. The memory of a new worker shows only after a while, so each job that was just handed out counts as 3 GB. While a bot has not started a job that it got, `dark-factory` keeps no place in the line for the jobs that are left, because that place would hold up the worker of that job. They line up again once the station shows that the worker started. A station that has only passed the job on to its agent says `running` with a reason, and `running` without one from the start of the worker.
 
 **A job goes out once.** `job next` notes the job before it hands it over, and it does not offer it again until the station shows that the job ended. If the command dies before the bot gets the job, the next call offers the job again. If the bot does not start a job within 15 minutes, it goes back in the line. That takes as much longer as [an answer of the station counts](#how-often-and-how-long), so 20 minutes for `1m` and `1m`, because only a later answer can show that the job did not start. Until a bot has started the last jobs of a station, it gets no more of that station.
 
@@ -420,12 +474,12 @@ To go back, run `pause <name>`, wait as long as the longest `timeout` of its sta
 | `~/.dark-factory/holds.json` | `hold` and `release`: the pull requests on hold, and until when |
 | `/tmp/dark-factory-gate-<user ID>/worker-turn` | The line for workers, which `machine_gate.py` uses too |
 | `~/.dark-factory/server.json`, `gave-up.json`, and the lock files | The server: which one runs, and why `serve --supervise` gave up |
-| `~/.config/systemd/user/dark-factory.service` | You, when you want it |
+| `~/.config/systemd/user/dark-factory.service`, or `~/Library/LaunchAgents/dark-factory.plist` on macOS | You, when you want it |
 
 - The server keeps in memory only when it asked which station, and asks them all after a start, so you can stop it at any time.
 - It opens no port. The server only reads: from GitHub through `gh`, from Notion through `codex`, and from Orca. `job next` closes a pull request or an issue, opens an issue, or runs CI again, only when you [chose](#what-no-station-goes-on-with) [that](#ci-that-stays-red-on-the-default-branch). In the homes of the bots, only the `jobs.py` of the stations writes.
 
-To remove it all, stop the server. If you registered it, run `systemctl --user disable --now dark-factory` and delete `~/.config/systemd/user/dark-factory.service`. Then delete `~/.local/bin/dark-factory` and `~/.dark-factory`. That deletes the settings of every box.
+To remove it all, stop the server. If you registered it with systemd, run `systemctl --user disable --now dark-factory` and delete `~/.config/systemd/user/dark-factory.service`. If you registered it with launchd, run `launchctl bootout "gui/$(id -u)/dark-factory"` and delete `~/Library/LaunchAgents/dark-factory.plist` and `~/Library/Logs/dark-factory.log`. Then delete `~/.local/bin/dark-factory` and `~/.dark-factory`. That deletes the settings of every box.
 
 ## Development
 
@@ -442,7 +496,7 @@ The code is in [Blood](https://github.com/anomalyco/blood), in one package for e
 
 Put a test in the `tests/` folder of its package, such as `src/core/tests/`. Blood does not read a `.blood` file outside these packages, and says nothing of it, so `test-dark-factory.sh` fails when there is one. It needs no Blood for that.
 
-You need the version of Blood that [`workspace.blood`](./workspace.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer. The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
+You need the version of Blood that [`workspace.blood`](./workspace.blood) names, in `~/.blood/toolchains/v<version>/`, and Clang 16 or newer. On macOS, the Command Line Tools of Xcode 16.3 or newer have it. The first build downloads Blood's `yaml` package from GitHub, in the version that `package.lock` fixes.
 
 ```bash
 ./apps/dark-factory/setup.sh                     # builds this clone and installs it as a version of its own
@@ -465,7 +519,7 @@ The tests use a temporary home and stand-ins for `gh`, `orca`, `codex`, and the 
 
 The file [`VERSION`](./VERSION) is the only place that says the version. For now only its last number goes up, by one for each release.
 
-To release what is in `main`, merge a pull request that raises `VERSION`. The workflow then builds it with [`build.sh`](./build.sh) and makes the tag and the release, such as `v0.0.2`, with a list of the pull requests since the one before. Other changes release nothing. A pull request that lowers the version fails in CI, and a version that is released already is never replaced: the workflow fails.
+To release what is in `main`, merge a pull request that raises `VERSION`. The workflow then builds it for Linux and for macOS with [`build.sh`](./build.sh) and makes the tag and the release, such as `v0.0.2`, with a list of the pull requests since the one before. Other changes release nothing. A pull request that lowers the version fails in CI, and a version that is released already is never replaced: the workflow fails.
 
 ### Release a version when the workflow fails with 403 or 404
 
@@ -473,7 +527,7 @@ The workflow needs about 10 minutes after the merge. When another pull request c
 
 Do not raise `VERSION`. Release the files that the failed run built and tested, with your own login of `gh`. GitHub keeps them for 90 days.
 
-1. Check in the failed run that the job `Build dark-factory` passed. Take the number of the run from its address, `.../actions/runs/<number>`.
+1. Check in the failed run that both jobs `Build dark-factory (...)` passed. Take the number of the run from its address, `.../actions/runs/<number>`.
 2. Let your `gh` change workflows:
 
    ```bash
@@ -488,7 +542,8 @@ Do not raise `VERSION`. Release the files that the failed run built and tested, 
    work="$(mktemp -d)"
    git fetch --tags origin main
    git worktree add --detach "$work/source" "$(gh run view "$run" --repo "$repo" --json headSha --jq .headSha)"
-   gh run download "$run" --repo "$repo" --name dark-factory --dir "$work/release"
+   gh run download "$run" --repo "$repo" --name dark-factory-ubuntu-24.04 --dir "$work/release"
+   gh run download "$run" --repo "$repo" --name dark-factory-macos-15 --dir "$work/release"
    GH_REPO="$repo" RUNNER_TEMP="$work" "$work/source/.github/scripts/release-dark-factory.sh" publish "$work/release"
    git worktree remove "$work/source"
    ```

@@ -205,7 +205,8 @@ def write(path, text):
 class Case(unittest.TestCase):
     def factory(self, *pulls, issue=None, jobs=()):
         folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, folder)
+        # A call of the killed server can still write here. test-stuck.sh deletes what is left.
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         f = Factory(folder)
         with f.change() as world:
             world["pulls"] = {str(p["number"]): p for p in pulls}

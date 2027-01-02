@@ -1,6 +1,6 @@
 namespace dark_factory
 
-pub fn status(name: Option<str>) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+pub fn status(name: Option<str>) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let home = Home.find(STATIONS)?
     let last = home.read_state()?
     let all = home.config_files()?

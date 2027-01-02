@@ -12,7 +12,7 @@ const ASKERS: u64 = 32
 /// The exit code that tells the supervisor that another server runs.
 pub const OTHER_SERVER: u8 = 3
 
-pub fn serve(supervisor: Option<u64>) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { std.sys.IoError, CouldNot } {
+pub fn serve(supervisor: Option<u64>) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks, Parent } fails { std.sys.IoError, CouldNot } {
     let home = Home.find(STATIONS)?
     let bots = bots_folder()?
     let lock = home.lock_server() catch {
@@ -81,8 +81,8 @@ pub fn serve(supervisor: Option<u64>) -> u8 needs { std.sys.Stdio, std.sys.Env, 
 priv fn left_of_turn(timer: std.time.Timer) -> u64 needs { std.sys.Clock } { std.num.max(TURN_NS - timer.elapsed_ns().to_i64(), 0).to_u64() }
 
 /// A server without its supervisor would stay with an old version. It ends here and not by a return, because its other threads never end.
-priv fn end_without(supervisor: Option<u64>) needs { std.sys.Fs, std.sys.Process } {
-    if supervisor is .Some(pid) && parent_pid() != pid { std.sys.Process.exit(0) }
+priv fn end_without(supervisor: Option<u64>) needs { std.sys.Process, Parent } {
+    if supervisor is .Some(pid) && Parent.pid().to_u64() != pid { std.sys.Process.exit(0) }
 }
 
 /// Asks GitHub about the boxes one after the other. Each may take a while, so each answer is saved before the next question.
@@ -111,7 +111,7 @@ priv fn turn(home: Home, version: str, environment: Vec<str>) -> Vec<Factory> ne
 }
 
 /// Saves that the server runs and what it knows of the boxes by now, and settles what follows from the answers for the jobs.
-priv fn save(home: Home, version: str, factories: Vec<Factory>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
+priv fn save(home: Home, version: str, factories: Vec<Factory>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, CouldNot } {
     let lock = home.lock()?
     defer lock.release()
     let now = seconds_of(std.sys.Clock.wall())

@@ -139,8 +139,9 @@ class Handouts(StationBox):
         self.without_old_jobs()
 
         # It dies with the jobs in the record, before the bot hears of them.
-        with open("/dev/full", "w") as full:
-            ran = subprocess.run([os.environ["DARK_FACTORY_BUILT"], "job", "next", "--bot", "bot:abc"], env=self.env, stdout=full, stderr=subprocess.PIPE, text=True, check=False)
+        # macOS has no /dev/full, so a read-only stdout stands in for a failed write everywhere.
+        with open(os.devnull, "r") as unwritable:
+            ran = subprocess.run([os.environ["DARK_FACTORY_BUILT"], "job", "next", "--bot", "bot:abc"], env=self.env, stdout=unwritable, stderr=subprocess.PIPE, text=True, check=False)
         self.assertEqual(ran.returncode, 1, ran.stderr)
         unheard = {r["id"]: r["run"] for r in self.runs()}
         self.assertEqual(list(unheard), [f"{JOB}42", f"{JOB}41"])

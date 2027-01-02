@@ -66,7 +66,8 @@ class Box(unittest.TestCase):
 
     def setUp(self):
         self.folder = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.folder)
+        # A call of the killed server can still write here. The test-*.sh that runs this deletes what is left.
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
         (self.folder / "bin").mkdir()
         (self.folder / "bin/gh").symlink_to(HERE / "fake_github.py")
         (self.folder / "home/.orca/bots").mkdir(parents=True)

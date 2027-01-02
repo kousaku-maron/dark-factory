@@ -5,7 +5,7 @@ const LOCK_PAUSE: std.time.Duration = std.time.Duration { ns: 100_000_000 }
 
 /// The plan, with the line for workers locked from reading it to writing what the plan leaves in it.
 pub fn plan_in_line(asker: Asker, boxes: Vec<BoxView>, handed: Vec<Handed>, bot: Option<str>, now_seconds: i64) -> Vec<Planned>
-    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } {
     let machine = read_machine()
     try {
         let fd = open_turn(asker)?
@@ -90,16 +90,54 @@ priv fn read_turn(fd: std.os.Fd) -> Turn needs { std.sys.Fs } fails { std.sys.Io
     Turn.parse(std.text.from_utf8(bytes) ?? "")
 }
 
-pub fn read_machine() -> Machine needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+pub fn read_machine() -> Machine needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
     let proc = std.sys.Env.var_non_empty("DARK_FACTORY_GATE_PROC") ?? "/proc"
-    let free = number_after(std.sys.Fs.read_text("$proc/meminfo") ?? "", "MemAvailable:")
+    let meminfo = std.sys.Fs.read_text("$proc/meminfo") ?? ""
+    if meminfo.is_empty() && std.os.macos() { return read_mac() }
+    let free = number_after(meminfo, "MemAvailable:")
     let pressure = number_after(std.sys.Fs.read_text("$proc/pressure/memory") ?? "", "some avg10=")
     let load = (std.sys.Fs.read_text("$proc/loadavg") ?? "").split(" ")
     Machine {
-        open: std.sys.Env.var_non_empty("DARK_FACTORY_GATE").is_some()
+        open: gate_is_open()
         memory: if free is .Some(kb) { .Some(Memory { free: kb * 1024.0, pressure }) } else { .None }
-        cpu: if number(load.get_cloned(1) ?? "") is .Some(five_minutes) { .Some(five_minutes / std.os.cpu_count().to_f64() * 100.0) } else { .None }
+        cpu: per_cpu(load.get_cloned(1))
     }
+}
+
+priv fn gate_is_open() -> bool needs { std.sys.Env } { std.sys.Env.var_non_empty("DARK_FACTORY_GATE").is_some() }
+
+priv fn per_cpu(load: Option<str>) -> Option<f64> needs { std.os.Libc } {
+    if number(load ?? "") is .Some(five_minutes) { .Some(five_minutes / std.os.cpu_count().to_f64() * 100.0) } else { .None }
+}
+
+/// macOS has no /proc and tells no pressure. machine_gate.py reads the same there.
+priv fn read_mac() -> Machine needs { std.sys.Env, std.sys.Process, std.os.Libc } {
+    let free = free_on_macos(output_of("/usr/bin/vm_stat", []))
+    // It prints { 1.50 2.25 3.00 }, and in some languages 1,50.
+    let load = output_of("/usr/bin/env", ["LC_ALL=C", "/usr/sbin/sysctl", "-n", "vm.loadavg"]).split(" ")
+    Machine {
+        open: gate_is_open()
+        memory: if free is .Some(bytes) { .Some(Memory { free: bytes, pressure: .None }) } else { .None }
+        cpu: per_cpu(load.get_cloned(2))
+    }
+}
+
+priv fn output_of(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let command = std.sys.command(program)
+    for a in args { std.sys.arg(mut command, a) }
+    let output = std.sys.Process.run_status(command) catch { std.sys.IoError { .. } => return "" }
+    output.stdout.clone()
+}
+
+/// The bytes a program can still get, out of what vm_stat prints.
+pub fn free_on_macos(vm_stat: str) -> Option<f64> {
+    let .Some(size) = number_after(vm_stat, "Mach Virtual Memory Statistics: (page size of") else { return .None }
+    let pages = 0.0
+    for kind in ["Pages free:", "Pages inactive:", "Pages speculative:"] {
+        let .Some(count) = number_after(vm_stat, kind) else { return .None }
+        pages += count
+    }
+    .Some(size * pages)
 }
 
 priv fn number_after(text: str, name: str) -> Option<f64> {

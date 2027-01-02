@@ -28,7 +28,7 @@ export CODEX_BIN=/nonexistent/codex
 unset CODEX_HOME
 mkdir -p "$HOME" "$TMPDIR" "$SANDBOX/lib/codex_connector"
 "$PACKAGE/build.sh" "$SANDBOX/release"
-tar -xzf "$SANDBOX/release/dark-factory-linux-x86_64.tar.gz" -C "$SANDBOX" dark-factory
+tar -xzf "$SANDBOX/release/"*.tar.gz -C "$SANDBOX" dark-factory
 # test-reads: orca/lib/notion_rows.py orca/lib/notion_codex.py orca/lib/codex_connector/__init__.py orca/lib/tests/fake_codex.py
 cp "$ROOT/orca/lib/notion_rows.py" "$ROOT/orca/lib/notion_codex.py" "$SANDBOX/lib/"
 cp "$ROOT"/orca/lib/codex_connector/*.py "$SANDBOX/lib/codex_connector/"

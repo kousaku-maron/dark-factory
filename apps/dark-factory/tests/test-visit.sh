@@ -38,7 +38,7 @@ for name in crazy-diamond sticky-fingers; do
   cp -R "$ROOT/dev/station-template/scripts" "$RELEASE/stations/$name/"
 done
 "$SANDBOX/package/build.sh" "$SANDBOX/built"
-tar -xzf "$SANDBOX/built/dark-factory-linux-x86_64.tar.gz" -C "$SANDBOX" dark-factory
+tar -xzf "$SANDBOX/built/"*.tar.gz -C "$SANDBOX" dark-factory
 # test-reads: orca/lib/locked_files.py orca/lib/pr_stack.py
 cp "$PACKAGE/lib/station.py" "$ROOT/orca/lib/locked_files.py" "$ROOT/orca/lib/pr_stack.py" "$RELEASE/lib/"
 if [[ $# -eq 0 ]]; then set -- visit_cases note_cases handout_cases outage_cases; fi

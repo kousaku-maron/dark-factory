@@ -30,7 +30,6 @@ unset DARK_FACTORY_HOME
 mkdir -p "$HOME" "$TMPDIR" "$SANDBOX/bin"
 export PATH="$SANDBOX/bin:$HOME/.local/bin:$PATH"
 ROOT="$HOME/.dark-factory"
-ARCHIVE=dark-factory-linux-x86_64.tar.gz
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 equal() { [[ "$2" == "$3" ]] || fail "$1: expected '$3', got '$2'"; }
@@ -74,6 +73,7 @@ release() { # release VERSION: the same program as another version, and the newe
 printf '#!/bin/sh\ncase "$*" in *"viewer { login }"*) echo '\''{"cost": 1, "page": {"more": false}, "nodes": [{"viewer": "owner", "default_branch": "main", "visibility": "PRIVATE"}]}'\'' ;; "api graphql"*) echo '\''{"cost": 1, "page": {"more": false, "cursor": null}, "nodes": []}'\'' ;; *) echo OWNER/my-app ;; esac\n' >"$SANDBOX/bin/gh"
 chmod +x "$SANDBOX/bin/gh"
 "$PACKAGE/build.sh" "$SANDBOX/built"
+ARCHIVE="$(cd "$SANDBOX/built" && echo *.tar.gz)"
 mkdir "$SANDBOX/version"
 tar -xzf "$SANDBOX/built/$ARCHIVE" -C "$SANDBOX/version"
 equal "the version of what build.sh built" "$("$SANDBOX/version/dark-factory" version)" "$(cat "$PACKAGE/VERSION")"

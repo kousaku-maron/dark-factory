@@ -34,7 +34,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             .Check => check()?,
             .Update(version) => update(version)?,
             .Version => own_version(),
-            .Serve(supervisor) => { provide { std.tasks.PoolTasks } { return serve(supervisor)? } }
+            .Serve(supervisor) => { provide { std.tasks.PoolTasks, Parent } { return serve(supervisor)? } }
             .Supervise => return supervise()?,
             .Help => USAGE,
         }

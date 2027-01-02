@@ -13,7 +13,11 @@ trap 'rm -rf "${SANDBOX:?}"' EXIT
 export HOME="$SANDBOX/a home" SANDBOX TMPDIR="$SANDBOX/tmp"
 mkdir -p "$HOME" "$TMPDIR" "$SANDBOX/bin" "$SANDBOX/elsewhere"
 unset DARK_FACTORY_HOME DARK_FACTORY_RELEASES
-ARCHIVE=dark-factory-linux-x86_64.tar.gz
+case "$(uname -s) $(uname -m)" in
+  "Linux x86_64") ARCHIVE=dark-factory-linux-x86_64.tar.gz ;;
+  "Darwin arm64") ARCHIVE=dark-factory-macos-arm64.tar.gz ;;
+  *) ARCHIVE="" ;;
+esac
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 equal() { [[ "$2" == "$3" ]] || fail "$1: expected '$3', got '$2'"; }
@@ -26,11 +30,14 @@ exits() {
 says() { grep -qF -- "$1" "$SANDBOX/said" || fail "expected '$1' in: $(cat "$SANDBOX/said")"; }
 silent_on() { if grep -qF -- "$1" "$SANDBOX/said"; then fail "did not expect '$1' in: $(cat "$SANDBOX/said")"; fi; }
 
-if [[ "$(uname -s) $(uname -m)" != "Linux x86_64" ]]; then
-  exits 1 sh "$INSTALL"
-  says "Linux with x86-64 only"
-  equal "what a refusal leaves" "$(ls -A "$HOME")" ""
-  echo "test-install: SKIPPED the rest, because install.sh runs on Linux with x86-64 only."
+printf '#!/bin/sh\n[ "$1" = -m ] && echo x86_64 || echo Darwin\n' >"$SANDBOX/bin/uname"
+chmod +x "$SANDBOX/bin/uname"
+exits 1 env PATH="$SANDBOX/bin:$PATH" sh "$INSTALL"
+says "on Linux with x86-64 and on macOS with Apple silicon only, and this is Darwin x86_64."
+equal "what a refusal leaves" "$(ls -A "$HOME")" ""
+rm "$SANDBOX/bin/uname"
+if [[ -z "$ARCHIVE" ]]; then
+  echo "test-install: SKIPPED the rest, because install.sh does not run on this system."
   exit 0
 fi
 
@@ -72,7 +79,7 @@ says "No server was started."
 says "  dark-factory factory add OWNER/REPO --bot ID"
 silent_on "PATH"
 equal "what was called" "$(cat "$SANDBOX/calls")" "0.1.0 check"
-equal "what is there" "$(cd "$HOME" && find . ! -type d | sort)" "./.bashrc
+equal "what is there" "$(cd "$HOME" && find . ! -type d | LC_ALL=C sort)" "./.bashrc
 ./.dark-factory/bin/dark-factory
 ./.dark-factory/versions/.lock
 ./.dark-factory/versions/0.1.0/VERSION
@@ -164,4 +171,15 @@ exits 0 env DARK_FACTORY_HOME="$SANDBOX/trial" sh "$INSTALL"
 says "  $SANDBOX/trial/bin/dark-factory serve"
 [[ ! -e "$HOME/.local/bin/dark-factory" ]] || fail "a trial home got a link in ~/.local/bin"
 [[ ! -e "$SANDBOX/forbidden" ]] || fail "install.sh called: $(cat "$SANDBOX/forbidden")"
+
+# The example of launchd, as a person runs it.
+if [[ "$(uname -s)" == Darwin ]]; then
+  for readme in README.md README.ja.md; do
+    rm -rf "${HOME:?}/Library"
+    awk '/^   mkdir -p ~\/Library\/LaunchAgents$/ { on = 1 } /^   ```$/ { on = 0 } on { print substr($0, 4) }' "${INSTALL%/*}/$readme" >"$SANDBOX/example.sh"
+    exits 0 bash "$SANDBOX/example.sh"
+    says "$HOME/Library/LaunchAgents/dark-factory.plist: OK"
+  done
+  echo "test-install: the example of launchd passed."
+fi
 echo "test-install: all passed."

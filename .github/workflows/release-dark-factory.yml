@@ -1,8 +1,8 @@
 name: Release dark-factory
 
 # Releases dark-factory when a change of its version, apps/dark-factory/VERSION,
-# reaches main: it builds the archive and puts it, its checksum, and install.sh
-# on GitHub Releases as v<version>. install.sh and `dark-factory update` take
+# reaches main: it builds an archive for Linux and one for macOS and puts them,
+# their checksums, and install.sh on GitHub Releases as v<version>. install.sh and `dark-factory update` take
 # them from there. No other change starts it on main. A pull request only builds
 # and tests, and fails when it lowers the version.
 #
@@ -32,9 +32,17 @@ concurrency:
 
 jobs:
   build:
-    name: Build dark-factory
-    # Has Clang 16 or newer, which Blood needs.
-    runs-on: ubuntu-24.04
+    name: Build dark-factory (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both have the Clang that Blood needs. Only one brings install.sh, which is the same for both.
+        include:
+          - os: ubuntu-24.04
+            files: "*"
+          - os: macos-15
+            files: dark-factory-macos-*
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: read # to check out the code
@@ -49,6 +57,7 @@ jobs:
       - run: ./dev/blood-toolchain.sh
       - run: blood check
         working-directory: apps/dark-factory
+      - run: ./apps/dark-factory/tests/test-install.sh
       # Runs `blood test`, then builds the command and tests it.
       - run: ./apps/dark-factory/tests/test-dark-factory.sh
       - run: ./apps/dark-factory/tests/test-stuck.sh
@@ -61,6 +70,7 @@ jobs:
         run: ./apps/dark-factory/build.sh "$RUNNER_TEMP/releases/latest/download"
       # ubuntu:22.04 has glibc 2.35 and neither Blood nor curl.
       - name: Install it on an older Linux without Blood
+        if: runner.os == 'Linux'
         run: |
           docker run --rm -v "$RUNNER_TEMP/releases:/releases:ro" \
             ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f sh -euc '
@@ -69,8 +79,8 @@ jobs:
               cd / && PATH="$HOME/.local/bin:$PATH" dark-factory status'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dark-factory
-          path: ${{ runner.temp }}/releases/latest/download/*
+          name: dark-factory-${{ matrix.os }}
+          path: ${{ runner.temp }}/releases/latest/download/${{ matrix.files }}
           if-no-files-found: error
 
   publish:
@@ -94,7 +104,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dark-factory
+          pattern: dark-factory-*
+          merge-multiple: true
           path: release
       - name: Create the release
         env:

@@ -1,0 +1,7 @@
+namespace dark_factory
+
+test "the free memory of a Mac" {
+    let text = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                3966.\nPages active:                            197523.\nPages inactive:                          197742.\nPages speculative:                         4574.\nPages throttled:                              0.\n"
+    assert free_on_macos(text) == .Some((3966.0 + 197742.0 + 4574.0) * 16384.0)
+    assert free_on_macos(text.replace("Pages inactive", "Pages idle")) == .None
+}

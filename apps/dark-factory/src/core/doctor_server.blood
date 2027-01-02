@@ -4,7 +4,7 @@ namespace dark_factory
 
 const TRIES_AGAIN: str = "It tries again by itself, usually within a minute, and until then this shows its last try."
 const DIFFERS: str = "when the same works in this terminal, correct the environment of the server, such as its PATH and its login of gh, and start it again. Otherwise"
-const SAME_PATH: str = "start the server again in a terminal that finds it. If systemd starts the server, write its service again in such a terminal first, which changes the PATH of the server"
+const SAME_PATH: str = "start the server again in a terminal that finds it. If systemd or launchd starts the server, write its service again in such a terminal first, which changes the PATH of the server"
 
 /// What GitHub last said to the server about the repository of a box. `access` is .None when it was not asked yet, or
 /// was asked before the settings changed.

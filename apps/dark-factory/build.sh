@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds what one version of dark-factory consists of: the archive, its checksum, and install.sh.
+# Builds what one version of dark-factory consists of on a system like this one: the archive, its checksum, and install.sh.
 #
 #   build.sh FOLDER [VERSION]   writes them to FOLDER
 #
 # Without VERSION it is the one in the file VERSION, the only place that says which version this is.
 #
 # DARK_FACTORY_BLOOD names another Blood than ~/.blood/toolchains/v<version>/blood.
-# Exit 1: wrong usage. Exit 2: Blood is missing or of another version. Exit 3: the build failed.
+# Exit 1: wrong usage, or a system that install.sh does not know. Exit 2: Blood is missing or of another version.
+# Exit 3: the build failed.
 
-ARCHIVE=dark-factory-linux-x86_64.tar.gz
+case "$(uname -s) $(uname -m)" in
+  "Linux x86_64") ARCHIVE=dark-factory-linux-x86_64.tar.gz sum=(sha256sum) ;;
+  "Darwin arm64") ARCHIVE=dark-factory-macos-arm64.tar.gz sum=(shasum -a 256) ;;
+  *)
+    echo "dark-factory runs on Linux with x86-64 and on macOS with Apple silicon only." >&2
+    exit 1
+    ;;
+esac
 
 HERE="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 if [[ $# -lt 1 || $# -gt 2 || -z "$1" ]]; then
@@ -44,6 +52,7 @@ cp "$HERE/install.sh" "$work/version/"
 echo "$version" >"$work/version/VERSION"
 
 mkdir -p "$1"
-tar -czf "$1/$ARCHIVE" -C "$work/version" dark-factory install.sh VERSION
-(cd "$1" && sha256sum "$ARCHIVE" >"$ARCHIVE.sha256")
+# Without COPYFILE_DISABLE the tar of macOS adds a ._ file for each file with extended attributes.
+COPYFILE_DISABLE=1 tar -czf "$1/$ARCHIVE" -C "$work/version" dark-factory install.sh VERSION
+(cd "$1" && "${sum[@]}" "$ARCHIVE" >"$ARCHIVE.sha256")
 cp "$HERE/install.sh" "$1/"
